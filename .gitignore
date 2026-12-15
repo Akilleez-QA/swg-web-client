@@ -1,0 +1,10 @@
+node_modules/
+runtime/
+server-address.json
+game-folders.json
+game-folders.json.*.tmp
+AGENTS.md
+ARTWORK.md
+.local/
+.env
+.env.*

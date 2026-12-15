@@ -1,0 +1,17 @@
+{
+  "name": "swg-web-client",
+  "version": "0.7.0-preview.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "config": { "webPort": 8787 },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test --test-isolation=none test/*.test.js"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  }
+}
