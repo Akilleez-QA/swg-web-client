@@ -296,7 +296,8 @@ for (const custom of [false, true]) test((custom ? 'Custom server' : 'Docker pre
       le(-1), le(0), le(8), le(0), le(2), Buffer.of(0), le(100), le(10))));
     send(msg('EnumerateCharacterId', cat(le(1), wide(actor.name), le(0x060e51d5), id(actor.id), le(7), le(1))));
   });
-  const server = gateway(custom ? undefined : { host, port: login.port, gamePort: game.port }, fixtureAssets);
+  const server = gateway(custom ? undefined : { host, port: login.port, gamePort: game.port },
+    { assets: fixtureAssets, requireAssets: () => fixtureAssets });
   server.listen(0, host);
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });

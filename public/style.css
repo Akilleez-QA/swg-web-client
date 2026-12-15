@@ -26,10 +26,10 @@ body::before, body::after {
   z-index: -1;
   pointer-events: none;
 }
-body::before { background: url(/spaceport.png) 67% center / cover no-repeat }
+body::before { background: url(/spaceport.png) 65% 40% / cover no-repeat }
 body::after {
   background:
-    linear-gradient(90deg, #050d18a3, #050d1894 29%, transparent 56%),
+    linear-gradient(90deg, #050d18be, #050d18c4 max(35%, 415px), transparent max(52%, 535px)),
     linear-gradient(0deg, #040b13dd, transparent 17%, transparent 83%, #050c1461);
 }
 [hidden] { display: none !important }
@@ -118,6 +118,30 @@ input::placeholder { color: #93a3b4 }
 .primary svg { stroke-width: 2 }
 .link { font-weight: 500; font-size: 14px; color: #cdd6df; min-height: 40px }
 .link:hover { color: var(--gold) }
+#sign-in-fields { min-width: 0; padding: 0; margin: 0; border: 0 }
+#client-files { padding-top: 21px; border-top: 1px solid var(--line) }
+.folder-heading { display: flex; align-items: center; gap: 10px; min-width: 0 }
+.folder-heading > div { min-width: 0 }
+#files-label { font-size: 22px; font-weight: 600; letter-spacing: -.02em; margin: 0 }
+#folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); margin: 0 }
+#folder-help { color: #d0dae4; font-size: 15px; margin: 8px 0 20px }
+#folder-help strong { color: var(--ivory); font-weight: 600 }
+#folder-error { grid-column: 1 / -1; color: #ffceb6; font-size: 14px; margin: 0 0 15px; overflow-wrap: anywhere }
+#recheck-folder { display: flex; margin: 6px auto 0 }
+#client-files.ready {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: 12px;
+  padding: 10px 0; margin: 0 0 16px; border-bottom: 1px solid var(--line);
+}
+#client-files.ready #files-label { font-size: 14px; color: #d1f4e7; letter-spacing: normal }
+#client-files.ready #choose-folder { color: var(--gold); font-size: 13px }
+#client-files.ready #folder-error { order: 3; margin: 8px 0 0 }
+#client-files.ready #choose-folder svg, #client-files:not(.ready) .folder-heading svg { display: none }
+.folder-heading svg { color: #81e6b9 }
+#client-files[aria-busy="true"] .folder-heading::before {
+  content: ""; width: 16px; height: 16px; flex: none; border: 2px solid var(--line);
+  border-top-color: var(--gold); border-radius: 50%; animation: reading-files .9s linear infinite;
+}
+@keyframes reading-files { to { transform: rotate(360deg) } }
 .previews { display: flex; margin-top: 14px; gap: 8px 18px; justify-content: space-evenly; flex-wrap: wrap }
 .previews svg { color: var(--gold) }
 .previews .link { font-size: 14px; gap: 7px }
@@ -156,7 +180,31 @@ details[open] summary .chevron { transform: rotate(90deg) }
 .back { transform: rotate(180deg) }
 dialog { width: min(430px, 90vw); padding: 34px; background: #0d1926; color: #cedbe7; border: 1px solid #8eaac361; border-radius: 12px; box-shadow: 0 24px 84px #0009 }
 dialog::backdrop { background: #020810aa; backdrop-filter: blur(6px) }
-dialog form { position: absolute; right: 11px; top: 11px }
+#panel form { position: absolute; right: 11px; top: 11px }
+#folder-dialog { width: min(620px, 94vw) }
+#folder-instructions { margin: 0 0 21px; color: #c5d0db }
+#folder-instructions strong { color: var(--ivory); font-weight: 500 }
+.folder-bar { display: flex; gap: 8px; margin-bottom: 12px }
+#folder-home { padding-inline: 12px; gap: 7px }
+.folder-bar .glass { flex: none }
+.folder-bar button:disabled { opacity: .45; cursor: default }
+#folder-dialog .field { flex: 1; min-width: 0; height: 42px; padding: 0 0 0 12px; gap: 0; font-size: 14px }
+#browse-folder { color: var(--gold); width: 42px; flex: none }
+#folder-list { height: clamp(140px, 33svh, 320px); overflow: auto; overscroll-behavior: contain; scrollbar-color: #71849a transparent; background: #06111c; border: 1px solid var(--line); border-radius: 6px }
+#folder-list button { display: flex; width: 100%; padding: 11px 14px; gap: 12px; font-size: 15px; overflow-wrap: anywhere; text-align: left; border-bottom: 1px solid #aec8dd1a }
+#folder-list button:hover, #folder-list button:focus-visible { background: #1b3045; outline-offset: -3px }
+#folder-list button svg:first-child { color: var(--gold) }
+#folder-list button svg:last-child { margin-left: auto; color: var(--muted); width: 15px }
+#folder-list p { text-align: center; color: var(--muted); padding: 16px }
+#folder-feedback { font-size: 14px; margin: 14px 0 0; min-height: 21px; overflow-wrap: anywhere }
+#folder-feedback.error { color: #ffceb6 }
+#folder-feedback.found { color: #98e8c7 }
+#folder-dialog .actions { justify-content: flex-end; margin-top: 18px; gap: 24px }
+@media (max-width: 520px) {
+  .folder-bar { flex-wrap: wrap }
+  #folder-dialog .field { flex-basis: 100% }
+}
+#folder-dialog .primary { width: auto; min-width: 136px; margin: 0 }
 dialog h2 { font-size: 27px; margin: 0 14px 21px 0 }
 dialog p { font-size: 15px }
 dialog .primary { margin-top: 8px; font-size: 13px; min-height: 46px }
@@ -165,9 +213,9 @@ dl div { padding: 10px 0; display: flex; gap: 20px; justify-content: space-betwe
 dt { color: #9eb1c5 }
 dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
 #status:empty { display: none }
-@media (max-aspect-ratio: 15/10) {
+@media (min-width: 800px) and (max-aspect-ratio: 5/4) {
   body::before { background-position: 81% center }
-  body::after { background: linear-gradient(90deg, #050e19e6, #050e19ac 36%, transparent 72%), linear-gradient(0deg, #030b14df, transparent 25%) }
+  body::after { background: linear-gradient(90deg, #050e19e6, #050e19cc 42%, transparent 62%), linear-gradient(0deg, #030b14df, transparent 25%) }
 }
 @media (max-width: 900px) {
   main { padding-left: 6vw }
@@ -181,9 +229,9 @@ dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
   #summary { margin-block: 7px 19px }
 }
 @media (max-width: 680px), (max-aspect-ratio: 4/5) {
-  body::before { background-size: auto max(55svh, 82vw); background-position: 92% top }
+  body::before { background-size: auto max(47svh, 76vw); background-position: 87% top }
   body::after, body:has(#roster:not([hidden]))::after {
-    background: linear-gradient(0deg, #080f17 44%, #080f17e3 54%, #080f171a 76%, #080f176b);
+    background: linear-gradient(180deg, #080f1759, transparent 14%, transparent 22%, #080f17c9 37%, #080f17 47%);
   }
   header { padding: 18px 5vw }
   .brand { font-size: 13px; gap: 7px }
@@ -217,7 +265,9 @@ dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
 @media (min-width: 681px) and (max-height: 800px) and (min-aspect-ratio: 4/5) {
   body:has(#login:not([hidden])) main { padding-block: 12px 16px }
   body:has(#login:not([hidden])) header { padding-block: 19px }
-  h1 { margin-bottom: 28px }
+  h1 { margin-bottom: 24px }
+  #client-files.ready { margin-bottom: 10px; padding-block: 6px }
+  .server-fields { margin-bottom: 12px }
   .hint { margin-bottom: 18px }
   .field { height: 50px }
 }
@@ -225,8 +275,10 @@ dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
   main { padding-block: 15px }
   h1 { margin-bottom: 18px }
   .previews { margin-top: 8px }
-  body::before { background-size: cover }
-  body::after { background: linear-gradient(90deg, #050d18df, #050d18a8 54%, transparent) }
+}
+@media (max-height: 580px) and (orientation: landscape) and (max-width: 900px) {
+  body::before { background-size: cover; background-position: 70% 40% }
+  body::after { background: linear-gradient(90deg, #050d18df, #050d18b8 49%, transparent 76%) }
 }
 @media (prefers-reduced-motion: reduce) {
   button { transition: none }

@@ -31,7 +31,7 @@ $files = [ordered]@{
     'START HERE.txt' = (Join-Path $PSScriptRoot 'Portable.txt')
 }
 foreach ($name in @(
-    'server.js','package.json','README.md','check.js','WebClient.ps1','Start Web Client.cmd',
+    'server.js','package.json','README.md','check.js','WebClient.ps1','ChooseGameFolder.ps1','Start Web Client.cmd',
     'Stop Web Client.cmd','Set Game Folder.cmd','Check Server.cmd',
     'node_modules/three/LICENSE','node_modules/three/build/three.core.js','node_modules/three/build/three.module.js'
 )) {

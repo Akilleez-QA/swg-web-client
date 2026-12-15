@@ -255,7 +255,8 @@ async function fixture(t) {
 }
 
 async function httpFixture(t, target) {
-  const server = gateway(target);
+  // Isolate transport tests from the playing PC's game installation.
+  const server = gateway(target, { requireAssets: () => ({}) });
   server.listen(0, local);
   await once(server, 'listening');
   t.after(() => server.close());

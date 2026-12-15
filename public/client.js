@@ -42,14 +42,207 @@ const sample = {
   ],
 };
 
-async function api(path, data) {
+async function api(path, data, signal) {
   const options = data ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   } : {};
-  const response = await fetch('/api/' + path, { ...options, signal: AbortSignal.timeout(16000) });
+  const timeout = AbortSignal.timeout(data?.action === 'browse' ? 8000 : 30000);
+  const response = await fetch('/api/' + path, { ...options, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
+}
+
+let filesReady = false;
+let selectingFolder = false;
+
+function fileIssue({ issue, detail, ready }) {
+  const messages = {
+    invalid: 'Paste the full path to your game installation.',
+    drives: 'Could not list drives. Paste the installation path from File Explorer.',
+    folder: 'That folder is unavailable. Reconnect the drive or choose another installation.',
+    index: 'Could not read ' + detail + '. Select the folder containing the game archives.',
+    archive: 'Missing or incomplete archive ' + detail + '. Choose a complete SWG installation.',
+    assets: 'Could not load .' + detail + ' assets from these archives. Check the game installation.',
+    templates: 'The game archives are missing a readable object template table.',
+    reader: 'The model reader could not load a character mesh. Check the installation and try again.',
+    unreadable: 'These game files could not be read. Check the installation and folder permissions.',
+    settings: 'Could not read game-folders.json. Choose the installation again.',
+    save: 'Cannot save the folder. Extract the web client to a writable folder and try again.',
+  };
+  const error = messages[issue] || errors[issue];
+  return error ? error + (ready ? ' Your current folder is still in use.' : '') : '';
+}
+
+function displayFiles(result) {
+  const { ready, folder, count, archives } = result;
+  filesReady = Boolean(ready);
+  const section = $('client-files');
+  section.classList.toggle('ready', filesReady);
+  section.setAttribute('aria-busy', 'false');
+  $('files-label').textContent = filesReady ? 'Game files ready' : 'Locate your game files';
+  $('folder-help').hidden = filesReady;
+  $('folder-path').textContent = folder || '';
+  $('folder-path').hidden = !folder;
+  $('folder-path').title = filesReady
+    ? folder + ' · ' + count.toLocaleString() + ' assets in ' + archives + ' archives'
+    : folder || '';
+  const error = fileIssue(result);
+  $('folder-error').textContent = error;
+  $('folder-error').hidden = !error;
+  $('choose-folder').hidden = false;
+  $('choose-folder').className = filesReady ? 'link' : 'primary';
+  $('choose-folder').querySelector('span').textContent = filesReady ? 'Change folder' : 'Choose client folder';
+  $('recheck-folder').hidden = filesReady;
+  $('sign-in-fields').hidden = $('sign-in-fields').disabled = $('previews').hidden = !filesReady;
+  submit.disabled = !filesReady || checking || !preset;
+}
+
+async function setupFiles(action) {
+  if (selectingFolder) return;
+  selectingFolder = true;
+  $('client-files').classList.remove('ready');
+  $('client-files').setAttribute('aria-busy', 'true');
+  $('files-label').textContent = 'Checking game files…';
+  for (const id of ['folder-path', 'folder-help', 'folder-error', 'choose-folder', 'recheck-folder',
+    'sign-in-fields', 'previews', 'notice']) $(id).hidden = true;
+  $('sign-in-fields').disabled = true;
+  try {
+    const result = await api('game-files', { action });
+    displayFiles(result);
+  } catch (error) {
+    displayFiles({ ready: false, issue: errors[error.message] ? error.message : 'internal' });
+  } finally {
+    selectingFolder = false;
+  }
+  if (filesReady && location.hash === '#preview') $('explore').click();
+  else if (action !== 'status') {
+    (filesReady ? account : $('choose-folder')).focus({ preventScroll: true });
+  }
+}
+
+const folderDialog = $('folder-dialog');
+const installation = $('installation');
+const folderList = $('folder-list');
+const feedback = $('folder-feedback');
+let listing;
+let folderRequest;
+
+function folderMessage(message, state = '') {
+  feedback.className = state;
+  feedback.textContent = message;
+}
+
+function folderControls() {
+  const verifying = installation.readOnly;
+  const path = installation.value.trim();
+  $('folder-home').disabled = verifying;
+  $('folder-up').disabled = verifying || !listing?.folder;
+  $('browse-folder').disabled = verifying || !path;
+  $('use-folder').disabled = verifying || !path || (!listing && Boolean(folderRequest)) ||
+    (path === listing?.folder && !listing.index);
+  folderList.inert = verifying;
+}
+
+function showFolders(result) {
+  listing = result;
+  installation.value = result.folder;
+  const rows = document.createDocumentFragment();
+  for (const name of result.folders) {
+    const row = element('button');
+    row.type = 'button';
+    row.append(icon(result.folder ? 'folder-icon' : 'drive-icon'), element('span', name), icon('right'));
+    row.onclick = () => openFolder(result.folder ? result.folder.replace(/\\$/, '') + '\\' + name : name);
+    rows.append(row);
+  }
+  if (!result.folders.length) rows.append(element('p', result.folder ? 'No subfolders' : 'No drives found'));
+  folderList.replaceChildren(rows);
+  folderList.scrollTop = 0;
+  if (!result.folder) folderMessage('Choose a drive to browse or paste a folder path.');
+  else if (result.index) folderMessage('Found sku0_client.toc. Select “Use folder” to check the archives.', 'found');
+  else folderMessage('Open the folder containing sku0_client.toc.');
+  folderControls();
+  folderList.querySelector('button')?.focus({ preventScroll: true });
+}
+
+function stopFolderRequest() {
+  folderRequest?.abort();
+  folderRequest = undefined;
+}
+
+async function openFolder(folder, verify = false) {
+  stopFolderRequest();
+  const controller = new AbortController();
+  folderRequest = controller;
+  installation.readOnly = verify;
+  if (!verify) {
+    folderList.replaceChildren(element('p', 'Loading folders…'));
+    installation.value = folder;
+    listing = undefined;
+  }
+  folderControls();
+  folderMessage(verify ? 'Checking game archives, models and textures…' : '');
+  try {
+    const result = await api('game-files', { action: verify ? 'use' : 'browse', folder }, controller.signal);
+    if (controller.signal.aborted || !folderDialog.open) return;
+    if (result.issue) {
+      folderMessage(fileIssue(result), 'error');
+    } else if (!verify) {
+      showFolders(result);
+      return;
+    } else {
+      displayFiles(result);
+      folderDialog.close();
+      if (location.hash === '#preview') $('explore').click();
+      else account.focus({ preventScroll: true });
+      return;
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    const fallback = verify ? 'internal' : folder ? 'folder' : 'drives';
+    const issue = error.message === 'invalid' || errors[error.message] ? error.message : fallback;
+    folderMessage(fileIssue({ issue }), 'error');
+  } finally {
+    if (folderRequest === controller) folderRequest = undefined;
+  }
+  if (!verify) folderList.replaceChildren(element('p', 'Choose This PC to see your drives.'));
+  installation.readOnly = false;
+  folderControls();
+  installation.focus();
+  installation.select();
+}
+
+$('choose-folder').onclick = () => {
+  folderDialog.showModal();
+  openFolder($('folder-path').textContent);
+};
+$('folder-home').onclick = () => openFolder('');
+$('folder-up').onclick = () => openFolder(listing.parent);
+$('browse-folder').onclick = () => openFolder(installation.value);
+installation.oninput = () => {
+  if (folderRequest) {
+    stopFolderRequest();
+    folderList.replaceChildren(element('p', 'Press Enter to browse this path.'));
+  }
+  folderControls();
+  folderMessage('Press Enter to open this path or use the folder directly.');
+};
+installation.onkeydown = event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  if (!installation.readOnly) openFolder(installation.value);
+};
+$('folder-form').onsubmit = event => {
+  event.preventDefault();
+  if (!$('use-folder').disabled) openFolder(installation.value, true);
+};
+$('cancel-folder').onclick = () => folderDialog.close();
+folderDialog.onclose = stopFolderRequest;
+$('recheck-folder').onclick = () => setupFiles('recheck');
+
+function returnToSetup() {
+  reset();
+  return setupFiles('status');
 }
 
 function element(tag, value, className) {
@@ -119,7 +312,8 @@ function serverChanged() {
 }
 
 function setServerBusy(busy) {
-  for (const control of [host, port, useLocal, $('refresh'), $('check'), submit]) control.disabled = busy;
+  for (const control of [host, port, useLocal, $('refresh'), $('check')]) control.disabled = busy;
+  submit.disabled = busy || !filesReady || selectingFolder;
 }
 
 host.oninput = port.oninput = serverChanged;
@@ -216,7 +410,8 @@ function characterRow(character, galaxy, preview) {
     enter.onclick = () => {
       panel.close();
       enter.onclick = null;
-      enterWorld({ character, galaxy, preview, ...signedIn, onReturn: (reason, loggedOut) => {
+      enterWorld({ character, galaxy, preview, ...signedIn, onReturn: (reason, loggedOut, code) => {
+        if (code === 'gameFiles') return returnToSetup();
         $('logout-notice').hidden = !loggedOut;
         $('logout-notice').textContent = loggedOut ? character.name + ' logged out. Server confirmed.' : '';
         $('refresh-error').hidden = !reason;
@@ -296,25 +491,27 @@ $('back').onclick = () => {
   window.scrollTo(0, 0);
 };
 window.addEventListener('pagehide', reset);
-$('preview').onclick = () => showRoster(sample, true);
+$('preview').onclick = () => { if (filesReady && !selectingFolder) showRoster(sample, true); };
 $('explore').onclick = () => {
+  if (!filesReady || selectingFolder) return;
   login.hidden = true;
   enterWorld({ character: sample.characters[0], galaxy: sample.galaxies[0], preview: true,
-    onReturn: () => {
+    onReturn: (reason, loggedOut, code) => {
       if (location.hash === '#preview') history.replaceState(null, '', location.pathname);
+      if (code === 'gameFiles') return returnToSetup();
       login.hidden = false;
       account.focus({ preventScroll: true });
     } });
 };
 
 async function loadRoster(refresh) {
-  if (submit.disabled) return;
+  if (!filesReady || selectingFolder || submit.disabled) return;
   const request = refresh ? signedIn : { username: account.value.trim(), target: formTarget() };
   $('logout-notice').hidden = true;
   const notice = $(refresh ? 'refresh-error' : 'notice');
   notice.hidden = true;
   setServerBusy(true);
-  $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = true;
+  $('choose-folder').disabled = $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = true;
   $('refresh').querySelector('span').textContent = 'Refreshing…';
   submit.querySelector('span').textContent = 'Loading roster…';
   try {
@@ -325,12 +522,13 @@ async function loadRoster(refresh) {
     server.classList.add('online');
     showRoster(result, false);
   } catch (error) {
+    if (error.message === 'gameFiles') return returnToSetup();
     if (error.message === 'offline') connectionStatus(false);
     notice.textContent = errors[error.message] || errors.internal;
     notice.hidden = false;
   } finally {
     setServerBusy(false);
-    $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
+    $('choose-folder').disabled = $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
     $('refresh').querySelector('span').textContent = 'Refresh';
     submit.querySelector('span').textContent = 'Sign in';
   }
@@ -341,17 +539,16 @@ $('credentials').onsubmit = event => {
   return loadRoster(false);
 };
 
-if (location.hash === '#preview') $('explore').click();
 try {
   preset = await api('target');
   if (preset.host && !preset.gamePort) useLocal.textContent = 'Use saved server';
   host.value = preset.host;
   port.value = preset.port;
   serverChanged();
-  server.disabled = host.disabled = port.disabled = submit.disabled = false;
-  if (preset.host) await checkConnection();
+  server.disabled = host.disabled = port.disabled = false;
+  await setupFiles('status');
+  if (preset.host && !login.hidden) await checkConnection();
   else if (!login.hidden) host.focus();
 } catch {
-  $('notice').textContent = errors.internal;
-  $('notice').hidden = false;
+  displayFiles({ ready: false, issue: 'internal' });
 }

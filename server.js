@@ -2,14 +2,14 @@ import manifest from './package.json' with { type: 'json' };
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { clientTarget, loadGameFolders } from './lib/deployment.js';
+import { clientTarget } from './lib/deployment.js';
 import { destination } from './lib/destination.js';
 import { validHost, validPort } from './public/endpoint.js';
 import { pathToFileURL } from 'node:url';
 import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
-import { VisualAssets } from './lib/visual-assets.js';
+import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { previewScene } from './lib/scene.js';
 
 const files = new Map([
@@ -87,11 +87,12 @@ function streamWorld(res, ticket, target, release, assets) {
   return { key, world };
 }
 
-export function gateway(defaults = { host: '', port: '' }, assets) {
+export function gateway(defaults = { host: '', port: '' }, game = new GameFiles()) {
   const manual = defaults.host === '' && defaults.port === '' && defaults.gamePort == null;
   if (!manual && (!validHost(defaults.host) || !validPort(defaults.port) ||
       (defaults.gamePort != null && !validPort(defaults.gamePort)))) throw new Error('Invalid SWG login target.');
-  let busy = false;
+  let pending;
+  let choosing = false;
   let active;
   const server = createServer(async (req, res) => {
     const local = '127.0.0.1:' + server.address().port;
@@ -115,7 +116,7 @@ export function gateway(defaults = { host: '', port: '' }, assets) {
         return res.end(data);
       }
       if (req.method === 'GET' && req.url === '/api/target') return json(200, defaults);
-      if (req.method !== 'POST' || !['/api/check', '/api/login', '/api/enter', '/api/action', '/api/visual', '/api/preview'].includes(req.url)) {
+      if (req.method !== 'POST' || !['/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action', '/api/visual', '/api/preview'].includes(req.url)) {
         return json(404, { error: 'missing' });
       }
       if (req.headers.origin !== 'http://' + local ||
@@ -123,12 +124,41 @@ export function gateway(defaults = { host: '', port: '' }, assets) {
         return json(403, { error: 'origin' });
       }
       const data = await readBody(req, req.url === '/api/action' ? 12288 : 2048);
+      if (req.url === '/api/game-files') {
+        let folder;
+        if (data.action === 'use' || data.action === 'browse') {
+          const drives = data.action === 'browse' && data.folder === '';
+          folder = drives ? '' : installationFolder(data.folder);
+          if (folder === undefined || Object.keys(data).length !== 2 || process.platform !== 'win32') {
+            throw new LoginError('invalid');
+          }
+        } else if (Object.keys(data).length !== 1 || !['status', 'choose', 'recheck'].includes(data.action)) {
+          throw new LoginError('invalid');
+        }
+        if (data.action === 'status') return json(200, await game.status(!active && !pending));
+        if (active) return json(409, { error: 'inWorld' });
+        if (choosing || (pending && pending !== '/api/check')) return json(409, { error: 'busy' });
+        if (data.action === 'browse') {
+          const listing = await listFolders(folder, controller.signal);
+          if (!res.destroyed) json(200, listing);
+          return;
+        }
+        choosing = true;
+        try {
+          const result = data.action === 'recheck'
+            ? await game.recheck(controller.signal)
+            : await game.choose(controller.signal, folder);
+          if (!res.destroyed) json(200, result);
+          return;
+        } finally { choosing = false; }
+      }
       if (req.url === '/api/preview') {
-        if (!assets) throw new LoginError('noScene');
-        return json(200, previewScene(assets, data.room));
+        if (active) return json(409, { error: 'inWorld' });
+        if (choosing || (pending && pending !== '/api/check')) return json(409, { error: 'busy' });
+        return json(200, previewScene(await game.requireAssets(), data.room));
       }
       if (req.url === '/api/visual') {
-        const resource = await assets?.resource(data.key);
+        const resource = await game.assets?.resource(data.key);
         if (res.destroyed) return;
         if (!resource) return json(404, { error: 'missing' });
         if (resource.encoding) res.setHeader('Content-Encoding', resource.encoding);
@@ -140,14 +170,15 @@ export function gateway(defaults = { host: '', port: '' }, assets) {
         return json(200, await active.world.action(data));
       }
       if (active && req.url !== '/api/check') return json(409, { error: 'inWorld' });
-      if (busy) return json(409, { error: 'busy' });
+      if (pending || (choosing && req.url !== '/api/check')) return json(409, { error: 'busy' });
       // Support the packaged client's "server" field and the original "target" API.
       const { server: selected, target: original, ...payload } = data;
       if (selected !== undefined && original !== undefined) throw new LoginError('invalidServer');
       const target = destination(defaults, selected === undefined ? original : selected);
       if (req.url === '/api/check' && Object.keys(payload).length) throw new LoginError('invalid');
-      busy = true;
+      pending = req.url;
       try {
+        const assets = req.url === '/api/check' ? undefined : await game.requireAssets();
         if (req.url === '/api/enter') {
           const { id, galaxyId, ...credentials } = payload;
           if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) || !Number.isInteger(galaxyId)) {
@@ -155,6 +186,8 @@ export function gateway(defaults = { host: '', port: '' }, assets) {
           }
           const ticket = await exchange(target, credentials, { signal: controller.signal, selection: { id, galaxyId } });
           if (controller.signal.aborted) return ticket.token.fill(0);
+          try { await game.requireAssets(); }
+          catch (error) { ticket.token.fill(0); throw error; }
           active = streamWorld(res, ticket, { ...target, gamePort: ticket.gamePort }, () => { active = undefined; }, assets);
           return;
         }
@@ -162,18 +195,18 @@ export function gateway(defaults = { host: '', port: '' }, assets) {
           { signal: controller.signal });
         json(200, result);
       } finally {
-        busy = false;
+        pending = undefined;
       }
     } catch (error) {
       const code = error instanceof LoginError ? error.code : 'internal';
-      const status = { invalid: 400, invalidServer: 400, invalidMessage: 400, recipient: 400, letter: 400, notReady: 409,
+      const status = { gameFiles: 409, invalid: 400, invalidServer: 400, invalidMessage: 400, recipient: 400, letter: 400, notReady: 409,
         target: 409, invalidResponse: 400, range: 409, expired: 409, cooldown: 409, direction: 400, clock: 409, noFloor: 409, busy: 409, character: 403, rejected: 401,
         offline: 504, incomplete: 504, internal: 500 }[code] ?? 502;
       if (!res.destroyed) json(status, { error: code });
     }
   });
   server.requestTimeout = 15000;
-  server.on('close', () => assets?.close?.());
+  server.on('close', () => game.close?.());
   return server;
 }
 
@@ -181,8 +214,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const target = await clientTarget();
   const webPort = Number(process.env.SWG_WEB_PORT || manifest.config.webPort);
   if (!validPort(webPort)) throw new Error('Invalid SWG_WEB_PORT.');
-  await loadGameFolders();
-  const server = gateway(target, new VisualAssets());
+  const server = gateway(target);
   server.on('error', error => {
     console.error('Cannot open the local web client on port %d (%s).', webPort, error.code);
     process.exitCode = 1;

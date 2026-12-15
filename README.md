@@ -19,9 +19,15 @@ node server.js
 
 Open the local link printed by the gateway. Keep the terminal open while playing. Press Ctrl+C to stop the gateway after signing out.
 
-On Windows, choose the game installation when prompted. Run **Set Game Folder.cmd** to change it later. The launcher saves the selection in `game-folders.json`.
+### Choose and check game files
 
-For a source checkout, set `SWG_CLIENT` to the installation directory and `SWG_CLIENT_DATA` to the extracted data directory before starting the gateway. Keep both folders available while playing. Choose **Explore in 3D** for the offline walkthrough and **End preview** to return.
+1. On Windows, select **Choose client folder**. Find the installation containing `sku0_client.toc` and the `.tre` archives. You can browse from **This PC** or paste the full folder path.
+2. Select **Use folder** and wait for **Game files ready**. The client checks the archives and samples models, textures and floor data. It keeps the last working folder if a replacement fails.
+3. Select **Explore in 3D** for the offline walkthrough. Choose **End preview** to return to sign-in.
+
+Use **Change folder** to switch installations. If a drive disconnects or files are missing, restore access and select **Check again**. The downloaded web client and extracted data alone do not include the game archives.
+
+If the picker is unavailable, set `SWG_CLIENT` to the absolute installation folder before starting the gateway. You can also set `client` in the local `game-folders.json` file. For optional extracted data, use `SWG_CLIENT_DATA` or the `clientdata` field. Saved paths take precedence. Restart the gateway after editing the file.
 
 ## Server selection and sign-in
 
@@ -46,7 +52,7 @@ You can enter the settings each time you start the client. To reuse them, run `n
 | Setting | Where to manage it |
 | --- | --- |
 | Default server | The setup command creates `server-address.json`. Move that file aside to choose a new default. A saved server takes precedence over deployment detection. |
-| Game files | Run **Set Game Folder.cmd** to update `game-folders.json`. |
+| Game files | The folder picker saves your choice in `game-folders.json`. Use **Change folder** to switch installations. |
 | Optional local deployment | Set `SWG_DEPLOYMENT` to the folder containing the generated server configuration before launch. |
 | Browser link already in use | Set `SWG_WEB_PORT` before launch and follow the link printed by the gateway. |
 

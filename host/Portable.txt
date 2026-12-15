@@ -2,8 +2,9 @@ SWG Web Client for Windows x64
 
 1. Extract the whole package to a writable folder. Run Start Web Client.cmd.
    Use a WebGL 2 browser on the computer running the launcher.
-2. Choose your game installation when prompted.
-   Run Set Game Folder.cmd to change it later.
+2. Select Choose client folder and open your game installation.
+   Select Use folder and wait for Game files ready. Use Change folder
+   to switch installations or Check again after reconnecting a drive.
    The folder must contain sku0_client.toc and the .tre archives.
 3. Choose Explore in 3D to try the client offline.
 4. For connected play, ask a trusted test server operator for the current

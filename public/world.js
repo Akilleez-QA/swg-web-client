@@ -7,6 +7,7 @@ const phases = {
   loading: 'Loading scene…', ready: 'In world', leaving: 'Logging out…',
 };
 const errors = {
+  gameFiles: 'Check your SWG installation on the sign-in screen.',
   character: 'The character was not in the latest roster. Refresh and select again.',
   galaxy: 'The galaxy is unavailable or its reported game port is invalid. Refresh the roster.',
   denied: 'ConnectionServer did not grant permission to play.',
@@ -96,7 +97,7 @@ export async function enterWorld({ character, galaxy, preview, username, target,
       'objects', 'phase', 'subject', 'byline', 'letter-text', 'feedback', 'mail-count', 'room-name']) $(id).replaceChildren();
     $('planet-name').removeAttribute('title');
     if (!navigating) onReturn(['loggedOut', 'cancelled'].includes(reason) ? '' : errors[reason] || errors.lost,
-      reason === 'loggedOut');
+      reason === 'loggedOut', reason);
   }
 
   function controls() {
@@ -418,7 +419,10 @@ export async function enterWorld({ character, galaxy, preview, username, target,
     try {
       const data = await (await post('preview', {}, signal)).json();
       if (!signal.aborted) { view.receive(data); inventory.receive(data); }
-    } catch { if (!signal.aborted) $('scene-notice').textContent = 'Preview room unavailable. Check the local client data folder.'; }
+    } catch (error) {
+      if (error.message === 'gameFiles') return finish('gameFiles');
+      if (!signal.aborted) $('scene-notice').textContent = 'Preview room unavailable. Check the local client data folder.';
+    }
     return;
   }
 
