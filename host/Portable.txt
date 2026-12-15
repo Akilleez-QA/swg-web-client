@@ -1,0 +1,17 @@
+SWG Web Client for Windows x64
+
+1. Extract the whole package to a writable folder. Run Start Web Client.cmd.
+   Use a WebGL 2 browser on the computer running the launcher.
+2. Choose your game installation when prompted.
+   Run Set Game Folder.cmd to change it later.
+   The folder must contain sku0_client.toc and the .tre archives.
+3. Choose Explore in 3D to try the client offline.
+4. For connected play, ask a trusted test server operator for the current
+   settings. Review the fields at sign-in and select Check server, then
+   Check connection. A reply confirms only the login service is available.
+5. Sign in, select a character on an online galaxy and choose Enter world.
+   Use Leave world and wait for logout before closing the tab.
+   Run Stop Web Client.cmd when finished.
+
+See README.md for setup, troubleshooting and local configuration.
+Keep the gateway private. This prototype cannot verify player identity.

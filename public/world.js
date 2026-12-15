@@ -8,11 +8,11 @@ const phases = {
 };
 const errors = {
   character: 'The character was not in the latest roster. Refresh and select again.',
-  galaxy: 'The galaxy is unavailable or its game port is invalid. Refresh the roster.',
+  galaxy: 'The galaxy is unavailable or its reported game port is invalid. Refresh the roster.',
   denied: 'ConnectionServer did not grant permission to play.',
   gameRejected: 'The game server declined the session.',
   gameProtocol: 'The game server sent an unexpected message.',
-  gameOffline: 'No reply from ConnectionServer at the selected server IP.',
+  gameOffline: 'No reply from ConnectionServer. Check that the server’s game UDP port is reachable.',
   unacknowledged: 'The game server stopped acknowledging messages.',
   lost: 'The connection was lost. Check the server before entering again.',
   closed: 'The game server ended the session.',
@@ -26,7 +26,7 @@ const errors = {
   invalidStream: 'The browser received an incomplete world update from the web client.',
   sceneTimeout: 'The server did not finish loading the character. Try again when the galaxy is ready.',
   logoutTimeout: 'The connection closed without a logout confirmation. Check the character before reconnecting.',
-  offline: 'LoginServer is unavailable. Check the server IP and port.',
+  offline: 'LoginServer is unavailable. Check the server and network.',
   session: 'This session has ended.',
   invalidMessage: 'Check the message length and remove any control characters.',
   recipient: 'Use a single character’s first name on this galaxy.',

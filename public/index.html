@@ -55,7 +55,7 @@
       <strong>SWG <span>Source</span></strong><span class="edition">Web client</span>
     </div>
     <nav aria-label="Client controls">
-      <button id="server" class="glass" title="Login server details" disabled>
+      <button id="server" class="glass" title="Check the selected login server" disabled>
         <svg><use href="#signal"/></svg><span id="server-label" aria-live="polite">Check server</span>
       </button>
       <button id="fullscreen" class="glass square" aria-label="Full screen" title="Full screen" hidden>
@@ -80,13 +80,13 @@
           <div>
             <label for="login-host">Server IP</label>
             <div class="field"><svg><use href="#signal"/></svg>
-              <input id="login-host" placeholder="IPv4 address" autocomplete="off" spellcheck="false" required disabled>
+              <input id="login-host" required maxlength="15" spellcheck="false" autocomplete="off" inputmode="decimal" placeholder="IPv4 address" disabled>
             </div>
           </div>
           <div>
-            <label for="login-port">UDP port</label>
+            <label for="login-port">Login port</label>
             <div class="field">
-              <input id="login-port" inputmode="numeric" autocomplete="off" required disabled>
+              <input id="login-port" required inputmode="numeric" pattern="[0-9]{1,5}" maxlength="5" autocomplete="off" placeholder="Login port" disabled>
             </div>
           </div>
         </div>
@@ -95,7 +95,7 @@
         <div class="field"><svg><use href="#user"/></svg>
           <input id="account" name="username" autocomplete="username" required maxlength="64" spellcheck="false" autocapitalize="off" placeholder="Enter account name">
         </div>
-        <p class="hint">Use a trusted server that accepts account names only.</p>
+        <p class="hint">Use a trusted SWG server with account-name sign-in.</p>
         <div id="notice" role="alert" hidden></div>
         <button type="submit" id="submit" class="primary" disabled>
           <span>Sign in</span><svg><use href="#arrow"/></svg>

@@ -2,14 +2,15 @@ import manifest from './package.json' with { type: 'json' };
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { dockerTarget } from './lib/deployment.js';
+import { clientTarget, loadGameFolders } from './lib/deployment.js';
+import { destination } from './lib/destination.js';
+import { validHost, validPort } from './public/endpoint.js';
 import { pathToFileURL } from 'node:url';
 import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
 import { VisualAssets } from './lib/visual-assets.js';
 import { previewScene } from './lib/scene.js';
-import { validHost, validPort } from './public/endpoint.js';
 
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -86,18 +87,10 @@ function streamWorld(res, ticket, target, release, assets) {
   return { key, world };
 }
 
-function loginTarget(selected, preset) {
-  if (selected === undefined && preset) return preset;
-  if (!selected || Object.keys(selected).length !== 2 || !validHost(selected.host) || !validPort(selected.port)) {
-    throw new LoginError('invalidServer');
-  }
-  const { host, port } = selected;
-  // Preserve the local deployment's game port check even for a manually typed address.
-  return host === preset?.host && port === preset.port ? preset : { host, port };
-}
-
-export function gateway(preset, assets) {
-  if (preset && (preset.host !== '127.0.0.1' || !validPort(preset.port))) throw new Error('Invalid SWG login target.');
+export function gateway(defaults = { host: '', port: '' }, assets) {
+  const manual = defaults.host === '' && defaults.port === '' && defaults.gamePort == null;
+  if (!manual && (!validHost(defaults.host) || !validPort(defaults.port) ||
+      (defaults.gamePort != null && !validPort(defaults.gamePort)))) throw new Error('Invalid SWG login target.');
   let busy = false;
   let active;
   const server = createServer(async (req, res) => {
@@ -111,7 +104,7 @@ export function gateway(preset, assets) {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(data));
     };
-    if (req.headers.host !== local) return json(403, { error: 'origin' });
+    if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== local) return json(403, { error: 'origin' });
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     try {
@@ -121,7 +114,7 @@ export function gateway(preset, assets) {
         res.writeHead(200, { 'Content-Type': type });
         return res.end(data);
       }
-      if (req.method === 'GET' && req.url === '/api/target') return json(200, preset ?? { host: '', port: '' });
+      if (req.method === 'GET' && req.url === '/api/target') return json(200, defaults);
       if (req.method !== 'POST' || !['/api/check', '/api/login', '/api/enter', '/api/action', '/api/visual', '/api/preview'].includes(req.url)) {
         return json(404, { error: 'missing' });
       }
@@ -148,13 +141,15 @@ export function gateway(preset, assets) {
       }
       if (active && req.url !== '/api/check') return json(409, { error: 'inWorld' });
       if (busy) return json(409, { error: 'busy' });
-      const { target: selected, ...params } = data;
-      const target = loginTarget(selected, preset);
-      if (req.url === '/api/check' && Object.keys(params).length) throw new LoginError('invalid');
+      // Support the packaged client's "server" field and the original "target" API.
+      const { server: selected, target: original, ...payload } = data;
+      if (selected !== undefined && original !== undefined) throw new LoginError('invalidServer');
+      const target = destination(defaults, selected === undefined ? original : selected);
+      if (req.url === '/api/check' && Object.keys(payload).length) throw new LoginError('invalid');
       busy = true;
       try {
         if (req.url === '/api/enter') {
-          const { id, galaxyId, ...credentials } = params;
+          const { id, galaxyId, ...credentials } = payload;
           if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) || !Number.isInteger(galaxyId)) {
             throw new LoginError('character');
           }
@@ -163,7 +158,7 @@ export function gateway(preset, assets) {
           active = streamWorld(res, ticket, { ...target, gamePort: ticket.gamePort }, () => { active = undefined; }, assets);
           return;
         }
-        const result = await exchange(target, req.url === '/api/login' ? params : null,
+        const result = await exchange(target, req.url === '/api/login' ? payload : null,
           { signal: controller.signal });
         json(200, result);
       } finally {
@@ -183,11 +178,10 @@ export function gateway(preset, assets) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const target = await dockerTarget().catch(error => {
-    console.warn('Local Docker preset unavailable (%s). Enter a login server in the browser.', error.code ?? error.message);
-  });
+  const target = await clientTarget();
   const webPort = Number(process.env.SWG_WEB_PORT || manifest.config.webPort);
   if (!validPort(webPort)) throw new Error('Invalid SWG_WEB_PORT.');
+  await loadGameFolders();
   const server = gateway(target, new VisualAssets());
   server.on('error', error => {
     console.error('Cannot open the local web client on port %d (%s).', webPort, error.code);
@@ -195,10 +189,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   });
   server.listen(webPort, '127.0.0.1', () => {
     console.log('SWG Web Client   http://127.0.0.1:%d/', webPort);
-    if (target) {
-      console.log('LoginServer      %s:%d   (UDP)', target.host, target.port);
-      console.log('ConnectionServer %s:%d   (UDP)', target.host, target.gamePort);
-    }
+    if (target.host) console.log('LoginServer      %s:%d   (UDP)', target.host, target.port);
+    if (target.gamePort) console.log('ConnectionServer %s:%d   (UDP)', target.host, target.gamePort);
     console.log('Press Ctrl+C to stop.');
   });
 }

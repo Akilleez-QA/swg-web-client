@@ -16,7 +16,7 @@ let signedIn;
 let checking = false;
 
 const errors = {
-  offline: 'No reply from LoginServer. Check the server IP and login UDP port, then try again.',
+  offline: 'No reply from LoginServer. Check the server IP, UDP login port and server status.',
   closed: 'LoginServer closed the connection. Try again when the cluster is ready.',
   incomplete: 'The server answered, but the roster did not finish loading. Please try again.',
   protocol: 'This server sent an unsupported login response.',
@@ -99,7 +99,7 @@ function connectionStatus(ok, latency) {
   }
 }
 
-function isLocal(target) {
+function matchesPreset(target) {
   return preset?.host && target.host === preset.host && target.port === preset.port;
 }
 
@@ -112,7 +112,7 @@ function serverChanged() {
   host.setCustomValidity(validHost(target.host) ? '' : 'Enter the numeric server address supplied by the operator.');
   port.setCustomValidity(/^\d{1,5}$/.test(port.value.trim()) && validPort(target.port)
     ? '' : 'Enter a UDP port from 1 to 65535.');
-  useLocal.hidden = !preset?.host || isLocal(target);
+  useLocal.hidden = !preset?.host || matchesPreset(target);
   $('notice').hidden = true;
   server.classList.remove('online', 'offline');
   $('server-label').textContent = 'Check server';
@@ -133,10 +133,10 @@ useLocal.onclick = () => {
 server.onclick = () => {
   if (!signedIn && (!host.reportValidity() || !port.reportValidity())) return;
   const target = signedIn?.target ?? formTarget();
-  const local = isLocal(target);
-  dialog(local ? 'Local Docker' : 'Custom server', 'Login server', [
-    fields([['Sign-in', 'Account name only'], ['Host', target.host],
-      ['Login UDP', target.port], ['Game UDP', local ? preset.gamePort : 'Provided by galaxy']]),
+  const local = matchesPreset(target) && preset.gamePort;
+  dialog(local ? 'Local Docker' : 'SWG network', 'Login server', [
+    fields([['Server IP', target.host], ['Login UDP', target.port],
+      ['Game UDP', local || 'From the selected galaxy'], ['Sign-in', 'Account name only']]),
     element('p', 'Check whether LoginServer responds without sending your account name. Galaxy availability is checked at sign-in.'),
   ], true);
 };
@@ -344,11 +344,13 @@ $('credentials').onsubmit = event => {
 if (location.hash === '#preview') $('explore').click();
 try {
   preset = await api('target');
+  if (preset.host && !preset.gamePort) useLocal.textContent = 'Use saved server';
   host.value = preset.host;
   port.value = preset.port;
   serverChanged();
   server.disabled = host.disabled = port.disabled = submit.disabled = false;
   if (preset.host) await checkConnection();
+  else if (!login.hidden) host.focus();
 } catch {
   $('notice').textContent = errors.internal;
   $('notice').hidden = false;

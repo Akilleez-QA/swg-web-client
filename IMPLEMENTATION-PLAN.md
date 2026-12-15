@@ -51,7 +51,7 @@ With one developer, alternate short terrain investigations with player-facing ch
 
 | Area | What works today | Coverage still needed |
 | --- | --- | --- |
-| Connection | Loopback Node gateway, Docker port discovery, roster, one active character, game handshake and confirmed logout | Profile-aware authentication, stronger recovery from stale streams, scene changes and interrupted sessions |
+| Connection | Loopback Node gateway on each PC, optional deployment discovery, portable Windows package, server selection, roster, one active character, game handshake and confirmed logout | Profile-aware authentication, stronger recovery from stale streams, scene changes and interrupted sessions |
 | Presentation | WebGL 2, Three.js, textured rooms, floor triangles, furniture, first and third person, radar, keyboard and touch movement | Outdoor surfaces, more appearance formats, occlusion, interaction feedback, sound and effects |
 | Actors | Local skeletons, animations, direct wearables, hair, supported body and color values, NPC outfit files, buffered motion | More poses, live appearance changes, accessories, mounts, facial detail and visibly correct motion through long update gaps |
 | World state | Named entity index, supported baselines and deltas, selection, server-backed menus, Examine, NPC replies and standard scripted forms | Broader baseline and delta updates, ownership, stats, permissions, UI events, reliable action outcomes |
@@ -78,7 +78,7 @@ The gateway currently tracks up to 50,000 objects and sends at most 80 nearby en
 - **Authority.** The browser proposes an intent. The gateway resolves the controlled character, current target, allowed action and parameters from the active session. The game server decides the outcome. Rendered interpolation and cursor positions never establish range, permission or ownership.
 - **Actions.** Separate a request being sent, a server accepting it and a resulting state change. Track the expected response per action. If the outcome is uncertain, refresh the affected state before offering a retry. Never automatically repeat a purchase, transfer, response, quest reward, mail or other state-changing request.
 - **Preview.** Use the same display events and panel code with a deterministic simulator. Keep preview clearly labeled and route its actions locally. Real sessions must never receive synthetic patrols, rewards or responses.
-- **Configuration.** Read the configured deployment manifest and supplied asset folders in place. Only registered resource keys cross the browser boundary. Keep the gateway on loopback and retain same-origin checks. Keep credentials, tokens, chat, mail and raw session traffic out of fixtures and logs.
+- **Configuration.** Use the configured deployment or the server selected in the browser. Read the supplied game files in place. Only registered resource keys cross the browser boundary. Keep the gateway on loopback and retain same-origin checks. Keep credentials, tokens, chat, mail and raw session traffic out of fixtures and logs.
 - **Scope.** All planned client work belongs under `web-client`. Use the matching server sources as read-only protocol references. Any server rebuild, data regeneration, new authentication service, deployment change or publication is a separate decision.
 
 ## 0.5 Targeting and Examine
@@ -258,7 +258,7 @@ These workstreams have distinct entry conditions and demonstrations. An individu
 
 ### Authentication decision
 
-The prototype relies on a trusted test server to control access. Never hard-code an exception for a specific account. For a profile that requires credentials, first verify its supported authentication exchange and how credentials or keys are logged. Implement the supported exchange only after that review, keep sensitive values out of browser storage and diagnostics, and test success, rejection, expiry and logout. Until supported, display the incompatibility and refuse sign-in. Any remote or multi-user hosting requires a separate deployment and security design.
+The prototype relies on a trusted test server to control access. Never hard-code an exception for a specific account. For a profile that requires credentials, first verify its supported authentication exchange and how credentials or keys are logged. Implement the supported exchange only after that review, keep sensitive values out of browser storage and diagnostics, and test success, rejection, expiry and logout. Until supported, display the incompatibility and refuse sign-in. The browser gateway stays on the playing PC. Hosting that gateway for multiple users would require a separate deployment and security design.
 
 ## Verification and release process
 

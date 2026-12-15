@@ -307,7 +307,13 @@ for (const custom of [false, true]) test((custom ? 'Custom server' : 'Docker pre
     body: JSON.stringify(data), signal,
   });
   const selection = { username: 'Pilot', id: actor.id, galaxyId: actor.galaxyId };
-  if (custom) selection.target = { host: login.address, port: login.port };
+  if (custom) {
+    selection.target = { host: login.address, port: login.port };
+    assert.equal((await post('check', { server: selection.target })).status, 200);
+    const roster = await post('login', { username: selection.username, server: selection.target });
+    assert.equal(roster.status, 200);
+    assert.equal((await roster.json()).characters[0].id, actor.id);
+  }
   assert.equal((await post('enter', { ...selection, id: '89' })).status, 403);
   assert.equal(packets.length, 0);
   const response = await post('enter', selection);

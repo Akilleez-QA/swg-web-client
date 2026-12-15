@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
 import { gateway } from '../server.js';
-import { dockerTarget } from '../lib/deployment.js';
+import { clientTarget, dockerTarget } from '../lib/deployment.js';
+import { destination } from '../lib/destination.js';
 import { exchange } from '../lib/exchange.js';
 import { LoginSnapshot, loginMessage, opcode } from '../lib/login.js';
 import { LoginChannel, confirmation, connect, decode, encode } from '../lib/udp.js';
@@ -85,6 +86,34 @@ test('only password-free local LoginServer settings enable the Docker preset', a
   ports.public_udp.connection[0] = 49153;
   await writeFile(manifest, JSON.stringify(ports));
   await assert.rejects(config(false, false), /ConnectionServer port/);
+});
+
+test('portable startup needs no Docker files or local accounts and rejects a malformed preset', async t=>{
+  const dir = await mkdtemp(join(tmpdir(), 'swg-preset-'));
+  const preset=join(dir,'server-address.json');
+  t.after(async()=>{ await unlink(preset); await rmdir(dir); });
+  if (!process.env.SWG_DEPLOYMENT) assert.deepEqual(await clientTarget(dir,preset), {host:'',port:''});
+  const remote={host:'192.0.2.10',port:49153};
+  await writeFile(preset,'\uFEFF' + JSON.stringify(remote));
+  assert.deepEqual(await clientTarget(dir,preset),remote);
+  await writeFile(preset,JSON.stringify({...remote,username:'unknown'}));
+  await assert.rejects(clientTarget(dir,preset),{code:'invalidServer'});
+});
+
+test('select a server independently of the local deployment, retaining the local game port check',()=>{
+  const localTarget={host:local,port:49153,gamePort:49154};
+  assert.equal(destination(localTarget,{host:local,port:49153}),localTarget);
+  for (const host of ['192.0.2.10','198.51.100.10','203.0.113.9']) {
+    const requested={host,port:55888};
+    assert.deepEqual(destination(localTarget,requested),requested);
+    assert.equal(destination(localTarget,requested).gamePort,undefined);
+  }
+  const snapshot = new LoginSnapshot();
+  for (const packet of [token, clusters, avatars, status]) snapshot.receive(packet);
+  const ticket=snapshot.handoff({ id:'9007199254740993', galaxyId:7 });
+  assert.equal(ticket.gamePort,49154);
+  assert.doesNotMatch(JSON.stringify(ticket.galaxy),/example.invalid/);
+  assert.equal(localTarget.gamePort,49154);
 });
 
 test('LoginClientId has exactly four members and an empty station key', () => {
@@ -335,7 +364,7 @@ test('manual mode requires an explicit, valid IPv4 login server for all connecti
   }
 });
 
-test('local API rejects cross-origin requests, excessive data, passwords and stray port fields', async t => {
+test('local API rejects cross-origin requests, excessive data, passwords and invalid server selections', async t => {
   const { peer, target } = await fixture(t);
   let sent = false;
   peer.on('message', () => { sent = true; });
@@ -344,6 +373,14 @@ test('local API rejects cross-origin requests, excessive data, passwords and str
   for (const input of [{ username: 'a'.repeat(2100) }, { ...pilot, password: 'unused' }, { ...pilot, port: 1 }]) {
     assert.equal((await post(input)).status, 400);
   }
+  for (const server of [null, {}, {host:local,port:target.port,gamePort:1},
+    ...['localhost','http://127.0.0.1','0.0.0.0','224.0.0.1','169.254.1.1','255.255.255.255','::1'].map(host=>({host,port:49153})),
+    ...[0,-1,1.5,65536,'49153'].map(port=>({host:local,port}))]) {
+    assert.equal((await post({server},base,'check')).status,400);
+  }
+  assert.equal((await post({server:{host:local,port:target.port}},'https://example.invalid','check')).status,403);
+  assert.equal((await post({ server: target, target }, base, 'check')).status, 400);
+  assert.equal((await post({ server: target, username: 'Pilot' }, base, 'check')).status, 400);
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);

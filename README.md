@@ -8,6 +8,8 @@ See the [implementation plan](IMPLEMENTATION-PLAN.md) for upcoming features and 
 
 Use a WebGL 2 browser and an installed copy of the game. Keep the browser and gateway on the same computer. Keep the gateway private.
 
+**Windows package** — Extract the entire archive to a writable folder. Run [Start Web Client.cmd](Start%20Web%20Client.cmd) to open the client in your browser. The package includes Node.js and Three.js. You supply the game files.
+
 **From source** — Install Node.js 24 or newer. From the project directory, run the following commands.
 
 ```sh
@@ -16,6 +18,8 @@ node server.js
 ```
 
 Open the local link printed by the gateway. Keep the terminal open while playing. Press Ctrl+C to stop the gateway after signing out.
+
+On Windows, choose the game installation when prompted. Run **Set Game Folder.cmd** to change it later. The launcher saves the selection in `game-folders.json`.
 
 For a source checkout, set `SWG_CLIENT` to the installation directory and `SWG_CLIENT_DATA` to the extracted data directory before starting the gateway. Keep both folders available while playing. Choose **Explore in 3D** for the offline walkthrough and **End preview** to return.
 
@@ -35,7 +39,20 @@ Use a trusted test server. The prototype relies on the server to restrict access
 - **Login responds but world entry fails** — Check galaxy status and ask the operator to confirm that both services are reachable on the same host. A successful login check does not test world entry.
 - **Session interrupted** — Confirm that your character has logged out before trying again. Closing the tab during play can interrupt logout.
 
-To detect a local deployment, set `SWG_DEPLOYMENT` to its configuration directory before launch. If detection fails, enter the settings on the sign-in screen.
+### Local settings and packaging
+
+You can enter the settings each time you start the client. To reuse them, run `node check.js --setup` in the project folder and follow the prompts. In the Windows package, run `runtime\node.exe check.js --setup` instead. Restart the gateway after changing saved settings.
+
+| Setting | Where to manage it |
+| --- | --- |
+| Default server | The setup command creates `server-address.json`. Move that file aside to choose a new default. A saved server takes precedence over deployment detection. |
+| Game files | Run **Set Game Folder.cmd** to update `game-folders.json`. |
+| Optional local deployment | Set `SWG_DEPLOYMENT` to the folder containing the generated server configuration before launch. |
+| Browser link already in use | Set `SWG_WEB_PORT` before launch and follow the link printed by the gateway. |
+
+Git ignores the two local settings files. Keep them private and leave them out of shared packages.
+
+To build a Windows package, install the source dependencies on Windows x64 and run [PackageClient.ps1](host/PackageClient.ps1) with a new output filename. By default, the package contains no server settings. Only include a preset when preparing a private package for a specific group.
 
 ## Explore the scene
 
@@ -111,7 +128,7 @@ To try these controls without entering the game, choose **Sample roster**, pick 
 
 Run `npm test` from the source directory. The suite uses synthetic game files and simulated services for automated checks. It also covers movement, targeting, inventory, conversations and session cleanup.
 
-Use `node check.js` to test a configured deployment without signing in.
+Use **Check Server.cmd** or `node check.js` to test a configured default. Use **Check connection** in the browser to test the current form values. Neither check signs you in.
 
 ## Protocol notes
 
