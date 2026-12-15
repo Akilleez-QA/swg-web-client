@@ -385,7 +385,7 @@ test('local API rejects cross-origin requests, excessive data, passwords and inv
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-  assert.doesNotMatch(await page.text(), /type="password"/);
+  assert.match(await page.text(), /id="password" type="password"[^>]*disabled/);
   assert.equal((await fetch(base + '/server.js')).status, 404);
   assert.equal(sent, false);
 });

@@ -94,6 +94,9 @@ h1 { margin: 0 0 clamp(40px, 6vh, 68px); text-align: center; color: var(--ivory)
 label { display: inline-block; font-size: 12px; margin-bottom: 10px; color: #e1e8ef }
 .field { height: 56px; padding: 0 17px; gap: 13px; background: #0b1725d9; border-color: #a2b9cd70; color: #a7b9ca }
 .server-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(108px, 30%); gap: 12px; margin-bottom: 16px }
+.login-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.login-fields .field { padding-inline: 12px; gap: 8px }
+@media (max-width: 400px) { .login-fields { grid-template-columns: 1fr } }
 .server-fields label { letter-spacing: .11em }
 .server-fields input { font-variant-numeric: tabular-nums }
 #login-port { text-align: center }

@@ -1,6 +1,8 @@
 # SWG web client
 
-Try the **Explore in 3D** walkthrough to see an indoor scene with animated characters, inventory, conversations and a working terminal. The walkthrough runs offline and leaves your game state unchanged.
+This **proof of concept** renders Star Wars Galaxies in a WebGL 2 browser. A gateway on your computer reads files from your installed game and handles communication with a compatible test server.
+
+Start with **Explore in 3D**. You can walk through an interior, talk to a character, use a terminal and try on clothing offline. Connected play supports indoor movement, chat and mail. Live inventory is read-only. Outdoor travel, combat and quests are incomplete.
 
 See the [implementation plan](IMPLEMENTATION-PLAN.md) for upcoming features and acceptance tests.
 
