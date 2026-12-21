@@ -85,5 +85,13 @@ the allow-list, path traversal, symlinks, cfg Range, archive Range bytes against
 switching, changed files, foreign Origin/Host/Sec-Fetch-Site, POST, boot-side catalog binding, and both display
 contracts (Module options, hidden `#draw`, a single focusable `#canvas`, no page-side context, transfer or overlay).
 
+For an optional 4K layout check, run `node tools/check-native-viewport.mjs --chromium "$CHROMIUM"`,
+where `CHROMIUM` is the absolute path to a local Chromium executable or approved launcher
+that passes Chromium's control pipes through. Run it under the usual machine resource guards.
+The check creates a temporary browser profile and an empty game folder, then serves the real
+native page on loopback with a module that draws nothing. It checks both display modes during
+startup, scrolling, resizing, and exit at 100%, 125%, 150%, and 200% scaling. It requires
+no game files or browser automation package and does not verify in-game rendering.
+
 An end-to-end run needs a browser. The parent runs it under the GPU guard and the chromium-automation wrapper:
 start the gateway as above, then open `http://127.0.0.1:<port>/native/`.
