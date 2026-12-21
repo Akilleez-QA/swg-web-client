@@ -38,6 +38,16 @@ link them once (`logs/` is git-ignored):
 mkdir -p logs && ln -s ../tools/hd-parity logs/hd-parity && ln -s ../tools/wasm64-audit logs/wasm64-audit
 ```
 
+## Game data: your client, plus the HD Remaster releases
+
+This repository is code only. It ships no game assets.
+
+- **Stock client:** you supply your own SWG client installation. Nothing from it (`.tre`, `.toc`, `.iff`, textures,
+  sounds) is ever committed here.
+- **HD Remaster assets:** these come from this fork's GitHub releases, not from the repository tree:
+  `akilleez-hd-starter.1` (Starter), `akilleez-hd-web-preview.1` (Core and Full) and `akilleez-hd-web-preview.2`
+  (Windows web client preview). See the repository's Releases page.
+
 ## Prerequisites
 
 - **emsdk 7.0.5**, activated (`./emsdk install 7.0.5 && ./emsdk activate 7.0.5`). `EMSDK` must point at it.
