@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Rapid local CPU-only flywheel evaluator for the 64-bit HD Remaster web client fork.
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -61,26 +61,95 @@ function countFilesRecursive(dir) {
   return { files, patches, scripts, reports };
 }
 
+function writeFileAtomic(path, content) {
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmp, content, 'utf8');
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+function runTestShard(repoRoot, files, env) {
+  return new Promise((resolveShard) => {
+    const child = spawn(process.execPath, ['--test', '--test-isolation=none', ...files], {
+      cwd: repoRoot,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const outChunks = [];
+    const errChunks = [];
+    let spawnErr = null;
+    child.stdout.on('data', (c) => outChunks.push(c));
+    child.stderr.on('data', (c) => errChunks.push(c));
+    child.on('error', (e) => { spawnErr = e; });
+    child.on('close', (status, signal) => {
+      resolveShard({
+        status,
+        signal,
+        error: spawnErr,
+        stdout: Buffer.concat(outChunks).toString('utf8'),
+        stderr: Buffer.concat(errChunks).toString('utf8'),
+      });
+    });
+  });
+}
+
 async function runGateTests(repoRoot) {
   const t0 = Date.now();
   const env = { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa' };
   delete env.NODE_TEST_CONTEXT;
-  const proc = spawnSync(process.execPath, ['--test', '--test-isolation=none', ...readdirSync(join(repoRoot, 'test')).filter(f => f.endsWith('.test.js')).sort().map(f => join('test', f))], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    env,
-  });
-  const out = (proc.stdout || '') + '\n' + (proc.stderr || '');
-  const pick = key => {
-    const m = new RegExp(`^#?\\s*${key}\\s+(\\d+)\\s*$`, 'm').exec(out) || new RegExp(`ℹ\\s+${key}\\s+(\\d+)`, 'm').exec(out);
-    return m ? Number(m[1]) : null;
+  const allFiles = readdirSync(join(repoRoot, 'test')).filter(f => f.endsWith('.test.js')).sort().map(f => join('test', f));
+  const shardCount = Math.min(4, Math.max(1, allFiles.length));
+  const shards = Array.from({ length: shardCount }, () => []);
+  allFiles.forEach((f, idx) => shards[idx % shardCount].push(f));
+  const runs = await Promise.all(shards.map(files => runTestShard(repoRoot, files, env)));
+  const pickFrom = (text, key) => {
+    const re = new RegExp(`^(?:ℹ|#)\\s+${key}\\s+(\\d+)\\s*$`, 'gm');
+    let last = null;
+    let m;
+    while ((m = re.exec(text)) !== null) last = Number(m[1]);
+    return last;
   };
-  const tests = pick('tests');
-  const pass = pick('pass');
-  const fail = pick('fail');
-  const skipped = pick('skipped');
-  const ok = proc.status === 0 && fail === 0 && (pass ?? 0) > 0;
-  return { ok, durationMs: Date.now() - t0, exitCode: proc.status, tests, pass, fail, skipped };
+  let tests = 0, pass = 0, fail = 0, skipped = 0;
+  let allSeen = true;
+  let exitCode = 0;
+  let signal = null;
+  let error = null;
+  const failLines = [];
+  for (const r of runs) {
+    const pick = key => {
+      const fromStdout = pickFrom(r.stdout, key);
+      return fromStdout !== null ? fromStdout : pickFrom(r.stderr, key);
+    };
+    const st = pick('tests');
+    const sp = pick('pass');
+    const sf = pick('fail');
+    const sk = pick('skipped');
+    if (st === null || sp === null || sf === null || sk === null) allSeen = false;
+    tests += st ?? 0;
+    pass += sp ?? 0;
+    fail += sf ?? 0;
+    skipped += sk ?? 0;
+    if (r.signal && !signal) { signal = r.signal; exitCode = null; }
+    else if (r.status !== 0 && exitCode === 0) exitCode = r.status ?? 1;
+    if (r.error && !error) error = r.error;
+    if (r.status !== 0 || (sf ?? 0) > 0) {
+      for (const line of `${r.stdout}\n${r.stderr}`.split(/\r?\n/)) {
+        if (/^(?:✖|not ok)\b|AssertionError|Error:/.test(line.trim())) failLines.push(line);
+      }
+    }
+  }
+  const ok = allSeen && exitCode === 0 && !error && !signal && fail === 0 && pass > 0;
+  if (!ok && failLines.length > 0) {
+    console.error(`flywheel-eval: test failure excerpt:\n${failLines.slice(0, 30).join('\n')}`);
+  }
+  const result = { ok, durationMs: Date.now() - t0, exitCode, tests: allSeen ? tests : null, pass: allSeen ? pass : null, fail: allSeen ? fail : null, skipped: allSeen ? skipped : null };
+  if (signal) result.signal = signal;
+  if (error) result.error = error.code || error.message;
+  return result;
 }
 
 async function runGateNativeProbe() {
@@ -213,16 +282,17 @@ async function main() {
   const loosePath = args.loose || null;
 
   // Reject a bad request before running the suite or touching the last report.
+  if (existsSync(reportPath) && statSync(reportPath).isDirectory()) {
+    throw Error(`--report path is a directory: ${reportPath}`);
+  }
   const pins = runGatePins(indicesPath, loosePath);
+  const parity = countsPath ? JSON.parse(readFileSync(countsPath, 'utf8')) : null;
   const gates = {
     tests: await runGateTests(repoRoot),
     nativeProbe: await runGateNativeProbe(),
     remotes: runGateRemotes(repoRoot),
     pins,
   };
-
-  let parity = null;
-  if (countsPath) parity = JSON.parse(readFileSync(countsPath, 'utf8'));
 
   const waves = reportsDir ? {
     wave2: countFilesRecursive(join(reportsDir, 'wave2_unowned_tus')),
@@ -242,7 +312,7 @@ async function main() {
   };
 
   mkdirSync(dirname(reportPath), { recursive: true });
-  writeFileSync(reportPath, JSON.stringify(scorecard, null, 2) + '\n', 'utf8');
+  writeFileAtomic(reportPath, JSON.stringify(scorecard, null, 2) + '\n');
   appendFileSync(join(dirname(reportPath), 'history.jsonl'), JSON.stringify({
     timestamp: scorecard.timestamp,
     ok,

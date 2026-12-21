@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Explicit offline installer. No network code is imported by the gateway.
 import { constants as fs } from 'node:fs';
-import { copyFile, link, lstat, mkdir, open, readFile, realpath, rename, statfs, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, open, realpath, rename, statfs, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -41,7 +41,12 @@ export function remoteFor({mirror, links, tier, catalog = release}, name) {
   const root = secure(mirror ?? (repository + tag + '/'));
   if (root.search) throw Error('Use --links for signed URLs.');
   if (!root.pathname.endsWith('/')) root.pathname += '/';
-  return new URL(name,root);
+  if (typeof name !== 'string' || !/^[A-Za-z0-9._-]+$/.test(name) || name === '.' || name === '..')
+    throw Error('Invalid archive name.');
+  const url = new URL(name,root);
+  if (url.origin !== root.origin || url.pathname !== root.pathname + name || url.search || url.hash)
+    throw Error('Invalid archive name.');
+  return url;
 }
 
 async function responseFor(url, offset, fetcher, signal) {
@@ -183,7 +188,8 @@ async function acquire(root, row, options, seen) {
     if (regular(s,row.bytes) && s.nlink === 1n) await rename(temp,temp+'.bad-'+randomUUID());
     throw error;
   }
-  if (stamp(await stat(temp)) !== verified) throw Error('Verified download changed.');
+  const after = await stat(temp);
+  if (!after || stamp(after) !== verified) throw Error('Verified download changed.');
   // A no-replace link cannot clobber a game file even if another install won.
   let copied = false;
   try { await link(temp,path); }
@@ -201,11 +207,34 @@ async function acquire(root, row, options, seen) {
   return stamp(final);
 }
 
+async function readRegularFile(file, max, errorMessage, optional = false) {
+  const prior = await stat(file);
+  if (!prior) {
+    if (optional) return;
+    throw Error(errorMessage);
+  }
+  if (!regular(prior, max)) throw Error(errorMessage);
+  let handle;
+  try {
+    handle = await open(file, fs.O_RDONLY | fs.O_NOFOLLOW | (fs.O_NONBLOCK ?? 0));
+    const current = await handle.stat({bigint:true});
+    if (!regular(current, max) || stamp(current) !== stamp(prior)) throw Error(errorMessage);
+    const data = await handle.readFile();
+    if (data.length > max) throw Error(errorMessage);
+    return {text:data.toString('utf8'), identity:stamp(current)};
+  } catch (error) {
+    if (optional && error.code === 'ENOENT') return;
+    if (['ELOOP','EISDIR','EINVAL'].includes(error.code)) throw Error(errorMessage);
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+
 async function readSettings(file) {
-  const current = await stat(file);
-  if (!current) return;
-  if (!regular(current,65536)) throw Error('Unexpected file at HD settings path.');
-  const data = JSON.parse(await readFile(file,'utf8'));
+  const loaded = await readRegularFile(file, 65536, 'Unexpected file at HD settings path.', true);
+  if (!loaded) return;
+  const data = JSON.parse(loaded.text);
   if (data?.version !== 1 || !['starter','core','full'].includes(data.tier) ||
       typeof data.id !== 'string' || !/^[0-9a-f]{64}$/.test(data.id) ||
       typeof data.root !== 'string' || !isAbsolute(data.root) ||
@@ -213,7 +242,7 @@ async function readSettings(file) {
       !data.stamps.every(v=>typeof v==='string' && /^-?\d+(?::-?\d+){4}$/.test(v)) ||
       Object.keys(data).some(key=>!['version','tier','id','root','stamps'].includes(key)))
     throw Error('Not an HD settings file. Refusing to replace or detach it.');
-  return {data, identity:stamp(current)};
+  return {data, identity:loaded.identity};
 }
 
 async function activate(file,receipt,catalog,previous) {
@@ -390,8 +419,8 @@ async function main(args) {
     if (!location.trim()) throw Error('Select a library folder.');
     let links;
     if (values.links !== undefined) {
-      if (!regular(await stat(values.links),1024*1024)) throw Error('Invalid links file.');
-      links = JSON.parse((await readFile(values.links,'utf8')).replace(/^\uFEFF/,''));
+      const loaded = await readRegularFile(values.links, 1024*1024, 'Invalid links file.');
+      links = JSON.parse(loaded.text.replace(/^\uFEFF/,''));
       if (!links || typeof links !== 'object' || Array.isArray(links)) throw Error('Invalid links file.');
     }
     result = await install({tier:action,root:resolve(location),file,local:values.use!==undefined,

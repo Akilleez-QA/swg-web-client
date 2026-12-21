@@ -3,7 +3,7 @@
 // repository counts, doc link integrity, native/platform <-> native/replacement
 // mirror pairs, and lib/native-app.js OWN routes.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -11,7 +11,6 @@ const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPOSITORY_NAME = 'Akilleez-QA/swg-web-client';
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
 
-const INLINE_LINK_RE = /!?\[[^\]\n]*\]\(([^)\n]*)\)/g;
 const IGNORED_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i;
 
 // Single-line doc-comment drift allowed (matches test/native-audio-mirror-parity.test.js):
@@ -147,6 +146,33 @@ function parseLinkTarget(raw) {
   return trimmed.split(/\s+/, 1)[0];
 }
 
+function escapesBase(baseDir, targetPath) {
+  const rel = relative(baseDir, targetPath);
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
+// Linear-time extractor matching [text](target) / ![alt](target) within a single line.
+function extractInlineLinks(line) {
+  const out = [];
+  let i = 0;
+  const len = line.length;
+  while (i < len) {
+    const openBracket = line.indexOf('[', i);
+    if (openBracket === -1) break;
+    const closeBracket = line.indexOf(']', openBracket + 1);
+    if (closeBracket === -1) break;
+    if (line[closeBracket + 1] === '(') {
+      const closeParen = line.indexOf(')', closeBracket + 2);
+      if (closeParen === -1) break;
+      out.push(line.slice(closeBracket + 2, closeParen));
+      i = closeParen + 1;
+      continue;
+    }
+    i = closeBracket + 1;
+  }
+  return out;
+}
+
 export function scanDocs(rootDir) {
   const docsDir = join(rootDir, 'docs');
   const listing = listFilesBySuffix(rootDir, 'docs', '.md');
@@ -159,6 +185,13 @@ export function scanDocs(rootDir) {
       brokenLinkCount: 0,
       brokenLinks: [],
     };
+  }
+
+  let realRoot = rootDir;
+  try {
+    realRoot = realpathSync(rootDir);
+  } catch {
+    realRoot = rootDir;
   }
 
   let linksChecked = 0;
@@ -181,10 +214,8 @@ export function scanDocs(rootDir) {
     const lines = stripCodePreservingLines(text);
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
-      INLINE_LINK_RE.lastIndex = 0;
-      let match;
-      while ((match = INLINE_LINK_RE.exec(line)) !== null) {
-        const target = parseLinkTarget(match[1]);
+      for (const rawTarget of extractInlineLinks(line)) {
+        const target = parseLinkTarget(rawTarget);
         if (IGNORED_SCHEME_RE.test(target) || target.startsWith('#')) {
           continue;
         }
@@ -199,6 +230,15 @@ export function scanDocs(rootDir) {
           continue;
         }
         const relPath = target.split('#', 1)[0].split('?', 1)[0];
+        if (!relPath) {
+          brokenLinks.push({
+            file: `docs/${name}`,
+            line: i + 1,
+            target,
+            reason: 'empty-target',
+          });
+          continue;
+        }
         let decoded;
         try {
           decoded = decodeURIComponent(relPath);
@@ -212,8 +252,7 @@ export function scanDocs(rootDir) {
           continue;
         }
         const resolved = resolve(docsDir, decoded);
-        const relFromRoot = relative(rootDir, resolved);
-        if (relFromRoot.startsWith('..') || isAbsolute(relFromRoot)) {
+        if (escapesBase(rootDir, resolved)) {
           brokenLinks.push({
             file: `docs/${name}`,
             line: i + 1,
@@ -228,6 +267,27 @@ export function scanDocs(rootDir) {
             line: i + 1,
             target,
             reason: 'missing-target',
+          });
+          continue;
+        }
+        let realTarget;
+        try {
+          realTarget = realpathSync(resolved);
+        } catch {
+          brokenLinks.push({
+            file: `docs/${name}`,
+            line: i + 1,
+            target,
+            reason: 'missing-target',
+          });
+          continue;
+        }
+        if (escapesBase(realRoot, realTarget)) {
+          brokenLinks.push({
+            file: `docs/${name}`,
+            line: i + 1,
+            target,
+            reason: 'escapes-repo-root',
           });
         }
       }
@@ -438,13 +498,14 @@ export function parseOwnRoutes(sourceText) {
   if (typeof sourceText !== 'string') {
     throw new Error('OWN map source must be a string');
   }
+  const stripped = stripComments(sourceText);
   const blockMatch = /(?:export\s+)?const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[([\s\S]*?)\]\s*\)\s*;/.exec(
-    sourceText,
+    stripped,
   );
   if (!blockMatch) {
     return { found: false, entries: [] };
   }
-  const body = stripComments(blockMatch[1]);
+  const body = blockMatch[1];
   const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*\]\s*\]/g;
   const entries = [];
   let match;
@@ -471,10 +532,25 @@ export function scanOwnRoutes(rootDir) {
   }
   const text = UTF8_FATAL.decode(readFileSync(fileAbs));
   const parsed = parseOwnRoutes(text);
-  const routes = parsed.entries.map((entry) => ({
-    ...entry,
-    exists: existsSync(join(rootDir, 'public', entry.target)),
-  }));
+  const publicDir = resolve(rootDir, 'public');
+  let realPublicDir = publicDir;
+  try {
+    realPublicDir = realpathSync(publicDir);
+  } catch {
+    realPublicDir = publicDir;
+  }
+  const routes = parsed.entries.map((entry) => {
+    const resolvedTarget = resolve(publicDir, entry.target);
+    let exists = false;
+    if (!escapesBase(publicDir, resolvedTarget) && existsSync(resolvedTarget)) {
+      try {
+        exists = !escapesBase(realPublicDir, realpathSync(resolvedTarget));
+      } catch {
+        exists = false;
+      }
+    }
+    return { ...entry, exists };
+  });
   const missingTargets = routes.filter((entry) => !entry.exists).map((entry) => entry.route);
   return {
     present: parsed.found,

@@ -157,20 +157,153 @@ export function stripComments(source) {
   return out;
 }
 
+// Produce two views of JS source while preserving newlines:
+// - withoutComments: comments replaced with spaces, string/template literals preserved
+// - codeOnly: comments and string/template literal text replaced with spaces
+//   (template ${...} interpolation expressions preserved as code)
+function stripSource(source) {
+  const withoutComments = [];
+  const codeOnly = [];
+  const push = (str, isCode) => {
+    withoutComments.push(str);
+    codeOnly.push(isCode ? str : str.replace(/[^\r\n]/g, ' '));
+  };
+  const pushComment = str => {
+    const blank = str.replace(/[^\r\n]/g, ' ');
+    withoutComments.push(blank);
+    codeOnly.push(blank);
+  };
+
+  let i = 0;
+  const n = source.length;
+  const templateBraceStack = [];
+
+  while (i < n) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (ch === '}' && templateBraceStack.length > 0 && templateBraceStack[templateBraceStack.length - 1] === 0) {
+      templateBraceStack.pop();
+      push('}', true);
+      i += 1;
+      const tailStart = i;
+      while (i < n) {
+        if (source[i] === '\\' && i + 1 < n) {
+          i += 2;
+        } else if (source[i] === '`') {
+          i += 1;
+          push(source.slice(tailStart, i), false);
+          break;
+        } else if (source[i] === '$' && source[i + 1] === '{') {
+          push(source.slice(tailStart, i), false);
+          push('${', true);
+          i += 2;
+          templateBraceStack.push(0);
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      if (i === n && tailStart < n && source[i - 1] !== '`') {
+        push(source.slice(tailStart, n), false);
+      }
+      continue;
+    }
+
+    if (templateBraceStack.length > 0) {
+      if (ch === '{') templateBraceStack[templateBraceStack.length - 1] += 1;
+      else if (ch === '}') templateBraceStack[templateBraceStack.length - 1] -= 1;
+    }
+
+    if (ch === '/' && next === '/') {
+      const start = i;
+      i += 2;
+      while (i < n && source[i] !== '\n' && source[i] !== '\r') i += 1;
+      pushComment(source.slice(start, i));
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      const start = i;
+      i += 2;
+      while (i < n && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
+      if (i < n) i += 2;
+      pushComment(source.slice(start, i));
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      const start = i;
+      i += 1;
+      while (i < n) {
+        if (source[i] === '\\' && i + 1 < n) i += 2;
+        else if (source[i] === quote) { i += 1; break; }
+        else i += 1;
+      }
+      push(source.slice(start, i), false);
+      continue;
+    }
+
+    if (ch === '`') {
+      const start = i;
+      i += 1;
+      let closed = false;
+      while (i < n) {
+        if (source[i] === '\\' && i + 1 < n) i += 2;
+        else if (source[i] === '`') {
+          i += 1;
+          push(source.slice(start, i), false);
+          closed = true;
+          break;
+        } else if (source[i] === '$' && source[i + 1] === '{') {
+          push(source.slice(start, i), false);
+          push('${', true);
+          i += 2;
+          templateBraceStack.push(0);
+          closed = true;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      if (!closed) push(source.slice(start, n), false);
+      continue;
+    }
+
+    push(ch, true);
+    i += 1;
+  }
+
+  return {
+    withoutComments: withoutComments.join(''),
+    codeOnly: codeOnly.join(''),
+  };
+}
+
 const NODE_ONLY_RULES = [
-  { rule: 'node-specifier', regex: /\bnode:[a-z][a-z0-9_/-]*/gi },
-  { rule: 'require-call', regex: /\brequire\s*\(/g },
-  { rule: 'process-env', regex: /\bprocess\.env\b/g },
-  { rule: 'buffer-global', regex: /\bBuffer\b/g },
+  { rule: 'node-specifier', regex: /\bnode:[a-z][a-z0-9_/-]*/gi, scan: 'withoutComments' },
+  { rule: 'require-call', regex: /(?<![\w$.])require\s*\(/g, scan: 'codeOnly' },
+  { rule: 'process-env', regex: /(?<![\w$.])process\s*\??\.\s*env\b/g, scan: 'codeOnly' },
+  { rule: 'process-cwd', regex: /(?<![\w$.])process\s*\??\.\s*cwd\b/g, scan: 'codeOnly' },
+  { rule: 'buffer-global', regex: /(?<![\w$.])Buffer\b/g, scan: 'codeOnly' },
+  { rule: 'node-dirname', regex: /(?<![\w$.])__dirname\b/g, scan: 'codeOnly' },
+  { rule: 'node-filename', regex: /(?<![\w$.])__filename\b/g, scan: 'codeOnly' },
+  { rule: 'cjs-module-exports', regex: /(?<![\w$.])module\s*\??\.\s*exports\b/g, scan: 'codeOnly' },
+  { rule: 'cjs-exports', regex: /(?<![\w$.])exports\s*\??\./g, scan: 'codeOnly' },
+  { rule: 'node-global', regex: /(?<![\w$.])global\s*\??\./g, scan: 'codeOnly' },
+  { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*\??\.\s*(?:process|Buffer|require|module|exports|__dirname|__filename|global)\b/g, scan: 'codeOnly' },
+  { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*(?:\?\.)?\s*\[\s*['"`](?:process|Buffer|require|module|exports|__dirname|__filename|global)['"`]\s*\]/g, scan: 'withoutComments' },
 ];
 
 export function scanNodeOnlyUsage(source) {
-  const cleaned = stripComments(source);
+  const { withoutComments, codeOnly } = stripSource(source);
   const findings = [];
-  const lines = cleaned.split('\n');
-  for (let idx = 0; idx < lines.length; idx++) {
-    const line = lines[idx];
-    for (const { rule, regex } of NODE_ONLY_RULES) {
+  const commentFreeLines = withoutComments.split('\n');
+  const codeLines = codeOnly.split('\n');
+  for (let idx = 0; idx < codeLines.length; idx++) {
+    for (const { rule, regex, scan } of NODE_ONLY_RULES) {
+      const line = scan === 'withoutComments' ? commentFreeLines[idx] : codeLines[idx];
       regex.lastIndex = 0;
       let m;
       while ((m = regex.exec(line)) !== null) {

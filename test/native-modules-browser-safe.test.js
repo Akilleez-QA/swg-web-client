@@ -16,6 +16,7 @@ const REQUIRED_HELPERS = Object.freeze([
   'pbr-profile.mjs',
   'render-graph-slots.mjs',
   'frustum-hiz-cull.mjs',
+  'stock.mjs',
 ]);
 
 // Discover every public/native/*.mjs file dynamically so new modules are covered automatically.

@@ -2,6 +2,7 @@
 // Rapid CPU-only fork commit/eval/ship helper for Akilleez-QA/swg-web-client.
 // If present, origin must remain locked to no_push.
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,12 +15,46 @@ const CPU_ENV = {
   __GLX_VENDOR_LIBRARY_NAME: 'mesa',
 };
 
+function formatStatus(res) {
+  if (res.error) return res.error.code || res.error.message;
+  if (res.signal) return `signal ${res.signal}`;
+  return String(res.status);
+}
+
 function run(cmd, args, { allowFail = false } = {}) {
-  const res = spawnSync(cmd, args, { cwd: repoRoot, encoding: 'utf8', env: CPU_ENV });
-  if (res.status !== 0 && !allowFail) {
-    throw Error(`${cmd} ${args.join(' ')} failed (${res.status}):\n${res.stdout || ''}\n${res.stderr || ''}`);
+  const res = spawnSync(cmd, args, {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: CPU_ENV,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if ((res.status !== 0 || res.error || res.signal) && !allowFail) {
+    throw Error(`${cmd} ${args.join(' ')} failed (${formatStatus(res)}):\n${res.stdout || ''}\n${res.stderr || ''}`);
   }
   return res;
+}
+
+function ensureNoRebaseInProgress() {
+  for (const dir of ['rebase-merge', 'rebase-apply']) {
+    const p = resolve(repoRoot, run('git', ['rev-parse', '--git-path', dir]).stdout.trim());
+    if (existsSync(p)) {
+      throw Error(`ABORT: existing rebase state found (${dir}); finish or abort it before running flywheel-ship.`);
+    }
+  }
+}
+
+function abortRebase() {
+  const res = run('git', ['rebase', '--abort'], { allowFail: true });
+  if (res.status !== 0 || res.error || res.signal) {
+    return `\nWARNING: git rebase --abort failed (${formatStatus(res)}): ${(res.stderr || res.stdout || '').trim()}`;
+  }
+  return '';
+}
+
+function updateLocalFlywheelBranch(head) {
+  const sym = run('git', ['symbolic-ref', '-q', 'HEAD'], { allowFail: true });
+  if (sym.status === 0 && sym.stdout.trim() === 'refs/heads/local/akilleez-flywheel') return;
+  run('git', ['branch', '-f', 'local/akilleez-flywheel', head]);
 }
 
 function parseMsg(argv) {
@@ -56,8 +91,8 @@ function evaluate(retry) {
   const result = run(process.execPath, ['tools/flywheel-eval.mjs'], { allowFail: true });
   process.stdout.write(result.stdout || '');
   if (result.stderr) process.stderr.write(result.stderr);
-  if (result.status !== 0)
-    throw Error(`flywheel-eval failed${retry ? ' on retry' : ''} (${result.status}); nothing pushed.`);
+  if (result.status !== 0 || result.error || result.signal)
+    throw Error(`flywheel-eval failed${retry ? ' on retry' : ''} (${formatStatus(result)}); nothing pushed.`);
   if (checkedHead() !== head)
     throw Error('HEAD changed during evaluation. Rerun with the new commit.');
   return head;
@@ -66,6 +101,7 @@ function evaluate(retry) {
 function main() {
   const msg = parseMsg(process.argv.slice(2));
   const originState = checkDestinations();
+  ensureNoRebaseInProgress();
 
   // Evaluate precisely the selected revision. Never collect unrelated files.
   const dirty = run('git', ['status', '--porcelain']).stdout.trim();
@@ -82,13 +118,17 @@ function main() {
   run('git', ['fetch', 'fork']);
   const before = run('git', ['rev-parse', 'HEAD']).stdout.trim();
   const forkMain = run('git', ['rev-parse', 'fork/main']).stdout.trim();
-  const isAncestor = run('git', ['merge-base', '--is-ancestor', forkMain, before], { allowFail: true }).status === 0;
+  const mb = run('git', ['merge-base', '--is-ancestor', forkMain, before], { allowFail: true });
+  if (mb.error || mb.signal || (mb.status !== 0 && mb.status !== 1)) {
+    throw Error(`git merge-base --is-ancestor failed (${formatStatus(mb)}):\n${mb.stdout || ''}\n${mb.stderr || ''}`);
+  }
+  const isAncestor = mb.status === 0;
   let rebased = false;
   if (!isAncestor) {
     const rb = run('git', ['rebase', 'fork/main'], { allowFail: true });
-    if (rb.status !== 0) {
-      run('git', ['rebase', '--abort'], { allowFail: true });
-      throw Error(`Rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}`);
+    if (rb.status !== 0 || rb.error || rb.signal) {
+      const warn = abortRebase();
+      throw Error(`Rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}${warn}`);
     }
     rebased = true;
   }
@@ -100,24 +140,27 @@ function main() {
     // Always push the evaluated object ID, including after a retry rebase.
     const head = evaluate(attempts > 1);
     const short = head.slice(0, 7);
-    run('git', ['branch', '-f', 'local/akilleez-flywheel', head]);
     checkDestinations();
     const pushMain = run('git', ['push', 'fork', `${head}:refs/heads/main`], { allowFail: true });
-    if (pushMain.status === 0) {
-      run('git', ['push', 'fork', `${head}:refs/heads/hd-remaster-64bit`]);
+    if (pushMain.status === 0 && !pushMain.error && !pushMain.signal) {
+      updateLocalFlywheelBranch(head);
+      const pushHd = run('git', ['push', 'fork', `${head}:refs/heads/hd-remaster-64bit`], { allowFail: true });
+      if (pushHd.status !== 0 || pushHd.error || pushHd.signal) {
+        throw Error(`Partial push: fork/main was already pushed to ${short}, but git push fork ${head}:refs/heads/hd-remaster-64bit failed (${formatStatus(pushHd)}):\n${pushHd.stdout || ''}\n${pushHd.stderr || ''}`);
+      }
       console.log(`flywheel:ship: PUSHED ${short} -> fork/main & fork/hd-remaster-64bit (rebased=${rebased}, attempts=${attempts}, origin=${originState})`);
       break;
     }
     const err = (pushMain.stderr || '') + (pushMain.stdout || '');
-    const isRace = /non-fast-forward|fetch first|rejected/i.test(err);
+    const isRace = !pushMain.error && !pushMain.signal && /(?:non-fast-forward|fetch first)/i.test(err);
     if (!isRace || attempts >= 3) {
-      throw Error(`git push fork ${head}:refs/heads/main failed (${pushMain.status}):\n${err}`);
+      throw Error(`git push fork ${head}:refs/heads/main failed (${formatStatus(pushMain)}):\n${err}`);
     }
     run('git', ['fetch', 'fork']);
     const rb = run('git', ['rebase', 'fork/main'], { allowFail: true });
-    if (rb.status !== 0) {
-      run('git', ['rebase', '--abort'], { allowFail: true });
-      throw Error(`Retry rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}`);
+    if (rb.status !== 0 || rb.error || rb.signal) {
+      const warn = abortRebase();
+      throw Error(`Retry rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}${warn}`);
     }
     rebased = true;
   }

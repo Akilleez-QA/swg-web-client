@@ -107,6 +107,7 @@ export function parseArgs(argv) {
 // Nearest-rank percentile over a pre-sorted non-empty numeric array.
 export function percentile(sorted, p) {
   if (!sorted.length) throw Error('Cannot compute percentile of empty sample array');
+  if (Number.isNaN(p)) throw Error('Invalid percentile value: NaN');
   if (p <= 0) return sorted[0];
   if (p >= 100) return sorted[sorted.length - 1];
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
@@ -153,49 +154,54 @@ function makePattern(length, seed) {
 
 function createFixture(archiveBytes) {
   const root = mkdtempSync(join(tmpdir(), 'swg-native-bench-'));
-  const appDir = join(root, 'app');
-  const gameDir = join(root, 'game');
-  mkdirSync(appDir);
-  mkdirSync(gameDir);
+  try {
+    const appDir = join(root, 'app');
+    const gameDir = join(root, 'game');
+    mkdirSync(appDir);
+    mkdirSync(gameDir);
 
-  writeFileSync(join(appDir, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
-  writeFileSync(join(appDir, 'SwgClient.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+    writeFileSync(join(appDir, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
+    writeFileSync(join(appDir, 'SwgClient.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
 
-  const toc = makePattern(4096, 0x10203040);
-  const archiveFileBytes = archiveBytes * CHUNK_COUNT;
-  const tre = makePattern(Math.max(archiveFileBytes, 4352), 0x51a7c3d9);
-  const indexOffset = Math.min(4096, tre.length - 256);
-  // Valid TRE index block metadata inside the pinned 36-byte header.
-  tre.writeUInt32LE(indexOffset, 12);
-  tre.writeUInt32LE(200, 20);
-  tre.writeUInt32LE(56, 28);
+    const toc = makePattern(4096, 0x10203040);
+    const archiveFileBytes = archiveBytes * CHUNK_COUNT;
+    const tre = makePattern(Math.max(archiveFileBytes, 4352), 0x51a7c3d9);
+    const indexOffset = Math.min(4096, tre.length - 256);
+    // Valid TRE index block metadata inside the pinned 36-byte header.
+    tre.writeUInt32LE(indexOffset, 12);
+    tre.writeUInt32LE(200, 20);
+    tre.writeUInt32LE(56, 28);
 
-  writeFileSync(join(gameDir, 'sku0_client.toc'), toc);
-  writeFileSync(join(gameDir, 'data_bench_00.tre'), tre);
-  writeFileSync(join(gameDir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n');
+    writeFileSync(join(gameDir, 'sku0_client.toc'), toc);
+    writeFileSync(join(gameDir, 'data_bench_00.tre'), tre);
+    writeFileSync(join(gameDir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n');
 
-  const pins = [
-    {
-      name: 'sku0_client.toc',
-      role: 'stock',
-      priority: 0,
-      bytes: toc.length,
-      head: toc.length,
-      sha256: sha256(toc),
-    },
-    {
-      name: 'data_bench_00.tre',
-      role: 'stock',
-      priority: null,
-      bytes: tre.length,
-      head: 36,
-      sha256: sha256(tre.subarray(0, 36)),
-      indexHash: sha256(tre.subarray(indexOffset, indexOffset + 256)),
-    },
-  ];
-  writeFileSync(join(appDir, 'indices.json'), JSON.stringify(pins));
+    const pins = [
+      {
+        name: 'sku0_client.toc',
+        role: 'stock',
+        priority: 0,
+        bytes: toc.length,
+        head: toc.length,
+        sha256: sha256(toc),
+      },
+      {
+        name: 'data_bench_00.tre',
+        role: 'stock',
+        priority: null,
+        bytes: tre.length,
+        head: 36,
+        sha256: sha256(tre.subarray(0, 36)),
+        indexHash: sha256(tre.subarray(indexOffset, indexOffset + 256)),
+      },
+    ];
+    writeFileSync(join(appDir, 'indices.json'), JSON.stringify(pins));
 
-  return { root, appDir, gameDir, tre, archiveFileBytes: tre.length };
+    return { root, appDir, gameDir, tre, archiveFileBytes: tre.length };
+  } catch (err) {
+    rmSync(root, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 function httpGet(port, agent, path, headers = {}) {
@@ -265,17 +271,17 @@ export async function runBench(options = {}) {
 
   const totalStart = process.hrtime.bigint();
   const fixture = createFixture(archiveBytes);
-  const state = { ready: true, folder: fixture.gameDir, edition: 'historical' };
-  const game = {
-    requireAssets: async () => ({ edition: state.edition }),
-    status: async () => state,
-  };
-  const server = gateway({ host: '127.0.0.1', port: 41002 }, game, {
-    native: { appDir: fixture.appDir },
-  });
-  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
-
+  let server, agent;
   try {
+    const state = { ready: true, folder: fixture.gameDir, edition: 'historical' };
+    const game = {
+      requireAssets: async () => ({ edition: state.edition }),
+      status: async () => state,
+    };
+    server = gateway({ host: '127.0.0.1', port: 41002 }, game, {
+      native: { appDir: fixture.appDir },
+    });
+    agent = new Agent({ keepAlive: true, maxSockets: 1 });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const port = server.address().port;
@@ -379,9 +385,9 @@ export async function runBench(options = {}) {
       },
     };
   } finally {
-    agent.destroy();
-    server.closeAllConnections?.();
-    if (server.listening) {
+    agent?.destroy();
+    server?.closeAllConnections?.();
+    if (server?.listening) {
       await new Promise(resolveClose => server.close(() => resolveClose()));
     }
     rmSync(fixture.root, { recursive: true, force: true });

@@ -120,6 +120,61 @@ test('stripComments and scanNodeOnlyUsage catch Node-only patterns while ignorin
   );
 });
 
+test('scanNodeOnlyUsage catches expanded Node/CJS/global leaks while ignoring strings and browser globals', () => {
+  const clean = [
+    '// process.cwd() __dirname __filename module.exports exports.x global.x globalThis.process',
+    '/* globalThis["Buffer"] exports?.foo module?.exports */',
+    'export const NOTE = "Avoid process.cwd(), __dirname, __filename, module.exports, exports.foo, global.foo, globalThis.process";',
+    'export const TPL = `Safe text with process.cwd() and module.exports and ${globalThis.document?.title ?? ""}`;',
+    'export function browserOk(obj, myprocess, myglobal, myexports) {',
+    '  const doc = globalThis.document ?? globalThis.URL ?? globalThis.Blob;',
+    '  const perf = globalThis.performance?.now?.() ?? 0;',
+    '  const iso = globalThis.crossOriginIsolated;',
+    '  const nav = globalThis.navigator?.getGamepads?.();',
+    '  const meta = { exports: 1, global: 2 };',
+    '  return [doc, perf, iso, nav, meta.exports, obj.global, obj.require("x"), myprocess.cwd(), myglobal.x, myexports.y];',
+    '}',
+  ].join('\n');
+  assert.deepEqual(scanNodeOnlyUsage(clean), []);
+
+  const dirty = [
+    'const d = process.cwd();',
+    'const dp = process?.cwd?.();',
+    'const dir = __dirname;',
+    'const file = __filename;',
+    'module.exports = { a: 1 };',
+    'module.exports.b = 2;',
+    'exports.c = 3;',
+    'exports?.d = 4;',
+    'const g = global.foo;',
+    'const go = global?.bar;',
+    'const gp = globalThis.process.env;',
+    'const gb = globalThis?.Buffer;',
+    "const gr = globalThis['require'];",
+    'const tpl = `${__dirname}`;',
+  ].join('\n');
+  const findings = scanNodeOnlyUsage(dirty);
+  assert.deepEqual(
+    findings.map(f => [f.rule, f.line]),
+    [
+      ['process-cwd', 1],
+      ['process-cwd', 2],
+      ['node-dirname', 3],
+      ['node-filename', 4],
+      ['cjs-module-exports', 5],
+      ['cjs-module-exports', 6],
+      ['cjs-exports', 7],
+      ['cjs-exports', 8],
+      ['node-global', 9],
+      ['node-global', 10],
+      ['global-node-api', 11],
+      ['global-node-api', 12],
+      ['global-node-api', 13],
+      ['node-dirname', 14],
+    ],
+  );
+});
+
 test('CLI --help exits 0 and documents flags', async () => {
   const res = await runCli(['--help']);
   assert.equal(res.status, 0);

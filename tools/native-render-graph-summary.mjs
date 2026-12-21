@@ -4,8 +4,8 @@
 // or JSON summaries of passes, texture units, UBO slots, VRAM tiers
 // (1080p/1440p/4k), and validateGraphV4() status.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -135,6 +135,20 @@ export function parseArgs(argv) {
   return out;
 }
 
+function setOwnDataProperty(obj, key, value) {
+  Object.defineProperty(obj, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function escapesBase(baseDir, targetPath) {
+  const rel = relative(baseDir, targetPath);
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
 function normalizeIssueList(list) {
   if (!Array.isArray(list)) return [];
   return list.map((item) => {
@@ -142,7 +156,7 @@ function normalizeIssueList(list) {
     if (item && typeof item === 'object') {
       const out = {};
       for (const key of Object.keys(item).sort(compareStrings)) {
-        out[key] = item[key];
+        setOwnDataProperty(out, key, item[key]);
       }
       return out;
     }
@@ -156,7 +170,10 @@ function summarizeVramTier(preset, budget) {
   for (const tier of TIER_ORDER) {
     byTier[tier] = { count: 0, bytes: 0, mib: 0 };
   }
-  const normalizedTargets = targets.map((t) => {
+  const normalizedTargets = targets.map((t, idx) => {
+    if (!t || typeof t !== 'object' || Array.isArray(t)) {
+      throw new Error(`Invalid vram target entry at index ${idx} for preset "${preset}" in ${GRAPH_MODULE_REL} (expected object)`);
+    }
     const tier = typeof t.tier === 'string' ? t.tier : 'unknown';
     const bytes = Number.isInteger(t.bytes) ? t.bytes : 0;
     if (!byTier[tier]) {
@@ -186,7 +203,7 @@ function summarizeVramTier(preset, budget) {
     if (ib !== -1) return 1;
     return compareStrings(a, b);
   })) {
-    orderedByTier[tier] = byTier[tier];
+    setOwnDataProperty(orderedByTier, tier, byTier[tier]);
   }
 
   return {
@@ -304,14 +321,19 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
   }
 
   const textureUnits = [...rawTextures]
-    .map((t) => ({
-      unit: t.unit,
-      scope: t.scope ?? '',
-      canonicalResource: t.canonicalResource ?? '',
-      samplerTypes: Array.isArray(t.samplerTypes) ? [...t.samplerTypes] : [],
-      notes: t.notes ?? '',
-      usedByPasses: texUsage.get(t.unit) ?? [],
-    }))
+    .map((t, idx) => {
+      if (!t || typeof t !== 'object' || Array.isArray(t)) {
+        throw new Error(`Invalid texture unit entry at index ${idx} in ${GRAPH_MODULE_REL} (expected object)`);
+      }
+      return {
+        unit: t.unit,
+        scope: t.scope ?? '',
+        canonicalResource: t.canonicalResource ?? '',
+        samplerTypes: Array.isArray(t.samplerTypes) ? [...t.samplerTypes] : [],
+        notes: t.notes ?? '',
+        usedByPasses: texUsage.get(t.unit) ?? [],
+      };
+    })
     .sort((a, b) => (a.unit ?? 0) - (b.unit ?? 0));
 
   // UBO slot grouping across 0..(maxUboBindings - 1).
@@ -340,9 +362,14 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
   let activeUboBlocks = 0;
   let reservedUboBlocks = 0;
   let activeUboBytes = 0;
-  for (const entry of rawUbos) {
+  for (let idx = 0; idx < rawUbos.length; idx++) {
+    const entry = rawUbos[idx];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`Invalid UBO binding entry at index ${idx} in ${GRAPH_MODULE_REL} (expected object)`);
+    }
     const slot = entry.binding;
     if (!blocksBySlot.has(slot)) blocksBySlot.set(slot, []);
+    const sizeBytes = typeof entry.sizeBytes === 'number' && Number.isFinite(entry.sizeBytes) ? entry.sizeBytes : 0;
     const block = {
       blockName: entry.blockName ?? '',
       ownerModule: entry.ownerModule ?? '',
@@ -351,7 +378,7 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
       aliasingMode: entry.aliasingMode ?? 'dedicated',
       declarationStatus: entry.declarationStatus ?? '',
       layout: entry.layout ?? 'std140',
-      sizeBytes: entry.sizeBytes ?? 0,
+      sizeBytes,
       vec4Slots: entry.vec4Slots ?? 0,
       passes: Array.isArray(entry.passes) ? [...entry.passes].sort(compareStrings) : null,
     };
@@ -481,8 +508,13 @@ export async function summarizeRenderGraph({ root = DEFAULT_ROOT, preset = null,
   if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
     throw new Error(`Missing ${GRAPH_MODULE_REL} under ${resolvedRoot}`);
   }
-  const raw = readFileSync(fullPath);
-  const mod = await import(pathToFileURL(fullPath).href);
+  const realRoot = realpathSync(resolvedRoot);
+  const realFull = realpathSync(fullPath);
+  if (escapesBase(realRoot, realFull)) {
+    throw new Error(`${GRAPH_MODULE_REL} escapes repository root ${resolvedRoot}`);
+  }
+  const raw = readFileSync(realFull);
+  const mod = await import(pathToFileURL(realFull).href);
   const exportCount = Object.keys(mod).length;
   return buildSummaryFromModule(
     mod,
@@ -638,10 +670,20 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
     }
     return 1;
   }
-  if (opts.json) {
-    io.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-  } else {
-    io.stdout.write(formatMarkdown(summary));
+  try {
+    if (opts.json) {
+      io.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+    } else {
+      io.stdout.write(formatMarkdown(summary));
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (opts.json) {
+      io.stdout.write(`${JSON.stringify({ ok: false, checkPassed: false, error: message }, null, 2)}\n`);
+    } else {
+      io.stderr.write(`ERROR: ${message}\n`);
+    }
+    return 1;
   }
   if (opts.check) {
     return summary.checkPassed ? 0 : 1;
@@ -651,7 +693,13 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  main().then((code) => {
-    process.exitCode = code;
-  });
+  main().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (err) => {
+      process.stderr.write(`ERROR: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 1;
+    },
+  );
 }
