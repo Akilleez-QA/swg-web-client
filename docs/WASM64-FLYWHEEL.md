@@ -7,7 +7,8 @@ This guide covers the local verification, shipping, pin-generation, and runtime 
 [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the `public/native/` module reference see
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for test suites, CLI flags, exit codes, and benchmark
 figures see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md); for security and isolation
-guarantees see [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md).
+guarantees see [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md); for a subsystem index of test
+suites see [TEST-COVERAGE-MAP.md](TEST-COVERAGE-MAP.md).
 
 ## Quick commands
 
