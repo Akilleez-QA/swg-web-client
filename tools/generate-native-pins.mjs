@@ -20,10 +20,10 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const key = arg.slice(2);
-    if (!arg.startsWith('--') || !options.has(key)) throw Error('Unknown pin option: ' + arg);
-    if (Object.hasOwn(out, key)) throw Error('Duplicate pin option: ' + arg);
     const val = argv[i + 1];
     if (!val || val.startsWith('--')) throw Error(`Missing value for --${key}`);
+    if (!arg.startsWith('--') || !options.has(key)) throw Error('Unknown pin option: ' + arg);
+    if (Object.hasOwn(out, key)) throw Error('Duplicate pin option: ' + arg);
     out[key] = val;
     i++;
   }
