@@ -277,15 +277,65 @@ inline bool _Stl_is_neg_nan     (double x) { return _fp_isNAN(x) && x < 0; }
 // encapsulating the differences here.
 
 #if defined (__EMSCRIPTEN__)
-// SWG WASM port: the native (MSVC) branch calls _ecvt/_fcvt on double, with long double
-// narrowed to double (MSVC long double == double). musl's ecvt/fcvt are the same
-// interface but use one static buffer, whereas the MS CRT buffer is per thread, so
-// serialize and copy into the caller's buffer, as STLport's _AIX branch does.
-static _STLP_STATIC_MUTEX __put_float_mutex _STLP_MUTEX_INITIALIZER;
+// SWG WASM port: the native (MSVC) branch calls msvcr120 _ecvt/_fcvt on double (long double == double).
+// musl's ecvt/fcvt must NOT be used (P3 sweep, 21 Dec 2026): (1) on inf/nan, sprintf("%.*e") yields "inf"/"nan" with
+// no 'e', and musl's copy loop `for (j=0; tmp[i]!='e'; ...)` runs past tmp and its 16-byte static buffer -> memory
+// corruption, an out-of-bounds trap or a hang (p3s_port_test red); (2) musl caps ecvt at 15 digits where _ecvt gives
+// 17 significant digits (setprecision(16/17) printed 15); (3) one static buffer per process. These are reentrant
+// (no static state, no lock) and write into STLport's cvtbuf (NDIG+2 chars). Digits come from musl's correctly
+// rounded printf. Non-finite values: STLport prints them itself (__format_nan_or_inf) from the value, not from these
+// digits; like _ecvt ("1#INF"/"1#QNAN") we return the sign of x and a short digit string, never touching the buffer end.
+inline char* _Stl_cvt_nonfinite(double x, int* pt, int* sign, char* buf)
+  { *sign = signbit(x) ? 1 : 0; *pt = 1; strcpy(buf, isnan(x) ? "1#QNAN" : "1#INF"); return buf; }
 inline char* _Stl_ecvtR(double x, int n, int* pt, int* sign, char* buf)
-  { _STLP_auto_lock lock(__put_float_mutex); strcpy(buf, ecvt(x, n, pt, sign)); return buf; }
+{
+  if (!isfinite(x)) return _Stl_cvt_nonfinite(x, pt, sign, buf);
+  if (n < 1) n = 1;
+  if (n > NDIG) n = NDIG;
+  // msvcr120 (pre-UCRT) converts at most 17 significant digits and pads the rest with '0'
+  int const sig = n < 17 ? n : 17;
+  char tmp[NDIG + 16];
+  snprintf(tmp, sizeof(tmp), "%+.*e", sig - 1, x);    // "+d.ddde+XX"
+  *sign = (tmp[0] == '-');
+  int j = 0;
+  const char* p = tmp + 1;
+  for (; *p && *p != 'e'; ++p) if (*p != '.') buf[j++] = *p;
+  while (j < n) buf[j++] = '0';
+  buf[j] = 0;
+  *pt = (*p == 'e') ? atoi(p + 1) + 1 : 1;
+  return buf;
+}
 inline char* _Stl_fcvtR(double x, int n, int* pt, int* sign, char* buf)
-  { _STLP_auto_lock lock(__put_float_mutex); strcpy(buf, fcvt(x, n, pt, sign)); return buf; }
+{
+  if (!isfinite(x)) return _Stl_cvt_nonfinite(x, pt, sign, buf);
+  if (n < 0) n = 0;
+  if (n > 400) n = 400;
+  // digits of x rounded to n fraction digits (as _fcvt), leading zeros dropped, decimal point position in *pt
+  char tmp[800];
+  snprintf(tmp, sizeof(tmp), "%+.*f", n, x);
+  *sign = (tmp[0] == '-');
+  int j = 0, intdigits = 0, lead = 0;
+  bool seenPoint = false, significant = false;
+  for (const char* p = tmp + 1; *p; ++p)
+  {
+    if (*p == '.') { seenPoint = true; continue; }
+    if (!seenPoint) ++intdigits;
+    if (!significant && *p == '0') { ++lead; continue; }
+    significant = true;
+    if (j < NDIG) buf[j++] = *p;                      // beyond NDIG: STLport pads zeros (cvtbuf is NDIG+2)
+  }
+  buf[j] = 0;
+  if (!significant) { *pt = 1; int z = n < 14 ? n : 14; for (j = 0; j < z; ++j) buf[j] = '0'; buf[z] = 0; return buf; } // musl's zero result
+  *pt = intdigits - lead;
+  if (j > 17)                                         // beyond 17 significant digits: 17 rounded, then '0' (msvcr120)
+  {
+    int const total = (*pt + n < NDIG) ? *pt + n : NDIG;
+    _Stl_ecvtR(x, 17, pt, sign, buf);
+    for (j = 17; j < total; ++j) buf[j] = '0';
+    buf[j] = 0;
+  }
+  return buf;
+}
 # ifndef _STLP_NO_LONG_DOUBLE
 inline char* _Stl_qecvtR(long double x, int n, int* pt, int* sign, char* buf)
   { return _Stl_ecvtR((double)x, n, pt, sign, buf); }

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <cfloat>
 #include <cerrno>
 #include <atomic>
 #define MA_NO_ENCODING
@@ -606,7 +607,21 @@ struct GameVoice
             float const distance = sqrtf(dot(rel, rel));
             float panL = 0.70710678f, panR = 0.70710678f;   // source at the listener
             for (int k = 0; k < n; ++k) levels[k] = layout.origin[k];
-            if (distance > 1e-6f)
+            // Miles plays a 3D sample silently when its geometry is not finite (NaN/Inf source position, or a
+            // distance that overflows float), measured with the game's mss32.dll (tests/mileslab, scenes nanpos,
+            // infpos, nanang, nanelev, huge: all-zero output). E5-419: the same input reached panLevel/speakerLevel
+            // with a NaN direction (int(NaN) indexes outside the tables on x64).
+            bool silent = !(distance <= FLT_MAX);
+            if (!silent && distance > 1e-6f)
+            {
+                float const x = dot(rel, scene.right) / distance;
+                float const y = dot(rel, scene.up) / distance;
+                float const z = dot(rel, scene.forward) / distance;
+                // A non-finite listener orientation gives the same NaN direction: silent too (not measured
+                // separately; it is the same non-finite geometry).
+                silent = !(fabsf(x) <= FLT_MAX && fabsf(y) <= FLT_MAX && fabsf(z) <= FLT_MAX);
+            }
+            if (!silent && distance > 1e-6f)
             {
                 float const x = dot(rel, scene.right) / distance;
                 float const y = dot(rel, scene.up) / distance;
@@ -636,7 +651,8 @@ struct GameVoice
                 }
             }
             // Distance: full level within min, min/(min + rolloff*(d - min)) beyond, silent past max.
-            if (maxDistance > 0 && distance > maxDistance) attenuation = 0;
+            if (silent) attenuation = 0;
+            else if (maxDistance > 0 && distance > maxDistance) attenuation = 0;
             else if (distance > minDistance && scene.rolloff > 0)
                 attenuation = minDistance / (minDistance + scene.rolloff * (distance - minDistance));
             if (stereoLayout)
@@ -645,6 +661,7 @@ struct GameVoice
                 r *= panR * attenuation;
             }
             if (autoWet) sendGain *= attenuation;
+            if (silent) sendGain = 0;   // the whole voice, reverb send included
         }
         // Per-speaker gains for the other configurations (rules at Layout).
         float gains[maxSpeakers] = {};
