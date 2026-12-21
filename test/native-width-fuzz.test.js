@@ -765,7 +765,7 @@ test('file-identity cache invalidation, error paths, and zero leaked FDs', async
 
   const fdsAfter = countOpenFds();
   if (fdsBefore !== null && fdsAfter !== null) {
-    assert.equal(fdsAfter, fdsBefore, `leaked file descriptors: before=${fdsBefore}, after=${fdsAfter}`);
+    assert.ok(fdsAfter <= fdsBefore, `leaked file descriptors: before=${fdsBefore}, after=${fdsAfter}`);
   }
 });
 
