@@ -46,10 +46,10 @@ const IGNORED_DIRS = new Set(['.git', 'node_modules']);
 const BENCH_TMP_PREFIX = 'swg-native-bench-';
 const FLYWHEEL_TMP_PREFIX = 'swg-flywheel-';
 
-function runCli(scriptPath, args, { cwd = REPO_ROOT, timeout = 15000 } = {}) {
+function runCli(scriptPath, args, { cwd = REPO_ROOT, timeout = 15000, env = CPU_ENV } = {}) {
   const res = spawnSync(process.execPath, [scriptPath, ...args], {
     cwd,
-    env: CPU_ENV,
+    env,
     encoding: 'utf8',
     timeout,
     maxBuffer: 4 * 1024 * 1024,
@@ -136,12 +136,6 @@ function snapshotTree(rootDir) {
   }
   walk(rootDir);
   return entries.join('\n');
-}
-
-function listPrefixedTempDirs(prefixes) {
-  return readdirSync(tmpdir())
-    .filter(name => prefixes.some(prefix => name.startsWith(prefix)))
-    .sort();
 }
 
 function makeValidModulesFixture(t, prefix = 'swg-err-mod-') {
@@ -309,8 +303,9 @@ test('native-diag.mjs: empty/duplicate/leading-zero/bound flags and corrupt JSON
   assert.equal(schemaReport.udpStats.error, 'invalid udpStats.activeSessions');
 });
 
-test('native-bench.mjs: empty/enum/malformed flags exit 2 without leaking temp dirs', () => {
-  const beforeTmp = listPrefixedTempDirs([BENCH_TMP_PREFIX]);
+test('native-bench.mjs: empty/enum/malformed flags exit 2 without leaking temp dirs', t => {
+  const isolatedTmp = makeTempDir(t, 'swg-err-bench-tmp-');
+  const benchEnv = { ...CPU_ENV, TMPDIR: isolatedTmp, TMP: isolatedTmp, TEMP: isolatedTmp };
   const cases = [
     { args: ['--iterations='], match: /Missing value for --iterations/ },
     { args: ['--warmup='], match: /Missing value for --warmup/ },
@@ -335,13 +330,16 @@ test('native-bench.mjs: empty/enum/malformed flags exit 2 without leaking temp d
   ];
   for (const { args, match } of cases) {
     const label = `native-bench ${args.join(' ')}`;
-    const res = runCli(TOOLS.bench, args);
+    const res = runCli(TOOLS.bench, args, { env: benchEnv });
     assertCleanNonZero(res, 2, label);
     assert.equal(res.stdout, '', `${label}: expected empty stdout`);
     assert.match(res.stderr, match, `${label}: unexpected stderr`);
   }
-  const afterTmp = listPrefixedTempDirs([BENCH_TMP_PREFIX]);
-  assert.deepEqual(afterTmp, beforeTmp, 'native-bench leaked temporary fixture directories');
+  assert.deepEqual(
+    readdirSync(isolatedTmp).filter(name => name.startsWith(BENCH_TMP_PREFIX)),
+    [],
+    'native-bench leaked temporary fixture directories',
+  );
 });
 
 test('native-modules-check.mjs: invalid --root, symlinks, file/dir swaps, and corrupt modules', t => {

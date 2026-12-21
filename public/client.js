@@ -14,6 +14,7 @@ const port = $('login-port');
 const useLocal = $('use-local');
 let preset;
 let signedIn;
+let sessionEpoch = 0;
 let checking = false;
 
 const errors = {
@@ -102,8 +103,9 @@ function explainPreview(reset=false){
   const profile=previewProfile('hd',quality.value,reset?undefined:resolution.valueAsNumber);
   if(reset)resolution.value=profile.lines;
   const {innerWidth:w,innerHeight:h,devicePixelRatio:dpr}=window;
-  const ratio=previewRatio(profile,w,h,dpr);
-  const pixels=Math.floor(w*ratio)+' × '+Math.floor(h*ratio);
+  const safeW=Number.isFinite(w)&&w>0?w:0, safeH=Number.isFinite(h)&&h>0?h:0;
+  const ratio=previewRatio(profile,safeW,safeH,dpr);
+  const pixels=Math.floor(safeW*ratio)+' × '+Math.floor(safeH*ratio);
   const limit=profile.lines+'p'+(profile.lines===2160?' · 4K':'');
   $('hd-limit').value=limit;
   resolution.setAttribute('aria-valuetext',limit+' maximum');
@@ -153,7 +155,7 @@ editions.addEventListener('change', async event => {
     // before enabling entry to the world, never guess which reader is live.
     try { displayFiles(await api('game-files',{action:'status'})); }
     catch { displayFiles({ ready:false, issue:'internal' }); }
-    $('folder-error').textContent = Object.hasOwn(errors, error.message) ? errors[error.message] : 'Unable to change the visual mode. Check your game files and retry.';
+    $('folder-error').textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : 'Unable to change the visual mode. Check your game files and retry.';
     $('folder-error').hidden = false;
   } finally {
     selectingFolder = false;
@@ -203,7 +205,7 @@ async function setupFiles(action) {
     const result = await api('game-files', { action });
     displayFiles(result);
   } catch (error) {
-    displayFiles({ ready: false, issue: Object.hasOwn(errors, error.message) ? error.message : 'internal' });
+    displayFiles({ ready: false, issue: Object.hasOwn(errors, error?.message) ? error.message : 'internal' });
   } finally {
     selectingFolder = false;
   }
@@ -295,9 +297,9 @@ async function openFolder(folder, verify = false) {
       return;
     }
   } catch (error) {
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || !folderDialog.open) return;
     const fallback = verify ? 'internal' : folder ? 'folder' : 'drives';
-    const issue = error.message === 'invalid' || Object.hasOwn(errors, error.message) ? error.message : fallback;
+    const issue = error?.message === 'invalid' || Object.hasOwn(errors, error?.message) ? error.message : fallback;
     folderMessage(fileIssue({ issue }), 'error');
   } finally {
     if (folderRequest === controller) folderRequest = undefined;
@@ -444,7 +446,7 @@ async function checkConnection() {
     connectionStatus(true, latencyMs);
   } catch (error) {
     connectionStatus(false);
-    if (!$('check').hidden) $('status').textContent = Object.hasOwn(errors, error.message) ? errors[error.message] : errors.internal;
+    if (!$('check').hidden) $('status').textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : errors.internal;
   } finally {
     checking = false;
     setServerBusy(false);
@@ -573,6 +575,9 @@ function showRoster(data, preview) {
 }
 
 function reset() {
+  sessionEpoch += 1;
+  stopFolderRequest();
+  if (folderDialog.open) folderDialog.close();
   panel.close();
   $('enter').onclick = null;
   $('logout-notice').textContent = '';
@@ -633,17 +638,20 @@ async function loadRoster(refresh) {
   $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = true;
   $('refresh').querySelector('span').textContent = 'Refreshing…';
   submit.querySelector('span').textContent = 'Loading roster…';
+  const epoch = sessionEpoch;
   try {
     const result = await api('login', request);
+    if (epoch !== sessionEpoch) return;
     signedIn = request;
     $('server-label').textContent = 'Server online';
     server.classList.remove('offline');
     server.classList.add('online');
     showRoster(result, false);
   } catch (error) {
-    if (error.message === 'gameFiles') return returnToSetup();
-    if (error.message === 'offline') connectionStatus(false);
-    notice.textContent = Object.hasOwn(errors, error.message) ? errors[error.message] : errors.internal;
+    if (epoch !== sessionEpoch) return;
+    if (error?.message === 'gameFiles') return returnToSetup();
+    if (error?.message === 'offline') connectionStatus(false);
+    notice.textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : errors.internal;
     notice.hidden = false;
   } finally {
     setServerBusy(false);

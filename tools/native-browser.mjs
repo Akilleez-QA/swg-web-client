@@ -55,9 +55,12 @@ export function controller(child) {
     }
   });
   child.once('error', error => { closed = true; resetBuffer(); fail(error); });
+  const finish = msg => { closed = true; resetBuffer(); fail(Error(msg)); };
   child.stdio[3].on('error', fail);
   child.stdio[4].on('error', fail);
-  child.once('exit', () => { closed = true; resetBuffer(); fail(Error('Chromium exited')); });
+  child.stdio[4].once('end', () => finish('Chromium control pipe closed'));
+  child.stdio[4].once('close', () => finish('Chromium control pipe closed'));
+  child.once('exit', () => finish('Chromium exited'));
   return (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     if (closed || child.exitCode !== null || (child.signalCode !== null && child.signalCode !== undefined)) throw Error('Chromium exited');
     const n = ++id;
@@ -66,7 +69,7 @@ export function controller(child) {
     pending.set(n, ({ result, error }) => {
       clearTimeout(timer);
       pending.delete(n);
-      if (error) reject(Error(method + ': ' + error.message));
+      if (error) reject(Error(method + ': ' + (error?.message ?? String(error))));
       else resolve(result);
     });
     try {

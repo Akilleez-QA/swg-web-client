@@ -1,9 +1,10 @@
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -87,12 +88,72 @@ if (res.error) {
 process.exit(res.status ?? 1);
 `;
 
+const DEFAULT_EVAL_SOURCE = 'console.log("stub eval: PASS");\n';
+const SIMPLE_CFG_VALUE = /^[A-Za-z0-9._:/@+-]+$/;
+let shipTemplateRoot;
+let shipTemplateOrigin;
+let shipTemplateFork;
+let shipTemplateRepo;
+let shipTemplateHead;
+let shipTemplateRepoConfig;
+
+before(() => {
+  shipTemplateRoot = mkdtempSync(join(tmpdir(), 'swg-f337-ship-tpl-'));
+  const emptyCfg = join(shipTemplateRoot, 'empty.gitconfig');
+  writeFileSync(emptyCfg, '', 'utf8');
+  shipTemplateOrigin = join(shipTemplateRoot, 'origin.git');
+  shipTemplateFork = join(shipTemplateRoot, 'fork.git');
+  shipTemplateRepo = join(shipTemplateRoot, 'repo');
+  mkdirSync(shipTemplateOrigin, { recursive: true });
+  mkdirSync(shipTemplateFork, { recursive: true });
+  mkdirSync(join(shipTemplateRepo, 'tools'), { recursive: true });
+
+  const tplEnv = {
+    ...CPU_ENV,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: emptyCfg,
+    GIT_TERMINAL_PROMPT: '0',
+  };
+  const tplGit = (cwd, args) => {
+    const res = spawnSync(REAL_GIT, ['-C', cwd, ...args], { encoding: 'utf8', env: tplEnv });
+    assert.equal(res.status, 0, `template git ${args.join(' ')} failed:\n${res.stdout}\n${res.stderr}`);
+    return res;
+  };
+
+  tplGit(shipTemplateOrigin, ['init', '-q', '--bare', '-b', 'main']);
+  tplGit(shipTemplateFork, ['init', '-q', '--bare', '-b', 'main']);
+
+  copyFileSync(shipSrc, join(shipTemplateRepo, 'tools', 'flywheel-ship.mjs'));
+  writeFileSync(join(shipTemplateRepo, 'tools', 'flywheel-eval.mjs'), DEFAULT_EVAL_SOURCE, 'utf8');
+  writeFileSync(join(shipTemplateRepo, 'README.md'), 'line 1\nline 2\n', 'utf8');
+
+  tplGit(shipTemplateRepo, ['init', '-q', '-b', 'hd-remaster-64bit']);
+  tplGit(shipTemplateRepo, ['config', 'user.name', 'Test User']);
+  tplGit(shipTemplateRepo, ['config', 'user.email', 'test@example.invalid']);
+  tplGit(shipTemplateRepo, ['config', 'commit.gpgSign', 'false']);
+  tplGit(shipTemplateRepo, ['config', 'core.hooksPath', '/dev/null']);
+  tplGit(shipTemplateRepo, ['add', 'README.md', 'tools/flywheel-ship.mjs', 'tools/flywheel-eval.mjs']);
+  tplGit(shipTemplateRepo, ['commit', '-q', '-m', 'initial seed']);
+  shipTemplateHead = tplGit(shipTemplateRepo, ['rev-parse', 'HEAD']).stdout.trim();
+
+  tplGit(shipTemplateRepo, ['push', '-q', shipTemplateOrigin, `${shipTemplateHead}:refs/heads/main`]);
+  tplGit(shipTemplateRepo, ['push', '-q', shipTemplateFork, `${shipTemplateHead}:refs/heads/main`]);
+  tplGit(shipTemplateRepo, ['push', '-q', shipTemplateFork, `${shipTemplateHead}:refs/heads/hd-remaster-64bit`]);
+  tplGit(shipTemplateRepo, ['update-ref', 'refs/remotes/fork/main', shipTemplateHead]);
+  tplGit(shipTemplateRepo, ['update-ref', 'refs/remotes/fork/hd-remaster-64bit', shipTemplateHead]);
+  shipTemplateRepoConfig = readFileSync(join(shipTemplateRepo, '.git', 'config'), 'utf8');
+});
+
+after(() => {
+  if (shipTemplateRoot) rmSync(shipTemplateRoot, { recursive: true, force: true });
+});
+
 function createShipHarness(t, {
   branch = 'hd-remaster-64bit',
   originPushUrl = 'no_push',
   forkUrl = VALID_FORK_URL,
   forkPushUrl = null,
-  evalSource = 'console.log("stub eval: PASS");\n',
+  evalSource = DEFAULT_EVAL_SOURCE,
   preReceiveHook = null,
   shimExtra = {},
 } = {}) {
@@ -112,9 +173,7 @@ function createShipHarness(t, {
   const signalOnPushFile = join(root, 'signal-push');
 
   writeFileSync(emptyCfg, '', 'utf8');
-  mkdirSync(bareOrigin, { recursive: true });
-  mkdirSync(bareFork, { recursive: true });
-  mkdirSync(join(repo, 'tools'), { recursive: true });
+  writeFileSync(emptyCfg, '', 'utf8');
   mkdirSync(binDir, { recursive: true });
 
   const baseEnv = {
@@ -133,32 +192,64 @@ function createShipHarness(t, {
     return res;
   };
 
-  git(bareOrigin, ['init', '-q', '--bare', '-b', 'main']);
-  git(bareFork, ['init', '-q', '--bare', '-b', 'main']);
+  let initialHead;
+  if (branch === 'hd-remaster-64bit' && evalSource === DEFAULT_EVAL_SOURCE) {
+    cpSync(shipTemplateOrigin, bareOrigin, { recursive: true });
+    cpSync(shipTemplateFork, bareFork, { recursive: true });
+    cpSync(shipTemplateRepo, repo, { recursive: true });
+    initialHead = shipTemplateHead;
 
-  copyFileSync(shipSrc, join(repo, 'tools', 'flywheel-ship.mjs'));
-  writeFileSync(join(repo, 'tools', 'flywheel-eval.mjs'), evalSource, 'utf8');
-  writeFileSync(join(repo, 'README.md'), 'line 1\nline 2\n', 'utf8');
+    const canDirectConfig =
+      SIMPLE_CFG_VALUE.test(VALID_ORIGIN_URL) &&
+      (originPushUrl === null || SIMPLE_CFG_VALUE.test(originPushUrl)) &&
+      SIMPLE_CFG_VALUE.test(forkUrl) &&
+      (forkPushUrl === null || SIMPLE_CFG_VALUE.test(forkPushUrl));
 
-  git(repo, ['init', '-q', '-b', branch]);
-  git(repo, ['config', 'user.name', 'Test User']);
-  git(repo, ['config', 'user.email', 'test@example.invalid']);
-  git(repo, ['config', 'commit.gpgSign', 'false']);
-  git(repo, ['config', 'core.hooksPath', '/dev/null']);
-  git(repo, ['add', 'README.md', 'tools/flywheel-ship.mjs', 'tools/flywheel-eval.mjs']);
-  git(repo, ['commit', '-q', '-m', 'initial seed']);
-  const initialHead = git(repo, ['rev-parse', 'HEAD']).stdout.trim();
+    if (canDirectConfig) {
+      const blocks = [
+        shipTemplateRepoConfig.trimEnd(),
+        `[remote "origin"]\n\turl = ${VALID_ORIGIN_URL}\n\tfetch = +refs/heads/*:refs/remotes/origin/*${originPushUrl !== null ? `\n\tpushurl = ${originPushUrl}` : ''}`,
+        `[remote "fork"]\n\turl = ${forkUrl}\n\tfetch = +refs/heads/*:refs/remotes/fork/*${forkPushUrl !== null ? `\n\tpushurl = ${forkPushUrl}` : ''}`,
+      ];
+      writeFileSync(join(repo, '.git', 'config'), `${blocks.join('\n')}\n`, 'utf8');
+    } else {
+      git(repo, ['remote', 'add', 'origin', VALID_ORIGIN_URL]);
+      if (originPushUrl !== null) git(repo, ['remote', 'set-url', '--push', 'origin', originPushUrl]);
+      git(repo, ['remote', 'add', 'fork', forkUrl]);
+      if (forkPushUrl !== null) git(repo, ['remote', 'set-url', '--push', 'fork', forkPushUrl]);
+    }
+  } else {
+    mkdirSync(bareOrigin, { recursive: true });
+    mkdirSync(bareFork, { recursive: true });
+    mkdirSync(join(repo, 'tools'), { recursive: true });
 
-  git(repo, ['push', '-q', bareOrigin, `${initialHead}:refs/heads/main`]);
-  git(repo, ['push', '-q', bareFork, `${initialHead}:refs/heads/main`]);
-  git(repo, ['push', '-q', bareFork, `${initialHead}:refs/heads/hd-remaster-64bit`]);
+    git(bareOrigin, ['init', '-q', '--bare', '-b', 'main']);
+    git(bareFork, ['init', '-q', '--bare', '-b', 'main']);
 
-  git(repo, ['remote', 'add', 'origin', VALID_ORIGIN_URL]);
-  if (originPushUrl !== null) git(repo, ['remote', 'set-url', '--push', 'origin', originPushUrl]);
-  git(repo, ['remote', 'add', 'fork', forkUrl]);
-  if (forkPushUrl !== null) git(repo, ['remote', 'set-url', '--push', 'fork', forkPushUrl]);
-  git(repo, ['update-ref', 'refs/remotes/fork/main', initialHead]);
-  git(repo, ['update-ref', 'refs/remotes/fork/hd-remaster-64bit', initialHead]);
+    copyFileSync(shipSrc, join(repo, 'tools', 'flywheel-ship.mjs'));
+    writeFileSync(join(repo, 'tools', 'flywheel-eval.mjs'), evalSource, 'utf8');
+    writeFileSync(join(repo, 'README.md'), 'line 1\nline 2\n', 'utf8');
+
+    git(repo, ['init', '-q', '-b', branch]);
+    git(repo, ['config', 'user.name', 'Test User']);
+    git(repo, ['config', 'user.email', 'test@example.invalid']);
+    git(repo, ['config', 'commit.gpgSign', 'false']);
+    git(repo, ['config', 'core.hooksPath', '/dev/null']);
+    git(repo, ['add', 'README.md', 'tools/flywheel-ship.mjs', 'tools/flywheel-eval.mjs']);
+    git(repo, ['commit', '-q', '-m', 'initial seed']);
+    initialHead = git(repo, ['rev-parse', 'HEAD']).stdout.trim();
+
+    git(repo, ['push', '-q', bareOrigin, `${initialHead}:refs/heads/main`]);
+    git(repo, ['push', '-q', bareFork, `${initialHead}:refs/heads/main`]);
+    git(repo, ['push', '-q', bareFork, `${initialHead}:refs/heads/hd-remaster-64bit`]);
+
+    git(repo, ['remote', 'add', 'origin', VALID_ORIGIN_URL]);
+    if (originPushUrl !== null) git(repo, ['remote', 'set-url', '--push', 'origin', originPushUrl]);
+    git(repo, ['remote', 'add', 'fork', forkUrl]);
+    if (forkPushUrl !== null) git(repo, ['remote', 'set-url', '--push', 'fork', forkPushUrl]);
+    git(repo, ['update-ref', 'refs/remotes/fork/main', initialHead]);
+    git(repo, ['update-ref', 'refs/remotes/fork/hd-remaster-64bit', initialHead]);
+  }
 
   if (preReceiveHook) {
     const hook = join(bareFork, 'hooks', 'pre-receive');

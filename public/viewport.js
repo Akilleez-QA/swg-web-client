@@ -143,6 +143,7 @@ function radar(rooms, pose, heading, objects, selected) {
   }
   ctx.fill();
   for(const item of objects){
+    if(!Array.isArray(item?.position)||!Number.isFinite(item.position[0])||!Number.isFinite(item.position[2]))continue;
     if(item===selected){
       ctx.strokeStyle='#ffcf78';ctx.lineWidth=0.47;
       ctx.beginPath();ctx.arc(item.position[0],-item.position[2],1.5,0,tau);ctx.stroke();
@@ -244,19 +245,20 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   const context=canvas.getContext('webgl2',sceneContext(profile,outdoorPreview));
   if (context) {
     renderer = new THREE.WebGLRenderer({canvas,context,antialias:profile.antialias});
-    if(!profile.pixelLimit)renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+    if(!profile.pixelLimit)renderer.setPixelRatio(Number.isFinite(devicePixelRatio)&&devicePixelRatio>0?Math.min(devicePixelRatio,1.6):1);
   }
   let contact=preview && createInteriorOcclusion(THREE,renderer,profile);
   let paused='',lastNotice='';
   let contactActive=false;
   function resize() {
-    if(paused)return;
+    if(paused||signal.aborted)return;
     dirty=true;
     const {clientWidth:w,clientHeight:h}=stage;
-    projectView(camera,w/Math.max(1,h),profile,lock);
+    const valid=Number.isFinite(w)&&Number.isFinite(h)&&w>0&&h>0;
+    projectView(camera,valid?w/h:1,profile,lock);
     if(profile.pixelLimit){
-      if(w>0&&h>0)renderer?.setDrawingBufferSize(w,h,previewRatio(profile,w,h,devicePixelRatio));
-    }else renderer?.setSize(w,h,false);
+      if(valid)renderer?.setDrawingBufferSize(w,h,previewRatio(profile,w,h,devicePixelRatio));
+    }else if(valid)renderer?.setSize(w,h,false);
   }
   resize();
   const observer = new ResizeObserver(resize);
@@ -1098,10 +1100,10 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     lastMove=now;lastInput=signature;lastYaw=input.yaw;pending=true;
     const serial=++inputId;
     action({...input,inputId:serial}).then(()=>{
-      if(notice.textContent===errors.clock)status('');
+      if(!signal.aborted && serial===inputId && notice.textContent===errors.clock)status('');
     }).catch(error=>{
       if(serial!==inputId || signal.aborted)return;
-      status(Object.hasOwn(errors,error.message)?errors[error.message]:'Movement interrupted. Check your connection.');
+      status(error && Object.hasOwn(errors,error.message)?errors[error.message]:'Movement interrupted. Check your connection.');
       resetKeys();
     }).finally(()=>{if(serial===inputId)pending=false;});
   }
@@ -1223,10 +1225,12 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   return {
     model,
     previewOutfit(key) {
+      if (signal.aborted) return;
       if (preview && key) { previewKey=key; dress(player,key); }
     },
     pause() { resetKeys(); targets.dismiss(); targets.interrupt(); },
     phase(value) {
+      if(signal.aborted)return;
       phase=value;
       if(value!=='ready'){ subjects?.refresh(false); resetKeys(); targets.reset(); }
       if(value==='loading'){
@@ -1244,8 +1248,9 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       if(value==='leaving')notice.textContent='Logging out… Keep this tab open until the server confirms.';
       else status(value==='ready'?'Loading 3D view…':'Connecting to the scene…');
     },
-    environment() { void landscape?.refreshSky(); },
+    environment() { if(!signal.aborted)void landscape?.refreshSky(); },
     receive(event) {
+      if(signal.aborted)return;
       if(!event || typeof event!=='object')return;
       if(event.type==='view')view(event).catch(()=>status('Could not load this room. Check the local client data.'));
       if(event.type==='nearby')nearby(event.objects,event.player);

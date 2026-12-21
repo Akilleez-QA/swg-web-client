@@ -256,7 +256,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       updateInbox();
     } else if (letter.header) {
       mailTimer = setTimeout(() => {
-        if (currentLetter === letter) $('letter-text').textContent = 'No reply. Return to the inbox to retry.';
+        if (!signal.aborted && currentLetter === letter) $('letter-text').textContent = 'No reply. Return to the inbox to retry.';
       }, 12000);
       try { await action({ kind: 'read', id: letter.id }); }
       catch { if (!signal.aborted && currentLetter === letter) $('letter-text').textContent = 'Could not load this message.'; }
@@ -327,6 +327,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       controls();
       try {
         const result = await action({ kind:'command', text });
+        if (signal.aborted) return;
         const entry = line({ kind:'system', from:'Command', text, self:true });
         const status = node('small', 'Queued…');
         entry.append(status);
@@ -341,7 +342,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         $('speech').value = '';
         drafts.local = '';
       } catch (error) {
-        if (!signal.aborted) feedback(Object.hasOwn(errors, error.message) ? errors[error.message] : 'The command could not be sent.');
+        if (!signal.aborted) feedback(Object.hasOwn(errors, error?.message) ? errors[error.message] : 'The command could not be sent.');
       } finally {
         if (!signal.aborted) { sending = false; controls(); $('speech').focus(); }
       }
@@ -387,7 +388,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         }
       }
     } catch (error) {
-      if (!signal.aborted) feedback(Object.hasOwn(errors, error.message) ? errors[error.message] : 'No confirmation. Check before resending.');
+      if (!signal.aborted) feedback(Object.hasOwn(errors, error?.message) ? errors[error.message] : 'No confirmation. Check before resending.');
     } finally {
       if (!waiting && !signal.aborted) {
         sending = false;
@@ -510,31 +511,39 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     if (!key) throw new Error('session');
     if (!response.body) throw new Error('invalidStream');
     const stream = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    const cancelStream = () => { stream.cancel?.().catch?.(() => {}); };
+    signal.addEventListener('abort', cancelStream, { once: true });
     let partial = '';
-    while (!signal.aborted) {
-      const { value, done } = await stream.read();
-      if (done) break;
-      const rows = (partial + value).split('\n');
-      partial = rows.pop();
-      for (const row of rows) {
-        if (!row || signal.aborted) continue;
-        let event;
-        try { event=JSON.parse(row); }
-        catch { return finish('invalidStream'); }
-        if (!event || typeof event !== 'object') return finish('invalidStream');
-        try { receive(event); }
-        catch (error) {
-          // Report the stage and code location without including game messages or credentials.
-          const location=error.stack?.match(/[\w-]+\.js:\d+:\d+/)?.[0];
-          console.error('World update failed',phase,event?.type,error.name,location);
-          return finish('clientEvent');
+    let eof = false;
+    try {
+      while (!signal.aborted) {
+        const { value, done } = await stream.read();
+        if (done) { eof = true; break; }
+        const rows = (partial + value).split('\n');
+        partial = rows.pop();
+        for (const row of rows) {
+          if (!row || signal.aborted) continue;
+          let event;
+          try { event=JSON.parse(row); }
+          catch { return finish('invalidStream'); }
+          if (!event || typeof event !== 'object') return finish('invalidStream');
+          try { receive(event); }
+          catch (error) {
+            // Report the stage and code location without including game messages or credentials.
+            const location=error.stack?.match(/[\w-]+\.js:\d+:\d+/)?.[0];
+            console.error('World update failed',phase,event?.type,error.name,location);
+            return finish('clientEvent');
+          }
         }
       }
+    } finally {
+      signal.removeEventListener('abort', cancelStream);
+      if (!eof) cancelStream();
     }
     if (!signal.aborted) finish(partial ? 'invalidStream' : 'lost');
   } catch (error) {
     if (signal.aborted) return;
-    if (!Object.hasOwn(errors,error.message)) console.error('World stream failed',phase,error.name);
-    finish(error.message);
+    if (!Object.hasOwn(errors,error?.message)) console.error('World stream failed',phase,error?.name);
+    finish(error?.message);
   }
 }

@@ -274,10 +274,13 @@ function assertCleanTelemetry(telemetry, { extraForbidden = [] } = {}) {
       `stage ${key} must be null or non-negative finite number, got ${String(val)}`);
   }
 
+  // Stage timings are strictly validated above as null or finite non-negative numbers.
+  // Exclude them from substring matching so e.g. `"cfgsMs":0.404` cannot falsely match `"404"`.
+  const { stages: _stages, ...nonTimingTelemetry } = telemetry;
   const serialized = JSON.stringify(telemetry);
-  const serializedLower = serialized.toLowerCase();
+  const nonTimingLower = JSON.stringify(nonTimingTelemetry).toLowerCase();
   for (const forbidden of [...BASE_FORBIDDEN, ...extraForbidden]) {
-    assert.equal(serializedLower.includes(forbidden.toLowerCase()), false,
+    assert.equal(nonTimingLower.includes(forbidden.toLowerCase()), false,
       `telemetry leaked "${forbidden}": ${serialized}`);
   }
 }

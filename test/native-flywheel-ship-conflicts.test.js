@@ -1,9 +1,10 @@
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -183,6 +184,71 @@ function assertNoOriginPush(gitCalls, bareOrigin, initialHead, runGit) {
   assert.equal(runGit(bareOrigin, ['rev-parse', 'refs/heads/main']), initialHead, 'bare origin must remain untouched');
 }
 
+const SIMPLE_CFG_VALUE = /^[A-Za-z0-9._:/@+-]+$/;
+let conflictTemplateRoot;
+let conflictTemplateOrigin;
+let conflictTemplateFork;
+let conflictTemplateRepo;
+let conflictTemplateSibling;
+let conflictTemplateHead;
+let conflictTemplateRepoConfig;
+
+before(() => {
+  conflictTemplateRoot = mkdtempSync(join(tmpdir(), 'swg-ship-conflicts-tpl-'));
+  const emptyCfg = join(conflictTemplateRoot, 'empty.gitconfig');
+  writeFileSync(emptyCfg, '', 'utf8');
+  conflictTemplateOrigin = join(conflictTemplateRoot, 'origin.git');
+  conflictTemplateFork = join(conflictTemplateRoot, 'fork.git');
+  conflictTemplateRepo = join(conflictTemplateRoot, 'repo');
+  conflictTemplateSibling = join(conflictTemplateRoot, 'sibling');
+  mkdirSync(conflictTemplateOrigin, { recursive: true });
+  mkdirSync(conflictTemplateFork, { recursive: true });
+  mkdirSync(join(conflictTemplateRepo, 'tools'), { recursive: true });
+
+  const tplEnv = {
+    ...CPU_ENV,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: emptyCfg,
+    GIT_TERMINAL_PROMPT: '0',
+  };
+  const runTplGit = (cwd, args) => {
+    const res = spawnSync(REAL_GIT, ['-C', cwd, ...args], { encoding: 'utf8', env: tplEnv });
+    assert.equal(res.status, 0, `template git ${args.join(' ')} failed:\n${res.stdout}\n${res.stderr}`);
+    return (res.stdout || '').trim();
+  };
+
+  runTplGit(conflictTemplateOrigin, ['init', '-q', '--bare', '-b', 'main']);
+  runTplGit(conflictTemplateFork, ['init', '-q', '--bare', '-b', 'main']);
+
+  copyFileSync(shipSrc, join(conflictTemplateRepo, 'tools', 'flywheel-ship.mjs'));
+  writeFileSync(join(conflictTemplateRepo, 'tools', 'flywheel-eval.mjs'), STUB_EVAL_SOURCE, 'utf8');
+  writeFileSync(join(conflictTemplateRepo, 'README.md'), 'line 1\nline 2\n', 'utf8');
+
+  runTplGit(conflictTemplateRepo, ['init', '-q', '-b', 'hd-remaster-64bit']);
+  runTplGit(conflictTemplateRepo, ['config', 'user.name', 'Conflict Test']);
+  runTplGit(conflictTemplateRepo, ['config', 'user.email', 'conflict-test@example.invalid']);
+  runTplGit(conflictTemplateRepo, ['config', 'commit.gpgSign', 'false']);
+  runTplGit(conflictTemplateRepo, ['config', 'core.hooksPath', '/dev/null']);
+  runTplGit(conflictTemplateRepo, ['add', 'README.md', 'tools/flywheel-ship.mjs', 'tools/flywheel-eval.mjs']);
+  runTplGit(conflictTemplateRepo, ['commit', '-q', '-m', 'initial seed']);
+
+  conflictTemplateHead = runTplGit(conflictTemplateRepo, ['rev-parse', 'HEAD']);
+  runTplGit(conflictTemplateRepo, ['push', '-q', conflictTemplateOrigin, `${conflictTemplateHead}:refs/heads/main`]);
+  runTplGit(conflictTemplateRepo, ['push', '-q', conflictTemplateFork, `${conflictTemplateHead}:refs/heads/main`]);
+  runTplGit(conflictTemplateRepo, ['push', '-q', conflictTemplateFork, `${conflictTemplateHead}:refs/heads/hd-remaster-64bit`]);
+  conflictTemplateRepoConfig = readFileSync(join(conflictTemplateRepo, '.git', 'config'), 'utf8');
+
+  runTplGit(conflictTemplateRoot, ['clone', '-q', '--branch', 'main', conflictTemplateFork, conflictTemplateSibling]);
+  runTplGit(conflictTemplateSibling, ['config', 'user.name', 'Fork Peer']);
+  runTplGit(conflictTemplateSibling, ['config', 'user.email', 'peer@example.invalid']);
+  runTplGit(conflictTemplateSibling, ['config', 'commit.gpgSign', 'false']);
+  runTplGit(conflictTemplateSibling, ['config', 'core.hooksPath', '/dev/null']);
+});
+
+after(() => {
+  if (conflictTemplateRoot) rmSync(conflictTemplateRoot, { recursive: true, force: true });
+});
+
 function createConflictHarness(t, {
   originUrl = VALID_ORIGIN_URL,
   originPushUrl = 'no_push',
@@ -211,10 +277,10 @@ function createConflictHarness(t, {
   const shimScriptPath = join(dir, 'git-shim.mjs');
 
   writeFileSync(emptyCfg, '', 'utf8');
-  mkdirSync(bareOrigin, { recursive: true });
-  mkdirSync(bareFork, { recursive: true });
-  mkdirSync(join(repo, 'tools'), { recursive: true });
   mkdirSync(binDir, { recursive: true });
+  cpSync(conflictTemplateOrigin, bareOrigin, { recursive: true });
+  cpSync(conflictTemplateFork, bareFork, { recursive: true });
+  cpSync(conflictTemplateRepo, repo, { recursive: true });
 
   const baseEnv = {
     ...CPU_ENV,
@@ -232,52 +298,59 @@ function createConflictHarness(t, {
     return (res.stdout || '').trim();
   }
 
-  runGit(bareOrigin, ['init', '-q', '--bare', '-b', 'main']);
-  runGit(bareFork, ['init', '-q', '--bare', '-b', 'main']);
+  const initialHead = conflictTemplateHead;
 
-  copyFileSync(shipSrc, join(repo, 'tools', 'flywheel-ship.mjs'));
-  writeFileSync(join(repo, 'tools', 'flywheel-eval.mjs'), STUB_EVAL_SOURCE, 'utf8');
-  writeFileSync(join(repo, 'README.md'), 'line 1\nline 2\n', 'utf8');
+  const canDirectConfig =
+    (originUrl === null || SIMPLE_CFG_VALUE.test(originUrl)) &&
+    (originPushUrl === null || SIMPLE_CFG_VALUE.test(originPushUrl)) &&
+    extraOriginPushUrls.every(u => SIMPLE_CFG_VALUE.test(u)) &&
+    (!includeFork || (SIMPLE_CFG_VALUE.test(forkUrl) && (forkPushUrl === null || SIMPLE_CFG_VALUE.test(forkPushUrl))));
 
-  runGit(repo, ['init', '-q', '-b', 'hd-remaster-64bit']);
-  runGit(repo, ['config', 'user.name', 'Conflict Test']);
-  runGit(repo, ['config', 'user.email', 'conflict-test@example.invalid']);
-  runGit(repo, ['config', 'commit.gpgSign', 'false']);
-  runGit(repo, ['config', 'core.hooksPath', '/dev/null']);
-  runGit(repo, ['add', 'README.md', 'tools/flywheel-ship.mjs', 'tools/flywheel-eval.mjs']);
-  runGit(repo, ['commit', '-q', '-m', 'initial seed']);
-
-  const initialHead = runGit(repo, ['rev-parse', 'HEAD']);
-
-  // Seed bare remotes directly with real git (zero network).
-  runGit(repo, ['push', '-q', bareOrigin, `${initialHead}:refs/heads/main`]);
-  runGit(repo, ['push', '-q', bareFork, `${initialHead}:refs/heads/main`]);
-  runGit(repo, ['push', '-q', bareFork, `${initialHead}:refs/heads/hd-remaster-64bit`]);
-
-  if (originUrl !== null) {
-    runGit(repo, ['remote', 'add', 'origin', originUrl]);
-    if (originPushUrl !== null) {
-      runGit(repo, ['remote', 'set-url', '--push', 'origin', originPushUrl]);
+  if (canDirectConfig) {
+    const blocks = [conflictTemplateRepoConfig.trimEnd()];
+    if (originUrl !== null) {
+      const pushLines = [];
+      if (originPushUrl !== null) pushLines.push(`\tpushurl = ${originPushUrl}`);
+      for (const extra of extraOriginPushUrls) pushLines.push(`\tpushurl = ${extra}`);
+      blocks.push(`[remote "origin"]\n\turl = ${originUrl}\n\tfetch = +refs/heads/*:refs/remotes/origin/*${pushLines.length ? `\n${pushLines.join('\n')}` : ''}`);
     }
-    for (const extra of extraOriginPushUrls) {
-      runGit(repo, ['remote', 'set-url', '--add', '--push', 'origin', extra]);
+    if (includeFork) {
+      blocks.push(`[remote "fork"]\n\turl = ${forkUrl}\n\tfetch = +refs/heads/*:refs/remotes/fork/*${forkPushUrl !== null ? `\n\tpushurl = ${forkPushUrl}` : ''}`);
+      const forkRefsDir = join(repo, '.git', 'refs', 'remotes', 'fork');
+      mkdirSync(forkRefsDir, { recursive: true });
+      writeFileSync(join(forkRefsDir, 'main'), `${initialHead}\n`, 'utf8');
+      writeFileSync(join(forkRefsDir, 'hd-remaster-64bit'), `${initialHead}\n`, 'utf8');
     }
-  }
-  if (includeFork) {
-    runGit(repo, ['remote', 'add', 'fork', forkUrl]);
-    if (forkPushUrl !== null) {
-      runGit(repo, ['remote', 'set-url', '--push', 'fork', forkPushUrl]);
+    writeFileSync(join(repo, '.git', 'config'), `${blocks.join('\n')}\n`, 'utf8');
+  } else {
+    if (originUrl !== null) {
+      runGit(repo, ['remote', 'add', 'origin', originUrl]);
+      if (originPushUrl !== null) {
+        runGit(repo, ['remote', 'set-url', '--push', 'origin', originPushUrl]);
+      }
+      for (const extra of extraOriginPushUrls) {
+        runGit(repo, ['remote', 'set-url', '--add', '--push', 'origin', extra]);
+      }
     }
-    runGit(repo, ['update-ref', 'refs/remotes/fork/main', initialHead]);
-    runGit(repo, ['update-ref', 'refs/remotes/fork/hd-remaster-64bit', initialHead]);
+    if (includeFork) {
+      runGit(repo, ['remote', 'add', 'fork', forkUrl]);
+      if (forkPushUrl !== null) {
+        runGit(repo, ['remote', 'set-url', '--push', 'fork', forkPushUrl]);
+      }
+      runGit(repo, ['update-ref', 'refs/remotes/fork/main', initialHead]);
+      runGit(repo, ['update-ref', 'refs/remotes/fork/hd-remaster-64bit', initialHead]);
+    }
   }
 
   if (withSibling) {
-    runGit(dir, ['clone', '-q', '--branch', 'main', bareFork, siblingClone]);
-    runGit(siblingClone, ['config', 'user.name', 'Fork Peer']);
-    runGit(siblingClone, ['config', 'user.email', 'peer@example.invalid']);
-    runGit(siblingClone, ['config', 'commit.gpgSign', 'false']);
-    runGit(siblingClone, ['config', 'core.hooksPath', '/dev/null']);
+    cpSync(conflictTemplateSibling, siblingClone, { recursive: true });
+    if (SIMPLE_CFG_VALUE.test(bareFork)) {
+      const siblingCfgPath = join(siblingClone, '.git', 'config');
+      const siblingCfg = readFileSync(siblingCfgPath, 'utf8');
+      writeFileSync(siblingCfgPath, siblingCfg.replace(`url = ${conflictTemplateFork}`, `url = ${bareFork}`), 'utf8');
+    } else {
+      runGit(siblingClone, ['remote', 'set-url', 'origin', bareFork]);
+    }
   }
 
   writeFileSync(shimCfgPath, JSON.stringify({

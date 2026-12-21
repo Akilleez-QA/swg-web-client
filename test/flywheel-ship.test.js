@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -143,12 +144,54 @@ process.exit(res.status ?? 1);
 
 let suiteRoot;
 let emptyGitConfig;
+let templateOrigin;
+let templateFork;
+let templateRepo;
+let templateSibling;
+let templateHead;
+let templateRepoConfig;
 let counter = 0;
+
+const SIMPLE_CFG_VALUE = /^[A-Za-z0-9._:/@+-]+$/;
 
 before(() => {
   suiteRoot = mkdtempSync(join(tmpdir(), 'swg-flywheel-ship-test-'));
   emptyGitConfig = join(suiteRoot, 'empty.gitconfig');
   writeFileSync(emptyGitConfig, '', 'utf8');
+
+  const tplRoot = join(suiteRoot, 'template');
+  templateOrigin = join(tplRoot, 'origin.git');
+  templateFork = join(tplRoot, 'fork.git');
+  templateRepo = join(tplRoot, 'repo');
+  templateSibling = join(tplRoot, 'sibling');
+  mkdirSync(templateOrigin, { recursive: true });
+  mkdirSync(templateFork, { recursive: true });
+  mkdirSync(join(templateRepo, 'tools'), { recursive: true });
+
+  runRealGit(templateOrigin, ['init', '--bare', '-b', 'main']);
+  runRealGit(templateFork, ['init', '--bare', '-b', 'main']);
+
+  copyFileSync(shipSrc, join(templateRepo, 'tools', 'flywheel-ship.mjs'));
+  writeFileSync(join(templateRepo, 'tools', 'flywheel-eval.mjs'), STUB_EVAL_SOURCE, 'utf8');
+  writeFileSync(join(templateRepo, 'README.md'), 'line 1\nline 2\n', 'utf8');
+
+  runRealGit(templateRepo, ['init', '-b', 'hd-remaster-64bit']);
+  runRealGit(templateRepo, ['config', 'user.name', 'Test User']);
+  runRealGit(templateRepo, ['config', 'user.email', 'test@example.invalid']);
+  runRealGit(templateRepo, ['add', 'README.md', 'tools/flywheel-ship.mjs', 'tools/flywheel-eval.mjs']);
+  runRealGit(templateRepo, ['commit', '-m', 'initial commit']);
+
+  templateHead = runRealGit(templateRepo, ['rev-parse', 'HEAD']);
+  runRealGit(templateRepo, ['push', templateOrigin, `${templateHead}:refs/heads/main`]);
+  runRealGit(templateRepo, ['push', templateFork, `${templateHead}:refs/heads/main`]);
+  runRealGit(templateRepo, ['push', templateFork, `${templateHead}:refs/heads/hd-remaster-64bit`]);
+  runRealGit(templateRepo, ['update-ref', 'refs/remotes/fork/main', templateHead]);
+  runRealGit(templateRepo, ['update-ref', 'refs/remotes/fork/hd-remaster-64bit', templateHead]);
+  templateRepoConfig = readFileSync(join(templateRepo, '.git', 'config'), 'utf8');
+
+  runRealGit(tplRoot, ['clone', '--branch', 'main', templateFork, templateSibling]);
+  runRealGit(templateSibling, ['config', 'user.name', 'Fork Peer']);
+  runRealGit(templateSibling, ['config', 'user.email', 'peer@example.invalid']);
 });
 
 after(() => {
@@ -200,44 +243,44 @@ function createHarness({
   const nonRaceFailFile = join(root, 'non-race-fail');
   const siblingClone = join(root, 'sibling');
 
-  mkdirSync(bareOrigin, { recursive: true });
-  mkdirSync(bareFork, { recursive: true });
-  mkdirSync(join(repo, 'tools'), { recursive: true });
   mkdirSync(binDir, { recursive: true });
+  cpSync(templateOrigin, bareOrigin, { recursive: true });
+  cpSync(templateFork, bareFork, { recursive: true });
+  cpSync(templateRepo, repo, { recursive: true });
 
-  runRealGit(bareOrigin, ['init', '--bare', '-b', 'main']);
-  runRealGit(bareFork, ['init', '--bare', '-b', 'main']);
+  const initialHead = templateHead;
 
-  copyFileSync(shipSrc, join(repo, 'tools', 'flywheel-ship.mjs'));
-  writeFileSync(join(repo, 'tools', 'flywheel-eval.mjs'), STUB_EVAL_SOURCE, 'utf8');
-  writeFileSync(join(repo, 'README.md'), 'line 1\nline 2\n', 'utf8');
+  const canDirectConfig =
+    SIMPLE_CFG_VALUE.test(bareOrigin) &&
+    SIMPLE_CFG_VALUE.test(originPushUrl) &&
+    SIMPLE_CFG_VALUE.test(forkUrl) &&
+    (forkPushUrl === null || SIMPLE_CFG_VALUE.test(forkPushUrl));
 
-  runRealGit(repo, ['init', '-b', 'hd-remaster-64bit']);
-  runRealGit(repo, ['config', 'user.name', 'Test User']);
-  runRealGit(repo, ['config', 'user.email', 'test@example.invalid']);
-  runRealGit(repo, ['add', 'README.md', 'tools/flywheel-ship.mjs', 'tools/flywheel-eval.mjs']);
-  runRealGit(repo, ['commit', '-m', 'initial commit']);
-
-  const initialHead = runRealGit(repo, ['rev-parse', 'HEAD']);
-
-  // Seed bare remotes directly with real git (zero network).
-  runRealGit(repo, ['push', bareOrigin, `${initialHead}:refs/heads/main`]);
-  runRealGit(repo, ['push', bareFork, `${initialHead}:refs/heads/main`]);
-  runRealGit(repo, ['push', bareFork, `${initialHead}:refs/heads/hd-remaster-64bit`]);
-
-  runRealGit(repo, ['remote', 'add', 'origin', bareOrigin]);
-  runRealGit(repo, ['remote', 'set-url', '--push', 'origin', originPushUrl]);
-  runRealGit(repo, ['remote', 'add', 'fork', forkUrl]);
-  if (forkPushUrl !== null) {
-    runRealGit(repo, ['remote', 'set-url', '--push', 'fork', forkPushUrl]);
+  if (canDirectConfig) {
+    const blocks = [
+      templateRepoConfig.trimEnd(),
+      `[remote "origin"]\n\turl = ${bareOrigin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\tpushurl = ${originPushUrl}`,
+      `[remote "fork"]\n\turl = ${forkUrl}\n\tfetch = +refs/heads/*:refs/remotes/fork/*${forkPushUrl !== null ? `\n\tpushurl = ${forkPushUrl}` : ''}`,
+    ];
+    writeFileSync(join(repo, '.git', 'config'), `${blocks.join('\n')}\n`, 'utf8');
+  } else {
+    runRealGit(repo, ['remote', 'add', 'origin', bareOrigin]);
+    runRealGit(repo, ['remote', 'set-url', '--push', 'origin', originPushUrl]);
+    runRealGit(repo, ['remote', 'add', 'fork', forkUrl]);
+    if (forkPushUrl !== null) {
+      runRealGit(repo, ['remote', 'set-url', '--push', 'fork', forkPushUrl]);
+    }
   }
-  runRealGit(repo, ['update-ref', 'refs/remotes/fork/main', initialHead]);
-  runRealGit(repo, ['update-ref', 'refs/remotes/fork/hd-remaster-64bit', initialHead]);
 
   if (withSibling) {
-    runRealGit(root, ['clone', '--branch', 'main', bareFork, siblingClone]);
-    runRealGit(siblingClone, ['config', 'user.name', 'Fork Peer']);
-    runRealGit(siblingClone, ['config', 'user.email', 'peer@example.invalid']);
+    cpSync(templateSibling, siblingClone, { recursive: true });
+    if (SIMPLE_CFG_VALUE.test(bareFork)) {
+      const siblingCfgPath = join(siblingClone, '.git', 'config');
+      const siblingCfg = readFileSync(siblingCfgPath, 'utf8');
+      writeFileSync(siblingCfgPath, siblingCfg.replace(`url = ${templateFork}`, `url = ${bareFork}`), 'utf8');
+    } else {
+      runRealGit(siblingClone, ['remote', 'set-url', 'origin', bareFork]);
+    }
   }
 
   const shimCfg = {
