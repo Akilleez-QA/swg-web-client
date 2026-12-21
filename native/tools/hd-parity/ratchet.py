@@ -32,7 +32,7 @@ SEQUENTIAL_IDS = {"divergence"}
 SEV_BUCKET = {"player-visible": "pv", "player": "pv", "pv": "pv", "latent": "latent", "internal": "latent",
               "cosmetic-log": "cosmetic", "cosmetic": "cosmetic", "debug": "cosmetic", "dev": "cosmetic", "log": "cosmetic"}
 CLOSED_BY_CENSUS = {"match", "same", "identical", "parity", "honoured", "honored", "compiled", "archive-present"}        # generator itself proved no divergence
-PASS_RE = re.compile(r"passed \(0 failures\)|\b\d+ checks, 0 failures|^\S+: ok\s*$|^\S+ passed\s*$", re.M)
+PASS_RE = re.compile(r"passed \(0 failures\)|\b\d+ checks, 0 failures|^\S+: ok\s*$|^\S+: PASS\s*$|^\S+ passed\s*$", re.M)
 FAIL_RE = re.compile(r"\bFAIL(ED|URE)?\b|\b[1-9]\d* failures?\b|\bAborted\b|RuntimeError", re.M)
 # Flywheel (2026-12-21): a test:<name> log must carry the flywheel/prove.sh stamp naming the tree being ratcheted
 # (first line `# flywheel-proof tree=<tree basename> set=<set id> ...`), so a log from an older tree or an ad-hoc

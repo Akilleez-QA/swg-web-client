@@ -31,7 +31,7 @@ import argparse, collections, hashlib, os, re, subprocess, sys
 
 ap = argparse.ArgumentParser()
 for a in ['port-base', 'portdiff', 'tree', 'native-log', 'native-sha', 'set', 'gfx', 'renderer', 'dpvs', 'app-script', 'units', 'linkmap', 'stubs',
-          'exclude', 'master', 'native-src', 'out', 'nm', 'ar']:
+          'exclude', 'master', 'native-src', 'out', 'nm', 'ar', 'gfx-paths', 'renderer-archive']:
     ap.add_argument('--' + a, default='')
 A = ap.parse_args()
 TREE = os.path.realpath(A.tree)
@@ -98,7 +98,8 @@ for a in sorted(os.listdir(setdir)):
         add(rel, os.path.basename(setdir) + '/' + a, m)
 if A.gfx:
     gdir = os.path.realpath(A.gfx)
-    paths = [l.strip() for l in open(os.path.join(gdir, 'paths'))] if os.path.exists(os.path.join(gdir, 'paths')) else []
+    pfile = A.gfx_paths or os.path.join(gdir, 'paths')   # --gfx-paths: member->source list kept outside a sealed set
+    paths = [l.strip() for l in open(pfile)] if os.path.exists(pfile) else []
     byname = {os.path.basename(p).rsplit('.', 1)[0]: p for p in paths}
     for a in sorted(os.listdir(gdir)):
         if a.endswith('.a'):
@@ -109,8 +110,9 @@ if A.dpvs:
 renderer_src = ''
 if A.renderer:
     renderer_src = os.path.join(A.renderer, 'draw/WebGL.cpp')
-    add('renderer:draw/WebGL.cpp', 'renderer:' + A.renderer.split('/qualification/')[-1] + '/libswg_webgl.a', 'WebGL.o')
-    add('renderer:source/Profile.cpp', 'renderer:' + A.renderer.split('/qualification/')[-1] + '/libswg_webgl.a', 'Profile.o')
+    rarch = A.renderer_archive or (A.renderer + '/libswg_webgl.a')
+    add('renderer:draw/WebGL.cpp', 'renderer:' + rarch.split('/qualification/')[-1], 'WebGL.o')
+    add('renderer:source/Profile.cpp', 'renderer:' + rarch.split('/qualification/')[-1], 'Profile.o')
 if A.app_script:
     txt = open(A.app_script).read()
     for m in re.finditer(r'\$A/(src/\S+?\.cpp)', txt): add('game/client/application/SwgClient/' + m.group(1), 'app', 'direct .o')
@@ -119,7 +121,7 @@ if A.app_script:
 override = {}
 if A.units and os.path.isdir(A.units):
     for f in os.listdir(A.units):
-        if f.endswith('.cpp'): override[f[:-4].lower()] = os.path.join(A.units, f)
+        if f.endswith('.cpp'): override[f[:-4].lower()] = os.path.realpath(os.path.join(A.units, f))
 
 excluded = set(l.strip() for l in open(A.exclude)) if A.exclude and os.path.exists(A.exclude) else set()
 

@@ -454,6 +454,20 @@ namespace
                 for (int k = 0; k < taps; ++k) kernel[p][k] = float(kernel[p][k] / sum);   // unity DC gain
             }
         }
+        // Output position between bus frames n and n+1 (frac = busTime - n, in [0, 1) as a double) -> the two kernel
+        // rows to blend (r0, r1) and the blend t. float(frac) rounds up to 1.0f for frac >= 1 - 2^-25, which made the
+        // row index phases and read kernel[phases + 1], one row past the table (E5-419/06). Row phases is exactly
+        // position 1, so that case uses it alone (r0 = r1 = phases, t = 0): the coefficients the float phase names.
+        // Every other phase gives the same rows and t as before.
+        static void phaseOf(double frac, int &r0, int &r1, float &t)
+        {
+            float const phase = float(frac) * phases;
+            int const p = int(phase);
+            t = phase - float(p);
+            if (p >= phases) { r0 = r1 = phases; t = 0.0f; }
+            else if (p < 0) { r0 = r1 = 0; t = 0.0f; }
+            else { r0 = p; r1 = p + 1; }
+        }
     };
 
     // Listener and driver-wide 3D state, read by every voice during a mix.
@@ -1416,10 +1430,10 @@ namespace GameAudio
                 renderBus(g.bus + g.busCount*channels, unsigned(need));
                 g.busCount += need;
             }
-            float const phase = float(g.busTime - n) * OutputResampler::phases;
-            int const p = int(phase);
-            float const t = phase - p;
-            const float *k0 = g.resampler.kernel[p], *k1 = g.resampler.kernel[p + 1];
+            int r0, r1;
+            float t;
+            OutputResampler::phaseOf(g.busTime - n, r0, r1, t);
+            const float *k0 = g.resampler.kernel[r0], *k1 = g.resampler.kernel[r1];
             const float *src = g.bus + (n - OutputResampler::half + 1)*channels;
             if (channels == 2)
             {

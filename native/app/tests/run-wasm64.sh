@@ -31,11 +31,27 @@ run() { # name sources...
 }
 emcc $CFLAGS -I$R/wasm/win32/include -O2 -c $T/crtnames_c_test.c -o $OUT/crtnames_c_test.o 2> $OUT/crtnames_c.build.log
 run crtnames_test $T/crtnames_test.cpp $OUT/crtnames_c_test.o
-for t in queue_test guard_test tick_test win32add_test crt_test snprintf_test thread_test wide_test crtlong_test crtformat_test sysparity_test mxcsr_ftz_test win32input_test mathoverload_test abi64_test textmanager_npos_test remotedebug_npos_test ${EXTRA_TESTS:-}; do run $t $T/$t.cpp; done
+for t in queue_test guard_test tick_test win32add_test crt_test snprintf_test thread_test wide_test crtlong_test crtformat_test sysparity_test mxcsr_ftz_test win32input_test mathoverload_test abi64_test textmanager_npos_test remotedebug_npos_test debughelp_test voicechat_npos_test ${EXTRA_TESTS:-}; do run $t $T/$t.cpp; done
 # joystick_test runs in its dedicated joystick runner (needs swg_input.h + joystick_pre.js).
 # Tests with their own build script (<name>.sh: LIBDIR and SWG_SRC_TREE as here; exit 0 = pass).
-for t in audio_exit_order_test audio_nextgen_fallback_test audio_speaker_device_test audio_movie_stream_test; do
+for t in audio_exit_order_test audio_nextgen_fallback_test audio_speaker_device_test audio_movie_stream_test audio_resampler_phase_test; do
   if LIBDIR=$L bash $T/$t.sh > $OUT/$t.script.log 2>&1; then summary="$summary $t=PASS"; else summary="$summary $t=FAIL"; rc=1; fi
 done
+# SYS sweep (21 Dec 2026): row-proof tests with their own runner script. Each runs in its own work dir $OUT/sys/<name>
+# (net_winsock64_test empties its build dir) with OUT/LIBDIR/SWG_SRC_TREE as here, and <name>.out is copied to
+# $OUT/<name>.out, which flywheel/prove.sh harvests and stamps (ratchet test:<name> proofs need that stamp).
+# HEAVY_RUN_CHILD=1: this runner already holds the heavy-run slot. crt_snprintf_msvc_test uses the installed
+# WasmCrtSnprintf once the tree has it (STAGED= ), else the STLport-CRT staged copy.
+if [ "$V" = 64 ]; then
+  _crt_staged=""; [ -f $R/engine/shared/library/sharedFoundation/src/linux/WasmCrtSnprintf.cpp ] || _crt_staged=$M/logs/hd-parity/rows/STLport-CRT/staged/platform
+  for t in lglcd_test:$M/logs/p11/lglcd.sh stlport_mt_test:$T/stlport_mt_test.sh crt_snprintf_msvc_test:$T/crt_snprintf_msvc_test.sh \
+           net_winsock64_test:$T/net_winsock64_test.sh osfile_errors_test:$T/run-osfile-errors64.sh \
+           collision_twist_test:$T/run-collision-twist64.sh nextgen_save_test:$T/run-nextgen-save64.sh userfs_clean_test:$T/userfs_clean_test.sh; do
+    n=${t%%:*}; s=${t#*:}; d=$OUT/sys/$n; rm -rf $d; mkdir -p $d
+    if LIBDIR=$L OUT=$d HEAVY_RUN_CHILD=1 STAGED=$_crt_staged timeout 1200 bash $s > $OUT/$n.script.log 2>&1 && [ -s $d/$n.out ]; then
+      summary="$summary $n=PASS"; else summary="$summary $n=FAIL"; rc=1; fi
+    [ -f $d/$n.out ] && cp -p $d/$n.out $OUT/$n.out
+  done
+fi
 echo "wasm$V tests ($L, tree ${SWG_SRC_TREE:-live src}):$summary"
 exit $rc

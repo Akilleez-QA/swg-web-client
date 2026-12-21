@@ -6,10 +6,13 @@
 // (not linked from R3-LINK) so its definitions precede sharedDebug.a's RemoteDebug.o; RD_SRC overrides it (negative control).
 #include "sharedFoundation/FirstSharedFoundation.h"
 #include "sharedDebug/RemoteDebug.h"
-#ifndef RD_SRC
-#define RD_SRC "${SWG_PORT_ROOT}/patches/engine/shared/library/sharedDebug/src/shared/RemoteDebug.cpp"
-#endif
+// SYS sweep (21 Dec 2026): the default is the RemoteDebug.cpp of the tree under test (SWG_SRC_TREE, via sharedDebug's
+// public include dir), not live patches/, so a stamped run proves the frozen tree's file.
+#ifdef RD_SRC
 #include RD_SRC
+#else
+#include "sharedDebug/../../../src/shared/RemoteDebug.cpp"
+#endif
 #include <cstdio>
 #include <string>
 
@@ -20,8 +23,8 @@ namespace
 	void cl() {}
 	void sd(void *, uint32) {}
 	void rdy() {}
-	int fail = 0;
-	void check(bool ok, const char *what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++fail; }
+	int fail = 0, checks = 0;
+	void check(bool ok, const char *what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); ++checks; if (!ok) ++fail; }
 }
 
 struct Probe : RemoteDebug
@@ -66,6 +69,6 @@ int main()
 	check(Probe::findVariable("player\\speed") >= 0, "registerVariable(\"player\\\\speed\") found");
 	check(Probe::findVariable("speed") != Probe::findVariable("player\\speed"), "distinct variable numbers");
 
-	std::printf("remotedebug_npos_test: %s\n", fail ? "FAIL" : "PASS");
+	std::printf("remotedebug_npos_test: %d checks, %d failures\n", checks, fail);
 	return fail ? 1 : 0;
 }

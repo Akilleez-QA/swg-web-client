@@ -106,6 +106,9 @@ for d in (m.group(1).split(';') if m else []):
     p = os.path.normpath(os.path.join(b, d))
     # A vcxproj src/win32 include dir means this platform's directory (as the native Linux build used src/linux).
     if p.endswith('/src/win32'): p = p[:-len('win32')] + 'linux'
+    # SDK burn-down: drop vcxproj include dirs of SDKs that sdk-replacements/ now covers (vivox, lcdui, trackIR,
+    # libMozilla), so a header we did not write fails to compile instead of being read from the vendor tree.
+    if re.search(r'/external/3rd/library/(vivox|lcdui|lcdui_src/src/win32|libMozilla|trackIR)(/|$)', p, re.I): continue
     if os.path.isdir(p): out.append('-I' + p)
 print(' '.join(out))
 PY
