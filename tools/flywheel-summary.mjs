@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+// Strictly read-only Markdown summary of recent flywheel history runs and origin=no_push guard status.
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runGateRemotes } from './flywheel-remotes.mjs';
+
+const thisFile = fileURLToPath(import.meta.url);
+const defaultRepoRoot = resolve(dirname(thisFile), '..');
+const defaultHistoryRel = join('.local', 'flywheel', 'history.jsonl');
+const DEFAULT_LIMIT = 10;
+
+const USAGE = `Usage: node tools/flywheel-summary.mjs [options]
+
+Strictly read-only summary of flywheel runs and origin=no_push guard status.
+
+Options:
+  --history <path>  Path to history.jsonl (default: .local/flywheel/history.jsonl)
+  --limit <n>       Show last N runs (0 = all, default: ${DEFAULT_LIMIT})
+  --repo <path>     Git repository to inspect for guard status (default: repo root)
+  -h, --help        Show this help message
+`;
+
+export function parseArgs(argv) {
+  const out = {
+    history: null,
+    limit: DEFAULT_LIMIT,
+    repo: null,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const raw = argv[i];
+    if (raw === '-h' || raw === '--help') {
+      out.help = true;
+      continue;
+    }
+    if (!raw.startsWith('--')) {
+      throw Error(`Unexpected argument: ${raw}`);
+    }
+    const eq = raw.indexOf('=');
+    const key = eq === -1 ? raw.slice(2) : raw.slice(2, eq);
+    const hasInline = eq !== -1;
+    let value;
+    if (hasInline) {
+      value = raw.slice(eq + 1);
+    } else {
+      value = argv[i + 1];
+      i++;
+    }
+    if (value === undefined || value === '' || (!hasInline && value.startsWith('--'))) {
+      throw Error(`Missing value for --${key}`);
+    }
+    if (key === 'history') {
+      out.history = value;
+    } else if (key === 'repo') {
+      out.repo = value;
+    } else if (key === 'limit') {
+      if (!/^\d+$/.test(value)) {
+        throw Error(`Invalid --limit value: ${value} (expected non-negative integer)`);
+      }
+      out.limit = Number(value);
+    } else {
+      throw Error(`Unknown option: --${key}`);
+    }
+  }
+  return out;
+}
+
+export function parseHistory(text) {
+  if (typeof text !== 'string') {
+    throw TypeError('History input must be a string');
+  }
+  const entries = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      throw Error(`Invalid JSON on line ${i + 1}: ${err.message}`);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw Error(`Expected JSON object on line ${i + 1}`);
+    }
+    entries.push(parsed);
+  }
+  return entries;
+}
+
+export function formatDuration(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+  const mins = Math.floor(ms / 60000);
+  const secs = ((ms % 60000) / 1000).toFixed(1);
+  return `${mins}m ${secs}s`;
+}
+
+export function formatTimestamp(ts) {
+  if (typeof ts !== 'string' || !ts.trim()) return '—';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+export function formatDelta(delta) {
+  if (typeof delta !== 'number' || !Number.isFinite(delta)) return '—';
+  if (delta > 0) return `+${delta}`;
+  return String(delta);
+}
+
+function escapeCell(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  return String(value).replace(/\r?\n|\r/g, ' ').replace(/\|/g, '\\|').trim() || '—';
+}
+
+function finiteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export function checkOriginGuard(repoDir) {
+  const res = spawnSync(
+    'git',
+    ['-C', repoDir, 'remote', 'get-url', '--push', '--all', '--', 'origin'],
+    { encoding: 'utf8' },
+  );
+  const remotes = runGateRemotes(repoDir);
+  if (res.status !== 0) {
+    return {
+      status: 'missing',
+      ok: false,
+      remotesOk: Boolean(remotes.ok),
+      multiple: false,
+      head: remotes.head ?? null,
+      branch: remotes.branch ?? null,
+    };
+  }
+  const urls = res.stdout.split(/\r?\n/).filter(Boolean);
+  const originNoPush = urls.length === 1 && urls[0] === 'no_push';
+  return {
+    status: originNoPush ? 'no_push' : 'exposed',
+    ok: originNoPush && Boolean(remotes.ok),
+    remotesOk: Boolean(remotes.ok),
+    multiple: urls.length > 1,
+    head: remotes.head ?? null,
+    branch: remotes.branch ?? null,
+  };
+}
+
+export function buildSummaryRows(entries, limit = DEFAULT_LIMIT) {
+  const allRows = entries.map((entry, idx) => {
+    const prev = idx > 0 ? entries[idx - 1] : null;
+    const tests = finiteNumber(entry.tests);
+    const prevTests = prev ? finiteNumber(prev.tests) : null;
+    const delta = tests !== null && prevTests !== null ? tests - prevTests : null;
+    return {
+      index: idx,
+      head: typeof entry.head === 'string' && entry.head ? entry.head : '—',
+      branch: typeof entry.branch === 'string' && entry.branch ? entry.branch : '—',
+      timestamp: entry.timestamp ?? null,
+      ok: typeof entry.ok === 'boolean' ? entry.ok : null,
+      tests,
+      delta,
+      pass: finiteNumber(entry.pass),
+      fail: finiteNumber(entry.fail),
+      skipped: finiteNumber(entry.skipped),
+      durationMs: finiteNumber(entry.durationMs),
+      nativeProbeOk: typeof entry.nativeProbeOk === 'boolean' ? entry.nativeProbeOk : null,
+      remotesOk: typeof entry.remotesOk === 'boolean' ? entry.remotesOk : null,
+    };
+  });
+  const start = limit > 0 && allRows.length > limit ? allRows.length - limit : 0;
+  return {
+    totalRuns: allRows.length,
+    rows: allRows.slice(start),
+    firstEntry: allRows[0] ?? null,
+    lastEntry: allRows[allRows.length - 1] ?? null,
+  };
+}
+
+function formatGuardLine(guard) {
+  if (!guard) return '**Guard:** `origin=unknown`';
+  const label = `origin=${guard.status}`;
+  if (guard.status === 'no_push' && guard.remotesOk) {
+    return `**Guard:** \`${label}\` (ok, remotesOk=true)`;
+  }
+  if (guard.status === 'no_push') {
+    return `**Guard:** \`${label}\` (warn, remotesOk=${guard.remotesOk})`;
+  }
+  if (guard.status === 'exposed') {
+    const extra = guard.multiple ? ', multiple push URLs' : '';
+    return `**Guard:** \`${label}\` (ALERT${extra}, remotesOk=${guard.remotesOk})`;
+  }
+  return `**Guard:** \`${label}\` (warn, remotesOk=${guard.remotesOk})`;
+}
+
+export function formatMarkdownSummary(entries, { limit = DEFAULT_LIMIT, guard = null } = {}) {
+  const { totalRuns, rows, firstEntry, lastEntry } = buildSummaryRows(entries, limit);
+  const lines = ['## Flywheel Summary', '', `- ${formatGuardLine(guard)}`];
+
+  if (totalRuns === 0) {
+    lines.push('- **Runs:** 0 recorded');
+    lines.push('');
+    lines.push('No flywheel runs recorded.');
+    return lines.join('\n') + '\n';
+  }
+
+  const firstVisible = rows[0];
+  const lastVisible = rows[rows.length - 1];
+  const branch = escapeCell(lastVisible.branch !== '—' ? lastVisible.branch : guard?.branch);
+  lines.push(
+    `- **Window:** ${rows.length} of ${totalRuns} runs (\`${escapeCell(firstVisible.head)}\` → \`${escapeCell(lastVisible.head)}\`, branch \`${branch}\`)`,
+  );
+
+  const growthParts = [];
+  if (firstVisible.tests !== null && lastVisible.tests !== null) {
+    growthParts.push(
+      `window ${formatDelta(lastVisible.tests - firstVisible.tests)} (${firstVisible.tests} → ${lastVisible.tests})`,
+    );
+  }
+  if (totalRuns > rows.length && firstEntry?.tests !== null && lastEntry?.tests !== null) {
+    growthParts.push(
+      `overall ${formatDelta(lastEntry.tests - firstEntry.tests)} (${firstEntry.tests} → ${lastEntry.tests})`,
+    );
+  }
+  if (growthParts.length > 0) {
+    lines.push(`- **Test growth:** ${growthParts.join(' | ')}`);
+  }
+
+  const latestStatus = lastEntry.ok === true ? 'PASS' : lastEntry.ok === false ? 'FAIL' : '—';
+  const latestPass = lastEntry.pass ?? '—';
+  const latestTests = lastEntry.tests ?? '—';
+  const latestFail = lastEntry.fail ?? '—';
+  const latestSkip = lastEntry.skipped ?? '—';
+  lines.push(
+    `- **Latest:** ${latestStatus} (\`${escapeCell(lastEntry.head)}\`, ${latestPass}/${latestTests} pass, ${latestFail} fail, ${latestSkip} skip, ${formatDuration(lastEntry.durationMs)})`,
+  );
+
+  lines.push('');
+  lines.push('| Commit | Timestamp (UTC) | Status | Tests | Δ | Pass / Fail / Skip | Duration | Guard (remotes) |');
+  lines.push('| --- | --- | --- | ---: | ---: | --- | ---: | --- |');
+
+  for (const row of rows) {
+    const status = row.ok === true ? 'PASS' : row.ok === false ? 'FAIL' : '—';
+    const tests = row.tests === null ? '—' : String(row.tests);
+    const pfs = `${row.pass ?? '—'} / ${row.fail ?? '—'} / ${row.skipped ?? '—'}`;
+    const rem = row.remotesOk === true ? 'ok' : row.remotesOk === false ? 'FAIL' : '—';
+    lines.push(
+      `| \`${escapeCell(row.head)}\` | ${formatTimestamp(row.timestamp)} | ${status} | ${tests} | ${formatDelta(row.delta)} | ${pfs} | ${formatDuration(row.durationMs)} | ${rem} |`,
+    );
+  }
+
+  return lines.join('\n') + '\n';
+}
+
+function main(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
+  if (args.help) {
+    process.stdout.write(USAGE);
+    return;
+  }
+  const repoDir = args.repo ? resolve(args.repo) : defaultRepoRoot;
+  const historyPath = args.history ? resolve(args.history) : join(repoDir, defaultHistoryRel);
+  if (!existsSync(historyPath)) {
+    throw Error(`History file not found: ${historyPath}`);
+  }
+  const entries = parseHistory(readFileSync(historyPath, 'utf8'));
+  const guard = checkOriginGuard(repoDir);
+  process.stdout.write(formatMarkdownSummary(entries, { limit: args.limit, guard }));
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === thisFile;
+if (isMain) {
+  try {
+    main();
+  } catch (err) {
+    console.error(`flywheel-summary error: ${err?.message || err}`);
+    process.exit(1);
+  }
+}
