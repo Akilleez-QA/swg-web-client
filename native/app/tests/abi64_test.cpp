@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winsock2.h>
 #include "sharedFoundation/WasmCom.h"
+#include <stdio.h>
 // native x64 Windows (LLP64) sizes
 static_assert(sizeof(DWORD)==4&&sizeof(LONG)==4&&sizeof(ULONG)==4&&sizeof(UINT)==4&&sizeof(BOOL)==4,"");
 static_assert(sizeof(HRESULT)==4&&sizeof(WORD)==2&&sizeof(BYTE)==1&&sizeof(WCHAR)==2&&sizeof(wchar_t)==2,"");
@@ -12,4 +13,4 @@ static_assert(sizeof(COLORREF)==4&&sizeof(LCID)==4&&sizeof(u_long)==4&&sizeof(SO
 static_assert(sizeof(uint32)==4&&sizeof(int32)==4&&sizeof(uint64)==8&&sizeof(int64)==8&&sizeof(real)==4,"");
 static_assert(sizeof(MSG)==48,"MSG x64");
 static_assert(sizeof(WNDCLASSA)==72 || sizeof(WNDCLASSEXA)==80,"WNDCLASS x64");
-int main(){}
+int main(){ puts("abi64_test: 9 checks, 0 failures"); return 0; }
