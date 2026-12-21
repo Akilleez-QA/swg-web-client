@@ -340,7 +340,10 @@ test('percentile and summarizeSamples handle edge cases and preserve quantile mo
   }
 
   const tinyThroughput = summarizeSamples([1000], 100, 1000);
-  assert.equal(tinyThroughput.throughputMBps, 0);
+  assert.equal(tinyThroughput.throughputMBps, 0.0001);
+  assert.equal(summarizeSamples([4], 1, 4).throughputMBps, 0.00025);
+  assert.equal(summarizeSamples([40], 1, 40).throughputMBps, 0.000025);
+  assert.equal(summarizeSamples([1], 0, 1).throughputMBps, 0);
   assert.equal(tinyThroughput.requestsPerSec, 1);
 
   const zeroSamples = summarizeSamples([0, 0, 0], 300, -5);

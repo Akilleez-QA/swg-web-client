@@ -118,13 +118,16 @@ export function summarizeSamples(samplesMs, bytesTotal, totalDurationMs) {
   const sorted = [...samplesMs].sort((a, b) => a - b);
   const effectiveMs = totalDurationMs > 0 ? totalDurationMs : Math.max(sorted.reduce((s, v) => s + v, 0), 0.001);
   const seconds = effectiveMs / 1000;
+  // A one-byte range taking more than 2 ms rounds to zero at three
+  // decimal places. Retain significant digits for these small samples.
+  const rate = bytesTotal / BYTES_PER_MB / seconds;
   return {
     iterations: sorted.length,
     bytesPerRequest: Math.round(bytesTotal / sorted.length),
     bytesTotal,
     durationMs: round(effectiveMs, 3),
     requestsPerSec: round(sorted.length / seconds, 2),
-    throughputMBps: round(bytesTotal / BYTES_PER_MB / seconds, 3),
+    throughputMBps: rate < 0.001 ? Number(rate.toPrecision(3)) : round(rate, 3),
     latencyMs: {
       min: round(sorted[0], 3),
       p50: round(percentile(sorted, 50), 3),
@@ -404,7 +407,8 @@ export function formatTable(report) {
         row.route.padEnd(27),
         String(row.bytesPerRequest).padStart(9),
         String(row.iterations).padStart(4),
-        row.throughputMBps.toFixed(3).padStart(9),
+        (row.throughputMBps > 0 && row.throughputMBps < 0.001
+          ? '<0.001' : row.throughputMBps.toFixed(3)).padStart(9),
         row.latencyMs.p50.toFixed(3).padStart(7),
         row.latencyMs.p95.toFixed(3).padStart(7),
         row.latencyMs.p99.toFixed(3).padStart(7),
