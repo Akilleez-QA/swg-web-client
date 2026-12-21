@@ -63,10 +63,12 @@ function countFilesRecursive(dir) {
 
 async function runGateTests(repoRoot) {
   const t0 = Date.now();
+  const env = { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa' };
+  delete env.NODE_TEST_CONTEXT;
   const proc = spawnSync(process.execPath, ['--test', '--test-isolation=none', ...readdirSync(join(repoRoot, 'test')).filter(f => f.endsWith('.test.js')).sort().map(f => join('test', f))], {
     cwd: repoRoot,
     encoding: 'utf8',
-    env: { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa' },
+    env,
   });
   const out = (proc.stdout || '') + '\n' + (proc.stderr || '');
   const pick = key => {

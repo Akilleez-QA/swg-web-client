@@ -28,11 +28,11 @@ function runGit(cwd, args) {
   return (res.stdout || '').trim();
 }
 
-function runFlywheel(cwd, script, args = []) {
+function runFlywheel(cwd, script, args = [], extraEnv = {}) {
   return spawnSync(process.execPath, [script, ...args], {
     cwd,
     encoding: 'utf8',
-    env: CPU_ENV,
+    env: { ...CPU_ENV, ...extraEnv },
   });
 }
 
@@ -334,4 +334,27 @@ test('CLI fails with exit 1 on malformed --loose sidecar', () => {
   const res = runFlywheel(fakeRepo, fakeScript, ['--loose', badLoose, '--report', reportPath]);
   assert.equal(res.status, 1);
   assert.match(res.stderr, /invalid loose file row/);
+});
+
+test('CLI parses test counts when caller env has NODE_TEST_CONTEXT=child-v8', () => {
+  const report = join(tempRoot, 'nested-context', 'scorecard.json');
+  const res = runFlywheel(fakeRepo, fakeScript, ['--report', report], { NODE_TEST_CONTEXT: 'child-v8' });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.match(
+    res.stdout.trim(),
+    new RegExp(`^flywheel: PASS head=${expectedHead} branch=hd-remaster-64bit tests=1/1 fail=0 skip=0 `),
+  );
+  const scorecard = JSON.parse(readFileSync(report, 'utf8'));
+  assert.equal(scorecard.ok, true);
+  assert.deepEqual(
+    {
+      ok: scorecard.gates.tests.ok,
+      exitCode: scorecard.gates.tests.exitCode,
+      tests: scorecard.gates.tests.tests,
+      pass: scorecard.gates.tests.pass,
+      fail: scorecard.gates.tests.fail,
+      skipped: scorecard.gates.tests.skipped,
+    },
+    { ok: true, exitCode: 0, tests: 1, pass: 1, fail: 0, skipped: 0 },
+  );
 });
