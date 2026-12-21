@@ -86,11 +86,21 @@ const files = new Map([
 ]);
 
 async function readBody(req, limit) {
+  const declared = req.headers['content-length'];
+  if (declared !== undefined && Number(declared) > limit) {
+    const err = new LoginError('invalid');
+    err.closeConnection = true;
+    throw err;
+  }
   const chunks = [];
   let length = 0;
   for await (const chunk of req) {
     length += chunk.length;
-    if (length > limit) throw new LoginError('invalid');
+    if (length > limit) {
+      const err = new LoginError('invalid');
+      err.closeConnection = true;
+      throw err;
+    }
     chunks.push(chunk);
   }
   try {
@@ -123,6 +133,7 @@ function streamWorld(res, ticket, target, release, assets) {
   });
   res.on('close', () => world.close());
   heartbeat = setInterval(() => emit({ type: 'heartbeat' }), 10000);
+  heartbeat.unref?.();
   try { world.start(target); }
   catch { world.close('gameOffline'); return; }
   return { key, world };
@@ -166,13 +177,14 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Cache-Control', 'no-store');
     const json = (status, data) => {
+      if (res.destroyed || res.headersSent || res.writableEnded) return;
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(data));
     };
     const reqPath = (req.url ?? '').split('?')[0];
     const applyNativeHeaders = () => {
       if (nativeRoute && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
-        for (const [k, v] of Object.entries(nativeHeaders(server.address().port))) res.setHeader(k, v);
+        for (const [k, v] of Object.entries(nativeHeaders(address.port))) res.setHeader(k, v);
       }
     };
     if (req.socket.remoteAddress !== '127.0.0.1') {
@@ -280,7 +292,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
       if (req.url === '/api/visual') {
         const resource = await game.assets?.resource(data.key);
-        if (res.destroyed) return;
+        if (res.destroyed || res.writableEnded) return;
         if (!resource) return json(404, { error: 'missing' });
         if (resource.encoding) res.setHeader('Content-Encoding', resource.encoding);
         res.writeHead(200, { 'Content-Type': resource.type, 'Content-Length': resource.bytes.byteLength });
@@ -325,6 +337,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         target: 409, invalidResponse: 400, range: 409, expired: 409, cooldown: 409, direction: 400, clock: 409, noFloor: 409, busy: 409, character: 403, rejected: 401,
         offline: 504, incomplete: 504, internal: 500 }[code] ?? 502;
       if (!res.destroyed && !res.headersSent && !res.writableEnded) {
+        if (error?.closeConnection) res.setHeader('Connection', 'close');
         const reqPath = (req.url ?? '').split('?')[0];
         const port = server.address()?.port;
         if (nativeRoute && port != null && (reqPath === '/native' || reqPath.startsWith('/native/'))) {

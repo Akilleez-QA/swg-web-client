@@ -3,23 +3,49 @@ const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export function controller(child) {
   const pending = new Map();
-  let id = 0, buffer = '', closed = false;
+  let id = 0, buffer = '', bufferBytes = 0, discarding = false, closed = false;
   function fail(error) {
     for (const finish of [...pending.values()]) finish({ error });
   }
+  function resetBuffer() {
+    buffer = '';
+    bufferBytes = 0;
+    discarding = false;
+  }
   child.stdio[4].setEncoding('utf8').on('data', data => {
-    const next = buffer + data;
-    if (Buffer.byteLength(next, 'utf8') > MAX_BUFFER_BYTES) {
+    if (closed) return;
+    let pos = 0;
+    while (pos < data.length) {
+      const sep = data.indexOf('\0', pos);
+      if (discarding) {
+        if (sep === -1) return;
+        discarding = false;
+        pos = sep + 1;
+        continue;
+      }
+      const part = pos === 0 && sep === -1 ? data : (sep === -1 ? data.slice(pos) : data.slice(pos, sep));
+      const partBytes = Buffer.byteLength(part, 'utf8');
+      if (bufferBytes + partBytes > MAX_BUFFER_BYTES) {
+        buffer = '';
+        bufferBytes = 0;
+        discarding = sep === -1;
+        fail(Error('Chromium control message exceeded limit'));
+        if (sep === -1) return;
+        pos = sep + 1;
+        continue;
+      }
+      if (sep === -1) {
+        buffer += part;
+        bufferBytes += partBytes;
+        return;
+      }
+      const frame = buffer ? buffer + part : part;
       buffer = '';
-      fail(Error('Chromium control message exceeded limit'));
-      return;
-    }
-    const parts = next.split('\0');
-    buffer = parts.pop();
-    for (const part of parts) {
-      if (!part) continue;
+      bufferBytes = 0;
+      pos = sep + 1;
+      if (!frame) continue;
       let msg;
-      try { msg = JSON.parse(part); }
+      try { msg = JSON.parse(frame); }
       catch (err) { fail(err); return; }
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
         fail(Error('Malformed Chromium control message'));
@@ -28,10 +54,10 @@ export function controller(child) {
       if (Object.hasOwn(msg, 'id')) pending.get(msg.id)?.(msg);
     }
   });
-  child.once('error', error => { closed = true; fail(error); });
+  child.once('error', error => { closed = true; resetBuffer(); fail(error); });
   child.stdio[3].on('error', fail);
   child.stdio[4].on('error', fail);
-  child.once('exit', () => { closed = true; fail(Error('Chromium exited')); });
+  child.once('exit', () => { closed = true; resetBuffer(); fail(Error('Chromium exited')); });
   return (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     if (closed || child.exitCode !== null || (child.signalCode !== null && child.signalCode !== undefined)) throw Error('Chromium exited');
     const n = ++id;

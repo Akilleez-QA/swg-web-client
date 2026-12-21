@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -117,6 +117,20 @@ function runCli(scriptPath, args, { cwd = repoRoot, env = CPU_ENV, timeout = 150
     encoding: 'utf8',
     env,
     timeout,
+  });
+}
+
+function runCliAsync(scriptPath, args, { cwd = repoRoot, env = CPU_ENV, timeout = 15000 } = {}) {
+  return new Promise(resolve => {
+    execFile(process.execPath, [scriptPath, ...args], { cwd, encoding: 'utf8', env, timeout }, (error, stdout, stderr) => {
+      resolve({
+        status: error ? (typeof error.code === 'number' ? error.code : null) : 0,
+        signal: error?.signal ?? null,
+        error: error && typeof error.code !== 'number' && !error.signal ? error : undefined,
+        stdout: stdout || '',
+        stderr: stderr || '',
+      });
+    });
   });
 }
 
@@ -702,17 +716,21 @@ test('Poison origin, fork, and extra remote URLs never leak synthetic tokens or 
 
     const canaries = [c.tok, c.pw, c.usr, 'example.invalid'];
 
-    const docReport = await runDoctor(fx.root);
+    const [docReport, docJson, docText, sumCli] = await Promise.all([
+      runDoctor(fx.root),
+      runCliAsync(doctorScript, ['--root', fx.root, '--json'], { env: fx.env }),
+      runCliAsync(doctorScript, ['--root', fx.root], { env: fx.env }),
+      runCliAsync(summaryScript, ['--repo', fx.root, '--history', histPath], { env: fx.env }),
+    ]);
+
     assertDoctorKeyOrder(docReport, c.label);
     assertNoCanaryLeak(JSON.stringify(docReport), canaries, `runDoctor ${c.label}`);
     assert.equal(docReport.ok, Boolean(c.expectDoctorOk), `${c.label}: doctor ok`);
 
-    const docJson = runCli(doctorScript, ['--root', fx.root, '--json'], { env: fx.env });
     assertCleanProcess(docJson, `doctor --json ${c.label}`);
     assert.equal(docJson.status, c.expectDoctorOk ? 0 : 1, c.label);
     assertNoCanaryLeak(docJson.stdout + docJson.stderr, canaries, `doctor --json ${c.label}`);
 
-    const docText = runCli(doctorScript, ['--root', fx.root], { env: fx.env });
     assertCleanProcess(docText, `doctor text ${c.label}`);
     assert.equal(docText.status, c.expectDoctorOk ? 0 : 1, c.label);
     assertNoCanaryLeak(docText.stdout + docText.stderr, canaries, `doctor text ${c.label}`);
@@ -725,7 +743,6 @@ test('Poison origin, fork, and extra remote URLs never leak synthetic tokens or 
       assert.equal(guard.ok, false, `${c.label}: summary guard must fail closed`);
     }
 
-    const sumCli = runCli(summaryScript, ['--repo', fx.root, '--history', histPath], { env: fx.env });
     assertCleanProcess(sumCli, `summary ${c.label}`);
     assert.equal(sumCli.status, 0, sumCli.stderr);
     assertNoCanaryLeak(sumCli.stdout + sumCli.stderr, canaries, `summary ${c.label}`);
