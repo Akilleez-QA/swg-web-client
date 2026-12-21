@@ -420,6 +420,25 @@ function ownProp(obj, key) {
   return Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
+function ownElem(arr, idx) {
+  return Object.hasOwn(arr, idx) ? arr[idx] : undefined;
+}
+
+function mapOwn(arr, fn) {
+  const out = new Array(arr.length);
+  for (let i = 0; i < arr.length; i++) {
+    out[i] = Object.hasOwn(arr, i) ? fn(arr[i]) : undefined;
+  }
+  return out;
+}
+
+function includesOwn(arr, target) {
+  for (let i = 0; i < arr.length; i++) {
+    if (Object.hasOwn(arr, i) && arr[i] === target) return true;
+  }
+  return false;
+}
+
 function pickField(obj, primary, fallback) {
   if (Object.hasOwn(obj, primary) && obj[primary] !== undefined) return obj[primary];
   return Object.hasOwn(obj, fallback) ? obj[fallback] : undefined;
@@ -496,7 +515,7 @@ function normalizeGraphInput(graph) {
       hardwareLimits: HARDWARE_LIMITS_V4,
       textureUnits: TEXTURE_UNITS_V4,
       uboBindings: UBO_BINDINGS_V4,
-      passes: graph.map(normalizePassEntry),
+      passes: mapOwn(graph, normalizePassEntry),
       vramBudgets: VRAM_BUDGETS_V4,
     };
   }
@@ -515,9 +534,9 @@ function normalizeGraphInput(graph) {
     } : rawHw
   );
 
-  const textureUnits = rawTex === undefined ? TEXTURE_UNITS_V4 : (Array.isArray(rawTex) ? rawTex.map(normalizeTextureEntry) : rawTex);
-  const uboBindings = rawUbo === undefined ? UBO_BINDINGS_V4 : (Array.isArray(rawUbo) ? rawUbo.map(normalizeUboEntry) : rawUbo);
-  const passes = rawPasses === undefined ? RENDER_GRAPH_V4_PASSES : (Array.isArray(rawPasses) ? rawPasses.map(normalizePassEntry) : rawPasses);
+  const textureUnits = rawTex === undefined ? TEXTURE_UNITS_V4 : (Array.isArray(rawTex) ? mapOwn(rawTex, normalizeTextureEntry) : rawTex);
+  const uboBindings = rawUbo === undefined ? UBO_BINDINGS_V4 : (Array.isArray(rawUbo) ? mapOwn(rawUbo, normalizeUboEntry) : rawUbo);
+  const passes = rawPasses === undefined ? RENDER_GRAPH_V4_PASSES : (Array.isArray(rawPasses) ? mapOwn(rawPasses, normalizePassEntry) : rawPasses);
 
   let vramBudgets = rawVram === undefined ? VRAM_BUDGETS_V4 : rawVram;
   if (isPlainObject(rawVram) && rawVram !== VRAM_BUDGETS_V4) {
@@ -915,7 +934,7 @@ export function validateGraphV4(
         const slotDef = texByUnit.get(unit);
         const samplerTypes = parseSamplerTypes(rawSamplerType);
         if (samplerTypes !== null && slotDef && Array.isArray(slotDef.samplerTypes)) {
-          const bad = samplerTypes.filter((t) => !slotDef.samplerTypes.includes(t));
+          const bad = samplerTypes.filter((t) => !includesOwn(slotDef.samplerTypes, t));
           if (samplerTypes.length === 0 || bad.length > 0) {
               errors.push({
                 code: 'sampler-type-conflict',
@@ -983,7 +1002,7 @@ export function validateGraphV4(
           errors.push({ code: 'invalid-field', passId: id, field: 'textures', message: `Pass "${id}" textures must be an array` });
         } else {
           for (let idx = 0; idx < passTextures.length; idx++) {
-            const t = passTextures[idx];
+            const t = ownElem(passTextures, idx);
             if (!isPlainObject(t)) checkTex(t, `textures[${idx}]`, null, undefined);
             else checkTex(ownProp(t, 'unit'), `textures[${idx}]`, ownProp(t, 'resource'), pickField(t, 'samplerType', 'glsl_type'));
           }
@@ -996,7 +1015,7 @@ export function validateGraphV4(
           errors.push({ code: 'invalid-field', passId: id, field: 'samplers', message: `Pass "${id}" samplers must be an array` });
         } else {
           for (let idx = 0; idx < passSamplers.length; idx++) {
-            const s = passSamplers[idx];
+            const s = ownElem(passSamplers, idx);
             if (!isPlainObject(s)) checkTex(s, `samplers[${idx}]`, null, undefined);
             else checkTex(pickField(s, 'unit', 'composite_unit'), `samplers[${idx}]`, pickField(s, 'resource', 'shared_resource'), pickField(s, 'samplerType', 'glsl_type'));
           }
@@ -1021,7 +1040,7 @@ export function validateGraphV4(
         }
         const seenUbos = new Set();
         for (let idx = 0; idx < ubos.length; idx++) {
-          const rawEntry = ubos[idx];
+          const rawEntry = ownElem(ubos, idx);
           const binding = isPlainObject(rawEntry) ? ownProp(rawEntry, 'binding') : rawEntry;
           const blockName = isPlainObject(rawEntry)
             ? (pickField(rawEntry, 'blockName', 'block_name') ?? null)
@@ -1076,7 +1095,7 @@ export function validateGraphV4(
             } else if (
               match.aliasingMode === 'stage_disjoint' &&
               Array.isArray(match.passes) &&
-              !match.passes.includes(id)
+              !includesOwn(match.passes, id)
             ) {
               errors.push({
                 code: 'ubo-stage-disjoint-violation',
@@ -1101,7 +1120,9 @@ export function validateGraphV4(
     const cmpIds = (a, b) => {
       const oa = orderById.get(a);
       const ob = orderById.get(b);
-      return oa < ob ? -1 : oa > ob ? 1 : a.localeCompare(b);
+      if (oa !== ob) return oa < ob ? -1 : 1;
+      const c = a.localeCompare(b);
+      return c !== 0 ? c : (a < b ? -1 : a > b ? 1 : 0);
     };
     const heap = [];
     const heapPush = (id) => {
