@@ -6,6 +6,7 @@ Memory64 WebAssembly execution). It complements the focused reference docs:
 
 - [NATIVE.md](NATIVE.md) — `/native/` route design, display contracts, and archive coverage checks.
 - [NATIVE-MODULES.md](NATIVE-MODULES.md) — detailed export reference for `public/native/*.mjs`.
+- [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md) — security boundaries, COOP/COEP/CSP headers, UDP confinement, and push safety.
 - [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) — test suites, CLI flags, exit codes, and benchmark baselines.
 - [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) — shipping workflow, pin generation, and per-edition profile layout.
 - [PARITY.md](PARITY.md) — native x64 client parity tracking against the browser client.

@@ -6,7 +6,8 @@ This guide covers the local verification, shipping, pin-generation, and runtime 
 [NATIVE.md](NATIVE.md); for the overall 64-bit topology see
 [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the `public/native/` module reference see
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for test suites, CLI flags, exit codes, and benchmark
-figures see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
+figures see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md); for security and isolation
+guarantees see [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md).
 
 ## Quick commands
 
