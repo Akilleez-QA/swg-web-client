@@ -17,11 +17,11 @@ rc=0
   source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1; export SWG_WASM64=1 SWG_SRC_TREE=$M/.src-trees/$TREE; source $M/flags.sh
   # the set's libstlport.a(dll_main.o) news through MemoryManager: link the same engine base as winmain_startup_test
   LIBS="$L/libstlport.a $L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedThread.a $L/sharedLog.a $L/sharedFile.a $L/fileInterface.a $L/sharedCompression.a $L/zlib.a $L/archive.a $L/sharedRegex.a $L/sharedFoundation.a"
-  em++ $CXXFLAGS $INC -O2 $H/p3s_port_test.cpp -o $W/t.js -sENVIRONMENT=node,worker -sEXIT_RUNTIME=1 -sPROXY_TO_PTHREAD=1 \
+  em++ $CXXFLAGS $INC -O2 --profiling-funcs $H/p3s_port_test.cpp -o $W/t.js -sENVIRONMENT=node,worker -sEXIT_RUNTIME=1 -sPROXY_TO_PTHREAD=1 \
     -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 -sDEFAULT_PTHREAD_STACK_SIZE=1048576 --js-library $R/wasm/win32/js/library_swg_win32.js \
     -Wl,--start-group $LIBS -Wl,--end-group $(echo $LDFLAGS | sed 's|[^ ]*/libstlport\.a||') $SWG_CRT_WRAP $SWG_USERFS_LINK 2> $W/build.log \
     || { grep -m10 error $W/build.log; echo "p3s_port_test: BUILD FAILED"; exit 1; }
-  timeout 300 node $W/t.js 2>&1 | grep -v '^\[win32\]'; exit ${PIPESTATUS[0]}
+  P3S_TRACE=${P3S_TRACE:-} timeout 300 node $W/t.js 2>&1 | grep -v '^\[win32\]'; exit ${PIPESTATUS[0]}
 ) > $H/p3s_port_test.log 2>&1 || rc=1
 tail -1 $H/p3s_port_test.log
 [ -n "${P3S_ONLY_PORT:-}" ] && { rm -rf "$W"; exit $rc; }

@@ -31,7 +31,7 @@ run() { # name sources...
 }
 emcc $CFLAGS -I$R/wasm/win32/include -O2 -c $T/crtnames_c_test.c -o $OUT/crtnames_c_test.o 2> $OUT/crtnames_c.build.log
 run crtnames_test $T/crtnames_test.cpp $OUT/crtnames_c_test.o
-for t in queue_test guard_test tick_test win32add_test crt_test snprintf_test thread_test wide_test crtlong_test crtformat_test sysparity_test mxcsr_ftz_test win32input_test mathoverload_test abi64_test textmanager_npos_test remotedebug_npos_test debughelp_test voicechat_npos_test ${EXTRA_TESTS:-}; do run $t $T/$t.cpp; done
+for t in queue_test guard_test tick_test win32add_test crt_test snprintf_test thread_test wide_test crtlong_test crtformat_test sysparity_test mxcsr_ftz_test win32input_test mathoverload_test abi64_test textmanager_npos_test remotedebug_npos_test debughelp_test crtpath_test voicechat_npos_test ${EXTRA_TESTS:-}; do run $t $T/$t.cpp; done
 # joystick_test runs in its dedicated joystick runner (needs swg_input.h + joystick_pre.js).
 # Tests with their own build script (<name>.sh: LIBDIR and SWG_SRC_TREE as here; exit 0 = pass).
 for t in audio_exit_order_test audio_nextgen_fallback_test audio_speaker_device_test audio_movie_stream_test audio_resampler_phase_test; do

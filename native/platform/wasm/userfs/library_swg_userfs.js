@@ -240,9 +240,13 @@ addToLibrary({
     },
 
     // A relative folder path in canonical '/' form, or '' if it is empty, absolute or leaves the folder.
+    // Separators follow the native client's Windows rules (OsFile.cpp userfs key, Win32Kernel path translation):
+    // '\\' and '/' both separate, so '.\\user.cfg' is 'user.cfg' and '..\\x' leaves the folder. A stored row whose
+    // name is not already canonical (rel !== row.path in attach) is not one this layer wrote, and is dropped
+    // (SYS sweep, F5-444: such a row would otherwise dodge ignoredRootNames and still be read as user.cfg).
     clean(path) {
-      if (typeof path !== 'string' || !path || path[0] === '/' || path.includes('\0')) return '';
-      var parts = path.split('/').filter(p => p && p !== '.');
+      if (typeof path !== 'string' || !path || path[0] === '/' || path[0] === '\\' || /^[A-Za-z]:/.test(path) || path.includes('\0')) return '';
+      var parts = path.split(/[\\/]/).filter(p => p && p !== '.');
       if (!parts.length || parts.includes('..')) return '';
       return parts.join('/');
     },
