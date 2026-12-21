@@ -981,8 +981,10 @@ export async function terrainLayers({field,terrain,texture,resource,profile,sign
       if(Array.isArray(phase.keyDirection)&&phase.keyDirection.length===3&&phase.keyDirection.every(Number.isFinite)&&
          Math.hypot(...phase.keyDirection)>0){
         uniforms.sunDir.value.fromArray(phase.keyDirection).normalize();
-      }else if(sunPosition?.isVector3){
-        uniforms.sunDir.value.copy(sunPosition).normalize();
+      }else if(sunPosition?.isVector3&&Number.isFinite(sunPosition.x)&&Number.isFinite(sunPosition.y)&&Number.isFinite(sunPosition.z)){
+        const len=Math.hypot(sunPosition.x,sunPosition.y,sunPosition.z);
+        if(!(len>0&&Number.isFinite(len)))return false;
+        uniforms.sunDir.value.set(sunPosition.x/len,sunPosition.y/len,sunPosition.z/len);
       }else return false;
       if(hd)uniforms.airSurvey.value=surveyAir(field,profile,phase);
       uniforms.bankFog.value.setRGB(...phase.fog).convertLinearToSRGB();

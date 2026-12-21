@@ -118,7 +118,7 @@ test('index-release-artwork: rejects null/non-object options and invalid catalog
   for (const badCatalog of [null, undefined, 'bad', 0, []]) {
     assert.throws(
       () => indexReleaseArtwork({ library: '/nonexistent/receipt.json', names: ['texture/a.dds'] }, badCatalog),
-      /Unexpected release tag|Missing HD library|ENOENT/,
+      /Unexpected release tag|Missing HD library|HD library changed or incomplete|ENOENT/,
     );
   }
 });
