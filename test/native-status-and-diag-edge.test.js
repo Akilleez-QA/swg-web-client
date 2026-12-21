@@ -646,7 +646,48 @@ test('native-diag strips extra fields, sanitizes unsafe tokens, enforces size/ty
     res.writeHead(404).end();
   });
 
-  const cliSan = await runCli(['--url', sanitizing.origin, '--json']);
+  // 1a) Unsafe scalar tokens fail closed (F5-289 strict validation); no secret leaks.
+  const cliReject = await runCli(['--url', sanitizing.origin, '--json']);
+  assert.equal(cliReject.status, 1, cliReject.stderr);
+  assertNoLeaks(cliReject.stdout, f, ['deadbeef'.repeat(4)]);
+  const rejReport = JSON.parse(cliReject.stdout);
+  assert.equal(rejReport.status.ok, false);
+  assert.equal(rejReport.status.error, 'invalid status.edition');
+  assert.deepEqual(Object.keys(rejReport.udpStats.data).sort(), UDP_STAT_KEYS);
+
+  // 1b) Extra secret/bootId/path fields stripped when scalar tokens are valid.
+  const stripping = await startCustomServer(t, (req, res) => {
+    if (req.url === STATUS_PATH) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        ready: true,
+        edition: null,
+        entry: 'SwgClient.mjs',
+        present: null,
+        cfgs: ['client.cfg'],
+        args: ['--'],
+        profileNamespace: 'swg-v1-hd-0123456789ab',
+        archivesConfigured: true,
+        udp: 'ws://127.0.0.1:8787/udp',
+        bootId: 'deadbeef'.repeat(4),
+        folder: f.game,
+        secret: CANARY_CFG_SECRET,
+      }));
+      return;
+    }
+    if (req.url === UDP_STATS_PATH) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        ...ZERO_STATS,
+        extra: CANARY_UDP_SECRET,
+        folder: f.game,
+      }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  const cliSan = await runCli(['--url', stripping.origin, '--json']);
   assert.equal(cliSan.status, 0, cliSan.stderr);
   assertNoLeaks(cliSan.stdout, f, ['deadbeef'.repeat(4)]);
   const sanReport = JSON.parse(cliSan.stdout);
