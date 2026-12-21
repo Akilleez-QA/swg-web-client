@@ -360,3 +360,25 @@ test('HD refresh retains approved loose names, rehashes content and admits exact
   assert.equal(readFileSync(base, 'utf8'), updated);
   assert.equal(runTool(['--base-loose', base, '--out-indices', join(root, 'bad.json')]).status, 1);
 });
+
+test('a mistyped selection or invalid loose list cannot replace previously validated pins', t => {
+  const root = tempRoot(t);
+  const loose = join(root, 'loose.json'), indices = join(root, 'indices.json');
+  writeFileSync(loose, 'prior loose');
+  writeFileSync(indices, 'prior indices');
+  const args = ['--loose-dir', root, '--out-loose', loose];
+  writeLooseFixture(root);
+  for (const extra of [['--base-lose', loose], ['--loose-dir', root], ['--out-indices', loose]]) {
+    assert.equal(runTool([...args, ...extra]).status, 1);
+    assert.equal(readFileSync(loose, 'utf8'), 'prior loose');
+  }
+  const dir = join(root, 'hd');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'akilleez_hd_core_tex_01.tre'), makeTre5({}).buf);
+  rmSync(join(root, 'defaultLights.iff'));
+  const failed = runTool([...args, '--hd-dir', dir, '--out-indices', indices]);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /defaultLights/);
+  assert.equal(readFileSync(indices, 'utf8'), 'prior indices');
+  assert.equal(readFileSync(loose, 'utf8'), 'prior loose');
+});

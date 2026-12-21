@@ -14,11 +14,14 @@ const MAGIC_TRE5 = Buffer.from('EERT5000', 'ascii');
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 
 function parseArgs(argv) {
+  const options = new Set(['base-indices', 'hd-dir', 'pbr-dir', 'mount-cfg', 'out-indices',
+    'base-loose', 'loose-dir', 'out-loose']);
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (!arg.startsWith('--')) continue;
     const key = arg.slice(2);
+    if (!arg.startsWith('--') || !options.has(key)) throw Error('Unknown pin option: ' + arg);
+    if (Object.hasOwn(out, key)) throw Error('Duplicate pin option: ' + arg);
     const val = argv[i + 1];
     if (!val || val.startsWith('--')) throw Error(`Missing value for --${key}`);
     out[key] = val;
@@ -140,7 +143,10 @@ function main() {
 
   if (args['mount-cfg'] && !args['out-indices']) throw Error('--mount-cfg requires --out-indices');
   if (args['base-loose'] && !args['out-loose']) throw Error('--base-loose requires --out-loose');
-  let indexRows = [];
+  if (args['out-loose'] && args['out-indices'] && resolve(args['out-loose']) === resolve(args['out-indices']))
+    throw Error('Use separate paths for each pin list');
+  const outputs = [];
+  const indexRows = [];
   if (args['out-indices']) {
     const existingNames = new Set();
     const mounts = args['mount-cfg'] && mountMap(args['mount-cfg']);
@@ -178,8 +184,7 @@ function main() {
     }
     const serialized = JSON.stringify(indexRows, null, 2) + '\n';
     const validated = parsePins(serialized);
-    writeFileSync(args['out-indices'], serialized, 'utf8');
-    console.log(`indices: wrote ${validated.length} validated rows -> ${args['out-indices']}`);
+    outputs.push(['indices', serialized, validated.length]);
   }
 
   if (args['out-loose']) {
@@ -209,8 +214,14 @@ function main() {
       looseRows.push({ name, bytes, sha256: sha256(data) });
     }
     validateLoose(looseRows, 'hd');
-    writeFileSync(args['out-loose'], JSON.stringify(looseRows, null, 2) + '\n', 'utf8');
-    console.log(`loose: wrote ${looseRows.length} validated rows -> ${args['out-loose']}`);
+    outputs.push(['loose', JSON.stringify(looseRows, null, 2) + '\n', looseRows.length]);
+  }
+
+  // Validate both selections before changing either list.
+  for (const [kind, bytes, count] of outputs) {
+    const path = args['out-' + kind];
+    writeFileSync(path, bytes, 'utf8');
+    console.log(`${kind}: wrote ${count} validated rows -> ${path}`);
   }
 }
 
