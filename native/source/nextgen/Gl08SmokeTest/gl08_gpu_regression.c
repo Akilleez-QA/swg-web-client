@@ -326,7 +326,7 @@ static uint8_t *regr_load_spv(const RegrOptions *opts, const char *rel_path, siz
 	if (opts->spv_dir != NULL && opts->spv_dir[0] != '\0')
 		candidates[count++] = opts->spv_dir;
 	candidates[count++] = "..\\Gl08Core\\compiled_spv";
-	candidates[count++] = "Z:\\mnt\\linux-steam\\swg-lab\\source\\swg-nextgen\\src\\nextgen\\Gl08Core\\compiled_spv";
+	candidates[count++] = "\\SWG_LAB\\source\\swg-nextgen\\src\\nextgen\\Gl08Core\\compiled_spv";
 	candidates[count++] = "compiled_spv";
 
 	for (int i = 0; i < count; ++i)
