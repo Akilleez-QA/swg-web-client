@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -777,6 +779,9 @@ test('public/native/ OWN symlink escape must not read outside root', async t => 
     mkdirSync(outsideNative);
     symlinkSync(nativeLinkTarget, join(outsideNative, 'native.css'));
     writeFileSync(join(outsideNative, 'index.html'), CANARY_NATIVE_LINK);
+    if (existsSync(join(publicDir, 'native', 'stock.mjs'))) {
+      writeFileSync(join(outsideNative, 'stock.mjs'), readFileSync(join(publicDir, 'native', 'stock.mjs')));
+    }
     rmSync(join(publicDir, 'native'), { recursive: true, force: true });
     symlinkSync(outsideNative, join(publicDir, 'native'));
   });
