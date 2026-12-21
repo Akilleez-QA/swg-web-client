@@ -368,23 +368,23 @@ test('credentialed origin and fork push URLs never leak tokens in doctor, summar
   assert.equal(readJsonLines(fx.evalLog).length, 0);
 });
 
-test('origin absent with valid fork: doctor fails origin=missing while summary reports remotesOk=true', async t => {
+test('doctor and summary agree on a valid direct fork checkout', async t => {
   const fx = createRepo(t, { originUrl: null, originPush: null, forkUrl: VALID_FORK });
   const report = await runDoctor(fx.root);
-  assert.equal(report.ok, false);
-  assert.equal(report.checks.origin.ok, false);
-  assert.equal(report.checks.origin.state, 'missing');
+  assert.equal(report.ok, true);
+  assert.equal(report.checks.origin.ok, true);
+  assert.equal(report.checks.origin.state, 'absent');
   assert.equal(report.checks.fork.ok, true);
-  assert.equal(report.passCount, 6);
+  assert.equal(report.passCount, 7);
   assert.equal(report.totalCount, 7);
 
   const guard = checkOriginGuard(fx.root);
-  assert.equal(guard.status, 'missing');
-  assert.equal(guard.ok, false);
+  assert.equal(guard.status, 'absent');
+  assert.equal(guard.ok, true);
   assert.equal(guard.remotesOk, true);
 
   const md = formatMarkdownSummary(sampleHistory().slice(0, 1), { guard });
-  assert.match(md, /- \*\*Guard:\*\* `origin=missing` \(warn, remotesOk=true\)/);
+  assert.match(md, /- \*\*Guard:\*\* `origin=absent` \(ok, remotesOk=true\)/);
 });
 
 test('missing fork remote with origin=no_push refuses in doctor, summary, and ship', async t => {

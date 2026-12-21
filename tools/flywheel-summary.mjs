@@ -189,7 +189,7 @@ export function buildSummaryRows(entries, limit = DEFAULT_LIMIT) {
 function formatGuardLine(guard) {
   if (!guard) return '**Guard:** `origin=unknown`';
   const label = `origin=${guard.status}`;
-  if (guard.status === 'no_push' && guard.remotesOk) {
+  if (guard.remotesOk && (guard.status === 'no_push' || (guard.status === 'absent' && guard.ok))) {
     return `**Guard:** \`${label}\` (ok, remotesOk=true)`;
   }
   if (guard.status === 'no_push') {
