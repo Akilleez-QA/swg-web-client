@@ -24,10 +24,10 @@ const GATEWAY_CSP =
   "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'";
 
 const CANARY = 'SWG_ERR_CANARY_9f4e2a1c7b8d';
-const CANARY_HOST_HOME = '/home/akilleez/secret-canary-profile/token.txt';
-const CANARY_HOST_MNT = '/mnt/linux-steam/swg-lab/secret-canary-dir/creds.cfg';
+const CANARY_HOST_HOME = '/home/canary-user/secret-canary-profile/token.txt';
+const CANARY_HOST_MNT = '/mnt/canary-volume/secret-canary-dir/creds.cfg';
 const CANARY_HOST_WIN = 'C:\\Users\\Operator\\SWG\\secret-canary.key';
-const CANARY_STACK_FRAME = 'at secretLoader (/home/akilleez/secret-canary-profile/loader.js:42:13)';
+const CANARY_STACK_FRAME = 'at secretLoader (/home/canary-user/secret-canary-profile/loader.js:42:13)';
 
 const BASE_SECRETS = [
   CANARY,
@@ -61,7 +61,7 @@ function makePoisonedLoginError(loginCode) {
   err.stack = [
     `LoginError: ${err.message}`,
     `    ${CANARY_STACK_FRAME}`,
-    `    at serverHandler (/mnt/linux-steam/swg-lab/source/cekis-web-client/server.js:217:19)`,
+    `    at serverHandler (/srv/canary-app/server.js:217:19)`,
   ].join('\n');
   return err;
 }
