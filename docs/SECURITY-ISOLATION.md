@@ -10,6 +10,7 @@ UDP proxy. Every boundary below fails closed.
 
 Companion documents:
 - [NATIVE.md](NATIVE.md) — `/native/` route setup, boot sequence, and archive protocol overview.
+- [NATIVE-HTTP-API.md](NATIVE-HTTP-API.md) — `/native/*` and `/udp` HTTP/WebSocket API contract, headers, bounds, and status codes.
 - [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md) — full gateway, module, and native overlay topology.
 - [NATIVE-MODULES.md](NATIVE-MODULES.md) — browser-safe `public/native/*.mjs` module contracts.
 - [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) — fork workflow, pin generation, and `origin=no_push` setup.

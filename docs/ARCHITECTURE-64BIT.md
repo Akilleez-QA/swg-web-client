@@ -5,6 +5,7 @@ This guide gives contributors a single architectural map of the `Akilleez-QA/swg
 Memory64 WebAssembly execution). It complements the focused reference docs:
 
 - [NATIVE.md](NATIVE.md) — `/native/` route design, display contracts, and archive coverage checks.
+- [NATIVE-HTTP-API.md](NATIVE-HTTP-API.md) — `/native/*` and `/udp` HTTP/WebSocket API contract, headers, bounds, and status codes.
 - [NATIVE-MODULES.md](NATIVE-MODULES.md) — detailed export reference for `public/native/*.mjs`.
 - [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md) — security boundaries, COOP/COEP/CSP headers, UDP confinement, and push safety.
 - [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) — test suites, CLI flags, exit codes, and benchmark baselines.
