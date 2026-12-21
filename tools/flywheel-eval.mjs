@@ -485,7 +485,7 @@ async function main() {
     looseCount: gates.pins.loose?.count ?? 0,
     wave3Patches: waves.wave3?.patches ?? 0,
     wave4Patches: waves.wave4?.patches ?? 0,
-  }) + '\n', 'utf8');
+  }) + '\n');
 
   console.log(`flywheel: ${ok ? 'PASS' : 'FAIL'} head=${scorecard.head} branch=${scorecard.branch} tests=${gates.tests.pass}/${gates.tests.tests} fail=${gates.tests.fail} skip=${gates.tests.skipped} nativeProbe=${gates.nativeProbe.ok} remotes=${gates.remotes.ok} pins=${gates.pins.indices?.count ?? 0} loose=${gates.pins.loose?.count ?? 0} report=${reportPath}`);
   process.exit(ok ? 0 : 1);

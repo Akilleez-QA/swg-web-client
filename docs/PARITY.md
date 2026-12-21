@@ -53,7 +53,7 @@ ShipView, ShipChoose, ShipComponentManagement/Detail, Space HUD, radars, MFD, We
 
 ## Offline wire & state-model parity (`lib/parity/`)
 
-Pure, zero-host-path ESM codecs and state models live in `lib/parity/` (47 JS files, unified dispatcher `lib/parity/index.js`) with 47 corresponding unit test suites (`test/parity-*.test.js`). These cover **offline binary codec and state-model parity only** — they are **not** yet wired end-to-end against a live server in the browser client, so **no row above has been promoted to Done**.
+Pure, zero-host-path ESM codecs and state models live in `lib/parity/` (49 JS files, unified dispatcher `lib/parity/index.js`) with 49 corresponding unit test suites (`test/parity-*.test.js`). These cover **offline binary codec and state-model parity only** — they are **not** yet wired end-to-end against a live server in the browser client, so **no row above has been promoted to Done**.
 
 Measured directly from `lib/parity/index.js` and `lib/parity/*.js`:
 
@@ -64,7 +64,7 @@ Measured directly from `lib/parity/index.js` and `lib/parity/*.js`:
 | `ObjControllerMessage` (`CM_*`) codecs | 7 | 174 unique `CM_*` codes | `CM_CODES` defines 838 enum entries (`controller-messages.js`); 7 waves cover `controller-wave2` (22), `controller-wave3` (22), `controller-wave4` (22), `controller-wave5` (24), `controller-wave6` (24), `controller-wave7` (36), and base `controller-messages` (27); 3 resolved overlaps (`277`, `1089`, `1114`) |
 | `BaselinesMessage` / `DeltasMessage` schemas | 3 | 17 object tags | Base 5 (`object-baselines.js`): `CREO` (`OERC`), `TANO` (`ONAT`), `PLAY` (`YALP`), `SCLT` (`TLCS`), `GRUP` (`PURG`); extended 7 (`object-baselines-ext.js`): `BUIO` (`OIUB`), `GILD` (`DLIG`), `WAYP` (`PYAW`), `WEAO` (`OAEW`), `MISO` (`OSIM`), `INSO` (`OSNI`), `MSCO` (`OCSM`); ship/vehicle/static 5 (`object-baselines-ship.js`): `SHIP` (`PIHS`), `RCNO` (`ONCR`), `FCYT` (`TYCF`), `VEHO` (`OHEV`), `STAO` (`OATS`) |
 | Pure `SwgCui*`-style UI mediator state models | 4 | 30 models | `ui-mediators.js` (6): `HudCooldownTracker`, `BuffDisplayModel`, `GroundRadarModel`, `CombatTargetModel`, `InventoryActionBuilder`, `ToolbarSlotModel`; `ui-mediators-wave2.js` (8): `AuctionBazaarModel`, `CraftingSessionModel`, `SurveyToolModel`, `QuestJournalModel`, `MissionBrowserModel`, `GuildRosterModel`, `GroupPartyModel`, `PlanetMapModel`; `ui-mediators-space-custom.js` (8): `ShipComponentModel`, `SpaceRadarModel`, `WeaponGroupModel`, `HyperspaceMapModel`, `ImageDesignerModel`, `CyberneticsModel`, `ExpertiseRoadmapModel`, `BiographyCollectionsModel`; `ui-mediators-tier6.js` (8): `VendorHarvesterModel`, `TicketTravelModel`, `CommunitySocialModel`, `GcwStatusModel`, `ChatTabWindowModel`, `PersistentMailModel`, `DroidCommandModel`, `LootLotteryModel` |
-| Subsystem stores, domain helpers & Tier-0 math | 12 | — | `combat-state-rules.js`, `gameplay-workflows.js`, `ground-kinematics.js`, `iff-format-helpers.js`, `radial-examine-models.js`, `space-flight-math.js`, `sui-page-model.js`, `swg-archive-codecs.js`, `terrain-flora-water.js`, `terrain-math.js`, `world-entity-store.js`, `world-tier0.js` |
+| Subsystem stores, domain helpers & Tier-0 math | 14 | — | `combat-state-rules.js`, `gameplay-workflows.js`, `ground-kinematics.js`, `iff-format-helpers.js`, `protocol-simulator.js`, `radial-examine-models.js`, `space-flight-math.js`, `sui-page-model.js`, `swg-archive-codecs.js`, `terrain-flora-water.js`, `terrain-math.js`, `world-bridge.js`, `world-entity-store.js`, `world-tier0.js` |
 
 ### Accounting for the 119-item list below
 

@@ -10,6 +10,18 @@ import { clearArtwork, stageArtwork, statusArtwork } from '../lib/native-artwork
 
 export { clearArtwork, stageArtwork, statusArtwork };
 
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
 function check(ok, message) {
   if (!ok) throw Error(message);
 }
@@ -34,5 +46,5 @@ function main(rawArgs) {
 
 if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
   try { main(process.argv.slice(2)); }
-  catch (error) { console.error(error?.message ?? 'Artwork command failed.'); process.exitCode = 1; }
+  catch (error) { console.error(redactSecrets(error?.message ?? 'Artwork command failed.')); process.exitCode = 1; }
 }

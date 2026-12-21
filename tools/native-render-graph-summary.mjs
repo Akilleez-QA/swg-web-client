@@ -95,7 +95,7 @@ function normalizePreset(raw) {
   const value = raw.trim().toLowerCase();
   if (!VALID_PRESETS.includes(value)) {
     throw new UsageError(
-      `Invalid --preset "${raw}" (expected one of: ${VALID_PRESETS.join(', ')})`,
+      `Invalid --preset "${redactSecrets(raw)}" (expected one of: ${VALID_PRESETS.join(', ')})`,
     );
   }
   return value;

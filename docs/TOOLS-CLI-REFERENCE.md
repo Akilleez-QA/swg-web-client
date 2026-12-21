@@ -125,7 +125,7 @@ above.
   4. Retries up to 3 attempts (fetch + rebase + re-eval) on non-fast-forward race rejections.
 - **Flags:**
   - `-m <message>` or `--message <message>` — Required when the working tree has staged changes to commit; optional on a clean checkout. *(Extra flags are ignored by the parser.)*
-- **Exit codes:** `0` after pushing to both target branches; `1` (uncaught error) on remote guard violation, dirty tree without message, unstaged/untracked files, diff-check failure, rebase conflict, eval failure, or push failure after 3 attempts.
+- **Exit codes:** `0` after pushing to both target branches; `1` on remote guard violation, dirty tree without message, unstaged/untracked files, diff-check failure, rebase conflict, eval failure, or push failure after 3 attempts.
 - **Mutation guarantee:** **Mutating (git + network + eval report).** Commits staged changes (when dirty), fetches/rebases, invokes `flywheel-eval.mjs` (writes `.local/flywheel/latest.json` and `history.jsonl`), updates `local/akilleez-flywheel`, and pushes to `fork`. Never pushes to `origin` or when evaluation fails.
 - **Note:** Unlike `flywheel-remotes.mjs` and `flywheel-doctor.mjs` (which also accept SSH URLs), `flywheel-ship.mjs` requires an **HTTPS** `fork` push URL.
 
@@ -214,9 +214,9 @@ above.
 - **Flags** (supports `--root value` and `--root=value`):
   - `--json` — Print deterministic JSON summary.
   - `--root <dir>` — Override repository root (default: parent of `tools/`).
-  - `--check` — Gate mode: exit `0` iff `docs/` is present, `brokenDocLinks === 0`, and `mirrorPairs.valid === true`.
+  - `--check` — Gate mode: exit `0` iff `docs/` is present, `brokenDocLinks === 0`, `mirrorPairs.valid === true`, and `OWN` routes are present with zero missing targets.
   - `-h`, `--help` — Print usage and exit `0`.
-- **Exit codes:** `0` on success (or `--help`), and under `--check` only when docs and mirror checks pass; `1` on `--check` failure, missing root directory, or runtime error; `2` on invalid/unknown/unexpected arguments.
+- **Exit codes:** `0` on success (or `--help`), and under `--check` only when docs, mirror, and `OWN` route checks pass; `1` on `--check` failure, missing root directory, or runtime error; `2` on invalid/unknown/unexpected arguments.
 - **Mutation guarantee:** **Strictly read-only.** Reads local repository files only; zero filesystem writes and zero network calls.
 
 ---

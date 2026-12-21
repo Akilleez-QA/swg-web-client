@@ -705,7 +705,13 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  main().then(code => {
-    process.exitCode = code;
-  });
+  main().then(
+    code => {
+      process.exitCode = code;
+    },
+    err => {
+      process.stderr.write(`ERROR: ${redactSecrets(err instanceof Error ? err.message : String(err))}\n`);
+      process.exitCode = 1;
+    },
+  );
 }

@@ -116,7 +116,7 @@ Both tools are strictly read-only:
 - `npm run native:summary` (`tools/native-repo-summary.mjs --check`) prints a deterministic
   read-only summary of `public/native/*.mjs`, `test/*.test.js`, `docs/*.md` links, `tools/*.mjs`,
   `native/platform/`–`native/replacement/` mirror pairs, and `OWN` routes, exiting `0` only when
-  zero doc links are broken and all mirror pairs are valid (flags: `--json`, `--root <dir>`,
+  zero doc links are broken, all mirror pairs are valid, and all `OWN` routes exist (flags: `--json`, `--root <dir>`,
   `--check`).
 
 ### Pin generator (`tools/generate-native-pins.mjs`)
@@ -242,7 +242,7 @@ and `udp-relay-metrics.test.js`.
 
 Run `npm run native:modules` to audit all `public/native/*.mjs` modules, `npm run native:graph` to
 validate and summarize `public/native/render-graph-v4.mjs`, and see
-[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 373-suite command index.
+[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 375-suite command index.
 
 For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as
 documented in [NATIVE.md](NATIVE.md).

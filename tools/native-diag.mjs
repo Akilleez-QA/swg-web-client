@@ -49,10 +49,20 @@ class UsageError extends Error {
   }
 }
 
-function redactUrlInput(input) {
-  return String(input)
+function redactSecrets(text) {
+  return String(text ?? '')
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]');
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
+function redactUrlInput(input) {
+  return redactSecrets(input);
 }
 
 export function parseLoopbackOrigin(input) {
@@ -322,7 +332,7 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
           }
         });
         res.on('error', err => {
-          finish({ ok: false, httpStatus, error: err?.code ?? 'response error' });
+          finish({ ok: false, httpStatus, error: err?.code && SAFE_ERROR_RE.test(err.code) ? err.code : 'response error' });
         });
       },
     );
@@ -416,7 +426,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   try {
     opts = parseArgs(argv);
   } catch (err) {
-    io.stderr.write(`${err.message}\n`);
+    io.stderr.write(`${redactSecrets(err?.message ?? err)}\n`);
     return err instanceof UsageError ? 2 : 1;
   }
   if (opts.help) {
@@ -427,7 +437,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   try {
     report = await collectDiagnostics(opts.origin, { timeoutMs: opts.timeoutMs });
   } catch (err) {
-    io.stderr.write(`${err.message}\n`);
+    io.stderr.write(`${redactSecrets(err?.message ?? err)}\n`);
     return err instanceof UsageError ? 2 : 1;
   }
   if (opts.json) {
@@ -440,5 +450,13 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
 
 const isEntrypoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isEntrypoint) {
-  process.exitCode = await main();
+  main().then(
+    code => {
+      process.exitCode = code;
+    },
+    err => {
+      process.stderr.write(`ERROR: ${redactSecrets(err instanceof Error ? err.message : String(err))}\n`);
+      process.exitCode = 1;
+    },
+  );
 }

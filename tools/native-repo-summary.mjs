@@ -48,7 +48,7 @@ Reports deterministic Markdown (default) or JSON for:
 Options:
   --json         Print deterministic JSON summary to stdout
   --root <dir>   Override repository root directory (default: parent of tools/)
-  --check        Exit 0 iff 0 broken doc links and mirror pairs are valid (else 1)
+  --check        Exit 0 iff 0 broken doc links, mirror pairs are valid, and OWN routes exist (else 1)
   -h, --help     Show this help message
 `;
 

@@ -61,7 +61,7 @@ export function parseArgs(argv) {
       i++;
     }
     if (value === undefined || value === '' || (!hasInline && value.startsWith('--'))) {
-      throw Error(`Missing value for --${key}`);
+      throw Error(`Missing value for --${redactSecrets(key)}`);
     }
     if (key === 'history') {
       out.history = value;
@@ -69,7 +69,7 @@ export function parseArgs(argv) {
       out.repo = value;
     } else if (key === 'limit') {
       if (!/^\d+$/.test(value)) {
-        throw Error(`Invalid --limit value: ${value} (expected non-negative integer)`);
+        throw Error(`Invalid --limit value: ${redactSecrets(value)} (expected non-negative integer)`);
       }
       out.limit = Number(value);
     } else {

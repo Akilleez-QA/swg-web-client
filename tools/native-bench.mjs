@@ -60,11 +60,11 @@ const round = (value, digits = 3) => {
 
 function parseBoundedInt(raw, flag, min, max) {
   if (!/^\d+$/.test(raw)) {
-    throw Error(`Invalid ${flag} value: ${raw} (expected integer ${min}-${max})`);
+    throw Error(`Invalid ${flag} value: ${redactSecrets(raw)} (expected integer ${min}-${max})`);
   }
   const n = Number(raw);
   if (!Number.isSafeInteger(n) || n < min || n > max) {
-    throw Error(`Invalid ${flag} value: ${raw} (expected integer ${min}-${max})`);
+    throw Error(`Invalid ${flag} value: ${redactSecrets(raw)} (expected integer ${min}-${max})`);
   }
   return n;
 }
@@ -108,7 +108,7 @@ export function parseArgs(argv) {
       out.archiveBytes = parseBoundedInt(value, '--archive-bytes', 1, MAX_RANGE);
     } else {
       if (value !== 'table' && value !== 'json') {
-        throw Error(`Invalid --format value: ${value} (expected table or json)`);
+        throw Error(`Invalid --format value: ${redactSecrets(value)} (expected table or json)`);
       }
       out.format = value;
     }
