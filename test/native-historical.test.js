@@ -51,6 +51,32 @@ test('Historical ignores alternate mounts, chained commands, mixed renderer over
   assert.match(body, /searchTOC_02_5=sku2_client.toc/);
 });
 
+test('mixed login files cannot add a second search order or enable HD water', () => {
+  const login = '[ClientGame]\nloginServerAddress0=127.0.0.1\nlabel="A&B"\n';
+  const endpoint = '[LoginServer]\nport=44453\n';
+  const inputs = {
+    'client.cfg': '.include "login.cfg"\n',
+    'login.cfg': login + '[SharedFile]\nsearchTree_00_2=detail.tre\nsearchTOC_00_0=sku2_client.toc\n' +
+      'searchAbsolute=22\nsearchCache=23\n[NextGen/PostProcessing] // water\nwaterMirror=1\n' +
+      'waterMirrorSeparateVisibility=1\n' + endpoint,
+    'user.cfg': '[NextGen/AudioAnimation] custom suffix\naudioBackend=override\n',
+  };
+  const result = files(inputs);
+  assert.equal(String(result.get('login.cfg')), login + '[SharedFile]\n' + endpoint);
+  assert.equal(String(result.get('user.cfg')), '');
+  const body = [...result.values()].join('\n');
+  assert.equal(body.match(/searchTOC/g).length, 2);
+  assert.doesNotMatch(body, /detail\.tre|searchAbsolute|searchCache|waterMirror|audioBackend/i);
+  assert.ok(inputs['login.cfg'].includes('waterMirror=1'));
+});
+
+test('unmodified login bytes survive including quoted punctuation and CRLF', () => {
+  const login = Buffer.from('[ClientGame]\r\nlabel="one&two#three;four"\r\n');
+  assert.equal(historicalFiles(new Map([['login.cfg', login]]), pins).get('login.cfg'), login);
+  const body = files({ 'login.cfg': '[SharedFile]\nlabel="one&two"&searchCache=1\n' });
+  assert.doesNotMatch(String(body.get('login.cfg')), /searchCache/);
+});
+
 test('only an entire validated display section supplies a single screen and UI override', () => {
   const display = '[ClientGraphics]\nscreenWidth=3840\nscreenHeight=2160\nwindowed=0\n[ClientUserInterface]\nuiScalingFactor=2.0\n';
   const original = '[ClientGraphics]\nscreenWidth=1600\nscreenHeight=900\nwindowed=1\nuseHardwareMouseCursor=0\n';
