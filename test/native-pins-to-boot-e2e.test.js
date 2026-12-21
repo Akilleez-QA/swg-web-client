@@ -1,0 +1,501 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gateway } from '../server.js';
+import { MAX_RANGE, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
+import { bindArchives, hasArchiveExports } from '../public/native/boot.mjs';
+
+const PIN_TOOL = fileURLToPath(new URL('../tools/generate-native-pins.mjs', import.meta.url));
+const HEAD_BYTES = 36;
+const sha256 = buf => createHash('sha256').update(buf).digest('hex');
+
+const UDP_STAT_KEYS = [
+  'activeSessions',
+  'bytesIn',
+  'bytesOut',
+  'droppedPackets',
+  'packetsIn',
+  'packetsOut',
+  'rejectedOrigins',
+];
+
+const ZERO_UDP_STATS = {
+  activeSessions: 0,
+  packetsIn: 0,
+  packetsOut: 0,
+  bytesIn: 0,
+  bytesOut: 0,
+  droppedPackets: 0,
+  rejectedOrigins: 0,
+};
+
+// Minimal valid TREE 0005 archive with one uncompressed member and deterministic payload.
+function makeTre5(memberKey, { payloadBytes = 256, seed = 1 } = {}) {
+  const nameBlock = Buffer.from(`${memberKey}\0`, 'latin1');
+  const payload = Buffer.alloc(payloadBytes);
+  for (let i = 0; i < payloadBytes; i++) payload[i] = (seed * 41 + i * 17 + (i >> 8)) & 0xff;
+  const indexOffset = HEAD_BYTES + payloadBytes;
+  const sizeA = 24;
+  const sizeB = nameBlock.length;
+  const buf = Buffer.alloc(indexOffset + sizeA + sizeB);
+  buf.write('EERT5000', 0, 'latin1');
+  buf.writeUInt32LE(1, 8);
+  buf.writeUInt32LE(indexOffset, 12);
+  buf.writeUInt32LE(0, 16);
+  buf.writeUInt32LE(sizeA, 20);
+  buf.writeUInt32LE(0, 24);
+  buf.writeUInt32LE(sizeB, 28);
+  buf.writeUInt32LE(sizeB, 32);
+  payload.copy(buf, HEAD_BYTES);
+  // Single TOC entry referencing the uncompressed payload.
+  buf.writeUInt32LE(0, indexOffset);
+  buf.writeUInt32LE(payloadBytes, indexOffset + 4);
+  buf.writeUInt32LE(HEAD_BYTES, indexOffset + 8);
+  buf.writeUInt32LE(0, indexOffset + 12);
+  buf.writeUInt32LE(payloadBytes, indexOffset + 16);
+  buf.writeUInt32LE(0, indexOffset + 20);
+  nameBlock.copy(buf, indexOffset + sizeA);
+  return {
+    buf,
+    bytes: buf.length,
+    indexOffset,
+    indexSize: sizeA + sizeB,
+    headHash: sha256(buf.subarray(0, HEAD_BYTES)),
+    indexHash: sha256(buf.subarray(indexOffset, indexOffset + sizeA + sizeB)),
+  };
+}
+
+// Synthesize exact-size payloads for all four looseRootSizes entries.
+function makeLooseContent(name, size, seed) {
+  if (name.endsWith('.json')) {
+    const prefix = Buffer.from(`{"fixture":"${name}","seed":${seed}}`, 'utf8');
+    assert.ok(prefix.length <= size, `${name} prefix exceeds fixed size ${size}`);
+    const out = Buffer.alloc(size, 0x20); // valid JSON with trailing ASCII spaces
+    prefix.copy(out, 0);
+    return out;
+  }
+  const out = Buffer.alloc(size);
+  for (let i = 0; i < size; i++) out[i] = (seed * 53 + i * 19 + (i >> 8)) & 0xff;
+  return out;
+}
+
+function makePipelineFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'swg-pins-e2e-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const appDir = join(root, 'app');
+  const gameDir = join(root, 'game');
+  const hdDir = join(root, 'hd');
+  const pbrDir = join(root, 'pbr');
+  for (const d of [appDir, gameDir, hdDir, pbrDir]) mkdirSync(d);
+
+  // Minimal trusted native app directory.
+  writeFileSync(join(appDir, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
+  writeFileSync(join(appDir, 'SwgClient.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+
+  // Loose launch configs.
+  writeFileSync(join(gameDir, 'client.cfg'), '.include "login.cfg"\n');
+  writeFileSync(join(gameDir, 'custom.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n');
+  writeFileSync(join(gameDir, 'remaster_gfx.cfg'), '[ClientGraphics]\n');
+  writeFileSync(join(gameDir, 'nextgen.cfg'), '[NextGen]\n');
+
+  // Synthesize stock TOC, full_hd TRE5 shard, and pbr_orm_sidecar TRE5 shard.
+  const tocBuf = Buffer.from('TOC synthetic v2.9 stock catalog\n'.repeat(4), 'utf8');
+  const hdName = 'full_hd_00.tre';
+  const pbrName = 'pbr_orm_sidecar_00.tre';
+  const hdTre = makeTre5('texture/hd_wall_albedo.dds', { payloadBytes: 2048, seed: 11 });
+  const pbrTre = makeTre5('texture/hd_wall_orm.dds', { payloadBytes: 1536, seed: 29 });
+
+  writeFileSync(join(gameDir, 'sku0_client.toc'), tocBuf);
+  writeFileSync(join(hdDir, hdName), hdTre.buf);
+  writeFileSync(join(gameDir, hdName), hdTre.buf);
+  writeFileSync(join(pbrDir, pbrName), pbrTre.buf);
+  writeFileSync(join(gameDir, pbrName), pbrTre.buf);
+
+  // Synthesize all four looseRootSizes root files.
+  const looseBuffers = new Map();
+  const looseNames = [...looseRootSizes.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  looseNames.forEach((name, idx) => {
+    const size = looseRootSizes.get(name);
+    const data = makeLooseContent(name, size, idx + 1);
+    writeFileSync(join(gameDir, name), data);
+    looseBuffers.set(name, data);
+  });
+
+  // Base indices containing only the stock TOC row.
+  const baseIndicesPath = join(root, 'base-indices.json');
+  const baseRows = [
+    {
+      name: 'sku0_client.toc',
+      role: 'stock',
+      priority: 0,
+      bytes: tocBuf.length,
+      head: tocBuf.length,
+      sha256: sha256(tocBuf),
+    },
+  ];
+  writeFileSync(baseIndicesPath, JSON.stringify(baseRows, null, 2) + '\n', 'utf8');
+
+  const indicesPath = join(appDir, 'indices.json');
+  const loosePath = join(appDir, 'loose.json');
+
+  return {
+    root,
+    appDir,
+    gameDir,
+    hdDir,
+    pbrDir,
+    baseIndicesPath,
+    indicesPath,
+    loosePath,
+    tocBuf,
+    hdName,
+    hdTre,
+    pbrName,
+    pbrTre,
+    looseNames,
+    looseBuffers,
+  };
+}
+
+function runPinGenerator(f) {
+  const res = spawnSync(process.execPath, [
+    PIN_TOOL,
+    '--base-indices', f.baseIndicesPath,
+    '--hd-dir', f.hdDir,
+    '--pbr-dir', f.pbrDir,
+    '--out-indices', f.indicesPath,
+    '--loose-dir', f.gameDir,
+    '--out-loose', f.loosePath,
+  ], { encoding: 'utf8' });
+  assert.equal(res.status, 0, `generate-native-pins failed:\n${res.stderr || res.stdout}`);
+  return res;
+}
+
+async function startGateway(t, f, { edition = 'hd', present = 'draw' } = {}) {
+  const state = { ready: true, folder: f.gameDir, edition };
+  const game = {
+    requireAssets: async () => ({ edition: state.edition }),
+    status: async () => state,
+  };
+  const server = gateway(
+    { host: '127.0.0.1', port: 41002 },
+    game,
+    { native: { appDir: f.appDir, present } },
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = server.address().port;
+  const origin = `http://127.0.0.1:${port}`;
+  const get = (path, headers = {}) => fetch(origin + path, {
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', ...headers },
+  });
+  return { server, port, origin, state, get };
+}
+
+// Memory64 mock runtime retaining high 64-bit BigInt pointers (> 4 GiB) without multi-GiB allocation.
+// Also replaces HEAPU8 after each registration to confirm bindArchives never holds a stale view.
+function createMemory64Runtime(basePtr, expectedStagingBytes) {
+  const decoder = new TextDecoder();
+  const registered = [];
+  const calls = [];
+  const freed = [];
+  const pending = { name: null, id: null };
+  let generation = 0;
+
+  const module = {
+    calls,
+    freed,
+    registered,
+    get HEAPU8() {
+      const currentGen = generation;
+      return {
+        byteLength: Number(basePtr) + expectedStagingBytes,
+        set(bytes, offset) {
+          assert.equal(currentGen, generation, 'bindArchives wrote through a stale HEAPU8 view');
+          const nul = bytes.indexOf(0);
+          const text = decoder.decode(nul >= 0 ? bytes.subarray(0, nul) : bytes);
+          if (offset === Number(basePtr)) pending.name = text;
+          else if (offset === Number(basePtr) + (expectedStagingBytes - 36)) pending.id = text;
+          else assert.fail(`unexpected HEAPU8 write offset: ${offset}`);
+        },
+      };
+    },
+    _malloc(size) {
+      assert.equal(size, expectedStagingBytes, 'unexpected staging buffer size');
+      return basePtr;
+    },
+    _free(ptr) {
+      assert.equal(typeof ptr, 'bigint');
+      freed.push(ptr);
+    },
+    _swg_archive_count: () => registered.length,
+    _swg_archive_add(namePtr, idPtr, bytes) {
+      assert.equal(typeof namePtr, 'bigint');
+      assert.equal(typeof idPtr, 'bigint');
+      assert.equal(namePtr, basePtr);
+      assert.equal(idPtr, basePtr + BigInt(expectedStagingBytes - 36));
+      assert.ok(pending.name !== null && pending.id !== null, 'name/id not staged before add');
+      calls.push([namePtr, idPtr, bytes]);
+      registered.push({ name: pending.name, id: pending.id, bytes });
+      pending.name = null;
+      pending.id = null;
+      generation++;
+      return 1;
+    },
+    _swg_archive_seal: () => registered.length,
+  };
+
+  assert.equal(hasArchiveExports(module), true);
+  return module;
+}
+
+function assertNoHostPaths(bodyText, f) {
+  for (const fragment of [f.root, f.appDir, f.gameDir, f.hdDir, f.pbrDir, '/tmp', '/home', '/mnt', '\\']) {
+    assert.equal(bodyText.includes(fragment), false, `response leaked host path fragment: ${fragment}`);
+  }
+}
+
+test('full 64-bit HD pipeline: synthesize -> generate pins -> gateway boot -> Range slices -> Memory64 bindArchives', async t => {
+  const f = makePipelineFixture(t);
+
+  // 1 & 2. Run tools/generate-native-pins.mjs to produce indices.json and loose.json.
+  const pinRun = runPinGenerator(f);
+  assert.match(pinRun.stdout, /indices: wrote 3 validated rows/);
+  assert.match(pinRun.stdout, /loose: wrote 4 validated rows/);
+
+  const pins = parsePins(readFileSync(f.indicesPath, 'utf8'));
+  const loosePins = validateLoose(JSON.parse(readFileSync(f.loosePath, 'utf8')), 'hd');
+  assert.equal(pins.length, 3);
+  assert.deepEqual(pins.map(r => [r.name, r.role, r.priority]), [
+    ['sku0_client.toc', 'stock', 0],
+    [f.hdName, 'hd', 60],
+    [f.pbrName, 'hd', 85],
+  ]);
+  assert.deepEqual(loosePins.map(r => [r.name, r.bytes]), f.looseNames.map(n => [n, looseRootSizes.get(n)]));
+
+  // 3. Boot real gateway() wired to createNativeApp.
+  const gw = await startGateway(t, f, { edition: 'hd', present: 'draw' });
+
+  // Pin sidecars must never be publicly served.
+  assert.equal((await gw.get('/native/indices.json')).status, 404);
+  assert.equal((await gw.get('/native/loose.json')).status, 404);
+
+  // /native/config.json
+  const configRes = await gw.get('/native/config.json');
+  assert.equal(configRes.status, 200);
+  assert.equal(configRes.headers.get('cross-origin-opener-policy'), 'same-origin');
+  assert.equal(configRes.headers.get('cross-origin-embedder-policy'), 'require-corp');
+  assert.equal(configRes.headers.get('cross-origin-resource-policy'), 'same-origin');
+  const configText = await configRes.text();
+  assertNoHostPaths(configText, f);
+  const config = JSON.parse(configText);
+  assert.equal(config.ready, true);
+  assert.equal(config.edition, 'hd');
+  assert.equal(config.entry, 'SwgClient.mjs');
+  assert.equal(config.present, 'draw');
+  assert.equal(config.archives, true);
+  assert.equal(config.udp, `ws://127.0.0.1:${gw.port}/udp`);
+  assert.match(config.profileNamespace, /^swg-v1-hd-[0-9a-f]{12}$/);
+  assert.match(config.bootId, /^[0-9a-f]{32}$/);
+  assert.deepEqual(config.args, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
+  assert.deepEqual(config.cfgs, ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']);
+
+  // /native/status.json (read-only snapshot, no bootId).
+  const statusRes = await gw.get('/native/status.json');
+  assert.equal(statusRes.status, 200);
+  const statusText = await statusRes.text();
+  assertNoHostPaths(statusText, f);
+  const status = JSON.parse(statusText);
+  assert.equal(status.ready, true);
+  assert.equal(status.edition, 'hd');
+  assert.equal(status.archivesConfigured, true);
+  assert.equal(status.profileNamespace, config.profileNamespace);
+  assert.deepEqual(status.args, config.args);
+  assert.deepEqual(status.cfgs, config.cfgs);
+  assert.equal(status.udp, config.udp);
+  assert.equal('bootId' in status, false);
+
+  // /native/udp-stats.json
+  const udpRes = await gw.get('/native/udp-stats.json');
+  assert.equal(udpRes.status, 200);
+  const udpText = await udpRes.text();
+  assertNoHostPaths(udpText, f);
+  const udpStats = JSON.parse(udpText);
+  assert.deepEqual(Object.keys(udpStats).sort(), UDP_STAT_KEYS);
+  assert.deepEqual(udpStats, ZERO_UDP_STATS);
+
+  // /native/archive/manifest
+  const manifestRes = await gw.get('/native/archive/manifest', {
+    'X-SWG-Archive': 'range-v1',
+    'X-SWG-Boot': config.bootId,
+  });
+  assert.equal(manifestRes.status, 200);
+  assert.equal(manifestRes.headers.get('content-type'), 'application/json');
+  const manifestText = await manifestRes.text();
+  assertNoHostPaths(manifestText, f);
+  const liveManifest = JSON.parse(manifestText);
+  assert.equal(liveManifest.version, 1);
+  assert.equal(liveManifest.edition, 'hd');
+  assert.equal(liveManifest.files.length, 3);
+  assert.equal(liveManifest.loose.length, 4);
+  assert.deepEqual(liveManifest.files.map(r => r.name), ['sku0_client.toc', f.hdName, f.pbrName]);
+  assert.deepEqual(liveManifest.loose.map(r => r.name), f.looseNames);
+
+  const byArchiveName = new Map(liveManifest.files.map(r => [r.name, r]));
+  const byLooseName = new Map(liveManifest.loose.map(r => [r.name, r]));
+
+  // Range slices for full_hd TRE5 shard (header + index region).
+  const hdEntry = byArchiveName.get(f.hdName);
+  assert.equal(hdEntry.bytes, f.hdTre.bytes);
+  const hdHeadSlice = await gw.get(`/native/archive/${hdEntry.id}`, {
+    'X-SWG-Archive': 'range-v1',
+    Range: `bytes=0-${HEAD_BYTES - 1}`,
+  });
+  assert.equal(hdHeadSlice.status, 206);
+  assert.equal(hdHeadSlice.headers.get('accept-ranges'), 'bytes');
+  assert.equal(hdHeadSlice.headers.get('content-range'), `bytes 0-${HEAD_BYTES - 1}/${f.hdTre.bytes}`);
+  assert.deepEqual(Buffer.from(await hdHeadSlice.arrayBuffer()), f.hdTre.buf.subarray(0, HEAD_BYTES));
+
+  const hdIdxStart = f.hdTre.indexOffset;
+  const hdIdxEnd = f.hdTre.indexOffset + f.hdTre.indexSize - 1;
+  const hdIdxSlice = await gw.get(`/native/archive/${hdEntry.id}`, {
+    'X-SWG-Archive': 'range-v1',
+    Range: `bytes=${hdIdxStart}-${hdIdxEnd}`,
+  });
+  assert.equal(hdIdxSlice.status, 206);
+  assert.equal(hdIdxSlice.headers.get('content-range'), `bytes ${hdIdxStart}-${hdIdxEnd}/${f.hdTre.bytes}`);
+  assert.deepEqual(Buffer.from(await hdIdxSlice.arrayBuffer()), f.hdTre.buf.subarray(hdIdxStart, hdIdxEnd + 1));
+
+  // Range slice for pbr_orm_sidecar TRE5 shard payload.
+  const pbrEntry = byArchiveName.get(f.pbrName);
+  assert.equal(pbrEntry.bytes, f.pbrTre.bytes);
+  const pbrSlice = await gw.get(`/native/archive/${pbrEntry.id}`, {
+    'X-SWG-Archive': 'range-v1',
+    Range: 'bytes=36-547',
+  });
+  assert.equal(pbrSlice.status, 206);
+  assert.equal(pbrSlice.headers.get('content-range'), `bytes 36-547/${f.pbrTre.bytes}`);
+  assert.deepEqual(Buffer.from(await pbrSlice.arrayBuffer()), f.pbrTre.buf.subarray(36, 548));
+
+  // Range slices for loose root files: full small file + high-offset slice past MAX_RANGE.
+  const lightsEntry = byLooseName.get('defaultLights.iff');
+  const lightsBuf = f.looseBuffers.get('defaultLights.iff');
+  const lightsSlice = await gw.get(`/native/archive/${lightsEntry.id}`, {
+    'X-SWG-Archive': 'range-v1',
+    Range: `bytes=0-${lightsBuf.length - 1}`,
+  });
+  assert.equal(lightsSlice.status, 206);
+  assert.equal(lightsSlice.headers.get('content-range'), `bytes 0-${lightsBuf.length - 1}/${lightsBuf.length}`);
+  assert.deepEqual(Buffer.from(await lightsSlice.arrayBuffer()), lightsBuf);
+
+  const reverbEntry = byLooseName.get('reverb_zones.json');
+  const reverbBuf = f.looseBuffers.get('reverb_zones.json');
+  const reverbStart = 2700000;
+  const reverbEnd = reverbBuf.length - 1;
+  assert.ok(reverbStart > MAX_RANGE && reverbEnd - reverbStart < MAX_RANGE);
+  const reverbSlice = await gw.get(`/native/archive/${reverbEntry.id}`, {
+    'X-SWG-Archive': 'range-v1',
+    Range: `bytes=${reverbStart}-${reverbEnd}`,
+  });
+  assert.equal(reverbSlice.status, 206);
+  assert.equal(reverbSlice.headers.get('content-range'), `bytes ${reverbStart}-${reverbEnd}/${reverbBuf.length}`);
+  assert.deepEqual(Buffer.from(await reverbSlice.arrayBuffer()), reverbBuf.subarray(reverbStart, reverbEnd + 1));
+
+  // 4. Bind the live manifest into bindArchives() using Memory64 BigInt pointers (> 4 GiB).
+  const basePtr = 0x100000080n;
+  const wasm64 = createMemory64Runtime(basePtr, 296); // 260-byte name + 36-byte id with loose files present
+  let telemetry = null;
+  const mounts = bindArchives(wasm64, liveManifest, info => { telemetry = info; });
+
+  assert.deepEqual(mounts, [
+    { name: 'sku0_client.toc', priority: 0 },
+    { name: f.hdName, priority: 60 },
+    { name: f.pbrName, priority: 85 },
+  ]);
+  for (let i = 1; i < mounts.length; i++) {
+    assert.ok(mounts[i - 1].priority < mounts[i].priority, 'mounts must be strictly sorted by priority');
+  }
+  assert.deepEqual(telemetry, { memory64: true, archiveCount: 7 });
+  assert.equal(wasm64.registered.length, 7);
+  assert.deepEqual(
+    wasm64.registered.map(r => [r.name, r.id, r.bytes]),
+    [...liveManifest.files, ...liveManifest.loose].map(r => [r.name, r.id, r.bytes]),
+  );
+  assert.deepEqual(wasm64.freed, [basePtr]);
+});
+
+test('historical edition excludes HD/loose pins and enforces archive protocol guards', async t => {
+  const f = makePipelineFixture(t);
+  runPinGenerator(f);
+  const gw = await startGateway(t, f, { edition: 'historical', present: 'canvas' });
+
+  // Missing X-SWG-Archive header is rejected with 403.
+  assert.equal((await gw.get('/native/archive/manifest')).status, 403);
+
+  const manifestRes = await gw.get('/native/archive/manifest', { 'X-SWG-Archive': 'range-v1' });
+  assert.equal(manifestRes.status, 200);
+  const liveManifest = await manifestRes.json();
+  assert.equal(liveManifest.edition, 'historical');
+  assert.deepEqual(liveManifest.files.map(r => r.name), ['sku0_client.toc']);
+  assert.equal('loose' in liveManifest, false);
+
+  // Oversized Range (> MAX_RANGE) returns 416.
+  const tocId = liveManifest.files[0].id;
+  const tooWide = await gw.get(`/native/archive/${tocId}`, {
+    'X-SWG-Archive': 'range-v1',
+    Range: `bytes=0-${MAX_RANGE}`,
+  });
+  assert.equal(tooWide.status, 416);
+
+  // Without loose rows, bindArchives allocates the compact 132-byte staging buffer (96 + 36).
+  const basePtr = 0x100000100n;
+  const wasm64 = createMemory64Runtime(basePtr, 132);
+  let telemetry = null;
+  const mounts = bindArchives(wasm64, liveManifest, info => { telemetry = info; });
+  assert.deepEqual(mounts, [{ name: 'sku0_client.toc', priority: 0 }]);
+  assert.deepEqual(telemetry, { memory64: true, archiveCount: 1 });
+  assert.deepEqual(wasm64.freed, [basePtr]);
+});
+
+test('tampering a pinned loose root file or TRE shard after pin generation fails closed with 409', async t => {
+  const f = makePipelineFixture(t);
+  runPinGenerator(f);
+
+  // Mutate one byte inside reverb_zones.json -> manifest admission must fail closed.
+  const tamperedLoose = Buffer.from(f.looseBuffers.get('reverb_zones.json'));
+  tamperedLoose[tamperedLoose.length - 1] ^= 0x01;
+  writeFileSync(join(f.gameDir, 'reverb_zones.json'), tamperedLoose);
+
+  const gwBadLoose = await startGateway(t, f, { edition: 'hd' });
+  const badManifest = await gwBadLoose.get('/native/archive/manifest', { 'X-SWG-Archive': 'range-v1' });
+  assert.equal(badManifest.status, 409);
+  assert.deepEqual(await badManifest.json(), { error: 'archives' });
+
+  // Restore loose file, admit manifest cleanly, then mutate a TRE shard byte -> Range slice fails closed.
+  writeFileSync(join(f.gameDir, 'reverb_zones.json'), f.looseBuffers.get('reverb_zones.json'));
+  const gwOk = await startGateway(t, f, { edition: 'hd' });
+  const okManifestRes = await gwOk.get('/native/archive/manifest', { 'X-SWG-Archive': 'range-v1' });
+  assert.equal(okManifestRes.status, 200);
+  const okManifest = await okManifestRes.json();
+  const hdId = okManifest.files.find(r => r.name === f.hdName).id;
+
+  const tamperedTre = Buffer.from(f.hdTre.buf);
+  tamperedTre[HEAD_BYTES] ^= 0xff;
+  writeFileSync(join(f.gameDir, f.hdName), tamperedTre);
+
+  const badSlice = await gwOk.get(`/native/archive/${hdId}`, {
+    'X-SWG-Archive': 'range-v1',
+    Range: 'bytes=0-63',
+  });
+  assert.equal(badSlice.status, 409);
+});
