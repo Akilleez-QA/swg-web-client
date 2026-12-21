@@ -54,9 +54,9 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/config.json` | `200`, `403`, `405`, `409` | `application/json` | Committing launch config (mints/rotates `bootId`) |
 | `GET /native/status.json` | `200`, `403`, `405`, `409` | `application/json` | Read-only launch metadata (never rotates `bootId`) |
 | `GET /native/udp-stats.json` | `200`, `403`, `405` | `application/json` | Sanitized live UDP relay counters |
-| `GET /native/<app-file>` | `200`, `403`, `404`, `405` | `text/javascript` or `application/wasm` | Startup-scanned Emscripten files from `SWG_NATIVE_APP` |
-| `GET /native/terrain.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain profile (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1` if compatible) |
-| `GET /native/materials.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain + 23 material/lighting switches (≤ 1 KiB, requires `X-SWG-Boot`) |
+| `GET /native/<app-file>` | `200`, `403`, `404`, `405`, `409` | `text/javascript` or `application/wasm` | Startup-scanned Emscripten files from `SWG_NATIVE_APP` (`409` on open-time identity mismatch) |
+| `GET /native/terrain.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain profile (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1` if compatible; `404` `{ "error": "unavailable" }`) |
+| `GET /native/materials.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain + 23 material/lighting switches (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1`; `404` `{ "error": "unavailable" }`) |
 | `GET /native/cfg/<name>` | `200`, `206`, `403`, `404`, `405`, `409`, `416` | `text/plain; charset=utf-8` | Snapshot config file (≤ 1 MiB, single `Range`) |
 | `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot `409`) | Pinned archive catalog with random 32-hex IDs |
 | `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
@@ -96,7 +96,7 @@ At startup, `scanApp(appDir)` performs a one-level directory scan:
 - MIME types: `.mjs` and `.js` → `text/javascript`; `.wasm` → `application/wasm`.
 - The configured entry module (default `SwgClient.mjs`) must exist at startup.
 - Sidecars `indices.json` and `loose.json` are excluded from the allow-list.
-- Responses stream with `200` and `Content-Length: info.size`: already destroyed/ended responses exit immediately, 0-byte files end with `res.end()` without opening a stream, and non-empty files (such as `SwgClient.wasm`) stream via `createReadStream(..., { flags: O_RDONLY | O_NOFOLLOW, end: info.size - 1 })`, `res.once('close', closeStream)`, and `pipeline(stream, res, ...)` to destroy both stream and socket on error or abort without leaking file descriptors. Missing or non-regular files at request time return `404 { "error": "missing" }`.
+- Responses stream with `200` and `Content-Length: info.size`: already destroyed/ended responses exit immediately, 0-byte files end with `res.end()` without opening a stream, and non-empty files (such as `SwgClient.wasm`) stream via `createReadStream(..., { flags: O_RDONLY | O_NOFOLLOW, end: info.size - 1 })`, `res.once('close', closeStream)`, and `pipeline(stream, res, ...)` to destroy both stream and socket on error or abort without leaking file descriptors. Open-time `lstat`/`fstat` identity mismatch returns `409 { "error": "changed" }`. Missing or non-regular files at request time return `404 { "error": "missing" }`.
 
 ## JSON Endpoints
 
@@ -177,10 +177,11 @@ current `X-SWG-Boot` header, a loaded HD archive catalog and a compatible
 Memory64 client. Both return generated text. Neither endpoint reads a
 same-named file from the game folder.
 
-The terrain response advertises `X-SWG-Materials: 1` when the gateway
-finds all 23 additional material settings and a matching shader. In that
-case the materials endpoint returns the complete terrain profile plus
-lighting, foliage and building settings. Each response fits in 1 KiB.
+Both endpoints emit `X-SWG-Materials: 1` when the gateway finds all 23
+additional material settings and a matching shader (always present on a
+`200` `/native/materials.cfg` response). In that case the materials endpoint
+returns the complete terrain profile plus lighting, foliage and building
+settings. Each response fits in 1 KiB.
 The gateway checks the final 4 MiB of the module once per launch. Rejected
 reads clear the cached promise so a subsequent request can retry, and the
 post-read check re-verifies the active selection, launch packet, and HD
@@ -302,10 +303,10 @@ Bridges the native client's SOE UDPv4 socket seam (`sendto`/`recvfrom`) over one
 
 ### Upgrade Handshake
 
-1. **Path:** `new URL(req.url, 'http://127.0.0.1:<port>').pathname === '/udp'` (query string permitted; `/udp/`, `/UDP`, `/udp2` fail with `404`).
-2. **Origin/Host/Loopback:** `remoteAddress === '127.0.0.1'`, `Host === 127.0.0.1:<port>`, and `Origin === http://127.0.0.1:<port>` (exact case/port match; missing, empty, `null`, `localhost`, IPv6 loopback, trailing slash, or duplicate `Origin` fails with `403` and increments `rejectedOrigins`).
-3. **WebSocket headers:** non-empty `Sec-WebSocket-Key` and `Upgrade` matching `'websocket'` case-insensitively (otherwise `400`; does not increment `rejectedOrigins`).
-4. **Reject wire format:** `HTTP/1.1 <code> Forbidden\r\nConnection: close\r\n\r\n` (note the literal `Forbidden` reason phrase is emitted for `404`, `403`, and `400`).
+1. **Path:** `req.url` must start with `/`, raw path before `?` must equal `/udp`, and `new URL(req.url, 'http://127.0.0.1:<port>').pathname === '/udp'` (query string permitted; `/udp/`, `/UDP`, `/udp2`, `//udp`, and percent-encoded variants fail with `404`).
+2. **Loopback, duplicate `Host` & `Origin`:** `remoteAddress === '127.0.0.1'` (else `403` and increments `rejectedOrigins`); duplicate raw `Host` header fields fail with `400` (without incrementing `rejectedOrigins`); `Host === 127.0.0.1:<port>` and `Origin === http://127.0.0.1:<port>` (exact case/port match; missing, empty, `null`, `localhost`, IPv6 loopback, trailing slash, or duplicate `Origin` fails with `403` and increments `rejectedOrigins`).
+3. **WebSocket headers:** `Upgrade` matching `'websocket'` case-insensitively, `Sec-WebSocket-Version: 13`, and canonical 16-byte base64 `Sec-WebSocket-Key` (`/^[A-Za-z0-9+/]{21}[AQgw]==$/`) (otherwise `400`; does not increment `rejectedOrigins`).
+4. **Reject wire format:** `HTTP/1.1 <code> <reason>\r\nConnection: close\r\n\r\n` using `STATUS_TEXT` (`400 Bad Request`, `403 Forbidden`, `404 Not Found`).
 5. **Accept (`101`):** `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: <base64(sha1(key + 258EAFA5-E914-47DA-95CA-C5AB0DC85B11))>\r\n\r\n`.
 
 ### Binary Frame Format
@@ -327,7 +328,7 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 | Condition | Behavior | Counter effect |
 |---|---|---|
 | `MAX_DATAGRAM` payload | `65507` bytes (max WS message = `65513` bytes including 6-byte header) | — |
-| Oversized single frame, fragmented sum `> 65513`, or 64-bit length with MSB set | Session closed immediately | None (`activeSessions--`) |
+| Oversized single frame, fragmented sum `> 65513`, `> 128` fragments, or 64-bit length with MSB set | Session closed immediately | None (`activeSessions--`) |
 | Unmasked client frame | Session closed immediately | None (`activeSessions--`) |
 | Opcode `8` (Close) | Idempotent close; trailing frames in same TCP chunk ignored | None (`activeSessions--`) |
 | Opcode `9` (Ping) | Echoes opcode `10` (Pong) with identical payload | None |

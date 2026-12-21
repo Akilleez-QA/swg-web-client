@@ -78,9 +78,9 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 | `/native/terrain.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain profile (≤ 1 KiB); requires `X-SWG-Boot`, HD catalog, Memory64 build, and matching terrain shader. Adds `X-SWG-Materials: 1` when material settings match. |
 | `/native/materials.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain + 23 materials/lighting switches (≤ 1 KiB); requires matching `X-SWG-Boot` and material shader program. |
 | `/native/cfg/<name>` | `lib/native-app.js`, `lib/native-historical.js` | Loose cfgs from the selected folder (max `1 MiB`), plus synthetic `historical.cfg`. Supports optional `Range` and `X-Swg-Boot`. |
-| `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs; rejects `Range` with `416`. |
+| `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs; rejects `Range` with `416` and returns `503` when `indices.json` is absent. |
 | `/native/archive/<id>` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` and a single explicit `Range: bytes=a-b` (`b - a < 524288`, max `512 KiB`). Returns `206`, `416`, `409`, `403`, or `404`. |
-| `/native/<file>` | `SWG_NATIVE_APP` | One-level startup allow-list for regular files matching `*.mjs`, `*.js`, or `*.wasm`. `OWN` entries always take precedence. |
+| `/native/<file>` | `SWG_NATIVE_APP` | One-level startup allow-list for regular files matching `*.mjs`, `*.js`, or `*.wasm` (`409` `{ error: 'changed' }` on open-time identity mismatch). `OWN` entries always take precedence. |
 | `/udp` | `lib/udp-relay.js` | Same-origin WebSocket-to-UDP bridge (`1` WebSocket = `1` UDP socket, 6-byte IPv4 + uint16 BE port header per binary datagram frame). |
 
 ### Per-edition config and profile isolation
@@ -283,7 +283,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
 | `npm run preview` | `node server.js --preview-only` | Offline server | Run the offline preview UI with `/native/` and `/udp` disabled. |
 | `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `384` unit and integration test suites. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `387` unit and integration test suites. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests` via `--test-concurrency=12`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Publish helper | Verify remotes, commit staged changes (`-m`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `Akilleez-QA/swg-web-client`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only | Run 7 health checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`, `trackedFiles`, `syntax`). |

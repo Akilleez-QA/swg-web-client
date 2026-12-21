@@ -228,7 +228,7 @@ strictly validated display overrides, and strips from stock cfgs:
 - **Archive protocol header:** `GET /native/archive/manifest` and `GET /native/archive/<id>` require exact untrimmed `X-SWG-Archive: range-v1` (else empty `403 application/octet-stream`).
 - **Archive `Range`:** `/native/archive/manifest` rejects any `Range` with `416`. `/native/archive/<id>` requires one explicit closed range `bytes=a-b` (`/^bytes=(\d{1,10})-(\d{1,10})$/`) with `a <= b < length` and `b - a < MAX_RANGE` (`524288` B / 512 KiB); otherwise returns `416` with `Content-Range: bytes */<length>`.
 - **Config files (`cfg/`):** `MAX_CFG = 1048576` B (1 MiB) — larger files are excluded from `config.json`, `args`, and return `404`. `parseRange(header, length)` requires `Number.isSafeInteger(length) && length >= 0` (returning `null` → `416` for negative, fractional, `NaN`, or unsafe lengths) and supports `bytes=a-b`, `bytes=a-`, and `bytes=-n` (clamping end to EOF; rejecting multi-ranges, `bytes=-0`, `bytes=-`, reversed, or >15-digit bounds with `416`).
-- **Launch snapshot (`X-SWG-Boot`):** Mismatched or stale `X-SWG-Boot` returns `409` on both `/native/cfg/<name>` and `/native/archive/manifest`.
+- **Launch snapshot (`X-SWG-Boot`):** Mismatched or stale `X-SWG-Boot` returns `409` on `/native/cfg/<name>`, `/native/archive/manifest`, and (including missing `X-SWG-Boot`) `/native/terrain.cfg` and `/native/materials.cfg`.
 - **Optional coverage (`lib/native-coverage.js`):** `--native-coverage` accepts `1..512` distinct lowercase virtual keys (no `..`), caps recorded ranges at `65536`, prints aggregate status to `stderr` only on `SIGINT`/`SIGTERM`, and exposes no HTTP endpoint, paths, IDs, or payloads.
 
 ---
@@ -272,11 +272,11 @@ proxy.
 | Public IPv4, `0.0.0.0`, `100.64.0.0/10`, `169.254.0.0/16`, `224.0.0.0/4`, `255.255.255.255` | Dropped (`droppedPackets++`) | Prevents external/link-local/CGNAT/multicast/broadcast egress |
 
 - **Upgrade & framing guards:**
-  - Exact pathname `/udp` (else `404`).
-  - `remoteAddress === '127.0.0.1'`, `host === '127.0.0.1:<port>'`, `origin === 'http://127.0.0.1:<port>'` (else `403` and `rejectedOrigins++`).
-  - Requires `sec-websocket-key` and `upgrade: websocket` (else `400`).
+  - Exact leading-slash raw path and pathname `/udp` (else `404`).
+  - `remoteAddress === '127.0.0.1'` (else `403` and `rejectedOrigins++`), no duplicate raw `Host` header field (else `400`), and exact `host === '127.0.0.1:<port>'` and `origin === 'http://127.0.0.1:<port>'` (else `403` and `rejectedOrigins++`).
+  - Requires `upgrade: websocket`, `sec-websocket-version: 13`, and canonical 16-byte base64 `sec-websocket-key` (else `400`).
   - Drops port `0` and binary frames shorter than `6` bytes (`droppedPackets++`).
-  - `FrameReader` (RFC 6455) rejects unmasked client frames (`unmasked` closes socket) and bounds both 64-bit extended lengths and fragmented reassembly at `MAX_DATAGRAM + 6` (`65513` bytes, `MAX_DATAGRAM = 65507`).
+  - `FrameReader` (RFC 6455) rejects unmasked client frames (`unmasked` closes socket), caps fragmented messages at `MAX_FRAGMENTS = 128`, and bounds both 64-bit extended lengths and fragmented reassembly at `MAX_DATAGRAM + 6` (`65513` bytes, `MAX_DATAGRAM = 65507`).
   - Outbound backpressure drops datagrams when `socket.writableLength > 4 MiB` (`droppedPackets++`).
   - Closes both UDP socket and WebSocket on close, error, or RFC 6455 Close frame.
 - **Metrics isolation (`/native/udp-stats.json`):** `readUdpStats()` returns a detached object of

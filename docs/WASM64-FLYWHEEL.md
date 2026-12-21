@@ -153,7 +153,7 @@ same-origin WebSocket relay connections.
 | Endpoint | Source | Behavior |
 |---|---|---|
 | `/native/` | `public/native/index.html` | Serves the native client page (`#canvas` HWND and hidden `#draw` for `SWG_NATIVE_PRESENT=draw`). Bare `/native` returns `308` to `/native/`. |
-| `/native/config.json` | `lib/native-app.js` | Returns launch metadata and commits/mints `bootId` for the current game selection (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`). Returns `{ ready: false, edition: null, profileNamespace: null }` when no folder is ready. |
+| `/native/config.json` | `lib/native-app.js` | Returns launch metadata and commits/mints `bootId` for the current game selection (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`, plus optional `memory64: true` hint). Returns `{ ready: false, edition: null, profileNamespace: null }` when no folder is ready. |
 | `/native/status.json` | `lib/native-app.js` | Read-only launch snapshot with the same core fields (using `archivesConfigured` instead of `archives`) without minting or advancing `bootId`. |
 | `/native/udp-stats.json` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only loopback UDP relay counters: `activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`, `bytesOut`, `droppedPackets`, `rejectedOrigins`. |
 | `/native/native-haptics.mjs` | `public/native/haptics.mjs` | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()`. Accepts options object or positional `(index, weakMagnitude, strongMagnitude, durationMs)`, caps duration at `5000` ms, and calls `stopAll()` on exit, abort, and `pagehide`. |
@@ -194,7 +194,9 @@ helpers (`native-audio-zones.mjs`, `native-stock.mjs`, `native-pbr-profile.mjs`,
   launches add `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list, start with
   `['--', '@custom.cfg', '@remaster_gfx.cfg']`, and automatically append `'@nextgen.cfg'` whenever
   `nextgen.cfg` exists in the selected folder. `checkLaunch()` and `sameLaunch()` enforce this
-  contract before `callMain()`, and `X-Swg-Boot` pins manifest and cfg fetches to the same `bootId`.
+  contract before `callMain()`, and `X-Swg-Boot` pins manifest, cfg, and optional
+  `/native/terrain.cfg` / `/native/materials.cfg` fetches (missing or mismatched returns `409`) to
+  the same `bootId`.
 
 ## Upstream safety contract (`origin=no_push`)
 
@@ -242,7 +244,7 @@ and `udp-relay-metrics.test.js`.
 
 Run `npm run native:modules` to audit all `public/native/*.mjs` modules, `npm run native:graph` to
 validate and summarize `public/native/render-graph-v4.mjs`, and see
-[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 384-suite command index.
+[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 387-suite command index.
 
 For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as
 documented in [NATIVE.md](NATIVE.md).
