@@ -211,7 +211,10 @@ function safeTelemetryCount(value) {
 }
 
 function defaultTelemetryNow() {
-  return typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now();
+  try {
+    if (typeof globalThis.performance?.now === 'function') return globalThis.performance.now();
+  } catch {}
+  return Date.now();
 }
 
 function detectMemory64(m) {
@@ -359,7 +362,7 @@ export async function boot(doc = document) {
   input.focus({ preventScroll: true });
   let userProfile, haptics;
   const save = () => { try { userProfile?.flush(); } catch {} };
-  const stopHaptics = () => haptics?.stopAll();
+  const stopHaptics = () => { try { haptics?.stopAll(); } catch {} };
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: '00000409',

@@ -579,24 +579,40 @@ test('boot() telemetry is monotonic with performance.now and falls back to Date.
   }
 });
 
-test('throwing performance.now propagates from createBootTelemetry and boot without overwriting prior telemetry', async t => {
-  await t.test('immediate throw rejects before try/finally and preserves prior __swgBootTelemetry', async sub => {
+test('throwing performance.now falls back to Date.now in createBootTelemetry and boot', async t => {
+  t.mock.method(console, 'warn', () => {});
+
+  await t.test('initial throw falls back to Date.now and publishes finalized telemetry', async sub => {
     const env = installEnv(sub);
-    const sentinel = { sentinel: true };
-    globalThis.__swgBootTelemetry = sentinel;
     const perfErr = new Error('performance.now disabled');
     env.setPerformance({ now() { throw perfErr; } });
+    let fakeNow = 1_700_000_000_000;
+    const dateNowMock = sub.mock.method(Date, 'now', () => (fakeNow += 3));
 
-    assert.throws(() => createBootTelemetry(), err => err === perfErr);
+    const tel = createBootTelemetry();
+    await tel.measure('configMs', async () => {});
+    const snap = tel.finalize();
+    assert.equal(snap.stages.configMs, 3);
+    assert.equal(snap.stages.totalMs, 9);
+
+    const config = makeConfig({ archives: false });
+    const { key } = makeClientState(sub);
+    registerClientFixture(sub, config.entry, makeBackingClientSource(key));
+    sub.mock.method(globalThis, 'fetch', async url => {
+      if (url === '/native/config.json') return Response.json(config);
+      if (String(url).startsWith('/native/cfg/')) return new Response('[Cfg]\n');
+      throw new Error('unexpected fetch: ' + url);
+    });
     const { doc } = makeDom();
-    await assert.rejects(() => boot(doc), err => err === perfErr);
-    assert.equal(globalThis.__swgBootTelemetry, sentinel);
+    await boot(doc);
+    assert.ok(dateNowMock.mock.callCount() > 3);
+    assert.ok(globalThis.__swgBootTelemetry);
+    assert.ok(Number.isFinite(globalThis.__swgBootTelemetry.stages.configMs));
+    assert.ok(Number.isFinite(globalThis.__swgBootTelemetry.stages.totalMs));
   });
 
-  await t.test('mid-boot throw in performance.now propagates out of measure and finalize', async sub => {
+  await t.test('mid-boot throw in performance.now falls back to Date.now and finalizes telemetry', async sub => {
     const env = installEnv(sub);
-    const sentinel = { sentinel: 'mid' };
-    globalThis.__swgBootTelemetry = sentinel;
     const perfErr = new Error('clock fault mid-boot');
     let calls = 0;
     env.setPerformance({
@@ -606,10 +622,23 @@ test('throwing performance.now propagates from createBootTelemetry and boot with
         return calls * 10;
       },
     });
-    sub.mock.method(globalThis, 'fetch', async () => Response.json(makeConfig()));
+    let fakeNow = 100;
+    const dateNowMock = sub.mock.method(Date, 'now', () => (fakeNow += 4));
+
+    const config = makeConfig({ archives: false });
+    const { key } = makeClientState(sub);
+    registerClientFixture(sub, config.entry, makeBackingClientSource(key));
+    sub.mock.method(globalThis, 'fetch', async url => {
+      if (url === '/native/config.json') return Response.json(config);
+      if (String(url).startsWith('/native/cfg/')) return new Response('[Cfg]\n');
+      throw new Error('unexpected fetch: ' + url);
+    });
     const { doc } = makeDom();
-    await assert.rejects(() => boot(doc), err => err === perfErr);
-    assert.equal(globalThis.__swgBootTelemetry, sentinel);
+    await boot(doc);
+    assert.ok(dateNowMock.mock.callCount() > 0);
+    assert.ok(globalThis.__swgBootTelemetry);
+    assert.ok(Number.isFinite(globalThis.__swgBootTelemetry.stages.configMs));
+    assert.ok(Number.isFinite(globalThis.__swgBootTelemetry.stages.totalMs));
   });
 });
 
@@ -859,7 +888,7 @@ test('onAbort, onExit, and pagehide complete profile save cleanly when gamepad A
   assert.equal(rejections.length, 0);
 });
 
-test('boot() invokes closure-bound haptics.stopAll (ignoring Module.SWGHAPTICS mutation) while throwing controller stopAll propagates', async t => {
+test('boot() invokes closure-bound haptics.stopAll (ignoring Module.SWGHAPTICS mutation) and catches direct controller stopAll throws', async t => {
   await t.test('mutating Module.SWGHAPTICS.stopAll to throw cannot break abort/exit/pagehide', async sub => {
     const env = installEnv(sub);
     sub.mock.method(console, 'warn', () => {});
@@ -914,7 +943,7 @@ test('boot() invokes closure-bound haptics.stopAll (ignoring Module.SWGHAPTICS m
     assert.equal(resets, 3);
   });
 
-  await t.test('unguarded stopHaptics() propagates if createHapticsController().stopAll() itself throws', async sub => {
+  await t.test('stopHaptics() catches direct createHapticsController().stopAll() throw so save() and say() still run', async sub => {
     const env = installEnv(sub);
     sub.mock.method(console, 'warn', () => {});
     const stopErr = new Error('controller stopAll threw');
@@ -952,10 +981,15 @@ test('boot() invokes closure-bound haptics.stopAll (ignoring Module.SWGHAPTICS m
     const before = countSyncfs();
     status.textContent = 'running';
 
-    assert.throws(() => state.opts.onAbort('boom'), /controller stopAll threw/);
-    assert.throws(() => state.opts.onExit(1), /controller stopAll threw/);
-    assert.throws(() => env.emit('pagehide'), /controller stopAll threw/);
-    assert.equal(countSyncfs(), before, 'unguarded stopHaptics() throws before save() runs');
-    assert.equal(status.textContent, 'running', 'unguarded stopHaptics() throws before say() updates status');
+    assert.doesNotThrow(() => state.opts.onAbort('boom'));
+    assert.equal(countSyncfs(), before + 1, 'stopHaptics() catch must allow save() on abort');
+    assert.equal(status.textContent, 'The native client stopped: boom' + NO_ARCHIVE_NOTICE);
+
+    assert.doesNotThrow(() => state.opts.onExit(1));
+    assert.equal(countSyncfs(), before + 2, 'stopHaptics() catch must allow save() on exit');
+    assert.equal(status.textContent, 'The native client exited (1).' + NO_ARCHIVE_NOTICE);
+
+    assert.doesNotThrow(() => env.emit('pagehide'));
+    assert.equal(countSyncfs(), before + 3, 'stopHaptics() catch must allow save() on pagehide');
   });
 });
