@@ -65,9 +65,13 @@ libs="$SET/*.a $DI_LIB $GFX_LIBS \
 # and main runs on a pthread); -sAUDIO_WORKLET/-sWASM_WORKERS add the worklet runtime (NOTES-audio.md).
 
 echo "link -> $WEB/SwgClient.mjs (set $(basename $SET), ${GRAPHICS_STUB:+GRAPHICS STUB $GRAPHICS_STUB (not runnable for graphics), }terrain set $(basename $T))"
+SWG_RESOLVE_LINK_FLAGS='-sERROR_ON_UNDEFINED_SYMBOLS=0 -sWARN_ON_UNDEFINED_SYMBOLS=1 -Wl,--unresolved-symbols=ignore-all'
+if [ "${SWG_WASM64:-0}" = 1 ] && [ "${SWG_RELEASE_STRINGS_GATE:-0}" = 1 ]; then
+  SWG_RESOLVE_LINK_FLAGS='-sERROR_ON_UNDEFINED_SYMBOLS=1 -sWARN_ON_UNDEFINED_SYMBOLS=1'
+fi
 em++ $LDFLAGS -O2 $objs -Wl,--start-group $libs -Wl,--end-group \
   -Wl,-Map=$OUT/link.map,--error-limit=0 ${DUP_OK:+-Wl,--allow-multiple-definition} \
-  -sERROR_ON_UNDEFINED_SYMBOLS=0 -sWARN_ON_UNDEFINED_SYMBOLS=1 -Wl,--unresolved-symbols=ignore-all \
+  $SWG_RESOLVE_LINK_FLAGS \
   -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sSTACK_SIZE=1048576 -sDEFAULT_PTHREAD_STACK_SIZE=1048576 \
   -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=$MAXMEM $W64LINK $SWG_CRT_WRAP \
   -sMODULARIZE=1 -sEXPORT_NAME=SwgClient -sENVIRONMENT=web,worker \

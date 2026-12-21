@@ -544,14 +544,16 @@ def check_wasm_only(rid, path, sev):
         const = sorted(table - set(fwd))
         if const != ["ImmGetDefaultIMEWnd", "ImmGetIMEFileNameA", "ImmGetVirtualKey", "ImmLockIMCC", "ImmSimulateHotKey", "ImmUnlockIMC", "ImmUnlockIMCC"]:
             return res("FAIL", rid, "wasm-replacement", f"unexpected non-forwarding entries {const}")
-        ok, wlog = test_ok(M + "/logs/wasm64-tests/win32input_test.out", r"^win32input_test: \d+ checks, 0 failures$", False)
+        # the direct test: app/tests/imm32_test.cpp links WasmImm32.cpp itself and calls all 19 exports through
+        # LoadLibraryA/GetProcAddress (run-wasm64.sh imm32_test, or rows/P3-sweep/imm32-run.sh, tree-stamped)
+        ok, wlog = test_ok(H + "/imm32_test.out", r"^imm32_test: \d+ checks, 0 failures \(19 exports\)$", True)
         if not ok: return res("FAIL", rid, "wasm-replacement", wlog)
         exe_has = all(b"imm32.dll" in EXEB[e] and b"ImmGetContext" in EXEB[e] for e in EXES)
         return res("ok", rid, "wasm-replacement", f"WasmImm32.o = the imm32.dll IMEManager LoadLibraryA's (both native exes carry the "
                    f"'\\imm32.dll' string and import no IMM32: {exe_has}). Its export table == the {len(wanted)} names native IMEManager "
-                   f"GetProcAddress's; {len(fwd)} are one-line forwards to the Win32User swg_win32_imm_* context that test:win32input_test "
-                   f"drives as IMEManager does; {len(const)} ({','.join(const)}) return the no-reading-window/no-IMCC values a Windows IME "
-                   f"without them gives")
+                   f"GetProcAddress's; {len(fwd)} forward to the Win32User swg_win32_imm_* context, {len(const)} ({','.join(const)}) return "
+                   f"the no-reading-window/no-IMCC values a Windows IME without them gives; imm32_test (WasmImm32.cpp linked, all 19 "
+                   f"exports incl. NI_* and CPS_COMPLETE/CANCEL against native imm32 semantics) passes: {wlog}")
     if path == "master:app/src/WinMainStartup.cpp":
         ok, w = test_ok(HP + "/rows/P3-latent/winmain_startup_test.log",
                         r"^winmain_startup_test: \d+ checks, 0 failures$", True)

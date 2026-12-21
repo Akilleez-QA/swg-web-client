@@ -2955,16 +2955,36 @@ extern "C" BOOL DestroyIcon(HICON)
 	return TRUE;
 }
 
+// The canvas presents the whole main client even when it extends past
+// the CSS x DPR monitor. Use its screen coordinates for virtual pointer
+// bounds without changing display metrics or requesting pointer lock.
+// Call with the user lock held.
+static RECT cursorBounds()
+{
+	RECT bounds = { 0, 0, s_monitorWidth, s_monitorHeight };
+	Window const *const w = windowOf(s_mainWindow);
+	if (w && w->visible && !w->destroyed && !(w->style & WS_MINIMIZE))
+	{
+		RECT client;
+		clientRectScreen(w, client);
+		if (client.right > client.left && client.bottom > client.top)
+		{
+			if (client.left < bounds.left) bounds.left = client.left;
+			if (client.top < bounds.top) bounds.top = client.top;
+			if (client.right > bounds.right) bounds.right = client.right;
+			if (client.bottom > bounds.bottom) bounds.bottom = client.bottom;
+		}
+	}
+	return bounds;
+}
+
 static void clampToClip(POINT &p)
 {
-	LONG const left = s_clipActive ? s_clip.left : 0;
-	LONG const top = s_clipActive ? s_clip.top : 0;
-	LONG const right = s_clipActive ? s_clip.right : s_monitorWidth;
-	LONG const bottom = s_clipActive ? s_clip.bottom : s_monitorHeight;
-	if (p.x < left) p.x = left;
-	if (p.y < top) p.y = top;
-	if (p.x > right - 1) p.x = right - 1;
-	if (p.y > bottom - 1) p.y = bottom - 1;
+	RECT const r = s_clipActive ? s_clip : cursorBounds();
+	if (p.x < r.left) p.x = r.left;
+	if (p.y < r.top) p.y = r.top;
+	if (p.x >= r.right) p.x = r.right - 1;
+	if (p.y >= r.bottom) p.y = r.bottom - 1;
 }
 
 extern "C" BOOL GetCursorPos(LPPOINT point)
@@ -3020,11 +3040,12 @@ extern "C" BOOL ClipCursor(const RECT *rect)
 		s_clipActive = false;
 	else
 	{
+		RECT const bounds = cursorBounds();
 		s_clip = *rect;
-		if (s_clip.left < 0) s_clip.left = 0;
-		if (s_clip.top < 0) s_clip.top = 0;
-		if (s_clip.right > s_monitorWidth) s_clip.right = s_monitorWidth;
-		if (s_clip.bottom > s_monitorHeight) s_clip.bottom = s_monitorHeight;
+		if (s_clip.left < bounds.left) s_clip.left = bounds.left;
+		if (s_clip.top < bounds.top) s_clip.top = bounds.top;
+		if (s_clip.right > bounds.right) s_clip.right = bounds.right;
+		if (s_clip.bottom > bounds.bottom) s_clip.bottom = bounds.bottom;
 		s_clipActive = s_clip.right > s_clip.left && s_clip.bottom > s_clip.top;
 		if (s_clipActive)
 			clampToClip(s_cursor);
@@ -3037,14 +3058,7 @@ extern "C" BOOL GetClipCursor(LPRECT rect)
 	if (!rect)
 		return FALSE;
 	Guard g;
-	if (s_clipActive)
-		*rect = s_clip;
-	else
-	{
-		rect->left = rect->top = 0;
-		rect->right = s_monitorWidth;
-		rect->bottom = s_monitorHeight;
-	}
+	*rect = s_clipActive ? s_clip : cursorBounds();
 	return TRUE;
 }
 

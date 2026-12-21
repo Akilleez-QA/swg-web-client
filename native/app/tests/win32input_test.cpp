@@ -505,6 +505,53 @@ static void graphicsCursor(HWND hwnd)
 	reset();
 }
 
+// A high-resolution virtual client can extend past the CSS x DPR monitor.
+// Test unlocked motion, native warps and a translated half-open clip.
+static void scaledCursor(HWND hwnd)
+{
+	reset();
+	int const locks = js("swgT.locks");
+	CHECK(GetCapture() == 0);
+	for (int i = 0; i < 3; ++i)
+	{
+		js(i == 0 ? "window.devicePixelRatio=1" : i == 1 ? "window.devicePixelRatio=1.25" : "window.devicePixelRatio=2");
+		js("window.dispatchEvent(new Event('resize'))");
+		pump();
+		CHECK(GetSystemMetrics(SM_CXSCREEN) == (i == 0 ? 400 : i == 1 ? 500 : 800));
+		// Negative origins occur when centering a larger window.
+		int const left = i == 1 ? -550 : 0;
+		int const top = i == 1 ? -412 : 0;
+		CHECK(SetWindowPos(hwnd, HWND_NOTOPMOST, left, top, 1600, 1200, SWP_NOCOPYBITS | SWP_SHOWWINDOW));
+		POINT p;
+		RECT r;
+		CHECK(GetClipCursor(&r) && r.left == left && r.top == top && r.right == left+1600 && r.bottom == top+1200);
+		js("swgT.at(0, 0)");
+		CHECK(GetCursorPos(&p) && p.x == left && p.y == top);
+		js("swgT.at(200, 150)");
+		CHECK(GetCursorPos(&p) && ScreenToClient(hwnd, &p) && p.x == 800 && p.y == 600);
+		js("swgT.at(399.99, 299.99)");
+		CHECK(GetCursorPos(&p) && ScreenToClient(hwnd, &p) && p.x == 1599 && p.y == 1199);
+		s_constrainedRect = RECT{ 2, 3, 1599, 1199 };
+		nativeConstrainMouseCursor(hwnd, true);
+		CHECK(GetClipCursor(&r) && r.left == left+2 && r.top == top+3 && r.right == left+1599 && r.bottom == top+1199);
+		CHECK(GetCursorPos(&p) && p.x == r.right-1 && p.y == r.bottom-1);
+		js("swgT.at(-5, -5)");
+		CHECK(GetCursorPos(&p) && p.x == r.left && p.y == r.top);
+		nativeSetSystemMouseCursorPosition(hwnd, true, 1250, 950);
+		CHECK(GetCursorPos(&p) && ScreenToClient(hwnd, &p) && p.x == 1250 && p.y == 950);
+		js("swgT.lock(true); swgT.move(3, 3); swgT.lock(false)");
+		CHECK(GetCursorPos(&p) && ScreenToClient(hwnd, &p) && p.x == 1262 && p.y == 962);
+		nativeSetSystemMouseCursorPosition(hwnd, true, 1700, 1400);
+		CHECK(GetCursorPos(&p) && p.x == r.right-1 && p.y == r.bottom-1);
+		nativeConstrainMouseCursor(hwnd, false);
+		CHECK(GetCapture() == 0 && js("swgT.locks") == locks && js("swgT.fsRequests") == 0);
+		reset();
+	}
+	js("window.devicePixelRatio=1; window.dispatchEvent(new Event('resize'))");
+	CHECK(SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 800, 600, SWP_NOCOPYBITS | SWP_SHOWWINDOW));
+	reset();
+}
+
 static void fullscreen(HWND hwnd)
 {
 	// Direct3d9.cpp updateWindowSettings fullscreen branch: WS_POPUP + HWND_TOPMOST
@@ -689,6 +736,7 @@ int main()
 	keyboard();
 	mouseRelative(hwnd);
 	graphicsCursor(hwnd);
+	scaledCursor(hwnd);
 	fullscreen(hwnd);
 	ime(hwnd);
 	shellAndDevices();

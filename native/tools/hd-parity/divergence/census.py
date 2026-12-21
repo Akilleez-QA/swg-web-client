@@ -241,8 +241,8 @@ ROWS = []   # dict rows
 EQUAL = []  # non-divergent branch sites (audit)
 TYPEONLY = []
 
-def add(part, file, line, category, owner, severity, key, desc, scope, evidence=''):
-    ROWS.append(dict(part=part, file=file, line=line, category=category, owner=owner, severity=severity, key=key,
+def add(part, file, line, category, owner, severity, key, desc, scope, evidence='', status='open'):
+    ROWS.append(dict(part=part, file=file, line=line, category=category, owner=owner, severity=severity, key=key, status=status,
                      desc=desc.replace('\t', ' ').replace('\n', ' ')[:300], scope=scope,
                      evidence=evidence.replace('\t', ' ').replace('\n', ' ')[:200]))
 
@@ -554,11 +554,40 @@ def patch_rows(label, diff_text, scope, own_hint=None):
             'upstream: %s | ours: %s' % (short(h['minus'], 110) or '(nothing)', short(h['plus'], 110) or '(nothing)'), scope)
 
 # ---------------------------------------------------------------- graphics stub symbols
+# Published link (2026-12-21, Unowned-2; inputs only): the stub/provider attribution reads the app the integrator links
+# for the tree's published set, app/build64-live133-<set>/app (link.map, undefined.txt), and the live133/setN graphics
+# archives that link pulled in. No matching link -> newest live133 link (LINK MISMATCH note); none -> the old
+# app/build64/app link with the frozen104314/window104314/memory64-104314 archives.
+def tree_set():
+    for base in sorted([os.path.join(M, 'build/sets64', d) for d in os.listdir(os.path.join(M, 'build/sets64'))], reverse=True) + \
+                sorted([os.path.join(M, 'flywheel/sets', d) for d in (os.listdir(os.path.join(M, 'flywheel/sets')) if os.path.isdir(os.path.join(M, 'flywheel/sets')) else [])], reverse=True):
+        if ('tree=' + os.path.basename(TREE)) in (read(os.path.join(base, 'BUILDINFO')) or '').splitlines(): return os.path.basename(base)
+    return ''
+def published_link():
+    if os.environ.get('SWG_PUBLISHED_LINK'): return os.environ['SWG_PUBLISHED_LINK'], ''
+    st = tree_set(); links = sorted(d for d in os.listdir(os.path.join(M, 'app')) if d.startswith('build64-live133-')
+                                    and os.path.isfile(os.path.join(M, 'app', d, 'app/link.map')))
+    for d in reversed(links):
+        n = d[len('build64-live133-'):]
+        if st and n in (st, st.split('-', 1)[-1]): return os.path.join(M, 'app', d, 'app'), ''
+    if links: return os.path.join(M, 'app', links[-1], 'app'), 'LINK MISMATCH: no build64-live133 link for set %s; using %s' % (st or '(none)', links[-1])
+    return os.path.join(M, 'app/build64/app'), 'no live133 link; using the old app/build64/app link'
+LINK, LINK_NOTE = published_link()
+LINKMAP = read(os.path.join(LINK, 'link.map')) or ''
+UNDEF = set(l.strip() for l in (read(os.path.join(LINK, 'undefined.txt')) or '').splitlines() if l.strip())
+STUB_LINKED = set(re.findall(r'graphics-stub64/[^\s(]+\.a\([^)]*\):\(([^)\s]+)\)', LINKMAP))
+_gs = sorted(set(re.findall(r'/(desktop/memory64/production/live133/set\d+)/', LINKMAP)))
+GFXSET = os.environ.get('SWG_CODEX_GFXSET') or (os.path.join(Q, _gs[-1]) if _gs else '')
+
 def gfx_rows():
     symf = os.path.join(M, 'app/graphics-stub64/symbols.txt')
     syms = [l.strip() for l in (read(symf) or '').splitlines() if l.strip()]
-    archives = [os.path.join(TERR, a) for a in ('sharedTerrain.a', 'clientTerrain.a', 'clientParticle.a', 'clientTextureRenderer.a')]
-    archives += [os.path.join(WIN, 'clientGraphics.a'), os.path.join(PRES, 'dpvs5/dpvs.a'), os.path.join(PRES, 'shader1/libswg_shader.a')]
+    if GFXSET:
+        archives = [os.path.join(GFXSET, a) for a in ('clientGraphics.a', 'sharedTerrain.a', 'clientTerrain.a', 'clientParticle.a',
+                    'clientTextureRenderer.a', 'dpvs5/dpvs.a', 'shader1/libswg_shader.a', 'screen1/libswg_webgl.a')]
+    else:
+        archives = [os.path.join(TERR, a) for a in ('sharedTerrain.a', 'clientTerrain.a', 'clientParticle.a', 'clientTextureRenderer.a')]
+        archives += [os.path.join(WIN, 'clientGraphics.a'), os.path.join(PRES, 'dpvs5/dpvs.a'), os.path.join(PRES, 'shader1/libswg_shader.a')]
     defined = {}
     for a in archives:
         if not os.path.exists(a): continue
@@ -583,11 +612,21 @@ def gfx_rows():
         own = owner_for(cls + ' ' + (hdr[0] if hdr else '') + ' Graphics')
         key = sh('gfxstub|' + cls)
         status = 'all %d resolved by %s' % (len(items), provider[0][0]) if not unres else '%d of %d UNRESOLVED in latest Memory64 renderer set' % (len(unres), len(items))
-        sev = 'player-visible'  # the published set64 app links the trapping stub archive for every class
-        add('gfxstub', hdr[0] if hdr else 'app/graphics-stub64/symbols.txt', hdr[1] if hdr else 0,
-            'gfxstub-unresolved' if unres else 'gfxstub-linked-trap', own, sev, key,
-            '%s: %d symbols trap via graphics-stub64 in the published wasm64 link (native: real renderer); %s%s' % (
-                cls, len(items), status, ('; e.g. ' + '; '.join(u[:60] for u in unres[:3])) if unres else ''), 'gfx-stub')
+        sev = 'player-visible'  # a class whose symbols the published link takes from graphics-stub64 traps at run time
+        trap = [s for s, _ in items if s in STUB_LINKED]; undef = [s for s, _ in items if s in UNDEF]
+        lk = os.path.relpath(LINK, M)
+        if LINKMAP and not trap and not undef and not unres:
+            # the published link resolves every symbol of the class from the real renderer archives: census-proved
+            add('gfxstub', hdr[0] if hdr else 'app/graphics-stub64/symbols.txt', hdr[1] if hdr else 0,
+                'gfxstub-linked-trap', own, sev, key,
+                '%s: all %d symbols resolved by %s in the published link %s; 0 graphics-stub64 members linked, none undefined' % (
+                    cls, len(items), provider[0][0] if provider else '?', lk), 'gfx-stub', status='archive-present')
+        else:
+            add('gfxstub', hdr[0] if hdr else 'app/graphics-stub64/symbols.txt', hdr[1] if hdr else 0,
+                'gfxstub-unresolved' if unres else 'gfxstub-linked-trap', own, sev, key,
+                '%s: %d symbols trap via graphics-stub64 in the published wasm64 link %s (native: real renderer); %s%s%s' % (
+                    cls, len(trap) if LINKMAP else len(items), lk, status, ('; %d undefined at link' % len(undef)) if undef else '',
+                    ('; e.g. ' + '; '.join(u[:60] for u in unres[:3])) if unres else ''), 'gfx-stub')
         by_class[cls] = (len(items), len(unres))
     return syms, defined, by_class
 
@@ -709,12 +748,12 @@ def main():
         final.append(r)
     sevrank = {'player-visible': 0, 'latent': 1, 'cosmetic-log': 2}
     final.sort(key=lambda r: (sevrank.get(r['severity'], 3), r['part'], r['file'], int(r['line']), r['key']))
-    cols = ['id', 'part', 'file', 'line', 'category', 'owner', 'severity', 'scope', 'key', 'source', 'description', 'evidence']
+    cols = ['id', 'part', 'file', 'line', 'category', 'owner', 'severity', 'scope', 'key', 'source', 'description', 'evidence', 'status']
     with open(os.path.join(OUT, 'rows.tsv'), 'w') as f:
         f.write('\t'.join(cols) + '\n')
         for i, r in enumerate(final, 1):
             f.write('\t'.join([('P15-%05d' % i), r['part'], r['file'], str(r['line']), r['category'], r['owner'], r['severity'],
-                               r['scope'], r['key'], r['hand'], r['desc'], r['evidence']]) + '\n')
+                               r['scope'], r['key'], r['hand'], r['desc'], r['evidence'], r.get('status', 'open')]) + '\n')
     with open(os.path.join(OUT, 'branches-equal.tsv'), 'w') as f:
         f.write('file\tline\tkey\tdirective\n')
         for e in sorted(EQUAL): f.write('\t'.join(map(str, e)) + '\n')
@@ -731,6 +770,9 @@ def main():
     C = lambda k: Counter(r[k] for r in final)
     with open(os.path.join(OUT, 'counts.txt'), 'w') as f:
         f.write('compile_list\t%s\n' % (SET or 'LIVE ' + BUILD_OBJ))
+        f.write('published_link\t%s%s\n' % (os.path.relpath(LINK, M), (' (' + LINK_NOTE + ')') if LINK_NOTE else ''))
+        f.write('graphics_set\t%s\n' % (os.path.relpath(GFXSET, Q) if GFXSET else 'frozen104314/window104314/memory64-104314'))
+        f.write('stub_symbols_linked\t%d\n' % len(STUB_LINKED))
         f.write('tree\t%s\nrows\t%d\noverrides_applied\t%d\noverrides_dropped\t%d\nequal_branches\t%d\ntype_only_hunks\t%d\n'
                 'scanned_files\t%d\ngfx_symbols\t%d\ngfx_unresolved\t%d\n' % (
                     os.path.basename(TREE), len(final), applied, dropped, len(EQUAL), len(TYPEONLY), len(files), len(syms),
