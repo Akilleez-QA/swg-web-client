@@ -326,30 +326,30 @@ test('sampleFootstep handles NaN, ±Infinity, negative, huge inputs, and extreme
 
   const negRng = resolver.sampleFootstep('grate', () => -10.0, 1.0);
   assert.equal(negRng.variantIndex, 1);
-  assert.equal(negRng.volume, 0.0);
+  assert.ok(Math.abs(negRng.pitch - 0.94) < 1e-12);
+  assert.ok(Math.abs(negRng.rawVolume - 1.12 * 0.9) < 1e-12);
+  assert.ok(Math.abs(negRng.volume - 1.12 * 0.9 * FOOTSTEP_BUS_HEADROOM) < 1e-12);
   assert.equal(negRng.clipped, false);
 
   const highRng = resolver.sampleFootstep('grate', () => 10.0, 1.0);
   assert.equal(highRng.variantIndex, 8);
-  assert.equal(highRng.volume, 1.0);
-  assert.equal(highRng.clipped, true);
+  assert.ok(Math.abs(highRng.pitch - 1.06) < 1e-12);
+  assert.ok(Math.abs(highRng.rawVolume - 1.12 * 1.1) < 1e-12);
+  assert.ok(Math.abs(highRng.volume - 1.12 * 1.1 * FOOTSTEP_BUS_HEADROOM) < 1e-12);
+  assert.equal(highRng.clipped, false);
 
-  const posInfRng = resolver.sampleFootstep('grate', () => Infinity, 1.0);
-  assert.equal(posInfRng.variantIndex, 8);
-  assert.equal(posInfRng.volume, 1.0);
-  assert.equal(posInfRng.clipped, true);
-
-  const negInfRng = resolver.sampleFootstep('grate', () => -Infinity, 1.0);
-  assert.equal(negInfRng.variantIndex, 1);
-  assert.equal(negInfRng.volume, 0.0);
-  assert.equal(negInfRng.clipped, false);
-
-  // Current behavior note: sampleFootstep does not sanitize rng() returning NaN.
-  const nanRng = resolver.sampleFootstep('grate', () => Number.NaN, 1.0);
-  assert.ok(Number.isNaN(nanRng.pitch));
-  assert.ok(Number.isNaN(nanRng.rawVolume));
-  assert.ok(Number.isNaN(nanRng.volume));
-  assert.ok(Number.isNaN(nanRng.variantIndex));
+  for (const [label, fn] of [
+    ['+Infinity', () => Infinity],
+    ['-Infinity', () => -Infinity],
+    ['NaN', () => Number.NaN],
+  ]) {
+    const sanitized = resolver.sampleFootstep('grate', fn, 1.0);
+    assert.equal(sanitized.variantIndex, 5, label);
+    assert.equal(sanitized.pitch, 1.0, label);
+    assert.ok(Math.abs(sanitized.rawVolume - 1.12) < 1e-12, label);
+    assert.ok(Math.abs(sanitized.volume - 1.12 * FOOTSTEP_BUS_HEADROOM) < 1e-12, label);
+    assert.equal(sanitized.clipped, false, label);
+  }
 
   // Prototype-pollution surface names and malformed surfaceName inputs fall back to stone.
   for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf', '', null, undefined, 123]) {
@@ -692,9 +692,9 @@ test('createPbrProfileResolver clamps extreme numeric fields, deltas, and priori
 
   const pos = resolver.resolve('plain', { shaderTags: ['HUGE_POS'] });
   assert.equal(pos.roughness, PBR_ROUGHNESS_MAX);
-  // Real edge finding: base.coat (1e308) + coat_bias (1e308) overflows to +Infinity;
-  // clampField() treats non-finite as missing and resets to lo (0.0) instead of hi (1.0).
-  assert.equal(pos.coat, 0.0);
+  // base.coat (1e308) + coat_bias (1e308) overflows to +Infinity; clampField() clamps to hi (1.0).
+  assert.equal(pos.coat, 1.0);
+  assert.ok(pos.clampedFields.includes('coat'));
   assert.equal(pos.anisotropy, 1.0);
   assert.equal(pos.emissiveScale, EMISSIVE_SCALE_MAX);
   assert.equal(pos.thinFilmWeight, 1.0);
@@ -793,14 +793,19 @@ test('validateSidecar and resolver resist prototype-pollution keys across famili
     ['toString']
   );
 
-  // Real edge finding: validateSidecar() guards finiteness and blendModeHint with Object.hasOwn,
-  // so inherited roughness: NaN and blendModeHint: 'bogus' are ignored, while range checks on
-  // fam.roughness / fam.metallic omit Object.hasOwn and still flag inherited out-of-range numbers.
+  // validateSidecar() guards finiteness, range checks, and blendModeHint with Object.hasOwn,
+  // so inherited prototype properties are ignored consistently.
   const protoFam = Object.create({ roughness: Number.NaN, metallic: 9.0, blendModeHint: 'bogus' });
   protoFam.display_name = 'clean';
   const protoReport = validateSidecar({ families: { default_dielectric: protoFam } });
-  assert.equal(protoReport.ok, false);
-  assert.deepEqual(protoReport.errors, ['family "default_dielectric".metallic=9 outside [0.0, 1.0]']);
+  assert.equal(protoReport.ok, true);
+  assert.deepEqual(protoReport.errors, []);
+
+  const protoRoughFam = Object.create({ roughness: 5.0 });
+  protoRoughFam.display_name = 'clean';
+  const protoRoughReport = validateSidecar({ families: { default_dielectric: protoRoughFam } });
+  assert.equal(protoRoughReport.ok, true);
+  assert.deepEqual(protoRoughReport.errors, []);
 
   assertCleanObjectPrototype('pbr-profile');
 });

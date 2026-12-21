@@ -292,9 +292,13 @@ function mergeOverride(base, overrideObj) {
 }
 
 function clampField(obj, field, lo, hi, clampedFields) {
-  const raw = isFiniteNum(obj[field]) ? obj[field] : lo;
-  const clamped = clamp(raw, lo, hi);
-  if (clamped !== raw) clampedFields.push(field);
+  const v = obj[field];
+  if (typeof v !== 'number' || Number.isNaN(v)) {
+    obj[field] = lo;
+    return;
+  }
+  const clamped = clamp(v, lo, hi);
+  if (clamped !== v) clampedFields.push(field);
   obj[field] = clamped;
 }
 
@@ -336,10 +340,10 @@ export function validateSidecar(sidecar) {
         errors.push(`family "${key}".${field} is not a finite number`);
       }
     }
-    if (isFiniteNum(fam.roughness) && (fam.roughness < 0.04 || fam.roughness > 1.0)) {
+    if (Object.hasOwn(fam, 'roughness') && isFiniteNum(fam.roughness) && (fam.roughness < 0.04 || fam.roughness > 1.0)) {
       errors.push(`family "${key}".roughness=${fam.roughness} outside [0.04, 1.0]`);
     }
-    if (isFiniteNum(fam.metallic) && (fam.metallic < 0.0 || fam.metallic > 1.0)) {
+    if (Object.hasOwn(fam, 'metallic') && isFiniteNum(fam.metallic) && (fam.metallic < 0.0 || fam.metallic > 1.0)) {
       errors.push(`family "${key}".metallic=${fam.metallic} outside [0.0, 1.0]`);
     }
     if (Object.hasOwn(fam, 'blendModeHint') && !VALID_BLEND_MODES.includes(fam.blendModeHint)) {

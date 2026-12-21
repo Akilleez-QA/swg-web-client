@@ -159,12 +159,17 @@ export function createFootstepResolver(footstepMap) {
     const v = isFiniteNum(velocityNorm) ? clamp(velocityNorm, 0.0, 1.0) : 0.0;
     const headroom = isFiniteNum(busHeadroom) ? Math.max(0.0, busHeadroom) : FOOTSTEP_BUS_HEADROOM;
 
-    const pitch = 1.0 + (rng() * 2.0 - 1.0) * mat.pitch_jitter;
-    const volJitter = 0.9 + rng() * 0.2;
+    const unitRng = () => {
+      const raw = rng();
+      return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.5;
+    };
+
+    const pitch = 1.0 + (unitRng() * 2.0 - 1.0) * mat.pitch_jitter;
+    const volJitter = 0.9 + unitRng() * 0.2;
     const rawVolume = mat.impact_gain * v * volJitter;
     const volume = clamp(rawVolume * headroom, 0.0, 1.0);
     const wavCount = Math.max(1, cls.swg_sample_wav_count | 0);
-    const variantIndex = 1 + Math.min(Math.max(0, Math.floor(rng() * wavCount)), wavCount - 1);
+    const variantIndex = 1 + Math.min(Math.max(0, Math.floor(unitRng() * wavCount)), wavCount - 1);
 
     return {
       surface: cls.acoustic_class,
