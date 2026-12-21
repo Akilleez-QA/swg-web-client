@@ -203,7 +203,17 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
       const { mapStockRestore } = await import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs');
       options.mapRestoredFile = mapStockRestore;
     }
-    if (config.edition === 'hd') options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG];
+    if (config.edition === 'hd') {
+      options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG];
+      // Both @files are in the HD command line even when removed from the
+      // selected install. A previous mount must not silently put them back.
+      // Matching input edits and client-created nextgen.cfg stay writable.
+      if (Array.isArray(config.cfgs)) {
+        for (const name of ['custom.cfg', 'remaster_gfx.cfg']) {
+          if (!config.cfgs.includes(name)) options.ignoredRootNames.push(name);
+        }
+      }
+    }
     await Module.SWGUSERFS.attach(options);
     if (typeof screenshots?.attachToUserFs === 'function') {
       detachScreenshots = screenshots.attachToUserFs(Module.SWGUSERFS);

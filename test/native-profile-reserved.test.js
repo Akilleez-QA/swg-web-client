@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+import vm from 'node:vm';
 import { attachUserProfile } from '../public/native/boot.mjs';
 
 for (const edition of ['historical', 'hd']) {
@@ -56,4 +59,73 @@ test('Historical filters mixed root preferences before restore without modifying
   assert.deepEqual(saved, Uint8Array.from(mixed));
   await attach('hd');
   assert.equal(restore, undefined);
+});
+
+// Exercise the production restoration loop. Only MEMFS and IndexedDB are
+// replaced, so the actual input digest and name precedence determine the result.
+function userStore() {
+  const path = new URL('../native/platform/wasm/userfs/library_swg_userfs.js', import.meta.url);
+  const code = readFileSync(path, 'utf8')
+    .replaceAll('{{{ cDefs.ENOTEMPTY }}}', '39')
+    .replaceAll('{{{ cDefs.EPERM }}}', '1');
+  const files = new Map();
+  const FS = {
+    mkdirTree() {},
+    mount(store) {
+      files.clear();
+      store.mounts.push({ inputs: new Map(), keys: new Set(), stats: { skipped: 0 } });
+    },
+    writeFile(key, bytes) { files.set(key.toLowerCase(), [...bytes]); },
+  };
+  const context = {
+    FS, indexedDB: {}, Uint8Array, navigator: {}, PATH: { join2: posix.join, dirname: posix.dirname },
+    addToLibrary(lib) { context.SWGUSERFS = lib.$SWGUSERFS; },
+  };
+  vm.runInNewContext(code, context);
+  const { SWGUSERFS } = context;
+  const saved = new Map();
+  SWGUSERFS.openDb = async () => saved;
+  SWGUSERFS.readAll = async db => [...db.values()];
+  SWGUSERFS.dropRows = async (db, keys) => keys.forEach(key => db.delete(key));
+  SWGUSERFS.bump = () => {};
+  const save = (path, value, original) => saved.set(path.toLowerCase(), {
+    kind: 'file', path, contents: Uint8Array.of(value),
+    base: original === undefined ? undefined : SWGUSERFS.digest(Uint8Array.of(original)),
+  });
+  async function reload(inputs) {
+    await attachUserProfile({ SWGUSERFS }, {
+      edition: 'hd', profileNamespace: 'swg-v1-hd-0123456789ab', cfgs: Object.keys(inputs),
+    }, inputs);
+    return files;
+  }
+  return { reload, save, saved };
+}
+
+for (const root of ['custom.cfg', 'remaster_gfx.cfg']) {
+  test('HD refresh respects a removed ' + root + ' while retaining user settings', async () => {
+    const { reload, save, saved } = userStore();
+    save(root.toUpperCase(), 9, 1);
+    save('profiles/example/options.iff', 3);
+    save('nextgen.cfg', 5, 4);
+    const inputs = { 'nextgen.cfg': Uint8Array.of(4) };
+    const staged = { ...inputs, [root]: Uint8Array.of(1) };
+    assert.deepEqual((await reload(staged)).get('/swg/' + root), [9], 'same base keeps native edits');
+    const after = await reload(inputs);
+    assert.equal(after.has('/swg/' + root), false, 'a removed startup file must stay absent after refresh');
+    assert.deepEqual(after.get('/swg/nextgen.cfg'), [5]);
+    assert.deepEqual(after.get('/swg/profiles/example/options.iff'), [3]);
+    assert.ok(saved.has(root), 'omission is temporary and does not erase an existing save');
+    assert.deepEqual((await reload(staged)).get('/swg/' + root), [9]);
+    const changed = await reload({ ...inputs, [root]: Uint8Array.of(2) });
+    assert.deepEqual(changed.get('/swg/' + root), [2], 'updated install wins over an earlier edit');
+    assert.equal(saved.has(root), false);
+  });
+}
+
+test('a newly created native nextgen.cfg survives HD refresh without a folder copy', async () => {
+  const { reload, save } = userStore();
+  save('nextgen.cfg', 8);
+  const files = await reload({ 'remaster_gfx.cfg': Uint8Array.of(2) });
+  assert.deepEqual(files.get('/swg/nextgen.cfg'), [8]);
+  assert.deepEqual(files.get('/swg/remaster_gfx.cfg'), [2]);
 });
