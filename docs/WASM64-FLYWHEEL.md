@@ -51,7 +51,7 @@ All scripts are defined in `package.json` and target Node `>=24`:
 | `npm run pins` | `node tools/generate-native-pins.mjs` | Generate and validate `indices.json` and `loose.json` pin sidecars for the `SWG_NATIVE_APP` directory. |
 | `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback probe for `GET /native/status.json` and `GET /native/udp-stats.json`. |
 | `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic CPU-only loopback micro-benchmark for status, UDP stats, and 512 KiB archive range reads. |
-| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only audit of all `public/native/*.mjs` modules against `OWN`, Node-only restrictions, dynamic ESM import, and `validateGraphV3()`. |
+| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only audit of all `public/native/*.mjs` modules against `OWN`, Node-only restrictions, dynamic ESM import, and `validateGraphV3()` / `validateGraphV4()`. |
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only summary and `validateGraphV4()` gate for `public/native/render-graph-v4.mjs` (passes, texture units, UBOs, VRAM tiers). |
 
 ### Flywheel evaluator (`tools/flywheel-eval.mjs`)
@@ -105,9 +105,9 @@ Both tools are strictly read-only:
 - `npm run native:bench` (`tools/native-bench.mjs`) runs a temporary synthetic `gateway()`
   micro-benchmark over loopback keep-alive (reference 512 KiB range read: `246.120 MB/s`,
   `1.353 ms` p50).
-- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 9
+- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 10
   `public/native/*.mjs` modules for `OWN` registration, browser-safe ESM compliance, dynamic
-  import health, and `validateGraphV3()` verification. See
+  import health, and `validateGraphV3()` / `validateGraphV4()` verification. See
   [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for all flags and exit codes.
 - `npm run native:graph` (`tools/native-render-graph-summary.mjs --check`) summarizes
   `public/native/render-graph-v4.mjs` (schema `4.0.0`: 23 passes, 16 texture units, 24/24 UBO slots,
@@ -130,7 +130,7 @@ npm run pins -- --loose-dir <dir> --out-loose <file>
 ```
 
 Supported flags: `--base-indices`, `--hd-dir`, `--pbr-dir`, `--mount-cfg`, `--out-indices`,
-`--loose-dir`, and `--out-loose`.
+`--base-loose`, `--loose-dir`, and `--out-loose`.
 
 - Validates regular files (opening TRE reads with `O_NOFOLLOW` and checking `lstat` on loose root
   files), `EERT5000` magic, 36-byte header SHA-256, and index block SHA-256.
@@ -164,7 +164,7 @@ same-origin WebSocket relay connections.
 
 Also served under `/native/`: `/native/native-boot.mjs` (`public/native/boot.mjs`),
 `/native/native.css` (`public/native/native.css`), the remaining `OWN`-registered standalone
-helpers (`native-audio-zones.mjs`, `native-pbr-profile.mjs`, `native-render-graph-slots.mjs`,
+helpers (`native-audio-zones.mjs`, `native-stock.mjs`, `native-pbr-profile.mjs`, `native-render-graph-slots.mjs`,
 `native-frustum-hiz-cull.mjs`; see [NATIVE-MODULES.md](NATIVE-MODULES.md)), `/native/cfg/<name>`
 (allow-listed loose cfgs up to 1 MiB, optional `Range` and `X-Swg-Boot`), and allow-listed
 `*.mjs`/`*.js`/`*.wasm` files from `SWG_NATIVE_APP`.
@@ -242,7 +242,7 @@ and `udp-relay-metrics.test.js`.
 
 Run `npm run native:modules` to audit all `public/native/*.mjs` modules, `npm run native:graph` to
 validate and summarize `public/native/render-graph-v4.mjs`, and see
-[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 350-suite command index.
+[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 354-suite command index.
 
 For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as
 documented in [NATIVE.md](NATIVE.md).

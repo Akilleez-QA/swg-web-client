@@ -899,7 +899,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         obj.add(item);
         dirty=true;
         return item;
-      }));
+      }).catch(()=>undefined));
       const receiver=!distant && mesh && cellWalls && queueShadows && cellWalls.get(room.index);
       if(receiver && placements.length)Promise.all(placements).then(props=>{
         if(signal.aborted || loaded.get(room.index)!==obj)return;
@@ -907,7 +907,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
           receiver.setFloor(map);
           dirty=true;
         });
-      });
+      }).catch(()=>{});
     }
   }
 

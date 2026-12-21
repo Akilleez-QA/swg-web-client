@@ -5,12 +5,24 @@
 // (1080p/1440p/4k), and validateGraphV4() status.
 import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const GRAPH_MODULE_REL = 'public/native/render-graph-v4.mjs';
 const MAX_MODULE_BYTES = 4 * 1024 * 1024;
+
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
 export const VALID_PRESETS = Object.freeze(['1080p', '1440p', '4k']);
 const TIER_ORDER = Object.freeze([
   'core',
@@ -129,9 +141,9 @@ export function parseArgs(argv) {
       continue;
     }
     if (raw.startsWith('-')) {
-      throw new UsageError(`Unknown option: ${raw}`);
+      throw new UsageError(`Unknown option: ${redactSecrets(raw)}`);
     }
-    throw new UsageError(`Unexpected argument: ${raw}`);
+    throw new UsageError(`Unexpected argument: ${redactSecrets(raw)}`);
   }
   return out;
 }
@@ -154,9 +166,9 @@ function readRegularBuffer(filePath, maxBytes = MAX_MODULE_BYTES) {
   const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const st = fstatSync(fd, { bigint: true });
-    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${filePath}'`), { code: 'EISDIR' });
-    if (!st.isFile()) throw new Error(`Not a regular file: ${filePath}`);
-    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${basename(filePath)}'`), { code: 'EISDIR' });
+    if (!st.isFile()) throw new Error(`Not a regular file: ${basename(filePath)}`);
+    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
     const buf = Buffer.allocUnsafe(maxBytes + 1);
     let total = 0;
     while (total <= maxBytes) {
@@ -164,7 +176,7 @@ function readRegularBuffer(filePath, maxBytes = MAX_MODULE_BYTES) {
       if (got <= 0) break;
       total += got;
     }
-    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
     return buf.subarray(0, total);
   } finally {
     closeSync(fd);
@@ -533,15 +545,21 @@ export async function summarizeRenderGraph(options = {}) {
   const resolvedRoot = resolve(root);
   const fullPath = join(resolvedRoot, GRAPH_MODULE_REL);
   if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
-    throw new Error(`Missing ${GRAPH_MODULE_REL} under ${resolvedRoot}`);
+    throw new Error(`Missing ${GRAPH_MODULE_REL}`);
   }
   const realRoot = realpathSync(resolvedRoot);
   const realFull = realpathSync(fullPath);
   if (escapesBase(realRoot, realFull)) {
-    throw new Error(`${GRAPH_MODULE_REL} escapes repository root ${resolvedRoot}`);
+    throw new Error(`${GRAPH_MODULE_REL} escapes repository root`);
   }
   const raw = readRegularBuffer(realFull, MAX_MODULE_BYTES);
-  const mod = await import(pathToFileURL(realFull).href);
+  let mod;
+  try {
+    mod = await import(pathToFileURL(realFull).href);
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    throw new Error(redactSecrets(rawMsg.split(realRoot).join('.').split(resolvedRoot).join('.')));
+  }
   const exportCount = Object.keys(mod).length;
   return buildSummaryFromModule(
     mod,
@@ -674,7 +692,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   try {
     opts = parseArgs(argv);
   } catch (err) {
-    io.stderr.write(`${err.message}\n`);
+    io.stderr.write(`${redactSecrets(err.message)}\n`);
     return 2;
   }
   if (opts.help) {
@@ -689,7 +707,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
       check: opts.check,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = redactSecrets(err instanceof Error ? err.message : String(err));
     if (opts.json) {
       io.stdout.write(`${JSON.stringify({ ok: false, checkPassed: false, error: message }, null, 2)}\n`);
     } else {
@@ -704,7 +722,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
       io.stdout.write(formatMarkdown(summary));
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = redactSecrets(err instanceof Error ? err.message : String(err));
     if (opts.json) {
       io.stdout.write(`${JSON.stringify({ ok: false, checkPassed: false, error: message }, null, 2)}\n`);
     } else {
@@ -725,7 +743,7 @@ if (isMain) {
       process.exitCode = code;
     },
     (err) => {
-      process.stderr.write(`ERROR: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.stderr.write(`ERROR: ${redactSecrets(err instanceof Error ? err.message : String(err))}\n`);
       process.exitCode = 1;
     },
   );

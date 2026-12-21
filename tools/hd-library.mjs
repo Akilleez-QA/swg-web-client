@@ -4,7 +4,7 @@ import { constants as fs } from 'node:fs';
 import { copyFile, link, lstat, mkdir, open, realpath, rename, statfs, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
@@ -188,7 +188,7 @@ async function acquire(root, row, options, seen) {
   const temp = join(root,'.swg-hd-'+row.sha256+'.part');
   const part = await stat(temp);
   if (part && (!regular(part,row.bytes) || part.nlink !== 1n))
-    throw Error('Move the unexpected partial file aside and retry. File '+temp);
+    throw Error('Move the unexpected partial file aside and retry. File '+basename(temp));
   const url = remoteFor(options,row.name);
   for (let attempt=1; attempt<=3; attempt++) {
     try {
@@ -343,7 +343,7 @@ export async function install(options) {
     if (!local) remoteFor({tier,catalog,links,mirror},row.name);
     const partial = await stat(join(root,'.swg-hd-'+row.sha256+'.part'));
     if (partial && (!regular(partial,row.bytes) || partial.nlink !== 1n))
-      throw Error('Check partial download '+join(root,'.swg-hd-'+row.sha256+'.part'));
+      throw Error('Check partial download .swg-hd-'+row.sha256+'.part');
     pending.push({bytes:row.bytes,offset:Number(partial?.size ?? 0)});
   }
   log('Akilleez HD '+tier+' · '+formatArchives(rows.length)+' · '+files+' items · '+formatSize(bytes));

@@ -87,10 +87,13 @@ const files = new Map([
 
 async function readBody(req, limit) {
   const declared = req.headers['content-length'];
-  if (declared !== undefined && Number(declared) > limit) {
-    const err = new LoginError('invalid');
-    err.closeConnection = true;
-    throw err;
+  if (declared !== undefined) {
+    const declaredLen = Number(declared);
+    if (!Number.isSafeInteger(declaredLen) || declaredLen < 0 || declaredLen > limit) {
+      const err = new LoginError('invalid');
+      err.closeConnection = true;
+      throw err;
+    }
   }
   const chunks = [];
   let length = 0;
@@ -113,6 +116,11 @@ async function readBody(req, limit) {
 }
 
 function streamWorld(res, ticket, target, release, assets) {
+  if (res.destroyed || res.headersSent || res.writableEnded) {
+    ticket.token.fill(0);
+    release();
+    return;
+  }
   const key = randomUUID();
   let heartbeat;
   function emit(event) {
@@ -124,7 +132,7 @@ function streamWorld(res, ticket, target, release, assets) {
     clearInterval(heartbeat);
     release();
     emit({ type: 'end', reason });
-    res.end();
+    if (!res.destroyed && !res.writableEnded) res.end();
   }, assets);
   res.writeHead(200, {
     'Content-Type': 'application/x-ndjson; charset=utf-8',
@@ -169,7 +177,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     connectionsCheckingInterval: Math.min(requestTimeout, 5000),
   }, async (req, res) => {
     const address = server.address();
-    if (!address) { res.destroy(); return; }
+    if (!address || typeof address !== 'object' || !Number.isInteger(address.port)) { res.destroy(); return; }
     const local = '127.0.0.1:' + address.port;
     res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -178,6 +186,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     res.setHeader('Cache-Control', 'no-store');
     const json = (status, data) => {
       if (res.destroyed || res.headersSent || res.writableEnded) return;
+      if (status >= 400 && !req.complete &&
+          (req.headers['transfer-encoding'] !== undefined ||
+           (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0'))) {
+        res.setHeader('Connection', 'close');
+      }
       const body = Buffer.from(JSON.stringify(data));
       res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': body.length });
       res.end(body);
@@ -209,6 +222,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         const data = file.startsWith(THREE_PREFIX)
           ? await readConfinedFile(THREE_DIR, file.slice(THREE_PREFIX.length))
           : await readConfinedFile(PUBLIC_DIR, file);
+        if (res.destroyed || res.headersSent || res.writableEnded) return;
         res.writeHead(200, { 'Content-Type': type });
         return res.end(data);
       }
@@ -293,7 +307,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
       if (req.url === '/api/visual') {
         const resource = await game.assets?.resource(data.key);
-        if (res.destroyed || res.writableEnded) return;
+        if (res.destroyed || res.headersSent || res.writableEnded) return;
         if (!resource) return json(404, { error: 'missing' });
         if (resource.encoding) res.setHeader('Content-Encoding', resource.encoding);
         res.writeHead(200, { 'Content-Type': resource.type, 'Content-Length': resource.bytes.byteLength });

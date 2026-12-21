@@ -4,13 +4,25 @@
 // mirror pairs, and lib/native-app.js OWN routes.
 import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPOSITORY_NAME = 'Akilleez-QA/swg-web-client';
 const MAX_READ_BYTES = 8 * 1024 * 1024;
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
 
 const IGNORED_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i;
 
@@ -93,9 +105,9 @@ export function parseArgs(argv) {
       continue;
     }
     if (raw.startsWith('-')) {
-      throw new UsageError(`Unknown option: ${raw}`);
+      throw new UsageError(`Unknown option: ${redactSecrets(raw)}`);
     }
-    throw new UsageError(`Unexpected argument: ${raw}`);
+    throw new UsageError(`Unexpected argument: ${redactSecrets(raw)}`);
   }
   return out;
 }
@@ -156,9 +168,9 @@ function readRegularBuffer(filePath, maxBytes = MAX_READ_BYTES) {
   const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const st = fstatSync(fd, { bigint: true });
-    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${filePath}'`), { code: 'EISDIR' });
-    if (!st.isFile()) throw new Error(`Not a regular file: ${filePath}`);
-    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${basename(filePath)}'`), { code: 'EISDIR' });
+    if (!st.isFile()) throw new Error(`Not a regular file: ${basename(filePath)}`);
+    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
     const buf = Buffer.allocUnsafe(maxBytes + 1);
     let total = 0;
     while (total <= maxBytes) {
@@ -166,7 +178,7 @@ function readRegularBuffer(filePath, maxBytes = MAX_READ_BYTES) {
       if (got <= 0) break;
       total += got;
     }
-    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
     return buf.subarray(0, total);
   } finally {
     closeSync(fd);
@@ -739,7 +751,7 @@ export function scanOwnRoutes(rootDir) {
 export function summarizeRepo(rootDir = DEFAULT_ROOT) {
   const resolvedRoot = resolve(rootDir);
   if (!isDirectory(resolvedRoot)) {
-    throw new Error(`Repository root directory not found: ${resolvedRoot}`);
+    throw new Error('Repository root directory not found');
   }
 
   const publicNativeModules = listFilesBySuffix(resolvedRoot, 'public/native', '.mjs');
@@ -873,10 +885,10 @@ export function main(argv = process.argv.slice(2)) {
     opts = parseArgs(argv);
   } catch (err) {
     if (err instanceof UsageError) {
-      process.stderr.write(`Error: ${err.message}\n\n${USAGE}`);
+      process.stderr.write(`Error: ${redactSecrets(err.message)}\n\n${USAGE}`);
       return 2;
     }
-    process.stderr.write(`Error: ${err.message}\n`);
+    process.stderr.write(`Error: ${redactSecrets(err.message)}\n`);
     return 1;
   }
 
@@ -889,7 +901,7 @@ export function main(argv = process.argv.slice(2)) {
   try {
     summary = summarizeRepo(opts.root);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = redactSecrets(err instanceof Error ? err.message : String(err));
     if (opts.json) {
       process.stdout.write(`${JSON.stringify({ ok: false, checkOk: false, error: message }, null, 2)}\n`);
     } else {

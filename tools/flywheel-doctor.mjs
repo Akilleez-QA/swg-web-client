@@ -2,12 +2,24 @@
 // Fast CPU-only read-only health check for the Akilleez-QA/swg-web-client fork.
 import { execFile, spawnSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGateRemotes } from './flywheel-remotes.mjs';
 
 const DEFAULT_REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const MIN_NODE_MAJOR = 24;
+
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
 const FORK_PUSH_RE = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)Akilleez-QA\/swg-web-client(?:\.git)?\/?$/i;
 
 const CPU_ENV = {
@@ -371,10 +383,11 @@ function nodeSyntaxCheck(fullPath) {
         resolveCheck({ ok: true, error: null });
         return;
       }
-      const firstLine = String(stderr || err.message || 'syntax error')
+      const rawLine = String(stderr || err.message || 'syntax error')
         .split(/\r?\n/)
         .map(s => s.trim())
         .find(Boolean) || 'syntax error';
+      const firstLine = redactSecrets(rawLine.split(fullPath).join(basename(fullPath)));
       resolveCheck({ ok: false, error: firstLine });
     });
   });
@@ -469,7 +482,7 @@ function parseArgs(argv) {
       out.root = resolve(val);
       i++;
     } else {
-      throw Error(`Unknown argument: ${a}`);
+      throw Error(`Unknown argument: ${redactSecrets(a)}`);
     }
   }
   return out;
@@ -499,7 +512,7 @@ async function main() {
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   main().catch(err => {
-    console.error('flywheel:doctor error:', err?.message || err);
+    console.error('flywheel:doctor error:', redactSecrets(err?.message || err));
     process.exit(1);
   });
 }

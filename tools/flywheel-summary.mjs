@@ -11,6 +11,18 @@ const defaultRepoRoot = resolve(dirname(thisFile), '..');
 const defaultHistoryRel = join('.local', 'flywheel', 'history.jsonl');
 const DEFAULT_LIMIT = 10;
 
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
 const USAGE = `Usage: node tools/flywheel-summary.mjs [options]
 
 Strictly read-only summary of flywheel runs and origin=no_push guard status.
@@ -36,7 +48,7 @@ export function parseArgs(argv) {
       continue;
     }
     if (!raw.startsWith('--')) {
-      throw Error(`Unexpected argument: ${raw}`);
+      throw Error(`Unexpected argument: ${redactSecrets(raw)}`);
     }
     const eq = raw.indexOf('=');
     const key = eq === -1 ? raw.slice(2) : raw.slice(2, eq);
@@ -61,7 +73,7 @@ export function parseArgs(argv) {
       }
       out.limit = Number(value);
     } else {
-      throw Error(`Unknown option: --${key}`);
+      throw Error(`Unknown option: --${redactSecrets(key)}`);
     }
   }
   return out;
@@ -80,7 +92,7 @@ export function parseHistory(text) {
     try {
       parsed = JSON.parse(trimmed);
     } catch (err) {
-      throw Error(`Invalid JSON on line ${i + 1}: ${err.message}`);
+      throw Error(`Invalid JSON on line ${i + 1}: ${redactSecrets(err.message)}`);
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw Error(`Expected JSON object on line ${i + 1}`);
@@ -297,16 +309,16 @@ function main(argv = process.argv.slice(2)) {
   try {
     fd = openSync(historyPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   } catch (err) {
-    if (err?.code === 'ENOENT') throw Error(`History file not found: ${historyPath}`);
+    if (err?.code === 'ENOENT') throw Error('History file not found');
     throw err;
   }
   let text;
   try {
     const st = fstatSync(fd);
     if (st.isDirectory()) {
-      throw Object.assign(Error(`EISDIR: illegal operation on a directory, read '${historyPath}'`), { code: 'EISDIR' });
+      throw Object.assign(Error('EISDIR: illegal operation on a directory'), { code: 'EISDIR' });
     }
-    if (!st.isFile()) throw Error(`History path is not a regular file: ${historyPath}`);
+    if (!st.isFile()) throw Error('History path is not a regular file');
     if (st.size > MAX_HISTORY_BYTES) throw Error(`History file exceeds ${MAX_HISTORY_BYTES} bytes`);
     const raw = readFileSync(fd);
     try {
@@ -334,7 +346,7 @@ if (isMain) {
   try {
     main();
   } catch (err) {
-    console.error(`flywheel-summary error: ${err?.message || err}`);
+    console.error(`flywheel-summary error: ${redactSecrets(err?.message || err)}`);
     process.exit(1);
   }
 }

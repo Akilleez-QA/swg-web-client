@@ -24,6 +24,18 @@ const MAX_WARMUP = 500;
 const NS_PER_MS = 1_000_000;
 const BYTES_PER_MB = 1_000_000;
 
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
 const USAGE = `Usage: node tools/native-bench.mjs [options]
 
 Zero-dependency CPU-only loopback micro-benchmark for native gateway routes.
@@ -76,12 +88,12 @@ export function parseArgs(argv) {
       continue;
     }
     if (!raw.startsWith('--')) {
-      throw Error(`Unexpected argument: ${raw}`);
+      throw Error(`Unexpected argument: ${redactSecrets(raw)}`);
     }
     const eq = raw.indexOf('=');
     const key = eq === -1 ? raw.slice(2) : raw.slice(2, eq);
     if (!['iterations', 'warmup', 'archive-bytes', 'format'].includes(key)) {
-      throw Error(`Unknown option: --${key}`);
+      throw Error(`Unknown option: --${redactSecrets(key)}`);
     }
     const hasInline = eq !== -1;
     const value = hasInline ? raw.slice(eq + 1) : argv[++i];
@@ -483,7 +495,7 @@ async function main() {
   try {
     opts = parseArgs(process.argv.slice(2));
   } catch (err) {
-    process.stderr.write(`native-bench: ${err.message}\n\n${USAGE}`);
+    process.stderr.write(`native-bench: ${redactSecrets(err.message)}\n\n${USAGE}`);
     process.exitCode = 2;
     return;
   }
@@ -502,7 +514,7 @@ async function main() {
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   main().catch(err => {
-    process.stderr.write(`native-bench: ${err?.message ?? err}\n`);
+    process.stderr.write(`native-bench: ${redactSecrets(err?.message ?? err)}\n`);
     process.exitCode = 1;
   });
 }

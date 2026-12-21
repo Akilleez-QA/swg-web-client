@@ -107,12 +107,12 @@ export function parseArgs(argv) {
       continue;
     }
     if (!raw.startsWith('--')) {
-      throw new UsageError(`Unexpected argument: ${raw}`);
+      throw new UsageError(`Unexpected argument: ${redactUrlInput(raw)}`);
     }
     const eq = raw.indexOf('=');
     const key = eq === -1 ? raw.slice(2) : raw.slice(2, eq);
     if (key !== 'url' && key !== 'port' && key !== 'timeout') {
-      throw new UsageError(`Unknown option: --${key}`);
+      throw new UsageError(`Unknown option: --${redactUrlInput(key)}`);
     }
     const hasInline = eq !== -1;
     let value;
@@ -334,7 +334,7 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
     deadlineTimer.unref?.();
     req.setTimeout(timeoutMs, onTimeout);
     req.on('error', err => {
-      finish({ ok: false, httpStatus: responseStatus, error: err?.code ?? err?.message ?? 'request error' });
+      finish({ ok: false, httpStatus: responseStatus, error: err?.code && SAFE_ERROR_RE.test(err.code) ? err.code : 'request error' });
     });
     req.end();
   });

@@ -38,9 +38,9 @@ foreach ($name in @(
 )) {
     $files[$name] = Join-Path $root $name
 }
-foreach ($folder in 'lib','public') {
+foreach ($folder in 'lib','lib/terrain','public','public/native') {
     foreach ($item in (Get-ChildItem -LiteralPath (Join-Path $root $folder) -File)) {
-        if ($item.Extension -in '.js','.css','.html','.png','.svg') {
+        if ($item.Extension -in '.js','.mjs','.css','.html','.png','.svg') {
             $files["$folder/$($item.Name)"] = $item.FullName
         }
     }

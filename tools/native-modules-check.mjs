@@ -5,7 +5,7 @@
 // validateGraphV3() / validateGraphV4() self-verification.
 import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,6 +13,18 @@ const NATIVE_DIR_REL = 'public/native';
 const OWN_MAP_REL = 'lib/native-app.js';
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
 
 const USAGE = `Usage: node tools/native-modules-check.mjs [options]
 
@@ -66,9 +78,9 @@ export function parseArgs(argv) {
       continue;
     }
     if (raw.startsWith('-')) {
-      throw new UsageError(`Unknown option: ${raw}`);
+      throw new UsageError(`Unknown option: ${redactSecrets(raw)}`);
     }
-    throw new UsageError(`Unexpected argument: ${raw}`);
+    throw new UsageError(`Unexpected argument: ${redactSecrets(raw)}`);
   }
   return out;
 }
@@ -82,9 +94,9 @@ function readRegularBuffer(filePath, maxBytes = MAX_FILE_BYTES) {
   const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const st = fstatSync(fd, { bigint: true });
-    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${filePath}'`), { code: 'EISDIR' });
-    if (!st.isFile()) throw new Error(`Not a regular file: ${filePath}`);
-    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${basename(filePath)}'`), { code: 'EISDIR' });
+    if (!st.isFile()) throw new Error(`Not a regular file: ${basename(filePath)}`);
+    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
     const buf = Buffer.allocUnsafe(maxBytes + 1);
     let total = 0;
     while (total <= maxBytes) {
@@ -92,7 +104,7 @@ function readRegularBuffer(filePath, maxBytes = MAX_FILE_BYTES) {
       if (got <= 0) break;
       total += got;
     }
-    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
     return buf.subarray(0, total);
   } finally {
     closeSync(fd);
@@ -441,14 +453,14 @@ export async function auditNativeModules(options = {}) {
   const topWarnings = [];
 
   if (!existsSync(ownMapPath)) {
-    throw new Error(`Missing ${OWN_MAP_REL} under ${resolvedRoot}`);
+    throw new Error(`Missing ${OWN_MAP_REL}`);
   }
   if (!existsSync(nativeDir) || !statSync(nativeDir).isDirectory()) {
-    throw new Error(`Missing ${NATIVE_DIR_REL}/ directory under ${resolvedRoot}`);
+    throw new Error(`Missing ${NATIVE_DIR_REL}/ directory`);
   }
   const realRoot = realpathSync(resolvedRoot);
   if (escapesBase(realRoot, realpathSync(ownMapPath))) {
-    throw new Error(`${OWN_MAP_REL} escapes repository root ${resolvedRoot}`);
+    throw new Error(`${OWN_MAP_REL} escapes repository root`);
   }
 
   const ownSource = UTF8_FATAL.decode(readRegularBuffer(ownMapPath));
@@ -490,7 +502,7 @@ export async function auditNativeModules(options = {}) {
     try {
       raw = readRegularBuffer(fullPath);
     } catch (err) {
-      errors.push(`Unreadable module: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`Unreadable module: ${redactSecrets((err instanceof Error ? err.message : String(err)).split(realRoot).join('.').split(resolvedRoot).join('.'))}`);
       modules.push({
         file,
         path: relPath,
@@ -579,7 +591,7 @@ export async function auditNativeModules(options = {}) {
         }
       }
     } catch (err) {
-      importError = err instanceof Error ? err.message : String(err);
+      importError = redactSecrets((err instanceof Error ? err.message : String(err)).split(realRoot).join('.').split(resolvedRoot).join('.'));
       errors.push(`Dynamic import failed: ${importError}`);
     }
 
@@ -664,7 +676,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   try {
     opts = parseArgs(argv);
   } catch (err) {
-    io.stderr.write(`${err.message}\n`);
+    io.stderr.write(`${redactSecrets(err.message)}\n`);
     return 2;
   }
   if (opts.help) {
@@ -675,7 +687,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   try {
     report = await auditNativeModules({ root: opts.root, strict: opts.strict });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = redactSecrets(err instanceof Error ? err.message : String(err));
     if (opts.json) {
       io.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
     } else {

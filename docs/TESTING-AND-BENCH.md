@@ -23,13 +23,13 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 
 | Command | Entrypoint | Mode | Purpose |
 | --- | --- | --- | --- |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 350 repository unit and integration test suites. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 354 repository unit and integration test suites. |
 | `npm run flywheel` | `tools/flywheel-eval.mjs` | Writes scorecard | Run the four-gate CPU-only evaluator and record `latest.json` / `history.jsonl`. |
 | `npm run flywheel:doctor` | `tools/flywheel-doctor.mjs` | Read-only | Run 7 fast health checks (Node, remotes, `/native/` assets, tokens, tracked files, syntax). |
 | `npm run flywheel:summary` | `tools/flywheel-summary.mjs` | Read-only | Print a Markdown summary table of recent flywheel runs and `origin=no_push` status. |
 | `npm run native:diag` | `tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` on `127.0.0.1`. |
 | `npm run native:bench` | `tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark `/native/` status, UDP stats, and 512 KiB archive range reads. |
-| `npm run native:modules` | `tools/native-modules-check.mjs --strict` | Read-only | Audit all `public/native/*.mjs` modules, `OWN` routes, ESM imports, and `validateGraphV3()`. |
+| `npm run native:modules` | `tools/native-modules-check.mjs --strict` | Read-only | Audit all `public/native/*.mjs` modules, `OWN` routes, ESM imports, and `validateGraphV3()` / `validateGraphV4()`. |
 | `npm run native:graph` | `tools/native-render-graph-summary.mjs --check` | Read-only | Summarize and validate `public/native/render-graph-v4.mjs` (passes, texture units, UBOs, VRAM, `validateGraphV4()`). |
 
 Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm run flywheel:ship`,
@@ -41,7 +41,7 @@ Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm
 ## Test Suites (`npm test`)
 
 Run the full suite from the repository root with `npm test`, or isolate individual files with
-`node --test test/<name>.test.js`. The 350 `test/*.test.js` files use synthetic fixtures and
+`node --test test/<name>.test.js`. The 354 `test/*.test.js` files use synthetic fixtures and
 loopback services. Key suites added for the 64-bit native route, flywheel tooling, and UDP relay:
 
 ### Flywheel Tooling & Remote Safety
@@ -90,7 +90,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 
 Runs `tools/flywheel-eval.mjs` with CPU-only environment overrides and enforces four gates:
 
-1. `tests` — executes all 350 `test/*.test.js` files via `node --test --test-concurrency=12` (capped to `min(12, files.length)`). Measured wall time dropped from `90.5 s` (`012036e`, 1,946 tests) / `43.2 s` (`964607a`, 1,956 tests) to `20.7–29.3 s` after `--test-concurrency=12` (`fcc9a88`); at `a8f4e52` the gate ran **2,024** tests (`2,013` pass, `0` fail, `11` skipped) in **`25.2 s`**.
+1. `tests` — executes all 354 `test/*.test.js` files via `node --test --test-concurrency=12` (capped to `min(12, files.length)`). Measured wall time dropped from `90.5 s` (`012036e`, 1,946 tests) / `43.2 s` (`964607a`, 1,956 tests) to `20.7–29.3 s` after `--test-concurrency=12` (`fcc9a88`); at `a8f4e52` the gate ran **2,024** tests (`2,013` pass, `0` fail, `11` skipped) in **`25.2 s`**.
 2. `nativeProbe` — launches a temporary loopback `gateway()` with synthetic HD fixtures (`present: 'draw'`) and checks `/native/`, COOP/COEP headers, `userfs+idbfs` boot support, `#stage { height: 100vh; }`, `/native/config.json` (`edition: 'hd'`, `profileNamespace`, `@nextgen.cfg`), and `/native/archive/manifest` (4 loose entries).
 3. `remotes` — runs `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
 4. `pins` — when `--indices` or `--loose` is provided, validates each sidecar via `parsePins()` / `validateLoose()` from `lib/native-app.js`.
@@ -181,8 +181,8 @@ Zero-dependency, strictly read-only CLI (`tools/native-modules-check.mjs`, invok
 by `npm run native:modules`) that audits all `public/native/*.mjs` helper modules against the `OWN`
 map in `lib/native-app.js`. For each module it verifies `OWN` route registration, strips comments
 while preserving string literals and line numbers, rejects Node-only patterns (`node:*`,
-`require(`, `process.env`, `Buffer`), performs a dynamic ESM import, runs `validateGraphV3()`
-when exported, and reports byte sizes, export counts, SHA-256 hashes, warnings, and errors.
+`require(`, `process.env`, `Buffer`), performs a dynamic ESM import, runs `validateGraphV3()` /
+`validateGraphV4()` when exported, and reports byte sizes, export counts, SHA-256 hashes, warnings, and errors.
 
 ```sh
 npm run native:modules

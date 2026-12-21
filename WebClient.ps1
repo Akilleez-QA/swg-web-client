@@ -35,7 +35,10 @@ if ($Stop) {
 if ($ChooseFolder -or $ClientPath) {
     if ($ours) { throw 'Choose Change folder on the sign-in screen, or stop the web client before using this shortcut.' }
     $configure = Join-Path $PSScriptRoot 'lib\game-files.js'
-    if ($ClientPath) { & $node $configure (Get-Item -LiteralPath $ClientPath).FullName } else { & $node $configure }
+    if ($ClientPath) {
+        if (-not (Test-Path -LiteralPath $ClientPath -PathType Container)) { throw 'ClientPath must be an existing directory.' }
+        & $node $configure (Get-Item -LiteralPath $ClientPath).FullName
+    } else { & $node $configure }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($ChooseFolder) { return }
 }
@@ -46,7 +49,7 @@ for ($attempt = 0; $attempt -lt 50; $attempt++) {
     Start-Sleep -Milliseconds 200
     if ($started -and $started.HasExited) { break }
     try {
-        $target = Invoke-RestMethod -Uri ($url + 'api/target') -TimeoutSec 2
+        $target = Invoke-RestMethod -Uri ($url + 'api/target') -TimeoutSec 2 -MaximumRedirection 0
         if (($target.host -eq '' -and $target.port -eq '') -or
             ($target.host -and $target.port -ge 1 -and $target.port -le 65535)) {
             Write-Host "SWG Web Client  $url"

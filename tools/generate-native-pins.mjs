@@ -3,7 +3,7 @@
 // strictly validated against lib/native-app.js parsePins() and validateLoose().
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { checkLooseProgram, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 
 const INT_MAX = 2147483647;
@@ -37,8 +37,8 @@ function readRegularText(path, maxBytes, label) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const st = fstatSync(fd, { bigint: true });
-    if (!st.isFile()) throw Error(`${label} is not a regular file: ${path}`);
-    if (st.size > BigInt(maxBytes)) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${path}`);
+    if (!st.isFile()) throw Error(`${label} is not a regular file: ${basename(path)}`);
+    if (st.size > BigInt(maxBytes)) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${basename(path)}`);
     const buf = Buffer.allocUnsafe(maxBytes + 1);
     let total = 0;
     while (total <= maxBytes) {
@@ -46,7 +46,7 @@ function readRegularText(path, maxBytes, label) {
       if (got <= 0) break;
       total += got;
     }
-    if (total > maxBytes) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${path}`);
+    if (total > maxBytes) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${basename(path)}`);
     return UTF8_FATAL.decode(buf.subarray(0, total));
   } finally {
     closeSync(fd);
@@ -55,19 +55,19 @@ function readRegularText(path, maxBytes, label) {
 
 function readSlice(path, offset, length) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
-    throw Error(`Invalid read bounds for ${path}`);
+    throw Error(`Invalid read bounds for ${basename(path)}`);
   }
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const st = fstatSync(fd, { bigint: true });
-    if (!st.isFile()) throw Error(`Not a regular file: ${path}`);
+    if (!st.isFile()) throw Error(`Not a regular file: ${basename(path)}`);
     if (BigInt(offset) + BigInt(length) > st.size) {
-      throw Error(`Short read on ${path} at offset ${offset}`);
+      throw Error(`Short read on ${basename(path)} at offset ${offset}`);
     }
     const buf = Buffer.allocUnsafe(length);
     for (let n = 0; n < length;) {
       const got = readSync(fd, buf, n, length - n, offset + n);
-      if (got <= 0) throw Error(`Short read on ${path} at offset ${offset + n}`);
+      if (got <= 0) throw Error(`Short read on ${basename(path)} at offset ${offset + n}`);
       n += got;
     }
     return buf;
@@ -129,7 +129,7 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
     if (pbr ? name.startsWith('akilleez_hd_') && !material.test(name) : material.test(name)) continue;
     const full = realpathSync.native(join(abs, name));
     const stat = lstatSync(full, { bigint: true });
-    if (!stat.isFile()) throw Error(`Not a regular file: ${full}`);
+    if (!stat.isFile()) throw Error(`Not a regular file: ${basename(full)}`);
     const bytes = Number(stat.size);
     if (bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
     const head = readSlice(full, 0, HEAD_BYTES);
@@ -153,7 +153,7 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
   if (!rows.length) throw Error('No new TRE archives found in the selected directory');
   if (mounts) return rows;
   const regular = rows.filter(row => !row.name.includes('compat_source'));
-  if (pbr && regular.length > 10) throw Error(`Priority overflow in ${dir}: 95 > 94`);
+  if (pbr && regular.length > 10) throw Error(`Priority overflow in ${basename(dir)}: 95 > 94`);
   if (!pbr) regular.sort((a, b) => a.name.localeCompare(b.name));
   const priorities = regular.map(row => nativePriority(row.name));
   if (!pbr && regular.length > 25 && priorities.includes(null))
@@ -236,7 +236,7 @@ function main() {
     for (const [name, expectedBytes] of [...sizes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const full = join(baseDir, name);
       const stat = lstatSync(full, { bigint: true });
-      if (!stat.isFile() || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${full}`);
+      if (!stat.isFile() || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
       const bytes = Number(stat.size);
       if (expectedBytes !== undefined && bytes !== expectedBytes) throw Error(`Loose root file size mismatch for ${name}: got ${bytes}, expected ${expectedBytes}`);
       validateLoose([{ name, bytes }], 'hd');
@@ -252,7 +252,7 @@ function main() {
   for (const [kind, bytes, count] of outputs) {
     const path = args['out-' + kind];
     const existing = lstatSync(path, { throwIfNoEntry: false });
-    if (existing?.isSymbolicLink()) throw Error(`Refusing to write through symlink: ${path}`);
+    if (existing?.isSymbolicLink()) throw Error(`Refusing to write through symlink: ${basename(path)}`);
     writeFileSync(path, bytes, 'utf8');
     console.log(`${kind}: wrote ${count} validated rows -> ${path}`);
   }

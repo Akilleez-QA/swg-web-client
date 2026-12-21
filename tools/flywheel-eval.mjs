@@ -15,6 +15,18 @@ const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const defaultReport = join(repoRoot, '.local', 'flywheel', 'latest.json');
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -22,8 +34,8 @@ function parseArgs(argv) {
     if (!a.startsWith('--')) throw Error('Unexpected positional argument');
     const k = a.slice(2);
     const v = argv[i + 1];
-    if (!v || v.startsWith('--')) throw Error(`Missing value for --${k}`);
-    if (!['report', 'reports', 'counts', 'indices', 'loose'].includes(k)) throw Error('Unknown option --' + k);
+    if (!v || v.startsWith('--')) throw Error(`Missing value for --${redactSecrets(k)}`);
+    if (!['report', 'reports', 'counts', 'indices', 'loose'].includes(k)) throw Error('Unknown option --' + redactSecrets(k));
     if (Object.hasOwn(out, k)) throw Error('Duplicate option --' + k);
     out[k] = v;
     i++;
@@ -72,7 +84,7 @@ function readRegularFileUtf8(path, label) {
   try {
     const st = fstatSync(fd);
     if (st.isDirectory()) {
-      throw Object.assign(Error(`EISDIR: illegal operation on a directory, read '${path}'`), { code: 'EISDIR' });
+      throw Object.assign(Error(`EISDIR: illegal operation on a directory, read '${label}'`), { code: 'EISDIR' });
     }
     if (!st.isFile()) throw Error(`${label} path is not a regular file`);
     return readFileSync(fd, 'utf8');
@@ -87,7 +99,7 @@ function appendRegularFileUtf8(path, content) {
   const fd = openSync(path, flags, 0o666);
   try {
     if (!fstatSync(fd).isFile()) {
-      throw Error(`history.jsonl path is not a regular file: ${path}`);
+      throw Error('history.jsonl path is not a regular file');
     }
     writeFileSync(fd, content, 'utf8');
   } finally {
@@ -228,13 +240,13 @@ async function runGateTests(repoRoot) {
       }
     }
     if (failLines.length > 0) {
-      console.error(`flywheel-eval: test failure excerpt:\n${failLines.join('\n')}`);
+      console.error(`flywheel-eval: test failure excerpt:\n${redactSecrets(failLines.join('\n'))}`);
     }
   }
   const result = { ok, durationMs: Date.now() - t0, exitCode, tests: allSeen ? tests : null, pass: allSeen ? pass : null, fail: allSeen ? fail : null, skipped: allSeen ? skipped : null };
   if (signal) result.signal = signal;
   if (run.parentSignal) result.parentSignal = run.parentSignal;
-  if (error) result.error = error.code || error.message;
+  if (error) result.error = error.code || redactSecrets(error.message);
   return result;
 }
 
@@ -416,11 +428,11 @@ async function main() {
 
   // Reject a bad request before running the suite or touching the last report.
   if (existsSync(reportPath) && statSync(reportPath).isDirectory()) {
-    throw Error(`--report path is a directory: ${reportPath}`);
+    throw Error('--report path is a directory');
   }
   try {
     if (!lstatSync(historyPath).isFile()) {
-      throw Error(`history.jsonl path is not a regular file: ${historyPath}`);
+      throw Error('history.jsonl path is not a regular file');
     }
   } catch (err) {
     if (err?.code !== 'ENOENT') throw err;
@@ -480,6 +492,6 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error('flywheel error:', err?.stack || err);
+  console.error('flywheel error:', redactSecrets(err?.message || String(err)));
   process.exit(1);
 });

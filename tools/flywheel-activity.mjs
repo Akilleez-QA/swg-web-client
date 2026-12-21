@@ -9,6 +9,18 @@ import { activityGraphic } from './activity-graphic.mjs';
 export const workBase = '34e5aba08ee16d4a171b108e784f0c3c31c510eb';
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const threshold = 100_000;
+
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
 const empty = () => ({ commits: 0, added: 0, removed: 0, binaryFiles: 0, bulkCommits: 0,
   bulkLines: 0, testLines: 0, docLines: 0, otherLines: 0 });
 function add(sum, item) {
@@ -140,7 +152,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.stdout.write(values.svg ? activityGraphic(result) : JSON.stringify(result, null, 2) + '\n');
     }
   } catch (error) {
-    process.stderr.write('Activity report failed. ' + error.message + '\n');
+    process.stderr.write('Activity report failed. ' + redactSecrets(error.message) + '\n');
     process.exitCode = 1;
   }
 }
