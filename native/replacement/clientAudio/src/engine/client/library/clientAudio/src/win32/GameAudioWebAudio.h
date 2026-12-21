@@ -4,7 +4,6 @@
 // -Wl,--undefined=swg_gameaudio_webaudio gets the AudioWorklet device; any other link (also a strict
 // ERROR_ON_UNDEFINED_SYMBOLS=1 one) leaves the table null and GameAudio reports no output device, as before.
 #pragma once
-#include <stdint.h>
 #include <emscripten/webaudio.h>
 
 struct SwgWebAudioApi

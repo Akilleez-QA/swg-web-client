@@ -44,7 +44,7 @@ export async function start(options) {
   FS.chdir('/swg');
   // 1 Hz heartbeat: the user32 pump words (shared memory, read directly) and the
   // display bridge's page-side counters (Module.swgScreen, Codex's renderer).
-  const diag = Module._swg_win32_pump_diag ? Math.trunc(Number(Module._swg_win32_pump_diag()) / 4) : 0;
+  const diag = Module._swg_win32_pump_diag ? Module._swg_win32_pump_diag() >> 2 : 0;
   const heartbeat = [];
   const t0 = performance.now();
   const beat = setInterval(() => {

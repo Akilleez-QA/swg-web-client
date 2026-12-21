@@ -394,7 +394,7 @@ namespace
 			g = globalThis.__swgGdiText = { canvas: canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }) };
 		}
 		if (!g.ctx) return 0;
-		var font = UTF8ToString(Number(css)), s = UTF8ToString(Number(text));
+		var font = UTF8ToString(css), s = UTF8ToString(text);
 		g.ctx.font = font;
 		var m = g.ctx.measureText(s);
 		var ascent = Math.ceil(m.fontBoundingBoxAscent !== undefined ? m.fontBoundingBoxAscent : m.actualBoundingBoxAscent);
