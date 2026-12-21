@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { activityGraphic } from './activity-graphic.mjs';
 
 export const workBase = '34e5aba08ee16d4a171b108e784f0c3c31c510eb';
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -96,8 +97,9 @@ export function measure({ from = workBase, to = 'HEAD', cwd = defaultRoot } = {}
   return { base, tip, ...summarize(parseChanges(data)) };
 }
 
-const help = `Usage: node tools/flywheel-activity.mjs [--from COMMIT] [--to COMMIT]
+const help = `Usage: node tools/flywheel-activity.mjs [--from COMMIT] [--to COMMIT] [--svg]
 Read local Git history and print aggregate development activity as JSON.
+Use --svg to print a self-contained infographic instead.
 The starting commit is excluded. The ending commit is included.
 Defaults to the web client HD baseline through HEAD. Accepts 7–40 hex digits or HEAD.
 `;
@@ -106,9 +108,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const { values } = parseArgs({ options: {
       from: { type: 'string' }, to: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      svg: { type: 'boolean' },
     } });
     if (values.help) process.stdout.write(help);
-    else process.stdout.write(JSON.stringify(measure(values), null, 2) + '\n');
+    else {
+      const result = measure(values);
+      process.stdout.write(values.svg ? activityGraphic(result) : JSON.stringify(result, null, 2) + '\n');
+    }
   } catch (error) {
     process.stderr.write('Activity report failed. ' + error.message + '\n');
     process.exitCode = 1;

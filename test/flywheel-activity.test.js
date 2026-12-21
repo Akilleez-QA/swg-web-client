@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { activityGraphic } from '../tools/activity-graphic.mjs';
 import { measure, parseChanges, summarize } from '../tools/flywheel-activity.mjs';
 
 const head = t => '\0' + 'a'.repeat(40) + '\0' + t + '\0';
@@ -77,4 +78,29 @@ test('local Git range excludes the base, merges, identities, filenames and pendi
   assert.doesNotMatch(JSON.stringify(report), /Test User|hidden subject|private-path|example.invalid/);
   assert.equal(git('status', '--porcelain=v1'), before);
   assert.throws(() => measure({ from: report.tip, to: from, cwd }), /Cannot read/);
+});
+
+test('the offline vector chart reports both peaks from the same interval scale', () => {
+  const data = head(0) + '\n10\t0\tdocs/file.md\0' + head(0) + head(1800) +
+    '\n32\t1234\t<script>&private\0' + head(2700) + '\n300000\t0\ttest/big.js\0';
+  const report = { base: '0'.repeat(40), tip: '1'.repeat(40), ...summarize(parseChanges(data)) };
+  const svg = activityGraphic(report);
+  assert.match(svg, /^<svg /);
+  assert.match(svg, /4 commits in 45m/);
+  assert.match(svg, /1,276/);
+  assert.match(svg, /300,000 in 1 bulk commit/);
+  assert.match(svg, /301,276 line changes overall/);
+  assert.match(svg, /1,266/);
+  assert.match(svg, /0000000\.\.1111111/);
+  assert.doesNotMatch(svg, /<script|private|href=|NaN|Infinity|undefined/);
+  assert.equal(activityGraphic(report), svg);
+});
+
+test('the graphic handles a single, binary-only or bulk-only commit', () => {
+  for (const text of ['', '-\t-\tart.png\0', '200000\t0\tbig\0']) {
+    const svg = activityGraphic({ base: '0'.repeat(40), tip: '1'.repeat(40),
+      ...summarize(parseChanges(head(1250) + text)) });
+    assert.match(svg, /1 commit</);
+    assert.doesNotMatch(svg, /elapsed hour|NaN|Infinity|undefined/);
+  }
 });

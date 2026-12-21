@@ -17,6 +17,14 @@ Run `node tools/flywheel-activity.mjs` in a full checkout to get a local JSON re
 baseline through HEAD. Add `--from 34e5aba --to b299291` to reproduce the original 227-commit window.
 Choose an earlier base and a descendant tip by commit ID to inspect another interval. The base is excluded.
 The tool neither fetches nor publishes data. The JSON omits filenames, authors and commit subjects.
+Use `--svg` to export a shareable vector infographic. For example, to reproduce the 300-commit report, run
+
+```sh
+node tools/flywheel-activity.mjs --to 719c9f2 --svg > web-client-work.svg
+```
+
+Omit `--to 719c9f2` to include later commits. Redirect to a new filename to preserve an earlier report.
+The offline rendering helper `tools/activity-graphic.mjs` has no separate command-line interface.
 
 Time comes from Git author timestamps. The report groups non-merge commits into equal time intervals,
 including empty intervals. The first and last can be partial. `start`, `first` and `last` are Unix
