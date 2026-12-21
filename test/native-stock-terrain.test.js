@@ -52,3 +52,25 @@ test('an ampersand in a comment cannot drop a stock include or carry a second as
       '.include "login.cfg"\n.include "user.cfg"\n');
   }
 });
+
+for (const [source, read] of paths) {
+  test('Historical keeps native section boundaries and disables enhanced display overrides in the ' + source, () => {
+    const text = [
+      '[ClientGame]', 'label=first', '[ClientAudio] # Sound & Music', 'music=0',
+      '[ClientGraphics/PostProcessing]', 'enableHdr=1', 'exposureEV=2', 'aaMode=2',
+      'enableAnamorphic=1', 'whiteBalanceKelvin=7100', 'enableBloom=0', 'enableDof=1',
+      '[ClientGraphics/PostProcessingEffectsManager]', 'enabled=1',
+      '[ClientGame/Bloom]', 'enabled=1', '[ClientGraphics]', 'squarePixelWorldCamera=1', 'screenHeight=1080',
+      '[SharedFile]', 'TOCTreePath=alternate', 'useFileCaching=1',
+    ];
+    const expect = [
+      '[ClientGame]', 'label=first', '[ClientAudio]', 'music=0',
+      '[ClientGraphics/PostProcessingEffectsManager]', 'enabled=1',
+      '[ClientGame/Bloom]', 'enabled=1', '[ClientGraphics]', 'screenHeight=1080',
+      '[SharedFile]', 'useFileCaching=1', '',
+    ];
+    const bytes = Buffer.from(text.join('\n'));
+    assert.equal(Buffer.from(read('user.cfg', bytes)).toString(), expect.join('\n'));
+    assert.equal(bytes.toString(), text.join('\n'));
+  });
+}

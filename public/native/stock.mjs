@@ -39,16 +39,29 @@ export function filterStockConfig(name, text, overridden) {
       continue;
     }
     // The native parser stops at the first ']', including in a mixed login file.
-    if (line.startsWith('[')) section = /^\[([^\]]*)\]/.exec(line)?.[1];
+    const header = /^\[([^\]\0]*)\]/.exec(line);
+    if (header) section = header[1].trim();
+    // Keep the original bloom and PostProcessingEffectsManager sections.
+    // This separate group configures the enhanced tone mapper and camera.
+    if (/^(?:NextGen|Remaster|ClientGraphics\/PostProcessing$)/i.test(section)) {
+      changed = true;
+      continue;
+    }
+    if (header) {
+      if (header[0] !== line) changed = true;
+      selected.push(header[0]);
+      continue;
+    }
     // A quoted value can contain an ampersand without assigning another key.
     const chained = line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*)?$/i.test(line);
     // Keep existing native preferences. The stock mount table is authoritative.
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
     if (/^(?:search(?:Path|Tree|TOC|Absolute|Cache)|maxSearchPriority)/i.test(key) ||
-        /^(?:NextGen|Remaster)/i.test(section) ||
+        (section === 'SharedFile' && /^TOCTreePath$/i.test(key)) ||
+        (section === 'ClientGraphics' && /^squarePixelWorldCamera$/i.test(key)) ||
         /^(?:[a-z]:|[\\/]|\.\.)/i.test((line.split(/=\s*/)[1] ?? '').replace(/^"/, '')) ||
         /^(?:sceneGrade|sceneContact|shadowMapTier|cloudHorizon)$/i.test(key) ||
-        (section?.trim().toLowerCase() === 'clientterrain' && enhancedTerrain.has(key?.toLowerCase())) ||
+        (section?.toLowerCase() === 'clientterrain' && enhancedTerrain.has(key?.toLowerCase())) ||
         overridden?.(section, key) ||
         (section === 'ClientAudio' && /(?:host|dll|uploadBudget)$/i.test(key)) ||
         line.startsWith('.') ||
