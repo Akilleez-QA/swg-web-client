@@ -719,9 +719,10 @@ test('native-repo-summary.mjs: --root edges, symlinks, file/dir swaps, and inval
 
 test('flywheel-eval.mjs: isolated parse and corrupt-pin errors exit 1 with zero writes or temp leaks', t => {
   const work = makeTempDir(t, 'swg-err-eval-');
+  const isolatedTmp = join(work, 'tmp');
+  mkdirSync(isolatedTmp);
   const reportOut = join(work, 'latest.json');
   const historyOut = join(work, 'history.jsonl');
-  const beforeTmp = listPrefixedTempDirs([FLYWHEEL_TMP_PREFIX]);
 
   const badIndicesJson = writeRel(work, 'bad-indices.json', '{corrupt');
   const emptyIndices = writeRel(work, 'empty-indices.json', '');
@@ -762,15 +763,27 @@ test('flywheel-eval.mjs: isolated parse and corrupt-pin errors exit 1 with zero 
   const snapBefore = snapshotTree(work);
   for (const { args, match } of cases) {
     const label = `flywheel-eval ${args.join(' ')}`;
-    const res = runCli(TOOLS.flywheelEval, args);
-    assertCleanNonZero(res, 1, label);
-    assert.equal(res.stdout, '', `${label}: expected empty stdout`);
-    assert.match(res.stderr, /flywheel error:/, `${label}: expected error prefix`);
-    assert.match(res.stderr, match, `${label}: unexpected stderr`);
+    const res = spawnSync(process.execPath, [TOOLS.flywheelEval, ...args], {
+      cwd: REPO_ROOT,
+      env: { ...CPU_ENV, TMPDIR: isolatedTmp, TMP: isolatedTmp, TEMP: isolatedTmp },
+      encoding: 'utf8',
+      timeout: 15000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    if (res.error) throw res.error;
+    const wrapped = { status: res.status, signal: res.signal, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+    assertCleanNonZero(wrapped, 1, label);
+    assert.equal(wrapped.stdout, '', `${label}: expected empty stdout`);
+    assert.match(wrapped.stderr, /flywheel error:/, `${label}: expected error prefix`);
+    assert.match(wrapped.stderr, match, `${label}: unexpected stderr`);
   }
 
   assert.equal(existsSync(reportOut), false, 'report.json must not be written on error');
   assert.equal(existsSync(historyOut), false, 'history.jsonl must not be written on error');
   assert.equal(snapshotTree(work), snapBefore, 'temp fixture directory must remain untouched');
-  assert.deepEqual(listPrefixedTempDirs([FLYWHEEL_TMP_PREFIX]), beforeTmp, 'flywheel-eval leaked temp dirs');
+  assert.deepEqual(
+    readdirSync(isolatedTmp).filter(n => n.startsWith(FLYWHEEL_TMP_PREFIX)),
+    [],
+    'flywheel-eval leaked temp dirs',
+  );
 });
