@@ -19,21 +19,22 @@ const enhancedTerrain = new Set([
 ].map(k => k.toLowerCase()));
 
 const leadingInvisible = /^(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+/;
-const trailingInvisible = /(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+$/;
-const stripInvisibleEdges = s => s.replace(leadingInvisible, '').replace(trailingInvisible, '');
+const stripInvisibleEdges = s => stripFilterTrailing(s.replace(leadingInvisible, ''), false);
 const leadingFilterInvisible = /^(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0])+/;
-function stripFilterTrailing(s) {
+function stripFilterTrailing(s, rawUtf8 = true, keyPunct = false) {
   let end = s.length;
   while (end > 0) {
     const c = s.charCodeAt(end - 1);
-    if (c === 0x20 || c === 0x09 || c === 0x0b || c === 0x0c || c === 0x85 || c === 0xa0 ||
+    if (keyPunct && (c === 0x22 || c === 0x27 || c === 0x2e)) {
+      end--;
+    } else if (c === 0x20 || c === 0x09 || c === 0x0b || c === 0x0c || c === 0x85 || c === 0xa0 ||
         c === 0xfeff || c === 0x200b || c === 0x200c || c === 0x200d || c === 0x2060) {
-      if (end >= 2 && (c === 0x85 || c === 0xa0) && s.charCodeAt(end - 2) === 0xc2) end -= 2;
-      else if (end >= 3 && c === 0xa0 && s.charCodeAt(end - 2) === 0x81 && s.charCodeAt(end - 3) === 0xe2) end -= 3;
+      if (rawUtf8 && end >= 2 && (c === 0x85 || c === 0xa0) && s.charCodeAt(end - 2) === 0xc2) end -= 2;
+      else if (rawUtf8 && end >= 3 && c === 0xa0 && s.charCodeAt(end - 2) === 0x81 && s.charCodeAt(end - 3) === 0xe2) end -= 3;
       else end--;
     } else if (end >= 3 && s.charCodeAt(end - 3) === 0xef && s.charCodeAt(end - 2) === 0xbb && c === 0xbf) {
       end -= 3;
-    } else if (end >= 3 && s.charCodeAt(end - 3) === 0xe2 && s.charCodeAt(end - 2) === 0x80 && c >= 0x8b && c <= 0x8d) {
+    } else if (rawUtf8 && end >= 3 && s.charCodeAt(end - 3) === 0xe2 && s.charCodeAt(end - 2) === 0x80 && c >= 0x8b && c <= 0x8d) {
       end -= 3;
     } else if (c >= 0x1680 && /[^\S\r\n]/.test(s[end - 1])) {
       end--;
@@ -193,11 +194,9 @@ export function filterStockConfig(name, text, overridden) {
     const chained = line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*|\/\/[^=&]*)?$/i.test(line);
     // Keep existing native preferences. The stock mount table is authoritative.
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
-    const suspectKey = !key
-      ? /^([^=]+)=/.exec(line)?.[1]
-        ?.replace(leadingFilterInvisible, '')
-        .replace(/^["']+/, '')
-        .replace(/(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0]|["'.])+$/, '')
+    const suspectMatch = !key ? /^([^=]+)=/.exec(line)?.[1] : undefined;
+    const suspectKey = suspectMatch
+      ? stripFilterTrailing(suspectMatch.replace(leadingFilterInvisible, '').replace(/^["']+/, ''), true, true)
       : undefined;
     const normalizedSuspect = suspectKey ? stripInvisibleAll(suspectKey).trim() : undefined;
     const matchKey = key ?? (normalizedSuspect && /^[a-z0-9_]+$/i.test(normalizedSuspect) ? normalizedSuspect : undefined);
