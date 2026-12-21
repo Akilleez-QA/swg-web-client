@@ -175,7 +175,7 @@ total) and audited by `npm run native:modules`.
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 11,059 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 35,145 B | 10 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 37,504 B | 10 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 34,654 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 8,881 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 7,791 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
@@ -283,7 +283,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
 | `npm run preview` | `node server.js --preview-only` | Offline server | Run the offline preview UI with `/native/` and `/udp` disabled. |
 | `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `354` unit and integration test suites. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `355` unit and integration test suites. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests` via `--test-concurrency=12`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Publish helper | Verify remotes, commit staged changes (`-m`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `Akilleez-QA/swg-web-client`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only | Run 7 health checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`, `trackedFiles`, `syntax`). |

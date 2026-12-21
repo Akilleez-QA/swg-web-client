@@ -118,26 +118,40 @@ async function cancelBody(response) {
   try { await response?.body?.cancel?.(); } catch {}
 }
 
-async function withTimeout(fn, timeoutMs = FETCH_TIMEOUT_MS) {
+async function withTimeout(fn, timeoutMs = FETCH_TIMEOUT_MS, outerSignal = null) {
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   let timer;
-  if (controller && timeoutMs > 0) {
-    timer = setTimeout(() => {
-      const err = typeof DOMException === 'function'
-        ? new DOMException('Request timed out', 'TimeoutError')
-        : Error('Request timed out');
-      controller.abort(err);
-    }, timeoutMs);
-    timer?.unref?.();
+  let onOuterAbort;
+  if (controller) {
+    if (outerSignal) {
+      if (outerSignal.aborted) {
+        controller.abort(outerSignal.reason);
+      } else if (typeof outerSignal.addEventListener === 'function') {
+        onOuterAbort = () => controller.abort(outerSignal.reason);
+        outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+      }
+    }
+    if (!controller.signal.aborted && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        const err = typeof DOMException === 'function'
+          ? new DOMException('Request timed out', 'TimeoutError')
+          : Error('Request timed out');
+        controller.abort(err);
+      }, timeoutMs);
+      timer?.unref?.();
+    }
   }
   try {
     return await fn(controller?.signal);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (onOuterAbort && typeof outerSignal?.removeEventListener === 'function') {
+      outerSignal.removeEventListener('abort', onOuterAbort);
+    }
   }
 }
 
-async function getJson(url, headers = {}, inspect) {
+async function getJson(url, headers = {}, inspect, outerSignal = null) {
   return withTimeout(async signal => {
     const init = { mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', headers };
     if (signal) init.signal = signal;
@@ -157,7 +171,7 @@ async function getJson(url, headers = {}, inspect) {
     const body = await r.json();
     inspect?.(r.headers);
     return body;
-  });
+  }, FETCH_TIMEOUT_MS, outerSignal);
 }
 
 // Module options for the two display contracts. present=draw: canvas #draw (offscreen,
@@ -504,7 +518,7 @@ async function readProfileBytes(response, maxBytes, message, signal) {
 
 // Only the explicit graphics page pauses startup. No query string, saved
 // preference, or game-folder cfg can silently enable this launch override.
-async function chooseEnvironment(doc, config, catalog, notice) {
+async function chooseEnvironment(doc, config, catalog, notice, outerSignal = null) {
   if (doc.location?.hash !== '#graphics') return null;
   const panel = doc.getElementById('graphics');
   const current = doc.getElementById('terrain-current');
@@ -534,7 +548,7 @@ async function chooseEnvironment(doc, config, catalog, notice) {
         await cancelBody(r);
         if (r.status !== 404) throw Error('Cannot confirm the current terrain profile. Reload the page.');
       }
-    });
+    }, FETCH_TIMEOUT_MS, outerSignal);
   }
   enhanced.disabled = !preset;
   materials.disabled = !supported;
@@ -581,7 +595,7 @@ async function chooseEnvironment(doc, config, catalog, notice) {
       throw Error('Invalid native materials profile. Reload the page.');
     }
     return readProfileBytes(r, 1024, 'Invalid native materials profile. Reload the page.', signal);
-  });
+  }, FETCH_TIMEOUT_MS, outerSignal);
   const suffix = new TextEncoder().encode([
     'remasterBump', 'remasterBrdf', 'remasterLighting', 'sceneRadiance',
     'farProgramLighting', 'leafTransmission', 'leafContinuity', 'surfaceResponse',
@@ -645,8 +659,11 @@ function installScreenReader(module, epoch = ++screenReaderEpoch) {
   } catch {} // Optional diagnostics cannot prevent a launch.
 }
 
+const DEFAULT_TITLE = 'SWG native client';
+const bootSetTitles = new WeakMap();
 let activePagehide;
 let activeProfileDetach;
+let activeBootAbort;
 const safeErrorText = v => {
   try {
     const raw = v?.message ?? v;
@@ -658,6 +675,17 @@ const safeErrorText = v => {
 
 export async function boot(doc = document) {
   const screenEpoch = ++screenReaderEpoch;
+  const SUPERSEDED = Symbol('superseded');
+  const isCurrent = () => screenEpoch === screenReaderEpoch;
+  const assertCurrent = () => {
+    if (!isCurrent()) throw SUPERSEDED;
+  };
+  const bootAbort = typeof AbortController === 'function' ? new AbortController() : null;
+  if (activeBootAbort) {
+    try { activeBootAbort.abort(Error('Native boot was superseded.')); } catch {}
+  }
+  activeBootAbort = bootAbort;
+  const bootSignal = bootAbort?.signal ?? null;
   installScreenReader(null, screenEpoch);
   if (activePagehide) {
     globalThis.removeEventListener?.('pagehide', activePagehide);
@@ -667,26 +695,44 @@ export async function boot(doc = document) {
     try { activeProfileDetach(); } catch {}
     activeProfileDetach = undefined;
   }
+  if (doc && typeof doc === 'object') {
+    const prevTitle = bootSetTitles.get(doc);
+    if (prevTitle !== undefined && doc.title === prevTitle) {
+      doc.title = DEFAULT_TITLE;
+      bootSetTitles.delete(doc);
+    }
+  }
+  const setBootTitle = title => {
+    if (!isCurrent()) return;
+    doc.title = title;
+    if (doc && typeof doc === 'object') bootSetTitles.set(doc, title);
+  };
   const telemetry = createBootTelemetry();
   let published = false;
   const publishTelemetry = () => {
-    if (published) return;
+    if (published || !isCurrent()) return;
     published = true;
     globalThis.__swgBootTelemetry = telemetry.finalize();
   };
   try {
   const status = doc.getElementById('status');
   let notice = '';
-  const say = (text, state) => setNativeStatus(status, text + notice, state);
+  const say = (text, state) => {
+    if (isCurrent()) setNativeStatus(status, text + notice, state);
+  };
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated.');
-  const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json'));
+  const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json', {}, undefined, bootSignal));
+  assertCurrent();
   if (!config?.ready) throw Error('Choose a game folder in the web client first.');
   checkLaunch(config);
   if (typeof config.entry !== 'string' || !SAFE_ENTRY.test(config.entry) || config.entry.includes('..'))
     throw Error('Invalid native selection. Reload the page.');
   telemetry.setConfig(config);
   async function confirmSelection() {
-    if (!sameLaunch(config, await getJson(BASE + 'config.json')))
+    assertCurrent();
+    const latest = await getJson(BASE + 'config.json', {}, undefined, bootSignal);
+    assertCurrent();
+    if (!sameLaunch(config, latest))
       throw Error('The game selection changed. Reload the page.');
   }
   say('Reading the archive catalog…');
@@ -694,16 +740,19 @@ export async function boot(doc = document) {
     ? await telemetry.measure('manifestMs', () =>
         getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId },
           headers => {
+            if (!isCurrent()) return;
             notice = artworkNotice(config, headers);
             if (notice && headers.get('X-SWG-Artwork') === 'offline') {
-              doc.title = 'SWG native client — artwork update unavailable';
+              setBootTitle('SWG native client — artwork update unavailable');
               console.warn('native client:' + notice);
             }
-          }))
+          }, bootSignal))
     : null;
+  assertCurrent();
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
-  const terrain = await chooseEnvironment(doc, config, catalog, notice);
+  const terrain = await chooseEnvironment(doc, config, catalog, notice, bootSignal);
+  assertCurrent();
   if (terrain) await confirmSelection();
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
   // #canvas is the HWND: the only visible, focusable element. In present=draw the
@@ -713,6 +762,7 @@ export async function boot(doc = document) {
   draw.hidden = true;
   say('Starting the native client…');
   const { default: SwgClient } = await telemetry.measure('wasmImportMs', () => import(BASE + config.entry));
+  assertCurrent();
   status.hidden = true;
   input.focus({ preventScroll: true });
   let userProfile, haptics;
@@ -730,6 +780,7 @@ export async function boot(doc = document) {
     onExit: code => { stopHaptics(); save(); say('The native client exited (' + safeText(code) + ').'); },
     onAbort: what => { stopHaptics(); save(); say('The native client stopped: ' + safeText(what), 'error'); },
   }));
+  assertCurrent();
   // With signature conversions the JS allocator may return a Number even
   // though the guest uses 64-bit addresses. Keep evidence from the binary.
   const memory64 = config.memory64 === true || detectMemory64(Module);
@@ -748,6 +799,7 @@ export async function boot(doc = document) {
       FS.writeFile('/swg/' + TERRAIN_CFG, inputs[TERRAIN_CFG]);
     }
     for (const name of config.cfgs) {
+      assertCurrent();
       const data = await withTimeout(async signal => {
         const init = { redirect: 'error', mode: 'same-origin',
           credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } };
@@ -762,7 +814,8 @@ export async function boot(doc = document) {
           throw Error('Cannot read ' + name + ' (invalid type).');
         }
         return readProfileBytes(r, MAX_CFG, 'Cannot read ' + name + ' (invalid size).', signal);
-      });
+      }, FETCH_TIMEOUT_MS, bootSignal);
+      assertCurrent();
       inputs[name] = data;
       FS.writeFile('/swg/' + name, data);
     }
@@ -771,6 +824,7 @@ export async function boot(doc = document) {
   let screenshots = null;
   if (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace) {
     const mod = await import(BASE + 'native-screenshots.mjs').catch(() => null);
+    assertCurrent();
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter();
   }
   userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots }));
@@ -782,6 +836,10 @@ export async function boot(doc = document) {
     if (activeProfileDetach === detach) activeProfileDetach = undefined;
     try { detach(); } catch {}
   };
+  if (!isCurrent()) {
+    detachProfile();
+    throw SUPERSEDED;
+  }
   activeProfileDetach = profileDetach.get(userProfile);
   try {
     if (terrain) {
@@ -794,6 +852,7 @@ export async function boot(doc = document) {
     const { createHapticsController } = await import(
       import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
     );
+    assertCurrent();
     haptics = createHapticsController();
     haptics.bindModuleHaptics(Module);
     if (catalog && adapter) {
@@ -809,7 +868,7 @@ export async function boot(doc = document) {
     globalThis.addEventListener?.('pagehide', onPagehide);
     if (!catalog || !adapter) {
       notice = catalog ? ' This build has no game archive adapter.' : ' No game archive catalog was supplied.';
-      doc.title = 'SWG native client — game archives unavailable';
+      setBootTitle('SWG native client — game archives unavailable');
       console.warn('native client:' + notice + ' TRE archives are not bound.');
     }
     FS.chdir('/swg');
@@ -827,7 +886,11 @@ export async function boot(doc = document) {
     detachProfile();
     throw error;
   }
+  } catch (err) {
+    if (err === SUPERSEDED || (!isCurrent() && bootSignal?.aborted)) return null;
+    throw err;
   } finally {
+    if (activeBootAbort === bootAbort) activeBootAbort = undefined;
     publishTelemetry();
   }
 }
