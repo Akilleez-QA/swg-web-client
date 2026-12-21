@@ -206,9 +206,17 @@ test('checkOriginGuard classifies no_push, exposed, secondary pushurl, and missi
 
   const missing = makeTempRepo(t, { configureOrigin: null, configureFork: true });
   const missRes = checkOriginGuard(missing.root);
-  assert.equal(missRes.status, 'missing');
-  assert.equal(missRes.ok, false);
+  assert.equal(missRes.status, 'absent');
+  assert.equal(missRes.ok, true);
   assert.equal(missRes.remotesOk, true);
+
+  missing.git('remote', 'add', 'archive', 'https://example.invalid/unsafe');
+  const other = checkOriginGuard(missing.root);
+  assert.equal(other.ok, false);
+  assert.equal(other.status, 'missing');
+  assert.doesNotMatch(JSON.stringify(other), /unsafe/);
+  const none = makeTempRepo(t, { configureOrigin: null, configureFork: false });
+  assert.equal(checkOriginGuard(none.root).ok, false);
 });
 
 test('CLI reads default .local/flywheel/history.jsonl and --history without modifying anything', t => {

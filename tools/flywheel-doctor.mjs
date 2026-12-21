@@ -4,6 +4,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runGateRemotes } from './flywheel-remotes.mjs';
 
 const DEFAULT_REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const MIN_NODE_MAJOR = 24;
@@ -75,7 +76,15 @@ export function checkNodeVersion(versionString = process.versions.node) {
 
 export function checkOriginRemote(repoRoot) {
   const urls = getPushUrls(repoRoot, 'origin');
-  if (!urls) return { ok: false, state: 'missing', detail: 'origin remote not configured' };
+  if (!urls) {
+    // A clone created with -o fork has no upstream to disable. Treat it as
+    // such only when every effective push target is approved.
+    const list = gitRun(repoRoot, ['remote']);
+    if (list.status === 0 && !list.stdout.split(/\r?\n/).includes('origin') &&
+        checkForkRemote(repoRoot).ok && runGateRemotes(repoRoot).ok)
+      return { ok: true, state: 'absent', detail: 'absent (fork checkout)' };
+    return { ok: false, state: 'missing', detail: 'origin remote not configured' };
+  }
   if (urls.length !== 1) return { ok: false, state: 'multiple', detail: `origin has ${urls.length} push URLs (expected no_push)` };
   const ok = urls[0] === 'no_push';
   return {

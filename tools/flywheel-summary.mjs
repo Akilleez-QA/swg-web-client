@@ -129,9 +129,14 @@ export function checkOriginGuard(repoDir) {
   );
   const remotes = runGateRemotes(repoDir);
   if (res.status !== 0) {
+    // Match flywheel:ship on -o fork checkouts. A failed lookup is only
+    // acceptable if origin really is absent and the fork is verified.
+    const list = spawnSync('git', ['-C', repoDir, 'remote'], { encoding: 'utf8' });
+    const names = list.status === 0 ? list.stdout.split(/\r?\n/) : [];
+    const direct = Boolean(remotes.ok && names.includes('fork') && !names.includes('origin'));
     return {
-      status: 'missing',
-      ok: false,
+      status: direct ? 'absent' : 'missing',
+      ok: direct,
       remotesOk: Boolean(remotes.ok),
       multiple: false,
       head: remotes.head ?? null,

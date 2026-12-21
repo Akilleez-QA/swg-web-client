@@ -247,3 +247,16 @@ test('CLI rejects unknown arguments and missing --root value', () => {
   assert.equal(missingVal.status, 1);
   assert.match(missingVal.stderr, /Missing value for --root/);
 });
+
+test('doctor accepts a direct fork checkout only while all destinations are safe', async t => {
+  const { root, git } = createHealthyFixture(t);
+  git('remote', 'remove', 'origin');
+  const report = await runDoctor(root);
+  assert.equal(report.ok, true);
+  assert.equal(report.checks.origin.state, 'absent');
+  git('remote', 'add', 'other', 'https://example.invalid/unexpected');
+  assert.equal(checkOriginRemote(root).ok, false);
+  git('remote', 'remove', 'other');
+  git('remote', 'set-url', '--push', 'fork', 'no_push');
+  assert.equal(checkOriginRemote(root).ok, false);
+});
