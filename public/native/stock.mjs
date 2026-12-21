@@ -22,8 +22,28 @@ const leadingInvisible = /^(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+
 const trailingInvisible = /(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+$/;
 const stripInvisibleEdges = s => s.replace(leadingInvisible, '').replace(trailingInvisible, '');
 const leadingFilterInvisible = /^(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0])+/;
-const trailingFilterInvisible = /(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0])+$/;
-const stripFilterEdges = s => s.replace(leadingFilterInvisible, '').replace(trailingFilterInvisible, '');
+function stripFilterTrailing(s) {
+  let end = s.length;
+  while (end > 0) {
+    const c = s.charCodeAt(end - 1);
+    if (c === 0x20 || c === 0x09 || c === 0x0b || c === 0x0c || c === 0x85 || c === 0xa0 ||
+        c === 0xfeff || c === 0x200b || c === 0x200c || c === 0x200d || c === 0x2060) {
+      if (end >= 2 && (c === 0x85 || c === 0xa0) && s.charCodeAt(end - 2) === 0xc2) end -= 2;
+      else if (end >= 3 && c === 0xa0 && s.charCodeAt(end - 2) === 0x81 && s.charCodeAt(end - 3) === 0xe2) end -= 3;
+      else end--;
+    } else if (end >= 3 && s.charCodeAt(end - 3) === 0xef && s.charCodeAt(end - 2) === 0xbb && c === 0xbf) {
+      end -= 3;
+    } else if (end >= 3 && s.charCodeAt(end - 3) === 0xe2 && s.charCodeAt(end - 2) === 0x80 && c >= 0x8b && c <= 0x8d) {
+      end -= 3;
+    } else if (c >= 0x1680 && /[^\S\r\n]/.test(s[end - 1])) {
+      end--;
+    } else {
+      break;
+    }
+  }
+  return end === s.length ? s : s.slice(0, end);
+}
+const stripFilterEdges = s => stripFilterTrailing(s.replace(leadingFilterInvisible, ''));
 const rawUtf8Invisible = /\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0]/;
 const stripInvisibleAll = s => s
   .replaceAll('\xef\xbb\xbf', '')
