@@ -1,22 +1,25 @@
 import manifest from './package.json' with { type: 'json' };
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { clientTarget } from './lib/deployment.js';
 import { destination } from './lib/destination.js';
 import { validHost, validPort } from './public/endpoint.js';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
 import { attachUdpRelay } from './lib/udp-relay.js';
-import { createNativeApp, nativeHeaders } from './lib/native-app.js';
+import { createNativeApp, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { previewScene } from './lib/scene.js';
 import { loadEditionSurveys,studyFor } from './lib/rori-editions.js';
 import { compileFixtures, fixturesFor, loadFixtures } from './lib/rori-fixtures.js';
 import { roriScene } from './lib/rori.js';
 import { roriExhibit } from './lib/rori-exhibit.js';
+
+const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
+const THREE_PREFIX = '../node_modules/three/build/';
+const THREE_DIR = fileURLToPath(new URL('./node_modules/three/build/', import.meta.url));
 
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -149,11 +152,22 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(data));
     };
-    if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== local) {
-      const reqPath = (req.url ?? '').split('?')[0];
+    const reqPath = (req.url ?? '').split('?')[0];
+    const applyNativeHeaders = () => {
       if (nativeRoute && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
         for (const [k, v] of Object.entries(nativeHeaders(server.address().port))) res.setHeader(k, v);
       }
+    };
+    if (req.socket.remoteAddress !== '127.0.0.1') {
+      applyNativeHeaders();
+      return json(403, { error: 'origin' });
+    }
+    if (hasDuplicateHost(req)) {
+      applyNativeHeaders();
+      return json(400, { error: 'invalid' });
+    }
+    if (req.headers.host !== local) {
+      applyNativeHeaders();
       return json(403, { error: 'origin' });
     }
     const controller = new AbortController();
@@ -162,7 +176,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       if (nativeRoute && await nativeRoute(req, res)) return;
       if (req.method === 'GET' && files.has(req.url)) {
         const [file, type] = files.get(req.url);
-        const data = await readFile(new URL('./public/' + file, import.meta.url));
+        const data = file.startsWith(THREE_PREFIX)
+          ? await readConfinedFile(THREE_DIR, file.slice(THREE_PREFIX.length))
+          : await readConfinedFile(PUBLIC_DIR, file);
         res.writeHead(200, { 'Content-Type': type });
         return res.end(data);
       }
