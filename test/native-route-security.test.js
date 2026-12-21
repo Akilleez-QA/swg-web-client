@@ -487,16 +487,42 @@ test('symlinked loose.json, game assets, cfgs, app files, and indices.json bound
   assert.equal((await srvSym.get('/native/linked.js')).status, 404);
   assert.equal((await srvSym.get('/native/nested/mod.js')).status, 404);
 
-  // Dangling symlinked indices.json -> treated as noCatalog (503), never served.
+  // Missing indices.json -> treated as noCatalog (503), never served.
+  const missingIdxApp = makeFixture(t, { withIndices: false });
+  const srvMissing = await start(t, { native: { appDir: missingIdxApp.app }, folder: missingIdxApp.game });
+  const missingCfg = await (await srvMissing.get('/native/config.json')).json();
+  assert.equal(missingCfg.archives, false);
+  const missingMan = await srvMissing.archive('manifest');
+  assert.equal(missingMan.status, 503);
+  assert.deepEqual(await missingMan.json(), { error: 'noCatalog' });
+  assert.equal((await srvMissing.get('/native/indices.json')).status, 404);
+
+  // Dangling symlinked indices.json -> rejected at startup (never treated as missing).
   const dangApp = makeFixture(t, { withIndices: false });
   symlinkSync(join(dangApp.external, 'missing-indices.json'), join(dangApp.app, 'indices.json'));
-  const srvDang = await start(t, { native: { appDir: dangApp.app }, folder: dangApp.game });
-  const dangCfg = await (await srvDang.get('/native/config.json')).json();
-  assert.equal(dangCfg.archives, false);
-  const dangMan = await srvDang.archive('manifest');
-  assert.equal(dangMan.status, 503);
-  assert.deepEqual(await dangMan.json(), { error: 'noCatalog' });
-  assert.equal((await srvDang.get('/native/indices.json')).status, 404);
+  assert.throws(
+    () => createNativeApp({ appDir: dangApp.app, game: { status: async () => ({ ready: false }) } }),
+    /SWG_NATIVE_APP indices\.json is invalid\./,
+  );
+
+  // Empty, oversized (> 512 KiB), and directory-as-indices.json -> rejected at startup.
+  const badShapeApp = makeFixture(t, { withIndices: false });
+  writeFileSync(join(badShapeApp.app, 'indices.json'), '');
+  assert.throws(
+    () => createNativeApp({ appDir: badShapeApp.app, game: { status: async () => ({ ready: false }) } }),
+    /SWG_NATIVE_APP indices\.json is invalid\./,
+  );
+  writeFileSync(join(badShapeApp.app, 'indices.json'), ' '.repeat(524289));
+  assert.throws(
+    () => createNativeApp({ appDir: badShapeApp.app, game: { status: async () => ({ ready: false }) } }),
+    /SWG_NATIVE_APP indices\.json is invalid\./,
+  );
+  rmSync(join(badShapeApp.app, 'indices.json'));
+  mkdirSync(join(badShapeApp.app, 'indices.json'));
+  assert.throws(
+    () => createNativeApp({ appDir: badShapeApp.app, game: { status: async () => ({ ready: false }) } }),
+    /SWG_NATIVE_APP indices\.json is invalid\./,
+  );
 
   // Symlinked indices.json pointing to invalid JSON -> createNativeApp throws.
   const badIdxApp = makeFixture(t, { withIndices: false });
@@ -507,26 +533,21 @@ test('symlinked loose.json, game assets, cfgs, app files, and indices.json bound
     /SWG_NATIVE_APP indices\.json is invalid\./,
   );
 
-  // Symlinked indices.json pointing to a valid external file is still never served over HTTP.
-  const validIdxApp = makeFixture(t, { withIndices: false });
-  const extIdx = join(validIdxApp.external, 'indices.json');
-  writeFileSync(extIdx, validIdxApp.pinsText);
-  symlinkSync(extIdx, join(validIdxApp.app, 'indices.json'));
-  const srvValidSym = await start(t, { native: { appDir: validIdxApp.app }, folder: validIdxApp.game });
-  assert.equal((await srvValidSym.get('/native/indices.json')).status, 404);
-  assert.equal((await srvValidSym.get('/native/indices.json', { 'X-SWG-Archive': 'range-v1' })).status, 404);
+  // Valid regular indices.json is still never served over HTTP.
+  const validIdxApp = makeFixture(t, { withIndices: true });
+  const srvValid = await start(t, { native: { appDir: validIdxApp.app }, folder: validIdxApp.game });
+  assert.equal((await srvValid.get('/native/indices.json')).status, 404);
+  assert.equal((await srvValid.get('/native/indices.json', { 'X-SWG-Archive': 'range-v1' })).status, 404);
 });
 
-test('symlinked indices.json pointing to valid external pins is rejected at startup', {
-  todo: 'F5-16 finding: lib/native-app.js:239 uses readFileSync without lstatSync/realpathSync.native/O_NOFOLLOW (unlike loadLoosePins)',
-}, t => {
+test('symlinked indices.json pointing to valid external pins is rejected at startup', t => {
   const f = makeFixture(t, { withIndices: false });
   const extIdx = join(f.external, 'indices.json');
   writeFileSync(extIdx, f.pinsText);
   symlinkSync(extIdx, join(f.app, 'indices.json'));
   assert.throws(
     () => createNativeApp({ appDir: f.app, game: { status: async () => ({ ready: false }) } }),
-    /indices\.json/,
+    /SWG_NATIVE_APP indices\.json is invalid\./,
   );
 });
 
