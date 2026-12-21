@@ -4,7 +4,7 @@ miles-engine-worker.lib, dsound.lib, libsndfile-1.lib) are replaced by GameAudio
 Checks, on the built wasm64 archive and the proof logs:
   1. every AIL_* symbol clientAudio.a references is defined in clientAudio.a (no Miles import left);
   2. no DirectSound / libsndfile / miles-pipe symbol is referenced by clientAudio.a;
-  3. Miles parity: GameAudio renders vs the game's own mss32.dll captures (tests/parity.sh log) pass;
+  3. Miles parity: GameAudio renders (x64 == wasm64) vs the game's own mss32.dll captures (miles_parity64);
   4. decode (the facade's libsndfile + engine worker): every archive .wav/.mp3 decodes (clientaudio_archive_decode64);
   5. speaker configurations and the Windows fold-down on the browser devices (worklet_speaker_test, speaker_device_test64).
   python3 -I clientaudio_miles_replaced.py > clientaudio_miles_replaced.log
@@ -31,12 +31,11 @@ check(not [s for s in und_ail if s not in def_ail], "every AIL_* reference resol
 bad = sorted({s for s in out if s not in defined and re.search(r"DirectSound|sf_open|sf_read|sf_close|MilesPipe|miles_pipe|milesEngine", s)})
 check(not bad, "no DirectSound / libsndfile / miles-pipe reference in clientAudio.a: %s" % bad)
 
-par = read("/tmp/parity-proof/parity.txt") or read(M + "/logs/hd-parity/audio/miles_parity.txt")
-check(bool(re.search(r"host vs wasm: \d+ renders, 0 differ", read(M + "/logs/hd-parity/audio/miles_parity_run.txt"))),
-      "parity.sh: host and wasm renders bit-identical")
-check("FAIL" not in read(M + "/logs/hd-parity/audio/miles_parity_run.txt") and
-      bool(re.search(r"(?m)^.*0 fail", read(M + "/logs/hd-parity/audio/miles_parity_run.txt"))),
-      "parity.sh: GameAudio vs the game's mss32.dll captures pass (2D/3D scenes and every speaker configuration)")
+mp = read(M + "/logs/wasm64-tests/miles_parity64.log")
+check(re.search(r"host x64 vs wasm64: \d+ renders, 0 differ", mp) is not None, "GameAudio renders bit-identical on host x64 and wasm64")
+check(re.search(r"scenes vs mss32.dll captures: 0 of \d+ out of tolerance", mp) is not None and
+      re.search(r"speaker configurations vs mss32.dll captures: 0 of \d+ out of tolerance", mp) is not None,
+      "GameAudio vs the game's mss32.dll captures within tolerance (2D/3D/reverb scenes and every speaker configuration)")
 for name, pat in (("clientaudio_archive_decode64", r"clientaudio_archive_decode64: (\d+) checks, 0 failures"),
                   ("worklet_speaker_test", r"worklet_speaker_test: \d+ checks, 0 failures"),
                   ("speaker_device_test64", r"speaker_device_test64: \d+ checks, 0 failures")):
