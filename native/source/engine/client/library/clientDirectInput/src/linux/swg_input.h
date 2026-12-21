@@ -42,7 +42,6 @@ void swg_input_cursor_get(int *x, int *y);
 
 // ---- implemented by the graphics side, called from here -------------
 
-void swg_graphics_focus(int focused);              // on window focus/blur (main thread)
 void swg_graphics_display_mode_changed(void);      // on canvas resize / fullscreen change (main thread)
 
 // ---- producer entry points (JS library -> C, main thread) -----------

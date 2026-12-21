@@ -17,7 +17,6 @@
 #include <stdio.h>
 #include <string.h>
 
-extern "C" int g_testFocusCalls, g_testLastFocus;
 // GetKeyboardLayoutName / GetSystemMetrics / cursor: the real win32 layer (Win32User.cpp) is linked.
 
 static int s_failures = 0, s_checks = 0;
@@ -137,7 +136,6 @@ int main()
 	CHECK(kb->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), buf, &n, 0) == DIERR_NOTACQUIRED, "notacquired");
 
 	focus(1);
-	CHECK(g_testFocusCalls >= 1 && g_testLastFocus == 1, "swg_graphics_focus called (%d,%d)", g_testFocusCalls, g_testLastFocus);
 	CHECK(kb->Acquire() == DI_OK, "acquire kb");
 	CHECK(kb->Acquire() == DI_NOEFFECT, "acquire twice");
 	CHECK(ms->Acquire() == DI_OK, "acquire mouse");
@@ -251,7 +249,6 @@ int main()
 	// ---- focus loss: INPUTLOST, reacquire refused until focus returns, buffer emptied ----
 	key("KeyE", 1, 0, 5000);
 	focus(0);
-	CHECK(g_testLastFocus == 0, "graphics told about blur");
 	key("KeyR", 1, 0, 5001);
 	n = 600;
 	CHECK(kb->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), buf, &n, 0) == DIERR_INPUTLOST, "inputlost");

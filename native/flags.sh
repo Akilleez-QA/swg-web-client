@@ -45,7 +45,7 @@ SWG_APP_LINK="-sAUDIO_WORKLET=1 -sWASM_WORKERS=1 -Wl,--undefined=swg_gameaudio_w
 # P12: the user-files layer under OsFile (folder rows): every link that takes sharedFile.a needs its JS library.
 SWG_USERFS_LINK="--js-library $R/wasm/userfs/library_swg_userfs.js -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=\$SWGUSERFS"
 SWG_APP_LINK="$SWG_APP_LINK $SWG_USERFS_LINK"
-[ "${SWG_WASM64:-0}" = 1 ] && SWG_CRT_WRAP="-Wl,--wrap=vfprintf -Wl,--wrap=vfiprintf -Wl,--wrap=__small_vfprintf -Wl,--wrap=vfscanf" || SWG_CRT_WRAP=""
+[ "${SWG_WASM64:-0}" = 1 ] && SWG_CRT_WRAP="-Wl,--wrap=vfprintf -Wl,--wrap=vfiprintf -Wl,--wrap=__small_vfprintf -Wl,--wrap=vfscanf -Wl,--wrap=fopen -Wl,--wrap=freopen -Wl,--wrap=remove -Wl,--wrap=rename -Wl,--wrap=open -Wl,--wrap=access -Wl,--wrap=unlink -Wl,--wrap=mkdir -Wl,--wrap=rmdir" || SWG_CRT_WRAP=""
 WASMFLAGS="-pthread -fwasm-exceptions -msimd128 -msse -msse2 ${SWG_W64FLAGS:+$SWG_W64FLAGS }$WCHARFLAGS"
 CXXFLAGS="-std=gnu++14 $WASMFLAGS -fdelayed-template-parsing -fms-extensions -fno-operator-names -Wno-everything $STLP $DEFS"
 CFLAGS="-std=gnu99 $WASMFLAGS -Wno-everything $DEFS"

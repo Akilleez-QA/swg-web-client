@@ -75,5 +75,14 @@ stamp=$(date +%Y%m%d-%H%M%S)${CORE:+-core}; S=build/sets$W/$stamp; mkdir -p $S
 if [ -n "$ONLY" ]; then for a in $(awk '{print $2}' $prev/MANIFEST.sha256); do [ "$a" = libstlport.a ] && cp -p $SWG_STLPORT_LIB $S/ || cp -p $SWG_BLD/lib/$a $S/; done
 else cp -p $SWG_BLD/lib/*.a $SWG_STLPORT_LIB $S/; fi
 { echo "tree=$(basename $tree)"; echo "flags=$SWG_FLAGS_FILE"; echo "flags_sha=$(sha256sum $SWG_FLAGS_FILE|cut -d' ' -f1)"; [ -n "$W" ] && echo "variant=wasm64 (MEMORY64, LP64)"; [ -n "$W" ] && echo "$gate"; [ -n "$W" ] && echo "$parity"; [ -n "$partial" ] && echo "$partial"; echo "CXXFLAGS=$CXXFLAGS"; } > $S/BUILDINFO
-(cd $S && sha256sum *.a > MANIFEST.sha256); chmod -R a-w $S
+(cd $S && sha256sum *.a > MANIFEST.sha256)
+# SWG_PREPUBLISH="<command>" (wasm64): run before the set goes live, with SWG_CANDIDATE_SET=<this set dir> (e.g. a
+# strict app link + release-strings gate). Nonzero: the candidate is moved to build/sets64/.rejected-<stamp>, nothing
+# is published and build/current64 is unchanged.
+if [ -n "$W" ] && [ -n "${SWG_PREPUBLISH:-}" ]; then
+  echo "prepublish: $SWG_PREPUBLISH"
+  SWG_CANDIDATE_SET=$(readlink -f $S) bash -c "$SWG_PREPUBLISH" || { mv $S build/sets$W/.rejected-$stamp; echo "prepublish check failed; not publishing (build/sets$W/.rejected-$stamp)"; exit 1; }
+  echo "prepublish: passed" >> $S/BUILDINFO
+fi
+chmod -R a-w $S
 touch $tree/.pin-published$W-$stamp; ln -sfn sets$W/$stamp build/current$W; echo "PUBLISHED $S"

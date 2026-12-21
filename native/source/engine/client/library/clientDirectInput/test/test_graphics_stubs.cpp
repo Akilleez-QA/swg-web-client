@@ -2,11 +2,8 @@
 // with the real graphics library uses the real ones. Not part of the client.
 extern "C"
 {
-	int g_testFocusCalls = 0;
-	int g_testLastFocus = -1;
 	int g_testDisplayModeCalls = 0;
 
-	__attribute__((weak)) void swg_graphics_focus(int focused) { ++g_testFocusCalls; g_testLastFocus = focused; }
 	__attribute__((weak)) void swg_graphics_display_mode_changed(void) { ++g_testDisplayModeCalls; }
 }
 

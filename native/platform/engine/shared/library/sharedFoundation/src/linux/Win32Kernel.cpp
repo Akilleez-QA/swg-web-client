@@ -1355,13 +1355,15 @@ bool WasmWin32::toUnixPath(const char *win32Path, char *out, size_t outSize)
 		p += 2;
 		if (drive == 'C')
 		{
+			if (outSize < sizeof("/drive_c/"))   // E5-587: room for the prefix, a separator and the terminator
+				return false;
 			strcpy(out, "/drive_c");
 			o = strlen(out);
 		}
 		else if (drive != 'Z')
 			return false;
 		if (*p != '\\' && *p != '/')
-			out[o++] = '/';   // "Z:foo" (drive-relative) treated as Z:\foo
+			out[o++] = '/';   // "Z:foo" (drive-relative) treated as Z:\foo (o + 1 < outSize: checked above / outSize >= 2)
 	}
 	for (; *p && o + 1 < outSize; ++p)
 	{
@@ -1627,8 +1629,11 @@ extern "C" DWORD SetFilePointer(HANDLE file, LONG distanceToMove, PLONG distance
 	FILE *const f = fileOf(file);
 	if (!f)
 		return INVALID_SET_FILE_POINTER;
+	// With a high part the two LONGs are the halves of one 64-bit distance: the low half is unsigned 32 bits. Native x64
+	// (LLP64) converts it through a 32-bit unsigned long; on wasm64 (LP64) unsigned long is 64-bit and would
+	// sign-extend a low half >= 2^31 over the high half (E5-587). uint32_t is the native width on both.
 	long long const distance = distanceToMoveHigh
-		? static_cast<long long>((static_cast<unsigned long long>(static_cast<unsigned long>(*distanceToMoveHigh)) << 32) | static_cast<unsigned long>(distanceToMove))
+		? static_cast<long long>((static_cast<unsigned long long>(static_cast<uint32_t>(*distanceToMoveHigh)) << 32) | static_cast<uint32_t>(distanceToMove))
 		: static_cast<long long>(distanceToMove);
 	int const whence = (moveMethod == FILE_BEGIN) ? SEEK_SET : (moveMethod == FILE_END ? SEEK_END : SEEK_CUR);
 	if (moveMethod > FILE_END)

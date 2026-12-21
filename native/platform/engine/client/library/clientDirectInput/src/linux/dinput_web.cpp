@@ -1474,7 +1474,7 @@ EMSCRIPTEN_KEEPALIVE void swg_dinput_web_focus(int focused)
 			__atomic_compare_exchange_n(&slot.state, &expected, static_cast<int>(S_LOST), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 		}
 	}
-	swg_graphics_focus(focused ? 1 : 0);
+	// Graphics hears focus natively: user32 sends WM_ACTIVATE, Os.cpp calls its acquiredFocus hook.
 }
 
 // ---- public API ------------------------------------------------------
