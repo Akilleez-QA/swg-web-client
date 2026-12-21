@@ -1,0 +1,276 @@
+# 64-bit HD Remaster Architecture Overview
+
+This guide gives contributors a single architectural map of the `Akilleez-QA/swg-web-client`
+64-bit HD Remaster fork (targeting Node.js `>=24`, CPU-only local verification, and WebGL2 /
+Memory64 WebAssembly execution). It complements the focused reference docs:
+
+- [NATIVE.md](NATIVE.md) — `/native/` route design, display contracts, and archive coverage checks.
+- [NATIVE-MODULES.md](NATIVE-MODULES.md) — detailed export reference for `public/native/*.mjs`.
+- [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) — test suites, CLI flags, exit codes, and benchmark baselines.
+- [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) — shipping workflow, pin generation, and per-edition profile layout.
+- [PARITY.md](PARITY.md) — native x64 client parity tracking against the browser client.
+- [../native/README.md](../native/README.md) — `native/` Emscripten Memory64 overlay and build pipeline.
+- [../native/HELD.md](../native/HELD.md) — inventory of upstream-derived files held outside this repository.
+- [../README.md](../README.md) — general web client setup and offline preview guide.
+
+## High-level topology
+
+```mermaid
+flowchart LR
+  Browser["Browser (#canvas / hidden #draw)"]
+  Gateway["Loopback Gateway (server.js)"]
+  NativeRoute["Native Route (lib/native-app.js)"]
+  UdpRelay["UDP Relay (lib/udp-relay.js)"]
+  OwnAssets["Browser-safe ESM (public/native/)"]
+  AppDir["Operator SWG_NATIVE_APP (.mjs/.js/.wasm + pins)"]
+  GameDir["Selected GameFiles Folder (cfgs, TRE/TOC, loose HD)"]
+  Server["SWG Login / Game Server (loopback or RFC 1918)"]
+  Overlay["Memory64 Port Overlay (native/platform + native/replacement)"]
+
+  Browser <-->|HTTP GET /native/* + COOP/COEP/CSP| Gateway
+  Browser <-->|WS /udp (6-byte IPv4+port header)| UdpRelay
+  Gateway --> NativeRoute
+  NativeRoute --> OwnAssets
+  NativeRoute --> AppDir
+  NativeRoute --> GameDir
+  UdpRelay <-->|UDP datagrams| Server
+  Overlay -.->|builds SwgClient.wasm| AppDir
+```
+
+The repository ships code only — no game assets, `.tre`/`.toc` archives, or prebuilt `.wasm`
+binaries are committed. Operators supply both the compiled Emscripten output directory
+(`SWG_NATIVE_APP` / `--native-app`) and the game installation selected via `GameFiles`.
+
+---
+
+## Browser client gateway
+
+The HTTP gateway lives in `server.js` and mounts `createNativeApp()` from `lib/native-app.js`
+alongside `attachUdpRelay()` from `lib/udp-relay.js`.
+
+- **Opt-in enablement:** `/native/` is disabled (returns `404`) unless `--native-app <dir>` or
+  `SWG_NATIVE_APP` is set. `--preview-only` always disables `/native/` and `/udp`.
+- **Optional archive coverage check:** `--native-coverage <watch.json>` enables `lib/native-coverage.js`
+  to summarize whether watched virtual keys transferred as `bounded`, `overlap`, `partial`,
+  `none`, `unobserved`, or `unindexed` on process exit without adding browser endpoints or UDP fields.
+- **Display contracts (`SWG_NATIVE_PRESENT`):**
+  - `canvas` (default): Emscripten `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is supplied.
+  - `draw`: offscreen pthread presentation using `#draw` (hidden) and `SWG_CANVAS: '#canvas'`,
+    omitting `mainScriptUrlOrBlob`. In both modes `#canvas` in `public/native/index.html` is the
+    sole visible, focusable HWND element sized by `#stage` in `public/native/native.css`.
+
+### Route map
+
+| Route | Source | Contract |
+| --- | --- | --- |
+| `/native` | `lib/native-app.js` | `308` redirect to `/native/`. |
+| `/native/` | `public/native/index.html` | Serves the native client host page (`#canvas`, hidden `#draw`, `#status`). |
+| `/native/native.css` | `public/native/native.css` | Host layout CSS (`#stage { height: 100vh; }`, `#draw { display: none; }`). |
+| `/native/native-<name>.mjs` | `public/native/<name>.mjs` | `OWN`-registered zero-dependency ESM modules (`text/javascript`); unprefixed paths return `404`. |
+| `/native/config.json` | `lib/native-app.js` | Launch metadata (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`). Commits/mints `bootId` when the launch snapshot changes. |
+| `/native/status.json` | `lib/native-app.js` | Read-only launch snapshot with `archivesConfigured`; never mints or rotates `bootId`. |
+| `/native/udp-stats.json` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only counters (`activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`, `bytesOut`, `droppedPackets`, `rejectedOrigins`). |
+| `/native/cfg/<name>` | `lib/native-app.js`, `lib/native-historical.js` | Loose cfgs from the selected folder (max `1 MiB`), plus synthetic `historical.cfg`. Supports optional `Range` and `X-Swg-Boot`. |
+| `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs; rejects `Range` with `416`. |
+| `/native/archive/<id>` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` and a single explicit `Range: bytes=a-b` (`b - a < 524288`, max `512 KiB`). Returns `206`, `416`, `409`, or `404`. |
+| `/native/<file>` | `SWG_NATIVE_APP` | One-level startup allow-list for regular files matching `*.mjs`, `*.js`, or `*.wasm`. `OWN` entries always take precedence. |
+| `/udp` | `lib/udp-relay.js` | Same-origin WebSocket-to-UDP bridge (`1` WebSocket = `1` UDP socket, 6-byte IPv4 + uint16 BE port header per binary datagram frame). |
+
+### Per-edition config and profile isolation
+
+- **`historical` edition:** exposes the 6 stock cfgs (`client.cfg`, `login.cfg`, `live.cfg`,
+  `preload.cfg`, `options.cfg`, `user.cfg`), excludes `nextgen.cfg`, builds a filtered
+  `historical.cfg` via `lib/native-historical.js`, and launches with `NATIVE_ARGS_HISTORICAL`
+  (`['--']`, appending `'@historical.cfg'` when present).
+- **`hd` edition:** adds `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list,
+  starts with `NATIVE_ARGS` (`['--', '@custom.cfg', '@remaster_gfx.cfg']`), and automatically
+  appends `'@nextgen.cfg'` whenever `nextgen.cfg` exists in the selected folder.
+- **Profile namespace:** `lib/native-app.js` derives an opaque namespace
+  `swg-v1-<edition>-<sha256(realpath(folder))[0..12]>`. Local filesystem paths never leave the
+  gateway. `attachUserProfile()` in `public/native/boot.mjs` mounts `SWGUSERFS` at `/swg` and
+  `IDBFS` at `/profile-<profileNamespace>` symlinked to `/profile` (falling back to `/profile`
+  directly when `FS.symlink` or a namespace is absent).
+
+---
+
+## Security isolation contract
+
+Every layer enforces defense-in-depth so the local gateway cannot expose host files, bypass
+cross-origin isolation, or relay traffic to arbitrary external networks:
+
+1. **Loopback and origin enforcement:** Both `server.js` and `lib/native-app.js` verify
+   `remoteAddress === '127.0.0.1'`, `localAddress === '127.0.0.1'`, and exact
+   `Host: 127.0.0.1:<port>`. Any `Origin` must equal `http://127.0.0.1:<port>`, and
+   `Sec-Fetch-Site` must be `same-origin` (or `none` only on top-level `/native/` navigation).
+   Non-`GET` requests to `/native/*` return `405`.
+2. **Cross-origin isolation headers (`nativeHeaders(port)`):** Every `/native/*` response sends:
+   - `Cross-Origin-Opener-Policy: same-origin`
+   - `Cross-Origin-Embedder-Policy: require-corp`
+   - `Cross-Origin-Resource-Policy: same-origin`
+   - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`
+   - Strict CSP: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:<port> wss://127.0.0.1:<port>; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`
+   No inline scripts, inline styles, or `'unsafe-eval'` are permitted.
+3. **No client-supplied filesystem paths:** App binaries are resolved strictly through the
+   startup `scanApp()` allow-list (`OWN` entries cannot be shadowed). Configs are constrained to
+   `CFG_NAMES` (plus synthetic `historical.cfg`). Archives and loose HD assets are addressed only
+   by random 32-hex IDs minted per catalog.
+4. **Symlink and TOCTOU protection:** Archive, pin, and cfg reads verify regular files via
+   `lstat`, `O_NOFOLLOW`, and `realpathSync.native` equality. Every range read checks the file
+   identity stamp (`dev:ino:size:mtimeNs:ctimeNs`) before and after reading, returning `409` if
+   the file or game selection changed (`bootId` / `X-Swg-Boot` mismatch also returns `409`).
+5. **Catalog pin admission:** `indices.json` and `loose.json` live inside `SWG_NATIVE_APP`, are
+   capped at `512 KiB`, reject symlinks, and are never publicly served.
+   - `parsePins()` admits `1`–`512` unique archive rows (`stock`, `source`, or `hd`), verifying
+     byte bounds (`36` B to `2147483647` B), pinned head SHA-256, and optional index-block SHA-256.
+   - `validateLoose()` is `hd`-only (`1`–`1024` sorted rows, `32 MiB` total cap) with fixed byte
+     sizes for root files (`defaultLights.iff` 24 B, `footstep_surface_map.json` 22926 B,
+     `pbr_materials.json` 27316 B, `reverb_zones.json` 2733894 B).
+6. **UDP relay confinement (`lib/udp-relay.js`):** Strict dotted-quad IPv4 validation permits
+   only loopback (`127.0.0.0/8`) and RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)
+   destinations. Client WebSocket frames must be masked and are capped at `65507` payload bytes
+   plus the 6-byte address header.
+7. **Upstream push safety (`origin=no_push`):** `tools/flywheel-remotes.mjs` verifies that every
+   push destination either targets `Akilleez-QA/swg-web-client` or is locked to `no_push`,
+   preventing accidental pushes upstream.
+
+---
+
+## Browser-safe native modules (`public/native/*.mjs`)
+
+All **9** `.mjs` modules under `public/native/` are zero-dependency, pure ES modules that import
+cleanly in both modern browsers and Node.js (`>=24`) without DOM, WebGL, or Node-only APIs. Each
+is registered in the `OWN` map of `lib/native-app.js` alongside `native.css` (10 `OWN` entries
+total) and audited by `npm run native:modules`.
+
+| Source file | Route | Size | Exports | Role & wiring |
+| --- | --- | ---: | ---: | --- |
+| `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 7,616 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 17,908 B | 8 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, allow-listed `globalThis.__swgBootTelemetry` (loaded by `public/native/index.html`). |
+| `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 31,985 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
+| `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 6,594 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
+| `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 24,586 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
+| `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 23,219 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
+| `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 77,994 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
+| `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 80,707 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
+| `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 5,786 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
+
+See [NATIVE-MODULES.md](NATIVE-MODULES.md) for full export lists and test mappings.
+
+### Render Graph v4 (`public/native/render-graph-v4.mjs`)
+
+`render-graph-v4.mjs` is the active WebGL2 / GLSL ES 3.00 render-graph contract (schema `4.0.0`,
+superseding `3.0.0` in `render-graph-v3.mjs` and `2.0.0` in `render-graph-slots.mjs`):
+
+- **Modules & verification:** 20 completed shader modules (0 reserved), 83 hashed files
+  (`1,397,738` B), and 237 glslang checks (191 compiles, 46 links) with 0 non-comment
+  layout/binding violations.
+- **Pass DAG:** 23 acyclic passes (`10` required, `13` optional) ordered from
+  `P01_CSM_ShadowAtlas` through `P23_Bloom_AE_Tonemap_CAS`, verified via Kahn topological sort.
+- **Bindings:** 16 guaranteed texture-image units (`0..7` pass-local, `8..15` global bus; unit
+  `10` dedicated to `samplerCube`) and 36 active `std140` UBO entries occupying all `24/24`
+  slots (`0..18` dedicated v2, `19` promoted to dedicated v4 `IblShBlock` / `256 B`, `20..23`
+  stage-disjoint; `8,016 B` total, `0` reserved).
+- **VRAM budgets (32 targets across presets):**
+  - `1080p` (`1920x1080`): `111.55 MiB` core HDR, `295.15 MiB` v3 full, `4.25 MiB` optional v4 IBL/SH, **`299.40 MiB`** v4 full.
+  - `1440p` (`2560x1440`): `185.88 MiB` core HDR, `443.81 MiB` v3 full, `4.25 MiB` optional v4 IBL/SH, **`448.06 MiB`** v4 full.
+  - `4k` (`3840x2160`): `398.22 MiB` core HDR, `868.55 MiB` v3 full, `4.25 MiB` optional v4 IBL/SH, **`872.80 MiB`** v4 full.
+- **Validation gate:** `validateGraphV4()` resolves the prior v3 `resource-alias` warning on
+  `P06_Clouds_NightSky` unit `0` (canonical `mat_slot_0`) and returns `ok: true` with `0` errors
+  and `0` warnings.
+- **Preserved schema exports:** Both v3 and v4 retain their exact exported constant names for
+  backward-compatible inspection (for example `VRAM_RESERVED_E5_54_V3` in `render-graph-v3.mjs`
+  and `VRAM_IBL_TIER_NOTES_E5_54_V4` in `render-graph-v4.mjs`).
+
+---
+
+## Native overlay and mirror parity (`native/platform/` & `native/replacement/`)
+
+The `native/` directory holds the Emscripten Memory64 port overlay that compiles `SwgClient.wasm`
+against an external SWG client source tree (see [../native/README.md](../native/README.md) and
+[../native/HELD.md](../native/HELD.md)).
+
+- **`native/platform/` (`286` files):** Win32 emulation (`wasm/win32`: 34), WebSocket-backed
+  Winsock (`wasm/winsock`: 13), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
+  (`wasm/wchar`: 2), IndexedDB-backed user filesystem (`wasm/userfs`: 1), plus engine/external/game
+  platform counterparts (`engine/client`: 86, `engine/shared`: 26, `external/3rd`: 111,
+  `game/client`: 1, `tools`: 1).
+- **`native/replacement/` (`52` files):** replacement subsystems for `clientAudio`
+  (miniaudio/WebAudio in place of Miles: 39 files including `src/`, `heron-tools/`, and `tests/`),
+  `clientGraphics` Bink movie path (FFmpeg: 8 files), `overlay.sh` (1), and top-level movie
+  `tests/` (4).
+
+### Mirror normalization and parity contract
+
+Because `native/replacement/` mirrors a subset of files also present under `native/platform/`,
+`test/native-audio-mirror-parity.test.js` enforces strict parity across all **14** normalized pairs:
+
+- `native/replacement/clientAudio/src/<path>` ↔ `native/platform/<path>`
+- `native/replacement/clientGraphics/<path>` ↔ `native/platform/engine/client/library/clientGraphics/<path>`
+
+| Parity tier | Count | Files | Rule |
+| --- | ---: | --- | --- |
+| Functional (`clientAudio/src/win32/`) | 5 | `GameAudio.cpp`, `GameAudio.h`, `GameAudioMilesPan.h`, `GameAudioMilesSpeakers.h`, `GameAudioWebAudio.h` | Must be **byte-identical** between `native/platform/` and `native/replacement/`. |
+| Functional (`clientGraphics/src/Bink/`) | 8 | `MovieAudio.h`, `MovieAudioStream.cpp`, `MovieAudioWaveOut.cpp`, `MovieDecoder.cpp`, `MovieDecoder.h`, `MoviePlayer.cpp`, `MovieVideo.cpp`, `MovieVideo.h` | Must be **byte-identical** between `native/platform/` and `native/replacement/`. |
+| Comment-only (`clientAudio/src/win32/`) | 1 | `AudioNextGenFallback.h` | Identical line count and every non-comment code line matches (single doc-comment path difference). |
+
+`native/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32/GameAudioWebAudio.cpp`
+exists only under `native/replacement/` and has no counterpart under `native/platform/`.
+
+When editing any of the 14 mirrored files, update **both** locations in the same change and run:
+
+```sh
+node --test test/native-audio-mirror-parity.test.js
+```
+
+---
+
+## Flywheel and CLI commands
+
+All verification scripts target Node.js `>=24` and run strictly CPU-only without game archives or
+a GPU:
+
+```sh
+export CUDA_VISIBLE_DEVICES=""
+export HIP_VISIBLE_DEVICES=""
+export LIBGL_ALWAYS_SOFTWARE=1
+export __GLX_VENDOR_LIBRARY_NAME=mesa
+```
+
+### `package.json` scripts
+
+| Command | Script | Mode | Purpose |
+| --- | --- | --- | --- |
+| `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
+| `npm run preview` | `node server.js --preview-only` | Offline server | Run the offline preview UI with `/native/` and `/udp` disabled. |
+| `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `168` unit and integration test suites. |
+| `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
+| `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Publish helper | Verify remotes, commit staged changes (`-m`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `Akilleez-QA/swg-web-client`. |
+| `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only | Run 7 health checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`, `trackedFiles`, `syntax`). |
+| `npm run flywheel:summary` | `node tools/flywheel-summary.mjs` | Read-only | Print a Markdown table of recent flywheel runs, test-count delta, and `origin=no_push` status. |
+| `npm run pins` | `node tools/generate-native-pins.mjs` | Writes sidecars | Generate and validate `indices.json` and `loose.json` matching `parsePins()` / `validateLoose()`. |
+| `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` with strict loopback URL checks. |
+| `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark status, UDP stats, and `512 KiB` archive range reads (reference baseline: `246.120 MB/s`, `1.353 ms` p50). |
+| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `9` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()`. |
+| `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
+
+Additional standalone utilities in `tools/`:
+
+- `tools/check-native-viewport.mjs` — optional headless Chromium 4K layout verification across `100%`/`125%`/`150%`/`200%` scaling.
+- `tools/flywheel-remotes.mjs` — shared remote push-URL safety gate imported by the evaluator and doctor.
+- `tools/seal-rock-trees.mjs` — asset-sealing helper script for rock/tree preview assets.
+
+---
+
+## Contributor checklist
+
+1. Keep `origin` locked to `no_push` and verify with `npm run flywheel:doctor`.
+2. When adding or modifying a module in `public/native/*.mjs`, keep it zero-dependency and
+   browser/Node-safe, register its `native-<name>.mjs` route in `OWN` of `lib/native-app.js`, add
+   unit + route tests, and run `npm run native:modules`.
+3. When updating `public/native/render-graph-v4.mjs`, verify `0` errors and `0` warnings via
+   `npm run native:graph`.
+4. When modifying any mirrored file under `native/platform/` or `native/replacement/`, keep both
+   copies in sync and run `node --test test/native-audio-mirror-parity.test.js`.
+5. Run `npm run flywheel` (or `npm test` + `npm run native:modules` + `npm run native:graph`)
+   before publishing changes.
