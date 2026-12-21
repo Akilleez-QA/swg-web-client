@@ -30,3 +30,17 @@ for (const [source, read] of paths) {
     assert.equal(mapStockRestore('profiles/user.cfg', bytes), bytes);
   });
 }
+
+for (const [source, read] of paths) {
+  test('Historical does not replay slash-prefixed assignments or quoted absolute paths from the ' + source, () => {
+    for (const name of fileNames) {
+      // This must be the only removed line, exercising the original-bytes path.
+      const chained = Buffer.from('[SharedFile]\r\n// notes=example & searchTOC_00_0=sku2_client.toc\r\n');
+      assert.equal(Buffer.from(read(name, chained)).toString(), '[SharedFile]\n');
+      const note = Buffer.from('[ClientGame]\n// plain note\nlabels="a&b"\n');
+      assert.equal(read(name, note), note);
+      const files = Buffer.from('[ClientGame]\nfile="C:\\Local Folder\\day"\nother="/absolute/path"\nkeep="relative/image"\n');
+      assert.equal(Buffer.from(read(name, files)).toString(), '[ClientGame]\nkeep="relative/image"\n');
+    }
+  });
+}

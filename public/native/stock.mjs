@@ -25,10 +25,12 @@ export function stockLines(text) {
 
 export function filterStockConfig(name, text, overridden) {
   const lines = stockLines(text);
-  let section, changed = false;
+  // Unlike '#' and ';', a leading '//' does not suppress assignments in
+  // the native parser. A skipped line must not survive via the fast path.
+  let section, changed = /^[^\S\r\n]*\/\/[^\r\n]*=/m.test(text);
   const selected = [];
   for (const line of lines) {
-    if (name === 'client.cfg' && /^\.include "(?:login|live|options|preload|user)\.cfg"(?:\s*(?:[#;]|\/\/).*)?$/.test(line)) {
+    if (name === 'client.cfg' && !line.includes('&') && /^\.include "(?:login|live|options|preload|user)\.cfg"(?:\s*(?:[#;]|\/\/).*)?$/.test(line)) {
       selected.push(line);
       continue;
     }
@@ -40,7 +42,7 @@ export function filterStockConfig(name, text, overridden) {
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
     if (/^(?:search(?:Path|Tree|TOC|Absolute|Cache)|maxSearchPriority)/i.test(key) ||
         /^(?:NextGen|Remaster)/i.test(section) ||
-        /^(?:[a-z]:|[\\/]|\.\.)/i.test(line.split(/=\s*/)[1] ?? '') ||
+        /^(?:[a-z]:|[\\/]|\.\.)/i.test((line.split(/=\s*/)[1] ?? '').replace(/^"/, '')) ||
         /^(?:sceneGrade|sceneContact|shadowMapTier|cloudHorizon)$/i.test(key) ||
         (section?.trim().toLowerCase() === 'clientterrain' && enhancedTerrain.has(key?.toLowerCase())) ||
         overridden?.(section, key) ||
