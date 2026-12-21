@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cerrno>
+#include <atomic>
 #define MA_NO_ENCODING
 #define MA_NO_ENGINE
 #define MA_NO_RESOURCE_MANAGER
@@ -745,7 +746,11 @@ struct GameMovieStream
         if (paused) return;
         for (unsigned i = 0; i < frames; ++i)
         {
-            if (queued < 2*channels) return;
+            if (queued < 2*channels)
+            {
+                if (phase >= 1) phase = 0;
+                return;
+            }
             float const t = float(phase);
             for (int c = 0; c < 2; ++c)
             {
@@ -760,6 +765,7 @@ struct GameMovieStream
                 queued -= channels;
                 phase -= 1;
             }
+            if (phase >= 1) phase = 0;
         }
     }
 };
@@ -789,7 +795,8 @@ struct GameMixer
     float reverbTime = rooms[0].time, reverbPredelay = rooms[0].predelay, reverbDamping = rooms[0].damping;
     float masterDry = 1, masterWet = 1, roomTrim = 1;   // Miles: master wet is 1 until a room type is set
     bool online = false;
-    int cpu = 0, delay = 0, latency = 0;
+    int cpu = 0, delay = 0;
+    std::atomic<int> latency{0};
     Ticks previous = 0;
     GameMixer() { mutexInit(mutex); }
     ~GameMixer() { mutexDestroy(mutex); }
@@ -829,7 +836,7 @@ namespace GameAudio
 {
     void lock() { if (mixer) mutexLock(mixer->mutex); }
     void unlock() { if (mixer) mutexUnlock(mixer->mutex); }
-    int latency() { return mixer ? mixer->latency : 0; }
+    int latency() { return mixer ? mixer->latency.load(std::memory_order_acquire) : 0; }
     int cpu() { Guard guard; return mixer ? mixer->cpu : 0; }
     int delay() { Guard guard; return mixer ? mixer->delay : 0; }
     const char *version() { return "miniaudio " MA_VERSION_STRING; }
@@ -954,7 +961,7 @@ namespace GameAudio
     {
         EMSCRIPTEN_WEBAUDIO_T context = 0, node = 0;
         int channels = 2, max = 2, rate = 0, latencyMs = 0;
-        std::atomic<int> active{0}, busy{0}, result{0};   // result: 0 pending, 1 running node, -1 failed
+        std::atomic<int> active{0}, busy{0}, result{0};   // result: 0 pending, 1 running node, -1 failed after thread start, -2 thread start failed
         sem_t done;
         float *scratch = nullptr;
         int scratchFrames = 0;
@@ -969,13 +976,14 @@ namespace GameAudio
     static bool webProcess(int, const AudioSampleFrame *, int numOutputs, AudioSampleFrame *outputs, int,
         const AudioParamFrame *, void *userData)
     {
+        if (!userData || numOutputs < 1 || !outputs) return true;
         WebOut &w = *static_cast<WebOut *>(userData);
-        if (numOutputs < 1) return true;
         AudioSampleFrame &o = outputs[0];
         int const n = o.numberOfChannels, frames = o.samplesPerChannel;
+        if (n <= 0 || frames <= 0 || !o.data) return true;
         // busy/active (sequentially consistent) let shutdown wait until no callback is inside the mixer.
         w.busy.store(1);
-        if (w.active.load() && n == w.channels && frames <= w.scratchFrames)
+        if (w.active.load() && n == w.channels && frames <= w.scratchFrames && w.scratch)
         {
             render(w.scratch, unsigned(frames));
             for (int c = 0; c < n; ++c)
@@ -1058,7 +1066,7 @@ namespace GameAudio
     {
         WebOut *w = static_cast<WebOut *>(userData);
         if (!w->context) return;
-        if (!success) { webFinish(w, -1); return; }
+        if (!success) { webFinish(w, -2); return; }
         static const WebAudioWorkletProcessorCreateOptions processor = {"swg-gameaudio", 0, nullptr};
         webApi->createProcessor(context, &processor, webNodeReady, w);
     }
@@ -1106,17 +1114,34 @@ namespace GameAudio
         web = nullptr;
     }
 
+    // Release buffers owned by WebOut on failed opens. Under Emscripten pthreads, w->stack
+    // hosts the pthread struct and worklet stack (system/lib/wasm_worker/audio_worklet.c),
+    // so only free w->stack when the worklet thread is known not to have started (pre-webStart
+    // failure or webThreadReady(false)).
+    static void webReleaseResources(WebOut *w, bool freeStack)
+    {
+        if (w->scratch) { free(w->scratch); w->scratch = nullptr; w->scratchFrames = 0; }
+        if (freeStack && w->stack) { free(w->stack); w->stack = nullptr; }
+    }
+
     // Game thread: open the worklet device with the configuration's channels (same layout rules as the
     // ScriptProcessor path below), waiting up to 20 s for the asynchronous worklet start.
     static bool webOpen(bool system)
     {
         webApi = swg_gameaudio_webaudio ? swg_gameaudio_webaudio() : nullptr;
         WebOut *w = new WebOut;
-        sem_init(&w->done, 0, 0);
+        if (sem_init(&w->done, 0, 0) != 0)
+        {
+            delete w;
+            return false;
+        }
         onMain(webCreate, w);
         if (!w->context || w->rate != int(outputRate))
         {
             onMain(webClose, w);
+            webReleaseResources(w, true);
+            sem_destroy(&w->done);
+            delete w;
             return false;
         }
         int const max = w->max > 0 ? w->max : 2;
@@ -1146,8 +1171,12 @@ namespace GameAudio
         if (!w->scratch || !w->stack)
         {
             onMain(webClose, w);
+            webReleaseResources(w, true);
+            sem_destroy(&w->done);
+            delete w;
             return false;
         }
+        mixer->latency.store(w->latencyMs, std::memory_order_release);
         w->active.store(1);   // the mixer is ready; the node may render as soon as it exists
         onMain(webStart, w);
         timespec deadline;
@@ -1157,10 +1186,12 @@ namespace GameAudio
         if (w->result.load() != 1)
         {
             web = w;
-            webStop();   // a late start finds active == 0 and renders silence
+            webStop();   // clears active, drains busy, closes context on main; late callbacks bail on !w->context
+            int const res = w->result.load();
+            webReleaseResources(w, res == -2);
+            sem_destroy(&w->done);
             return false;
         }
-        mixer->latency = w->latencyMs;
         web = w;
         return true;
     }
@@ -1281,7 +1312,7 @@ namespace GameAudio
         mixer->online = true;
         const auto &p = mixer->device.playback;
         if (p.internalSampleRate)
-            mixer->latency = int(1000ULL*p.internalPeriodSizeInFrames*p.internalPeriods/p.internalSampleRate);
+            mixer->latency.store(int(1000ULL*p.internalPeriodSizeInFrames*p.internalPeriods/p.internalSampleRate), std::memory_order_release);
         if (ma_device_start(&mixer->device) != MA_SUCCESS)
             shutdown();
         return mixer;
@@ -1785,7 +1816,8 @@ int swg_movie_audio_write(void *stream, const short *pcm, int count)
     int at = (m->readAt + m->queued) % GameMovieStream::capacity;
     int const first = count < GameMovieStream::capacity - at ? count : GameMovieStream::capacity - at;
     memcpy(m->ring + at, pcm, first*sizeof(short));
-    memcpy(m->ring, pcm + first, (count - first)*sizeof(short));
+    if (count > first)
+        memcpy(m->ring, pcm + first, (count - first)*sizeof(short));
     m->queued += count;
     return 1;
 }
