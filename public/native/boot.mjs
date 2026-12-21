@@ -385,6 +385,46 @@ export function artworkNotice(config, headers) {
 
 const TERRAIN_CFG = 'hd_environment.cfg';
 
+async function readProfileBytes(response, maxBytes, message) {
+  const lengthHeader = response.headers?.get?.('content-length');
+  if (lengthHeader !== null && lengthHeader !== undefined) {
+    if (!/^[0-9]+$/.test(lengthHeader) || Number(lengthHeader) > maxBytes) {
+      try { await response.body?.cancel?.(); } catch {}
+      throw Error(message);
+    }
+  }
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const data = new Uint8Array(await response.arrayBuffer());
+    if (data.length > maxBytes) throw Error(message);
+    return data.slice();
+  }
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) throw Error(message);
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch {}
+        throw Error(message);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 // Only the explicit graphics page pauses startup. No query string, saved
 // preference, or game-folder cfg can silently enable this launch override.
 async function chooseEnvironment(doc, config, catalog, notice) {
@@ -399,16 +439,18 @@ async function chooseEnvironment(doc, config, catalog, notice) {
     cache: 'no-store', redirect: 'error', headers: { 'X-SWG-Boot': config.bootId } });
   if (config.edition === 'hd' && config.memory64 === true && catalog?.edition === 'hd') {
     const r = await request('terrain.cfg');
-    if (r.ok) {
-      preset = new Uint8Array(await r.arrayBuffer());
-      if (!preset.length || preset.length > 1024) throw Error('Invalid native terrain profile.');
-      supported = r.headers.get('X-SWG-Materials') === '1';
+    if (r.status === 200) {
+      preset = await readProfileBytes(r, 1024, 'Invalid native terrain profile.');
+      if (!preset.length || preset.length > 1024 || preset.includes(0))
+        throw Error('Invalid native terrain profile.');
+      supported = r.headers?.get?.('X-SWG-Materials') === '1';
     } else if (r.status !== 404) throw Error('Cannot confirm the current terrain profile. Reload the page.');
   }
   enhanced.disabled = !preset;
   materials.disabled = !supported;
-  if (preset && !supported) note.textContent = 'This HD build supports remastered terrain only. Your saved settings stay in place.';
-  if (!preset) note.textContent = config.edition === 'historical'
+  if (preset && supported) note.textContent = 'Choose a profile for this launch. Your saved settings stay in place.';
+  else if (preset) note.textContent = 'This HD build supports remastered terrain only. Your saved settings stay in place.';
+  else note.textContent = config.edition === 'historical'
     ? 'Historical Preservation keeps the original graphics. Switch to HD Remaster to use enhanced profiles.'
     : 'Enhanced terrain needs a compatible 64-bit client and mounted HD archives.';
   if (notice) note.textContent = (note.textContent ?? '') + notice;
@@ -416,12 +458,22 @@ async function chooseEnvironment(doc, config, catalog, notice) {
   current.onclick = () => panel.close('installed');
   enhanced.onclick = () => panel.close('terrain');
   materials.onclick = () => panel.close('materials');
-  const choice = await new Promise(resolve => {
-    panel.addEventListener('close', () => {
+  const choice = await new Promise((resolve, reject) => {
+    const cleanup = () => {
       current.onclick = enhanced.onclick = materials.onclick = null;
+      panel.removeEventListener?.('close', onClose);
+    };
+    const onClose = () => {
+      cleanup();
       resolve(panel.returnValue);
-    }, { once: true });
-    panel.showModal();
+    };
+    panel.addEventListener('close', onClose, { once: true });
+    try {
+      panel.showModal();
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
   });
   if (choice === 'terrain') return preset;
   if (choice !== 'materials' || !supported) return null;
@@ -429,9 +481,9 @@ async function chooseEnvironment(doc, config, catalog, notice) {
   // Only retrieve the extended profile on explicit selection. Verify it
   // extends the same terrain bytes and contains only the approved switches.
   const r = await request('materials.cfg');
-  if (!r.ok || r.headers.get('X-SWG-Materials') !== '1')
+  if (r.status !== 200 || r.headers?.get?.('X-SWG-Materials') !== '1')
     throw Error('Cannot confirm the current HD materials profile. Reload the page.');
-  const full = new Uint8Array(await r.arrayBuffer());
+  const full = await readProfileBytes(r, 1024, 'Invalid native materials profile. Reload the page.');
   const suffix = new TextEncoder().encode([
     'remasterBump', 'remasterBrdf', 'remasterLighting', 'sceneRadiance',
     'farProgramLighting', 'leafTransmission', 'leafContinuity', 'surfaceResponse',
