@@ -6,13 +6,12 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gateway } from '../server.js';
 import { looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 
-const DEFAULT_REPORT = '/home/akilleez/Games/SWGClassic/remaster/staging/nextgen_reports/wasm64_parity/flywheel/latest.json';
-const DEFAULT_PARITY_COUNTS = '/mnt/linux-steam/swg-lab/evidence/akhd-stack/pass44/wasm/master/logs/hd-parity/counts.json';
-const DEFAULT_WASM_REPORTS = '/home/akilleez/Games/SWGClassic/remaster/staging/nextgen_reports/wasm64_parity';
-const DEFAULT_INDICES = join(DEFAULT_WASM_REPORTS, 'indices_v29_remedy.json');
+const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+const defaultReport = join(repoRoot, '.local', 'flywheel', 'latest.json');
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 
 function parseArgs(argv) {
@@ -179,9 +178,10 @@ function runGatePins(indicesPath, loosePath) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const repoRoot = resolve(dirname(new URL(import.meta.url).pathname), '..');
-  const reportPath = resolve(args.report || DEFAULT_REPORT);
-  const indicesPath = args.indices || (existsSync(DEFAULT_INDICES) ? DEFAULT_INDICES : null);
+  const reportPath = resolve(args.report || defaultReport);
+  const reportsDir = args.reports && resolve(args.reports);
+  const countsPath = args.counts && resolve(args.counts);
+  const indicesPath = args.indices || null;
   const loosePath = args.loose || null;
 
   const gates = {
@@ -192,15 +192,13 @@ async function main() {
   };
 
   let parity = null;
-  if (existsSync(DEFAULT_PARITY_COUNTS)) {
-    try { parity = JSON.parse(readFileSync(DEFAULT_PARITY_COUNTS, 'utf8')); } catch {}
-  }
+  if (countsPath) parity = JSON.parse(readFileSync(countsPath, 'utf8'));
 
-  const waves = {
-    wave2: countFilesRecursive(join(DEFAULT_WASM_REPORTS, 'wave2_unowned_tus')),
-    wave3: countFilesRecursive(join(DEFAULT_WASM_REPORTS, 'wave3')),
-    wave4: countFilesRecursive(join(DEFAULT_WASM_REPORTS, 'wave4')),
-  };
+  const waves = reportsDir ? {
+    wave2: countFilesRecursive(join(reportsDir, 'wave2_unowned_tus')),
+    wave3: countFilesRecursive(join(reportsDir, 'wave3')),
+    wave4: countFilesRecursive(join(reportsDir, 'wave4')),
+  } : {};
 
   const ok = Object.values(gates).every(g => g.ok);
   const scorecard = {
@@ -228,8 +226,8 @@ async function main() {
     nativeProbeOk: gates.nativeProbe.ok,
     remotesOk: gates.remotes.ok,
     indicesCount: gates.pins.indices?.count ?? 0,
-    wave3Patches: waves.wave3.patches,
-    wave4Patches: waves.wave4.patches,
+    wave3Patches: waves.wave3?.patches ?? 0,
+    wave4Patches: waves.wave4?.patches ?? 0,
   }) + '\n', 'utf8');
 
   console.log(`flywheel: ${ok ? 'PASS' : 'FAIL'} head=${scorecard.head} branch=${scorecard.branch} tests=${gates.tests.pass}/${gates.tests.tests} fail=${gates.tests.fail} skip=${gates.tests.skipped} nativeProbe=${gates.nativeProbe.ok} remotes=${gates.remotes.ok} pins=${gates.pins.indices?.count ?? 0} report=${reportPath}`);
