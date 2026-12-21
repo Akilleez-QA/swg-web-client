@@ -1,0 +1,372 @@
+#!/usr/bin/env node
+// Fast CPU-only read-only health check for the Akilleez-QA/swg-web-client fork.
+import { execFile, spawnSync } from 'node:child_process';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DEFAULT_REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const MIN_NODE_MAJOR = 24;
+const FORK_PUSH_RE = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)Akilleez-QA\/swg-web-client(?:\.git)?\/?$/i;
+
+const CPU_ENV = {
+  ...process.env,
+  CUDA_VISIBLE_DEVICES: '',
+  HIP_VISIBLE_DEVICES: '',
+  LIBGL_ALWAYS_SOFTWARE: '1',
+  __GLX_VENDOR_LIBRARY_NAME: 'mesa',
+};
+
+export const FORBIDDEN_BOOT_PATTERNS = [
+  { name: 'hidden = false', re: /hidden\s*=\s*false/ },
+  { name: 'getContext(', re: /getContext\(/ },
+  { name: 'transferControlToOffscreen', re: /transferControlToOffscreen/ },
+  { name: 'requestAnimationFrame', re: /requestAnimationFrame/ },
+];
+
+export const FORBIDDEN_CSS_PATTERNS = [
+  { name: 'calc(100vh - 2em)', re: /calc\(100vh\s*-\s*2em\)/ },
+  { name: 'z-index', re: /z-index/i },
+  { name: '::before', re: /::before/i },
+  { name: '::after', re: /::after/i },
+];
+
+export const SYNTAX_TARGETS = [
+  { dir: 'tools', ext: '.mjs' },
+  { dir: 'lib', ext: '.js' },
+  { dir: 'public/native', ext: '.mjs' },
+];
+
+const TRACKED_FORBIDDEN_RULES = [
+  { label: 'archive', re: /\.(?:tre|toc)$/i },
+  { label: 'key/cert', re: /\.(?:pem|key|pfx|p12|jks|keystore)$/i },
+  { label: 'env', re: /(?:^|\/)\.env(?:\.(?!example$|sample$|template$).+)?$/i },
+  { label: 'ssh-key', re: /(?:^|\/)(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)(?:$|\.(?!pub$).+)/i },
+  {
+    label: 'secret/local-config',
+    re: /(?:^|\/)(?:game-folders\.json|hd-library\.json|server-address\.json|credentials\.json|secrets\.json|\.netrc|\.npmrc)$/i,
+  },
+];
+
+function gitRun(repoRoot, args) {
+  return spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', env: CPU_ENV });
+}
+
+function getPushUrls(repoRoot, remoteName) {
+  const res = gitRun(repoRoot, ['remote', 'get-url', '--push', '--all', '--', remoteName]);
+  if (res.status !== 0) return null;
+  const lines = (res.stdout || '').split(/\r?\n/).filter(Boolean);
+  return lines.length ? lines : null;
+}
+
+export function checkNodeVersion(versionString = process.versions.node) {
+  const raw = String(versionString || '').replace(/^v/, '');
+  const match = /^(\d+)/.exec(raw);
+  const major = match ? Number(match[1]) : NaN;
+  const ok = Number.isInteger(major) && major >= MIN_NODE_MAJOR;
+  return {
+    ok,
+    version: raw,
+    major: Number.isInteger(major) ? major : null,
+    minMajor: MIN_NODE_MAJOR,
+    detail: ok ? `v${raw} (>= ${MIN_NODE_MAJOR})` : `v${raw || 'unknown'} (expected >= ${MIN_NODE_MAJOR})`,
+  };
+}
+
+export function checkOriginRemote(repoRoot) {
+  const urls = getPushUrls(repoRoot, 'origin');
+  if (!urls) return { ok: false, state: 'missing', detail: 'origin remote not configured' };
+  if (urls.length !== 1) return { ok: false, state: 'multiple', detail: `origin has ${urls.length} push URLs (expected no_push)` };
+  const ok = urls[0] === 'no_push';
+  return {
+    ok,
+    state: ok ? 'no_push' : 'other',
+    detail: ok ? 'no_push' : 'origin push URL is not locked to no_push',
+  };
+}
+
+export function checkForkRemote(repoRoot) {
+  const urls = getPushUrls(repoRoot, 'fork');
+  if (!urls) return { ok: false, state: 'missing', detail: 'fork remote not configured' };
+  if (urls.length !== 1) return { ok: false, state: 'multiple', detail: `fork has ${urls.length} push URLs (expected 1)` };
+  const ok = FORK_PUSH_RE.test(urls[0]);
+  return {
+    ok,
+    state: ok ? 'fork' : 'other',
+    detail: ok ? 'Akilleez-QA/swg-web-client' : 'fork push URL does not match Akilleez-QA/swg-web-client',
+  };
+}
+
+export function parseOwnEntries(nativeAppSource) {
+  const mapMatch = /const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[([\s\S]*?)\]\s*\)\s*;/.exec(String(nativeAppSource || ''));
+  if (!mapMatch) return null;
+  const entryRe = /\[\s*['"]([^'"]+)['"]\s*,\s*\[\s*['"]([^'"]+)['"]\s*,\s*['"][^'"]+['"]\s*,?\s*\]\s*,?\s*\]/g;
+  const entries = [];
+  let m;
+  while ((m = entryRe.exec(mapMatch[1])) !== null) {
+    entries.push({ route: m[1], file: m[2] });
+  }
+  return entries.length ? entries : null;
+}
+
+function isSafeRelativeFile(rel) {
+  return typeof rel === 'string' && rel.length > 0 && !rel.startsWith('/') && !rel.startsWith('\\') &&
+    !rel.includes('\0') && !rel.split(/[\\/]/).includes('..');
+}
+
+export function checkOwnFiles(repoRoot) {
+  const nativeAppPath = join(repoRoot, 'lib', 'native-app.js');
+  let source;
+  try {
+    source = readFileSync(nativeAppPath, 'utf8');
+  } catch {
+    return { ok: false, count: 0, present: 0, missing: [], invalid: [], detail: 'missing lib/native-app.js' };
+  }
+  const entries = parseOwnEntries(source);
+  if (!entries) {
+    return { ok: false, count: 0, present: 0, missing: [], invalid: [], detail: 'could not parse OWN map in lib/native-app.js' };
+  }
+  const missing = [];
+  const invalid = [];
+  let present = 0;
+  for (const { route, file } of entries) {
+    if (!isSafeRelativeFile(file)) {
+      invalid.push({ route, file, reason: 'unsafe path' });
+      continue;
+    }
+    const full = join(repoRoot, 'public', file);
+    try {
+      const st = lstatSync(full);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        invalid.push({ route, file, reason: st.isSymbolicLink() ? 'symlink' : 'not a regular file' });
+      } else {
+        present++;
+      }
+    } catch {
+      missing.push(file);
+    }
+  }
+  const ok = missing.length === 0 && invalid.length === 0;
+  const problems = [];
+  if (missing.length) problems.push(`missing: ${missing.join(', ')}`);
+  if (invalid.length) problems.push(`invalid: ${invalid.map(i => `${i.file} (${i.reason})`).join(', ')}`);
+  return {
+    ok,
+    count: entries.length,
+    present,
+    missing,
+    invalid,
+    detail: ok ? `${present}/${entries.length} present in public/` : `${present}/${entries.length} valid (${problems.join('; ')})`,
+  };
+}
+
+function scanPatterns(text, patterns) {
+  const hits = [];
+  for (const { name, re } of patterns) {
+    if (re.test(text)) hits.push(name);
+  }
+  return hits;
+}
+
+export function checkForbiddenTokens(repoRoot) {
+  const targets = [
+    { file: 'public/native/boot.mjs', patterns: FORBIDDEN_BOOT_PATTERNS },
+    { file: 'public/native/native.css', patterns: FORBIDDEN_CSS_PATTERNS },
+  ];
+  const violations = [];
+  const missing = [];
+  for (const { file, patterns } of targets) {
+    let text;
+    try {
+      text = readFileSync(join(repoRoot, file), 'utf8');
+    } catch {
+      missing.push(file);
+      continue;
+    }
+    for (const token of scanPatterns(text, patterns)) {
+      violations.push({ file, token });
+    }
+  }
+  const ok = violations.length === 0 && missing.length === 0;
+  const parts = [];
+  if (missing.length) parts.push(`missing: ${missing.join(', ')}`);
+  if (violations.length) parts.push(`hits: ${violations.map(v => `${v.file}:${v.token}`).join(', ')}`);
+  return {
+    ok,
+    violations,
+    missing,
+    detail: ok ? '0 matches (boot.mjs, native.css)' : parts.join('; '),
+  };
+}
+
+export function findTrackedViolations(trackedPaths) {
+  const violations = [];
+  for (const file of trackedPaths) {
+    if (!file) continue;
+    const normalized = file.replace(/\\/g, '/');
+    for (const { label, re } of TRACKED_FORBIDDEN_RULES) {
+      if (re.test(normalized)) {
+        violations.push({ file: normalized, reason: label });
+        break;
+      }
+    }
+  }
+  return violations;
+}
+
+export function checkTrackedSecretsAndTres(repoRoot) {
+  const res = gitRun(repoRoot, ['ls-files', '-z']);
+  if (res.status !== 0) {
+    return { ok: false, trackedCount: 0, violations: [], detail: 'git ls-files failed' };
+  }
+  const tracked = (res.stdout || '').split('\0').filter(Boolean);
+  const violations = findTrackedViolations(tracked);
+  const ok = violations.length === 0;
+  return {
+    ok,
+    trackedCount: tracked.length,
+    violations,
+    detail: ok
+      ? `0 secrets/TREs (${tracked.length} tracked)`
+      : `${violations.length} violation(s): ${violations.slice(0, 10).map(v => `${v.file} (${v.reason})`).join(', ')}`,
+  };
+}
+
+function nodeSyntaxCheck(fullPath) {
+  return new Promise(resolveCheck => {
+    execFile(process.execPath, ['--check', fullPath], { encoding: 'utf8', env: CPU_ENV }, (err, _stdout, stderr) => {
+      if (!err) {
+        resolveCheck({ ok: true, error: null });
+        return;
+      }
+      const firstLine = String(stderr || err.message || 'syntax error')
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .find(Boolean) || 'syntax error';
+      resolveCheck({ ok: false, error: firstLine });
+    });
+  });
+}
+
+export async function checkSyntax(repoRoot, { targets = SYNTAX_TARGETS, concurrency = 8 } = {}) {
+  const files = [];
+  const missingDirs = [];
+  for (const { dir, ext } of targets) {
+    const absDir = join(repoRoot, dir);
+    let entries;
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true });
+    } catch {
+      missingDirs.push(dir);
+      continue;
+    }
+    const matched = entries
+      .filter(e => e.isFile() && e.name.endsWith(ext))
+      .map(e => `${dir}/${e.name}`)
+      .sort();
+    files.push(...matched);
+  }
+
+  const failures = [];
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, files.length || 1));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < files.length) {
+        const idx = cursor++;
+        const rel = files[idx];
+        const result = await nodeSyntaxCheck(join(repoRoot, rel));
+        if (!result.ok) failures.push({ file: rel, error: result.error });
+      }
+    }),
+  );
+  failures.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+
+  const passed = files.length - failures.length;
+  const ok = missingDirs.length === 0 && failures.length === 0 && files.length > 0;
+  const parts = [];
+  if (missingDirs.length) parts.push(`missing dirs: ${missingDirs.join(', ')}`);
+  if (files.length === 0) parts.push('no files checked');
+  if (failures.length) parts.push(`failed: ${failures.map(f => f.file).join(', ')}`);
+  return {
+    ok,
+    checked: files.length,
+    passed,
+    failed: failures.length,
+    missingDirs,
+    failures,
+    detail: ok
+      ? `${passed}/${files.length} OK (${targets.map(t => `${t.dir}/*${t.ext}`).join(', ')})`
+      : `${passed}/${files.length} OK (${parts.join('; ')})`,
+  };
+}
+
+export async function runDoctor(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
+  const t0 = Date.now();
+  const checks = {
+    node: checkNodeVersion(options.nodeVersion),
+    origin: checkOriginRemote(repoRoot),
+    fork: checkForkRemote(repoRoot),
+    ownFiles: checkOwnFiles(repoRoot),
+    forbiddenTokens: checkForbiddenTokens(repoRoot),
+    trackedFiles: checkTrackedSecretsAndTres(repoRoot),
+    syntax: await checkSyntax(repoRoot, options.syntax),
+  };
+  const entries = Object.entries(checks);
+  const passCount = entries.filter(([, c]) => c.ok).length;
+  const ok = passCount === entries.length;
+  return {
+    ok,
+    durationMs: Date.now() - t0,
+    passCount,
+    totalCount: entries.length,
+    checks,
+  };
+}
+
+function parseArgs(argv) {
+  const out = { json: false, root: DEFAULT_REPO_ROOT };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--json') {
+      out.json = true;
+    } else if (a === '--root') {
+      const val = argv[i + 1];
+      if (!val || val.startsWith('--')) throw Error('Missing value for --root');
+      out.root = resolve(val);
+      i++;
+    } else {
+      throw Error(`Unknown argument: ${a}`);
+    }
+  }
+  return out;
+}
+
+function formatReport(report) {
+  const lines = [
+    `flywheel:doctor: ${report.ok ? 'PASS' : 'FAIL'} (${report.passCount}/${report.totalCount} checks, ${report.durationMs}ms)`,
+  ];
+  for (const [name, check] of Object.entries(report.checks)) {
+    lines.push(`  [${check.ok ? 'PASS' : 'FAIL'}] ${name}: ${check.detail}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const report = await runDoctor(args.root);
+  if (args.json) {
+    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  } else {
+    process.stdout.write(formatReport(report));
+  }
+  process.exit(report.ok ? 0 : 1);
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch(err => {
+    console.error('flywheel:doctor error:', err?.message || err);
+    process.exit(1);
+  });
+}
