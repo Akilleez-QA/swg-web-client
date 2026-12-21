@@ -44,7 +44,7 @@ function validateLoose(rows, edition) {
 }
 // Same checks as the archive adapter's install.mjs: one sealed, immutable table
 // per module. Returns the mount summary sorted by priority.
-export function bindArchives(m, catalog) {
+export function bindArchives(m, catalog, onTelemetry) {
   if (!catalog || catalog.version !== 1 || !Array.isArray(catalog.files) ||
       !['historical', 'source', 'hd'].includes(catalog.edition) ||
       !catalog.files.length || catalog.files.length > 512 || m._swg_archive_count() !== 0)
@@ -71,6 +71,7 @@ export function bindArchives(m, catalog) {
   const stagingBytes = nameBytes + 36;
   const encoder = new TextEncoder(), p = m._malloc(stagingBytes);
   if (!p) throw Error('cannot stage native archive catalog');
+  const isMemory64 = typeof p === 'bigint';
   try {
     // Native calls retain their pointer type. Only the typed array needs a
     // Number offset, which must represent the entire allocation exactly.
@@ -88,6 +89,7 @@ export function bindArchives(m, catalog) {
     }
     if (m._swg_archive_seal() !== paths.size) throw Error('cannot seal archive catalog');
   } finally { m._free(p); }
+  if (typeof onTelemetry === 'function') onTelemetry({ memory64: isMemory64, archiveCount: paths.size });
   return mounts.sort((a, b) => a.priority - b.priority);
 }
 
@@ -170,6 +172,129 @@ export function sameLaunch(a, b) {
     JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(a.cfgs) === JSON.stringify(b.cfgs);
 }
 
+const BOOT_STAGE_KEYS = [
+  'configMs',
+  'manifestMs',
+  'wasmImportMs',
+  'moduleInitMs',
+  'cfgsMs',
+  'profileMs',
+  'archiveBindMs',
+];
+const SAFE_EDITIONS = new Set(['historical', 'source', 'hd']);
+const SAFE_PRESENT = new Set(['canvas', 'draw']);
+const SAFE_PROFILE_MODES = new Set(['userfs+idbfs', 'userfs', 'idbfs']);
+
+function roundTelemetryMs(value) {
+  return Number.isFinite(value) && value >= 0 ? Math.round(value * 1000) / 1000 : 0;
+}
+
+function safeTelemetryCount(value) {
+  return Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+function defaultTelemetryNow() {
+  return typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now();
+}
+
+function detectMemory64(m) {
+  if (m?.memory64 === true) return true;
+  try {
+    return typeof m?.wasmMemory?.type === 'function' && m.wasmMemory.type()?.index === 'i64';
+  } catch {
+    return false;
+  }
+}
+
+// Structured boot stage timing telemetry. Only allow-listed enum values,
+// booleans, counts, and millisecond timings are stored—never paths or tokens.
+export function createBootTelemetry(now = defaultTelemetryNow) {
+  const clock = typeof now === 'function' ? now : defaultTelemetryNow;
+  const startedAt = Number(clock());
+  const stageSet = new Set(BOOT_STAGE_KEYS);
+  const stages = {
+    configMs: null,
+    manifestMs: null,
+    wasmImportMs: null,
+    moduleInitMs: null,
+    cfgsMs: null,
+    profileMs: null,
+    archiveBindMs: null,
+    totalMs: 0,
+  };
+  let edition = null;
+  let present = null;
+  let memory64 = false;
+  let profileMode = null;
+  let archiveCount = 0;
+  let cfgCount = 0;
+
+  function snapshot() {
+    return {
+      edition,
+      present,
+      memory64,
+      stages: { ...stages },
+      profileMode,
+      archiveCount,
+      cfgCount,
+    };
+  }
+
+  function record(stage, ms) {
+    if (!stageSet.has(stage)) return snapshot();
+    stages[stage] = roundTelemetryMs(ms);
+    return snapshot();
+  }
+
+  async function measure(stage, fn) {
+    const t0 = Number(clock());
+    try {
+      return await fn();
+    } finally {
+      record(stage, Number(clock()) - t0);
+    }
+  }
+
+  function setConfig(config) {
+    edition = SAFE_EDITIONS.has(config?.edition) ? config.edition : null;
+    present = SAFE_PRESENT.has(config?.present) ? config.present : null;
+    cfgCount = safeTelemetryCount(Array.isArray(config?.cfgs) ? config.cfgs.length : 0);
+    return snapshot();
+  }
+
+  function setMemory64(value) {
+    memory64 = value === true;
+    return snapshot();
+  }
+
+  function setProfileMode(mode) {
+    profileMode = SAFE_PROFILE_MODES.has(mode) ? mode : null;
+    return snapshot();
+  }
+
+  function setArchiveCount(count) {
+    archiveCount = safeTelemetryCount(count);
+    return snapshot();
+  }
+
+  function finalize() {
+    stages.totalMs = roundTelemetryMs(Number(clock()) - startedAt);
+    return snapshot();
+  }
+
+  return {
+    measure,
+    record,
+    setConfig,
+    setMemory64,
+    setProfileMode,
+    setArchiveCount,
+    finalize,
+    snapshot,
+  };
+}
+
 // The status row must leave the layout before the client measures its window.
 function setNativeStatus(status, text, state) {
   status.textContent = text;
@@ -178,18 +303,30 @@ function setNativeStatus(status, text, state) {
 }
 
 export async function boot(doc = document) {
+  const telemetry = createBootTelemetry();
+  let published = false;
+  const publishTelemetry = () => {
+    if (published) return;
+    published = true;
+    globalThis.__swgBootTelemetry = telemetry.finalize();
+  };
+  try {
   const status = doc.getElementById('status');
   const say = (text, state) => setNativeStatus(status, text, state);
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated.');
-  const config = await getJson(BASE + 'config.json');
+  const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json'));
   if (!config.ready) throw Error('Choose a game folder in the web client first.');
   checkLaunch(config);
+  telemetry.setConfig(config);
   async function confirmSelection() {
     if (!sameLaunch(config, await getJson(BASE + 'config.json')))
       throw Error('The game selection changed. Reload the page.');
   }
   say('Reading the archive catalog…');
-  const catalog = config.archives ? await getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId }) : null;
+  const catalog = config.archives
+    ? await telemetry.measure('manifestMs', () =>
+        getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId }))
+    : null;
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
   // #canvas is the HWND: the only visible, focusable element. In present=draw the
@@ -198,13 +335,13 @@ export async function boot(doc = document) {
   // creates a context on either canvas or transfers one itself.
   draw.hidden = true;
   say('Starting the native client…');
-  const { default: SwgClient } = await import(BASE + config.entry);
+  const { default: SwgClient } = await telemetry.measure('wasmImportMs', () => import(BASE + config.entry));
   status.hidden = true;
   input.focus({ preventScroll: true });
   let userProfile, haptics;
   const save = () => userProfile?.flush();
   const stopHaptics = () => haptics?.stopAll();
-  const Module = await SwgClient({
+  const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: '00000409',
     SWG_UDP_RELAY_URL: config.udp,
@@ -214,38 +351,50 @@ export async function boot(doc = document) {
     printErr: t => console.error(t),
     onExit: code => { stopHaptics(); save(); say('The native client exited (' + code + ').'); },
     onAbort: what => { stopHaptics(); say('The native client stopped: ' + what, 'error'); },
-  });
+  }));
+  telemetry.setMemory64(detectMemory64(Module));
   const FS = Module.FS;
   FS.mkdir('/swg');
   const inputs = {};
-  for (const name of config.cfgs) {
-    const r = await fetch(BASE + 'cfg/' + name, { redirect: 'error', mode: 'same-origin',
-      credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } });
-    if (!r.ok) throw Error('Cannot read ' + name + ' (' + r.status + ').');
-    const data = new Uint8Array(await r.arrayBuffer());
-    inputs[name] = data;
-    FS.writeFile('/swg/' + name, data);
-  }
+  await telemetry.measure('cfgsMs', async () => {
+    for (const name of config.cfgs) {
+      const r = await fetch(BASE + 'cfg/' + name, { redirect: 'error', mode: 'same-origin',
+        credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } });
+      if (!r.ok) throw Error('Cannot read ' + name + ' (' + r.status + ').');
+      const data = new Uint8Array(await r.arrayBuffer());
+      inputs[name] = data;
+      FS.writeFile('/swg/' + name, data);
+    }
+  });
   await confirmSelection();
   let screenshots = null;
   if (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace) {
     const mod = await import(BASE + 'native-screenshots.mjs').catch(() => null);
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter();
   }
-  userProfile = await attachUserProfile(Module, config, inputs, { screenshots });
+  userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots }));
+  telemetry.setProfileMode(userProfile?.mode);
   const { createHapticsController } = await import(
     import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
   );
   haptics = createHapticsController();
   haptics.bindModuleHaptics(Module);
   globalThis.addEventListener?.('pagehide', () => { stopHaptics(); save(); });
-  if (catalog && hasArchiveExports(Module)) bindArchives(Module, catalog);
-  else console.warn('native client: this build has no archive exports; TRE archives are not bound');
+  if (catalog && hasArchiveExports(Module)) {
+    await telemetry.measure('archiveBindMs', () => bindArchives(Module, catalog, info => {
+      telemetry.setMemory64(info.memory64);
+      telemetry.setArchiveCount(info.archiveCount);
+    }));
+  } else console.warn('native client: this build has no archive exports; TRE archives are not bound');
   await confirmSelection();
   FS.chdir('/swg');
   say('Running (' + config.edition + ').', 'running');
+  publishTelemetry();
   Module.callMain(config.args);
   return Module;
+  } finally {
+    publishTelemetry();
+  }
 }
 
 if (globalThis.document?.getElementById('status')) {
