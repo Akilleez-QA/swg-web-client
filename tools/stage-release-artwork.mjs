@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Replace the complete local artwork selection using exact installed HD names.
+// node tools/stage-release-artwork.mjs --app DIR --library /absolute/receipt.json texture/panel.dds
+import { createHash } from 'node:crypto';
+import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { openLibrary } from '../lib/hd-library.js';
+import { checkArtwork, parseArtwork } from '../lib/native-artwork.js';
+import { cacheArtwork } from '../lib/native-artwork-store.js';
+
+const member = /^(?:texture\/[a-z0-9_-]+\.dds|appearance\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.msh)$/;
+const usage = 'Use --app DIR --library ABSOLUTE_RECEIPT FILE [FILE ...]';
+
+// The CLI always uses the shipped release catalog. A test may supply a miniature catalog.
+export async function stageReleaseArtwork({ app, library, names }, catalog) {
+  if (!app || typeof library !== 'string' || !isAbsolute(library) ||
+      !Array.isArray(names) || !names.length || names.length > 1024) throw Error(usage);
+  if (new Set(names).size !== names.length ||
+      names.some(name => typeof name !== 'string' || name.length >= 260 || !member.test(name)))
+    throw Error('Use unique lowercase texture DDS or appearance MSH paths.');
+
+  const keys = [...names].sort();
+  const contents = new Map();
+  let manifest;
+  // Take the active selection stamp before opening the library. The store verifies
+  // it again under its publication lock. No virtual path is a filesystem destination.
+  await cacheArtwork(app, () => {
+    const source = openLibrary(library, catalog);
+    if (!source) throw Error('Missing HD library receipt.');
+    const files = [];
+    let total = 0;
+    for (const name of keys) {
+      const hit = source.read(name);
+      if (!hit) throw Error('Missing from the installed HD library: ' + name);
+      const data = hit.bytes;
+      checkArtwork(name, data);
+      total += data.length;
+      if (total > 32 * 1024 * 1024) throw Error('Artwork budget exceeded.');
+      const sha256 = createHash('sha256').update(data).digest('hex');
+      contents.set(sha256, data);
+      files.push({ name, bytes: data.length, sha256 });
+    }
+    if (source.check()) throw Error('The HD library changed while staging.');
+    manifest = parseArtwork(JSON.stringify({ version: 1, files }));
+    return manifest;
+  }, row => contents.get(row.sha256));
+  return manifest;
+}
+
+if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  try {
+    const option = { type: 'string', multiple: true };
+    const { values, positionals } = parseArgs({
+      options: { app: option, library: option }, allowPositionals: true,
+    });
+    if (values.app?.length !== 1 || values.library?.length !== 1) throw Error(usage);
+    const result = await stageReleaseArtwork({
+      app: values.app[0], library: values.library[0], names: positionals,
+    });
+    console.log(JSON.stringify(result));
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
+}

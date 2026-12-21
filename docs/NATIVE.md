@@ -204,6 +204,23 @@ both asset types, reads the old versions in a second tab and verifies rollback
 and Historical isolation. It exercises byte delivery with generated fixtures.
 It does not render a game scene.
 
+### Select artwork from an installed HD release
+
+To use existing release files, provide the absolute path to the **HD
+installer receipt** and the exact lowercase names to include. For example,
+this selects one Core or Full texture in Theed.
+
+```sh
+node tools/stage-release-artwork.mjs --app ./native-app --library "$SWG_HD_LIBRARY" texture/thed_column_2tone.dds
+```
+
+Use the receipt made by the installer on this machine. The selector only
+reads that HD library. It never searches the stock folder or adds files
+that were not named. Check dependencies first. A replacement mesh may need
+HD shaders on the destination client. Missing members, invalid libraries
+and oversized selections leave the previous selection in place. A successful
+command replaces the whole selection. Reload the HD game tab to use it.
+
 ### Prepare a static update folder
 
 Use a separate publisher app directory to stage the assets you intend to
