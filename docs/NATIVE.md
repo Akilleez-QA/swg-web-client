@@ -251,6 +251,22 @@ This also works when switching between the two index formats at one address.
 The release tag must be supported by the installed gateway. Changing an
 executable, a shader or the release catalog still needs a client update.
 
+### Check the GitHub download path
+
+Run this opt-in check from the repository root. It needs internet access
+and a temporary directory. It works without a game installation or server.
+
+```sh
+node tools/check-release-artwork.mjs --github
+```
+
+The check uses two built-in publisher indexes for Theed. It reads a real
+arch texture from Starter and adds a column texture and building mesh from
+Core. Expect 2,117,262 archive bytes across these two steps. A warm start,
+simulated outage, withdrawal and restore each use zero archive bytes.
+The check removes its temporary cache on exit. It tests delivery and cache
+behavior. Use the full client with matching game data to check rendering.
+
 ### Prepare a static update folder
 
 Use a separate publisher app directory to stage the assets you intend to

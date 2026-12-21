@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// Explicit opt-in integration check against the pinned public Theed members.
+// No server, installed client, stock game files or player profile are needed.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createArtworkFeed } from '../lib/native-artwork-feed.js';
+import { statusArtwork } from '../lib/native-artwork-store.js';
+import { parseReleaseIndex } from '../lib/native-release-artwork.js';
+
+const arch = {
+  name: 'texture/thed_overarch.dds', archive: 'akilleez_hd_web_starter.tre',
+  bytes: 699192, method: 2, offset: 44933329, packed: 513379,
+  sha256: '5a00f76218127f41edb1bf0e5452faf0037224c22409e23cbfbc712ab18661fa',
+};
+const starter = { version: 2, tag: 'akilleez-hd-starter.1', files: [arch] };
+const core = { version: 2, tag: 'akilleez-hd-web-preview.1', files: [
+  {
+    name: 'appearance/mesh/thm_nboo_block_bldg_64x32_s01_l0.msh', archive: 'akilleez_hd_web_geometry_02.tre',
+    bytes: 1576001, method: 2, offset: 943977880, packed: 1057871,
+    sha256: '5e9b5f0ab7ef56a5f8bcf2d3d7ad423f2323fa103f8a15401417b7c93101bcb8',
+  },
+  {
+    name: 'texture/thed_column_2tone.dds', archive: 'akilleez_hd_core_tex_14.tre',
+    bytes: 699192, method: 2, offset: 1748894861, packed: 546012,
+    sha256: '3d5df4c89fd31f4b475878ac798e65443a86d99cf4432a700e64b97d5aafe665',
+  },
+  { ...arch, archive: 'akilleez_hd_core_tex_14.tre', offset: 2003375243 },
+] };
+
+export function releaseScenario() {
+  return structuredClone({ starter, core });
+}
+
+export async function checkReleaseArtwork(download, log = console.log) {
+  const { starter, core } = releaseScenario();
+  const empty = { ...core, files: [] };
+  for (const index of [starter, core, empty]) parseReleaseIndex(index);
+  const root = mkdtempSync(join(tmpdir(), 'swg-release-check-'));
+  const results = [];
+  try {
+    async function step(name, index, expected, sizes, offline = false) {
+      const seen = [];
+      // Only the publisher's index is simulated. The gateway constructs and
+      // verifies the actual GitHub requests. Recreate it before every step.
+      const feed = createArtworkFeed(root, 'https://publisher.example.test/', async (url, options) => {
+        if (url.origin === 'https://publisher.example.test') {
+          assert.equal(url.pathname, '/active.json');
+          if (offline) throw Error('Offline check');
+          return Response.json(index);
+        }
+        const result = await download(url, options);
+        if (result.status === 206) {
+          const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(options.headers.Range) ?? [];
+          seen.push(Number(b) - Number(a) + 1);
+        }
+        return result;
+      });
+      const answer = await feed(() => {});
+      assert.equal(answer.status, offline ? 'offline' : 'current');
+      assert.deepEqual(statusArtwork({ app: answer.directory }), parseReleaseIndex(expected).selection);
+      assert.deepEqual(seen.sort((a, b) => a - b), sizes);
+      const count = expected.files.length;
+      const bytes = seen.reduce((total, n) => total + n, 0);
+      results.push({ name, count, bytes });
+      log(name + ' · ' + count + ' selected · ' + bytes + ' archive bytes');
+    }
+    await step('Starter', starter, starter, [513379]);
+    await step('Core additions', core, core, [546012, 1057871]);
+    await step('Warm launch', core, core, []);
+    await step('Offline launch', empty, core, [], true);
+    await step('Withdraw', empty, empty, []);
+    await step('Restore', core, core, []);
+    return results;
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.length !== 3 || process.argv[2] !== '--github') {
+    console.error('Use node tools/check-release-artwork.mjs --github for a temporary 2.02 MiB Theed download.');
+    process.exitCode = 2;
+  } else {
+    try {
+      await checkReleaseArtwork(fetch);
+      console.log('PASS GitHub ranges, digest validation, cache reuse, offline fallback and rollback');
+    } catch {
+      console.error('Release check failed. Check network access and pinned release availability.');
+      process.exitCode = 1;
+    }
+  }
+}
