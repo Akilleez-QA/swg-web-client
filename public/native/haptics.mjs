@@ -81,7 +81,22 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
     return false;
   }
 
-  function rumble({ weakMagnitude = 0, strongMagnitude = 0, durationMs = 0, index } = {}) {
+  function rumble(indexOrOptions, weakArg, strongArg, durationArg) {
+    let weakMagnitude = 0;
+    let strongMagnitude = 0;
+    let durationMs = 0;
+    let index;
+
+    if (indexOrOptions !== null && typeof indexOrOptions === 'object' && !Array.isArray(indexOrOptions)) {
+      ({ weakMagnitude = 0, strongMagnitude = 0, durationMs = 0, index } = indexOrOptions);
+    } else if (arguments.length > 1 || (indexOrOptions !== undefined && indexOrOptions !== null)) {
+      // Positional form (E5-07 library_swg_haptics.js): rumble(index, weakMagnitude, strongMagnitude, durationMs)
+      index = indexOrOptions;
+      weakMagnitude = weakArg ?? 0;
+      strongMagnitude = strongArg ?? 0;
+      durationMs = durationArg ?? 0;
+    }
+
     const pads = readPads();
     let padIndex = index;
 
