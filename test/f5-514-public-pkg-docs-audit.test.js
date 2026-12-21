@@ -406,10 +406,10 @@ test('docs counts match lib/native-app.js OWN routes, tools/*.mjs, and flywheel-
   for (const t of tools) {
     assert.ok(cliRef.includes(`\`tools/${t}\``), `TOOLS-CLI-REFERENCE.md missing tools/${t}`);
   }
-  assert.match(cliRef, /--test-concurrency=8/);
+  assert.match(cliRef, /--test-concurrency=12/);
 
   const flywheelDoc = readUtf8('docs/WASM64-FLYWHEEL.md');
-  assert.match(flywheelDoc, /--test-concurrency=8/);
+  assert.match(flywheelDoc, /--test-concurrency=12/);
   assert.doesNotMatch(flywheelDoc, /\b170-suite\b/);
 
   const archDoc = readUtf8('docs/ARCHITECTURE-64BIT.md');

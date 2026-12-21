@@ -2,7 +2,7 @@
 // Rapid local CPU-only flywheel evaluator for the 64-bit HD Remaster web client fork.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -81,6 +81,20 @@ function readRegularFileUtf8(path, label) {
   }
 }
 
+function appendRegularFileUtf8(path, content) {
+  const flags = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT |
+    (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const fd = openSync(path, flags, 0o666);
+  try {
+    if (!fstatSync(fd).isFile()) {
+      throw Error(`history.jsonl path is not a regular file: ${path}`);
+    }
+    writeFileSync(fd, content, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function writeFileAtomic(path, content) {
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
@@ -92,7 +106,7 @@ function writeFileAtomic(path, content) {
   }
 }
 
-const TEST_CONCURRENCY = 8;
+const TEST_CONCURRENCY = 12;
 const MAX_TEST_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 function runTestSuite(repoRoot, files, env) {
@@ -102,6 +116,7 @@ function runTestSuite(repoRoot, files, env) {
       cwd: repoRoot,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     });
     const outChunks = [];
     const errChunks = [];
@@ -109,18 +124,34 @@ function runTestSuite(repoRoot, files, env) {
     let errBytes = 0;
     let spawnErr = null;
     let overflowed = false;
-    const onSignal = (sig) => {
-      if (child.exitCode === null && child.signalCode === null) child.kill(sig);
+    const killTree = (sig) => {
+      if (process.platform !== 'win32' && child.pid) {
+        try { process.kill(-child.pid, sig); return; } catch {}
+      }
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill(sig); } catch {}
+      }
     };
-    process.once('SIGINT', onSignal);
-    process.once('SIGTERM', onSignal);
+    let sigCount = 0;
+    let parentSignal = null;
+    const onSignal = (sig) => {
+      if (!parentSignal) parentSignal = sig;
+      sigCount++;
+      killTree(sigCount >= 2 ? 'SIGKILL' : sig);
+      if (sigCount >= 2) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }
+    };
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
     const onOverflow = () => {
       if (overflowed) return;
       overflowed = true;
       spawnErr = Object.assign(Error('Test output exceeded maxBuffer'), { code: 'ENOBUFS' });
       child.stdout.destroy();
       child.stderr.destroy();
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      killTree('SIGKILL');
     };
     child.stdout.on('data', (c) => {
       if (overflowed) return;
@@ -138,9 +169,11 @@ function runTestSuite(repoRoot, files, env) {
     child.on('close', (status, signal) => {
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
+      if (parentSignal) killTree('SIGKILL');
       resolveRun({
         status,
         signal,
+        parentSignal,
         error: spawnErr,
         stdout: Buffer.concat(outChunks).toString('utf8'),
         stderr: Buffer.concat(errChunks).toString('utf8'),
@@ -200,6 +233,7 @@ async function runGateTests(repoRoot) {
   }
   const result = { ok, durationMs: Date.now() - t0, exitCode, tests: allSeen ? tests : null, pass: allSeen ? pass : null, fail: allSeen ? fail : null, skipped: allSeen ? skipped : null };
   if (signal) result.signal = signal;
+  if (run.parentSignal) result.parentSignal = run.parentSignal;
   if (error) result.error = error.code || error.message;
   return result;
 }
@@ -345,8 +379,12 @@ async function main() {
   }
   const pins = runGatePins(indicesPath, loosePath);
   const parity = countsPath ? JSON.parse(readRegularFileUtf8(countsPath, '--counts')) : null;
+  const testsGate = await runGateTests(repoRoot);
+  if (testsGate.parentSignal) {
+    process.exit(testsGate.parentSignal === 'SIGINT' ? 130 : 143);
+  }
   const gates = {
-    tests: await runGateTests(repoRoot),
+    tests: testsGate,
     nativeProbe: await runGateNativeProbe(),
     remotes: runGateRemotes(repoRoot),
     pins,
@@ -371,7 +409,7 @@ async function main() {
 
   mkdirSync(dirname(reportPath), { recursive: true });
   writeFileAtomic(reportPath, JSON.stringify(scorecard, null, 2) + '\n');
-  appendFileSync(join(dirname(reportPath), 'history.jsonl'), JSON.stringify({
+  appendRegularFileUtf8(historyPath, JSON.stringify({
     timestamp: scorecard.timestamp,
     ok,
     head: scorecard.head,

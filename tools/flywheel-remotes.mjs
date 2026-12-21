@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 // Inspect all effective push targets, including secondary pushurls. A normal
@@ -68,10 +68,17 @@ export function runGateRemotes(repoRoot) {
       checkConfiguredRef(`branch.${branch}.remote`);
     }
 
-    // Reject legacy .git/remotes/* and .git/branches/* files, which git resolves without listing in `git remote`.
+    // Reject legacy .git/remotes/* and .git/branches/* files and any symlink/non-directory replacement.
+    const commonDir = resolve(repoRoot, gitCommonDir);
     for (const legacyDir of ['remotes', 'branches']) {
+      const legacyPath = join(commonDir, legacyDir);
       try {
-        if (readdirSync(join(resolve(repoRoot, gitCommonDir), legacyDir)).length > 0) {
+        const st = lstatSync(legacyPath);
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          targets.push('invalid');
+          continue;
+        }
+        if (readdirSync(legacyPath).length > 0) {
           targets.push('invalid');
         }
       } catch (err) {

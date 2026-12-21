@@ -119,7 +119,7 @@ function stripCodePreservingLines(text) {
     const trimmed = line.trimStart();
     const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
     if (fence === null) {
-      if (fenceMatch) {
+      if (fenceMatch && !(fenceMatch[1][0] === '`' && trimmed.slice(fenceMatch[1].length).includes('`'))) {
         fence = fenceMatch[1];
         return '';
       }
@@ -176,21 +176,71 @@ function readRegularBuffer(filePath, maxBytes = MAX_READ_BYTES) {
 // Linear-time extractor matching [text](target) / ![alt](target) within a single line.
 function extractInlineLinks(line) {
   const out = [];
-  let i = 0;
   const len = line.length;
-  while (i < len) {
-    const openBracket = line.indexOf('[', i);
-    if (openBracket === -1) break;
-    const closeBracket = line.indexOf(']', openBracket + 1);
-    if (closeBracket === -1) break;
-    if (line[closeBracket + 1] === '(') {
-      const closeParen = line.indexOf(')', closeBracket + 2);
-      if (closeParen === -1) break;
-      out.push(line.slice(closeBracket + 2, closeParen));
-      i = closeParen + 1;
+  const closeAt = new Int32Array(len).fill(-1);
+  const parenStack = [];
+  for (let p = 0; p < len; p += 1) {
+    const ch = line[p];
+    if (ch === '\\' && p + 1 < len) {
+      p += 1;
       continue;
     }
-    i = closeBracket + 1;
+    if (ch === '(') parenStack.push(p);
+    else if (ch === ')' && parenStack.length > 0) closeAt[parenStack.pop()] = p;
+  }
+  const openBrackets = [];
+  let nextGtPos = -1;
+  let nextParenPos = -1;
+  let i = 0;
+  while (i < len) {
+    const ch = line[i];
+    if (ch === '\\' && i + 1 < len) {
+      i += 2;
+      continue;
+    }
+    if (ch === '[') {
+      openBrackets.push(i);
+      i += 1;
+      continue;
+    }
+    if (ch === ']' && openBrackets.length > 0) {
+      openBrackets.pop();
+      if (line[i + 1] === '(') {
+        let closeParen = -1;
+        if (line[i + 2] === '<') {
+          if (nextGtPos < i + 3) {
+            let j = i + 3;
+            nextGtPos = len;
+            while (j < len) {
+              if (line[j] === '\\' && j + 1 < len) {
+                j += 2;
+                continue;
+              }
+              if (line[j] === '>') {
+                nextGtPos = j;
+                break;
+              }
+              j += 1;
+            }
+          }
+          if (nextGtPos < len) {
+            if (nextParenPos <= nextGtPos) {
+              const afterAngle = line.indexOf(')', nextGtPos + 1);
+              nextParenPos = afterAngle === -1 ? len : afterAngle;
+            }
+            if (nextParenPos < len) closeParen = nextParenPos;
+          }
+        } else {
+          closeParen = closeAt[i + 1];
+        }
+        if (closeParen !== -1) {
+          out.push(line.slice(i + 2, closeParen));
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+    i += 1;
   }
   return out;
 }
@@ -699,7 +749,8 @@ export function summarizeRepo(rootDir = DEFAULT_ROOT) {
   const mirrorPairs = scanMirrorPairs(resolvedRoot);
   const ownRoutes = scanOwnRoutes(resolvedRoot);
 
-  const checkOk = docs.present && docs.brokenLinkCount === 0 && mirrorPairs.valid;
+  const ownOk = ownRoutes.present && ownRoutes.missingTargets.length === 0;
+  const checkOk = docs.present && docs.brokenLinkCount === 0 && mirrorPairs.valid && ownOk;
 
   return {
     schemaVersion: 1,
@@ -734,6 +785,11 @@ export function formatMarkdownSummary(summary) {
   const c = summary.counts;
   const mirrorStatus = summary.mirrorPairs.valid ? 'valid' : 'invalid';
   const overall = summary.checkOk ? 'PASS' : 'FAIL';
+  const ownStatus = !summary.ownRoutes.present
+    ? 'missing'
+    : summary.ownRoutes.missingTargets.length > 0
+      ? `fail (${summary.ownRoutes.missingTargets.length} missing)`
+      : 'ok';
   const lines = [
     `# ${summary.repository} Repository Summary`,
     '',
@@ -747,7 +803,7 @@ export function formatMarkdownSummary(summary) {
     `| \`docs/*.md\` broken links | ${c.brokenDocLinks} | ${summary.docs.present && c.brokenDocLinks === 0 ? 'ok' : 'fail'} |`,
     `| \`tools/*.mjs\` scripts | ${c.tools} | ${summary.tools.present ? 'ok' : 'missing'} |`,
     `| \`native/platform/\` & \`native/replacement/\` mirror pairs | ${c.mirrorPairs} | ${mirrorStatus} (${c.mirrorPairsIdentical} identical, ${c.mirrorPairsCommentOnly} comment-only, ${c.mirrorPairsDrifted} drifted, ${c.mirrorPairsMissingPlatform} missing) |`,
-    `| \`lib/native-app.js\` \`OWN\` routes | ${c.ownRoutes} | ${summary.ownRoutes.present ? 'ok' : 'missing'} |`,
+    `| \`lib/native-app.js\` \`OWN\` routes | ${c.ownRoutes} | ${ownStatus} |`,
   ];
 
   lines.push('', '## `public/native/*.mjs`');

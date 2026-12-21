@@ -22,40 +22,52 @@ if (flag !== '--chromium' || !executable || !isAbsolute(executable) || process.a
 const tmp = await mkdtemp(join(tmpdir(), 'native-art-test-'));
 const app = join(tmp, 'app'), folder = join(tmp, 'game'), from = join(tmp, 'source');
 const state = { edition: 'hd', ready: true, folder };
-let route, browser, send, cleanupPromise, escalate;
+let route, browser, send, cleanupPromise, escalate, exitSignal;
 const isAlive = () => browser?.pid && browser.exitCode === null && browser.signalCode === null;
-function cleanup(immediate = false) {
-  if (immediate) escalate?.();
+function cleanup(immediate = false, forceKill = false) {
+  if (immediate) escalate?.(forceKill);
   if (cleanupPromise) return cleanupPromise;
   cleanupPromise = (async () => {
-    if (isAlive()) {
-      const closed = once(browser, 'exit');
-      let killTimer;
-      escalate = () => {
-        if (!isAlive()) return;
-        browser.kill('SIGTERM');
-        if (!killTimer) killTimer = setTimeout(() => { if (isAlive()) browser.kill('SIGKILL'); }, 2000);
-      };
-      const termTimer = immediate ? (escalate(), null) : setTimeout(escalate, 5000);
-      try {
-        if (!immediate && send) await send('Browser.close').catch(() => {});
-        await closed;
-      } finally {
-        clearTimeout(termTimer);
-        clearTimeout(killTimer);
-        escalate = undefined;
+    try {
+      if (isAlive()) {
+        const closed = once(browser, 'exit').catch(() => {});
+        let killTimer;
+        let termTimer;
+        escalate = (killNow = false) => {
+          if (termTimer) { clearTimeout(termTimer); termTimer = null; }
+          if (!isAlive()) return;
+          if (killNow) {
+            if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+            browser.kill('SIGKILL');
+            return;
+          }
+          browser.kill('SIGTERM');
+          if (!killTimer) killTimer = setTimeout(() => { if (isAlive()) browser.kill('SIGKILL'); }, 2000);
+        };
+        termTimer = immediate ? (escalate(forceKill), null) : setTimeout(() => escalate(false), 5000);
+        try {
+          if (!immediate && send) await send('Browser.close').catch(() => {});
+          await closed;
+        } finally {
+          clearTimeout(termTimer);
+          clearTimeout(killTimer);
+          escalate = undefined;
+        }
       }
+    } finally {
+      server.closeAllConnections();
+      if (server.listening) await new Promise(resolve => server.close(resolve));
+      await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
     }
-    server.closeAllConnections();
-    if (server.listening) await new Promise(resolve => server.close(resolve));
-    await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
   })();
   return cleanupPromise;
 }
 const onSignal = signal => {
-  cleanup(true).finally(() => process.exit(signal === 'SIGINT' ? 130 : 143));
+  const first = !exitSignal;
+  if (first) exitSignal = signal;
+  cleanup(true, !first).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
 };
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, onSignal);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, onSignal);
 const settings = [];
 const server = createServer(async (req, res) => {
   const path = req.url?.split('?')[0] ?? '';

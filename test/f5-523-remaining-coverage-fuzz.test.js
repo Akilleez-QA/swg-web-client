@@ -91,6 +91,7 @@ test('lib/rock-trees: handles non-string paths, symlinks, FIFOs, bad UTF-8, over
   assert.equal(rockArchiveReader(root, sym, [])(rockStem), undefined);
 
   // Malformed JSON, invalid UTF-8, non-object JSON, prototype keys, and oversized seals.
+  let badIndex = 0;
   for (const payload of [
     Buffer.from([0xff, 0xfe, 0xfd]),
     Buffer.from('{"version":1,"root":'),
@@ -106,7 +107,7 @@ test('lib/rock-trees: handles non-string paths, symlinks, FIFOs, bad UTF-8, over
     })),
     Buffer.alloc(16385, 0x20),
   ]) {
-    const seal = join(dir, 'bad-' + Math.random().toString(16).slice(2) + '.json');
+    const seal = join(dir, 'bad-' + (++badIndex) + '.json');
     writeFileSync(seal, payload);
     const read = rockArchiveReader(root, seal, []);
     assert.equal(read(rockStem), undefined);

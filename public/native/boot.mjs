@@ -174,9 +174,12 @@ export function displayOptions(config, input, draw) {
  * at /profile (namespaced via symlink when FS.symlink and profileNamespace are
  * available) so Win32Registry's /profile/registry.dat persists across reloads.
  */
+const profileDetach = new WeakMap();
+
 export async function attachUserProfile(Module, config, inputs, { screenshots } = {}) {
   const ns = config?.profileNamespace;
   const hasUserFs = Boolean(Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && ns);
+  let detachScreenshots = null;
   if (hasUserFs) {
     const options = { mountpoint: '/swg', namespace: ns, inputs };
     // Reserved names may be staged this launch, but never replace those
@@ -189,24 +192,31 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
     if (config.edition === 'hd') options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG];
     await Module.SWGUSERFS.attach(options);
     if (typeof screenshots?.attachToUserFs === 'function') {
-      screenshots.attachToUserFs(Module.SWGUSERFS);
+      detachScreenshots = screenshots.attachToUserFs(Module.SWGUSERFS);
     }
   }
   const FS = Module.FS;
   const hasIdbfs = Boolean(FS && Module.IDBFS);
   if (hasIdbfs) {
-    if (ns && typeof FS.symlink === 'function') {
-      const mountDir = '/profile-' + ns;
-      FS.mkdir(mountDir);
-      FS.mount(Module.IDBFS, {}, mountDir);
-      FS.symlink(mountDir, '/profile');
-    } else {
-      FS.mkdir('/profile');
-      FS.mount(Module.IDBFS, {}, '/profile');
+    try {
+      if (ns && typeof FS.symlink === 'function') {
+        const mountDir = '/profile-' + ns;
+        FS.mkdir(mountDir);
+        FS.mount(Module.IDBFS, {}, mountDir);
+        FS.symlink(mountDir, '/profile');
+      } else {
+        FS.mkdir('/profile');
+        FS.mount(Module.IDBFS, {}, '/profile');
+      }
+      await new Promise((ok, bad) => FS.syncfs(true, e => e ? bad(e) : ok()));
+    } catch (error) {
+      if (typeof detachScreenshots === 'function') {
+        try { detachScreenshots(); } catch {}
+      }
+      throw error;
     }
-    await new Promise((ok, bad) => FS.syncfs(true, e => e ? bad(e) : ok()));
   }
-  return {
+  const profile = {
     mode: hasUserFs ? (hasIdbfs ? 'userfs+idbfs' : 'userfs') : 'idbfs',
     ...(screenshots ? { screenshots } : {}),
     flush: () => {
@@ -223,6 +233,8 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
       }
     },
   };
+  if (typeof detachScreenshots === 'function') profileDetach.set(profile, detachScreenshots);
+  return profile;
 }
 
 const SAFE_ENTRY = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(?:mjs|js)$/;
@@ -634,6 +646,7 @@ function installScreenReader(module, epoch = ++screenReaderEpoch) {
 }
 
 let activePagehide;
+let activeProfileDetach;
 const safeErrorText = v => {
   try {
     const raw = v?.message ?? v;
@@ -646,6 +659,14 @@ const safeErrorText = v => {
 export async function boot(doc = document) {
   const screenEpoch = ++screenReaderEpoch;
   installScreenReader(null, screenEpoch);
+  if (activePagehide) {
+    globalThis.removeEventListener?.('pagehide', activePagehide);
+    activePagehide = undefined;
+  }
+  if (activeProfileDetach) {
+    try { activeProfileDetach(); } catch {}
+    activeProfileDetach = undefined;
+  }
   const telemetry = createBootTelemetry();
   let published = false;
   const publishTelemetry = () => {
@@ -753,30 +774,39 @@ export async function boot(doc = document) {
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter();
   }
   userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots }));
-  if (terrain) {
-    // The native command-line parser silently ignores missing @files.
-    const staged = FS.readFile('/swg/' + TERRAIN_CFG);
-    if (staged.length !== terrain.length || terrain.some((b, i) => b !== staged[i]))
-      throw Error('Cannot confirm the mounted terrain settings. Reload with installed settings.');
-  }
-  telemetry.setProfileMode(userProfile?.mode);
-  const { createHapticsController } = await import(
-    import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
-  );
-  haptics = createHapticsController();
-  haptics.bindModuleHaptics(Module);
-  if (catalog && adapter) {
-    await telemetry.measure('archiveBindMs', () => bindArchives(Module, catalog, info => {
-      telemetry.setMemory64(memory64 || info.memory64);
-      telemetry.setArchiveCount(info.archiveCount);
-    }));
-  }
-  await confirmSelection();
-  const onPagehide = () => { stopHaptics(); save(); };
-  if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
-  activePagehide = onPagehide;
-  globalThis.addEventListener?.('pagehide', onPagehide);
+  let onPagehide;
+  const detachProfile = () => {
+    const detach = profileDetach.get(userProfile);
+    if (!detach) return;
+    profileDetach.delete(userProfile);
+    if (activeProfileDetach === detach) activeProfileDetach = undefined;
+    try { detach(); } catch {}
+  };
+  activeProfileDetach = profileDetach.get(userProfile);
   try {
+    if (terrain) {
+      // The native command-line parser silently ignores missing @files.
+      const staged = FS.readFile('/swg/' + TERRAIN_CFG);
+      if (staged.length !== terrain.length || terrain.some((b, i) => b !== staged[i]))
+        throw Error('Cannot confirm the mounted terrain settings. Reload with installed settings.');
+    }
+    telemetry.setProfileMode(userProfile?.mode);
+    const { createHapticsController } = await import(
+      import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
+    );
+    haptics = createHapticsController();
+    haptics.bindModuleHaptics(Module);
+    if (catalog && adapter) {
+      await telemetry.measure('archiveBindMs', () => bindArchives(Module, catalog, info => {
+        telemetry.setMemory64(memory64 || info.memory64);
+        telemetry.setArchiveCount(info.archiveCount);
+      }));
+    }
+    await confirmSelection();
+    onPagehide = () => { stopHaptics(); save(); };
+    if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
+    activePagehide = onPagehide;
+    globalThis.addEventListener?.('pagehide', onPagehide);
     if (!catalog || !adapter) {
       notice = catalog ? ' This build has no game archive adapter.' : ' No game archive catalog was supplied.';
       doc.title = 'SWG native client — game archives unavailable';
@@ -789,11 +819,12 @@ export async function boot(doc = document) {
     Module.callMain(terrain ? [...config.args, '@' + TERRAIN_CFG] : config.args);
     return Module;
   } catch (error) {
-    if (activePagehide === onPagehide) {
+    if (onPagehide && activePagehide === onPagehide) {
       globalThis.removeEventListener?.('pagehide', onPagehide);
       activePagehide = undefined;
     }
     stopHaptics();
+    detachProfile();
     throw error;
   }
   } finally {

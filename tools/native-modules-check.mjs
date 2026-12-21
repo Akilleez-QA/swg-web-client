@@ -197,21 +197,58 @@ export function stripComments(source) {
   return out;
 }
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'in', 'of', 'typeof', 'void', 'delete',
+  'new', 'yield', 'await', 'else', 'do', 'export', 'default', 'instanceof',
+]);
+
 // Produce two views of JS source while preserving newlines:
 // - withoutComments: comments replaced with spaces, string/template literals preserved
-// - codeOnly: comments and string/template literal text replaced with spaces
+// - codeOnly: comments and string/template/regex literal text replaced with spaces
 //   (template ${...} interpolation expressions preserved as code)
 function stripSource(source) {
   const withoutComments = [];
   const codeOnly = [];
+  let lastSig = '';
+  let lastWord = '';
+  let inWord = false;
+  const recordCode = str => {
+    for (let k = 0; k < str.length; k += 1) {
+      const c = str[k];
+      if (c === ' ' || c === '\t' || c === '\r' || c === '\n') {
+        inWord = false;
+        continue;
+      }
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || c === '$') {
+        lastWord = inWord ? lastWord + c : c;
+        inWord = true;
+      } else {
+        lastWord = '';
+        inWord = false;
+      }
+      lastSig = c;
+    }
+  };
+  const canStartRegex = () => (
+    lastSig === '' ||
+    '([{,;:=!&|?+-*%^~<>'.includes(lastSig) ||
+    REGEX_PRECEDING_KEYWORDS.has(lastWord)
+  );
   const push = (str, isCode) => {
     withoutComments.push(str);
     codeOnly.push(isCode ? str : str.replace(/[^\r\n]/g, ' '));
+    if (isCode) recordCode(str);
+    else {
+      lastSig = '"';
+      lastWord = '';
+      inWord = false;
+    }
   };
   const pushComment = str => {
     const blank = str.replace(/[^\r\n]/g, ' ');
     withoutComments.push(blank);
     codeOnly.push(blank);
+    inWord = false;
   };
 
   let i = 0;
@@ -269,6 +306,36 @@ function stripSource(source) {
       while (i < n && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
       if (i < n) i += 2;
       pushComment(source.slice(start, i));
+      continue;
+    }
+
+    if (ch === '/' && canStartRegex()) {
+      const start = i;
+      i += 1;
+      let inClass = false;
+      while (i < n && source[i] !== '\n' && source[i] !== '\r') {
+        if (source[i] === '\\' && i + 1 < n && source[i + 1] !== '\n' && source[i + 1] !== '\r') {
+          i += 2;
+          continue;
+        }
+        if (source[i] === '[') {
+          inClass = true;
+          i += 1;
+          continue;
+        }
+        if (source[i] === ']') {
+          inClass = false;
+          i += 1;
+          continue;
+        }
+        if (source[i] === '/' && !inClass) {
+          i += 1;
+          while (i < n && /[a-z]/i.test(source[i])) i += 1;
+          break;
+        }
+        i += 1;
+      }
+      push(source.slice(start, i), false);
       continue;
     }
 

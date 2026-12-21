@@ -2,8 +2,8 @@
 // Rapid CPU-only fork commit/eval/ship helper for Akilleez-QA/swg-web-client.
 // If present, origin must remain locked to no_push.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,6 +83,46 @@ function checkDestinations() {
   const fork = names.includes('fork') ? urls('fork') : [];
   if (fork.length !== 1 || !/^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/.test(fork[0]))
     throw Error('ABORT: fork push URL is missing or unexpected, expected Akilleez-QA/swg-web-client');
+  const allowedRemotes = new Set(['fork']);
+  if (origin) allowedRemotes.add('origin');
+  for (const name of names) {
+    if (allowedRemotes.has(name)) continue;
+    const other = urls(name);
+    if (other.length !== 1 || (other[0] !== 'no_push' && !/^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/.test(other[0])))
+      throw Error(`ABORT: unexpected push destination configured for remote "${name}"`);
+    allowedRemotes.add(name);
+  }
+  const checkConfiguredRef = key => {
+    const res = run('git', ['config', '--get-all', '-z', '--', key], { allowFail: true });
+    if (res.status === 1 && !res.error && !res.signal) return;
+    if (res.status !== 0 || res.error || res.signal)
+      throw Error(`ABORT: unable to verify git config key ${key}`);
+    for (const value of res.stdout.replace(/\0$/, '').split('\0')) {
+      if (!allowedRemotes.has(value))
+        throw Error(`ABORT: ${key} points to an unapproved remote`);
+    }
+  };
+  checkConfiguredRef('remote.pushDefault');
+  const branchRes = run('git', ['branch', '--show-current'], { allowFail: true });
+  const branch = branchRes.status === 0 && !branchRes.error && !branchRes.signal ? branchRes.stdout.trim() : '';
+  if (branch) {
+    checkConfiguredRef(`branch.${branch}.pushRemote`);
+    checkConfiguredRef(`branch.${branch}.remote`);
+  }
+  const commonOut = run('git', ['rev-parse', '--git-common-dir']).stdout.trim();
+  const commonDir = resolve(repoRoot, commonOut);
+  for (const legacyDir of ['remotes', 'branches']) {
+    const legacyPath = join(commonDir, legacyDir);
+    try {
+      const st = lstatSync(legacyPath);
+      if (st.isSymbolicLink() || !st.isDirectory())
+        throw Error(`ABORT: legacy .git/${legacyDir} must not be a symlink or non-directory`);
+      if (readdirSync(legacyPath).length > 0)
+        throw Error(`ABORT: legacy .git/${legacyDir} entries are not permitted`);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+  }
   return origin ? 'no_push' : 'absent';
 }
 

@@ -202,14 +202,18 @@ test('boot.mjs terrain.cfg, materials.cfg, and cfg/* enforce AbortSignal, Conten
       headers: { 'content-type': 'text/html', 'X-SWG-Materials': '1' },
     });
     const seenSignals = {};
-    t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
       seenSignals[url] = init?.signal instanceof AbortSignal;
       if (url === '/native/config.json') return Response.json(cfg);
       if (url === '/native/archive/manifest') return Response.json(manifest);
       if (url === '/native/terrain.cfg') return badTerrain.res;
       throw Error('unexpected ' + url);
     });
-    await assert.rejects(() => boot(makeDom({ hash: '#graphics' })), /Invalid native terrain profile\./);
+    try {
+      await assert.rejects(() => boot(makeDom({ hash: '#graphics' })), /Invalid native terrain profile\./);
+    } finally {
+      fetchMock.mock.restore();
+    }
     assert.equal(seenSignals['/native/terrain.cfg'], true, 'terrain.cfg fetch must pass AbortSignal');
     assert.equal(badTerrain.cancelled, true, 'bad MIME terrain.cfg body must be cancelled');
   }
@@ -221,7 +225,7 @@ test('boot.mjs terrain.cfg, materials.cfg, and cfg/* enforce AbortSignal, Conten
       headers: { 'content-type': 'text/html', 'X-SWG-Materials': '1' },
     });
     const seenSignals = {};
-    t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
       seenSignals[url] = init?.signal instanceof AbortSignal;
       if (url === '/native/config.json') return Response.json(cfg);
       if (url === '/native/archive/manifest') return Response.json(manifest);
@@ -234,10 +238,14 @@ test('boot.mjs terrain.cfg, materials.cfg, and cfg/* enforce AbortSignal, Conten
       if (url === '/native/materials.cfg') return badMaterials.res;
       throw Error('unexpected ' + url);
     });
-    await assert.rejects(
-      () => boot(makeDom({ hash: '#graphics', onModal: ({ materials }) => materials.onclick() })),
-      /Invalid native materials profile/,
-    );
+    try {
+      await assert.rejects(
+        () => boot(makeDom({ hash: '#graphics', onModal: ({ materials }) => materials.onclick() })),
+        /Invalid native materials profile/,
+      );
+    } finally {
+      fetchMock.mock.restore();
+    }
     assert.equal(seenSignals['/native/materials.cfg'], true, 'materials.cfg fetch must pass AbortSignal');
     assert.equal(badMaterials.cancelled, true, 'bad MIME materials.cfg body must be cancelled');
   }
@@ -249,7 +257,7 @@ test('boot.mjs terrain.cfg, materials.cfg, and cfg/* enforce AbortSignal, Conten
       headers: { 'content-type': 'application/json' },
     });
     let cfgSignal = false;
-    t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
       if (url === '/native/config.json') return Response.json({ ...cfg, archives: false });
       if (url === '/native/cfg/client.cfg') {
         cfgSignal = init?.signal instanceof AbortSignal;
@@ -257,7 +265,11 @@ test('boot.mjs terrain.cfg, materials.cfg, and cfg/* enforce AbortSignal, Conten
       }
       throw Error('unexpected ' + url);
     });
-    await assert.rejects(() => boot(makeDom()), /Cannot read client\.cfg \(invalid type\)\./);
+    try {
+      await assert.rejects(() => boot(makeDom()), /Cannot read client\.cfg \(invalid type\)\./);
+    } finally {
+      fetchMock.mock.restore();
+    }
     assert.equal(cfgSignal, true, 'cfg fetch must pass AbortSignal');
     assert.equal(badCfg.cancelled, true, 'bad MIME cfg body must be cancelled');
   }
@@ -301,7 +313,8 @@ test('visual-loader enforces same-origin fetch hygiene, status === 200, MIME che
   assert.equal(htmlModelResp.cancelled, true, 'non-JSON model body must be cancelled');
 });
 
-test('client.js api() executes with same-origin hygiene, status === 200, MIME check, cancel, and object-only check', async () => {
+test('client.js api() executes with same-origin hygiene, status === 200, MIME check, cancel, and object-only check', async t => {
+  t.after(() => { delete globalThis.__f5519ClientFetch; });
   const src = READ('public/client.js');
   const match = src.match(/async function api\(path, data, signal\)\s*\{[\s\S]*?\n\}/);
   assert.ok(match, 'api() must exist in public/client.js');
@@ -338,7 +351,8 @@ test('client.js api() executes with same-origin hygiene, status === 200, MIME ch
   delete globalThis.__f5519ClientFetch;
 });
 
-test('world.js post() and viewport.js preview fetch enforce timeout, same-origin hygiene, status, MIME, and cancel', async () => {
+test('world.js post() and viewport.js preview fetch enforce timeout, same-origin hygiene, status, MIME, and cancel', async t => {
+  t.after(() => { delete globalThis.__f5519WorldFetch; });
   const worldSrc = READ('public/world.js');
   const postMatch = worldSrc.match(/async function post\(path, data, signal, key\)\s*\{[\s\S]*?\n\}/);
   assert.ok(postMatch, 'post() must exist in public/world.js');

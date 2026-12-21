@@ -93,7 +93,7 @@ above.
 
 - **Alias:** `npm run flywheel`
 - **Purpose:** Four-gate CPU-only evaluator for the fork:
-  1. `tests` — Runs all `test/*.test.js` files via `node --test --test-concurrency=8` (capped to `min(8, files.length)`).
+  1. `tests` — Runs all `test/*.test.js` files via `node --test --test-concurrency=12` (capped to `min(12, files.length)`).
   2. `nativeProbe` — Starts a temporary loopback `gateway()` with synthetic HD and historical fixtures (`present: 'draw'`) and verifies `/native/` (`200`, COOP/COEP headers), `/native/native-boot.mjs` (`userfs+idbfs`), `/native/native.css` (`#stage { height: 100vh; }`), `/native/config.json`, `/native/archive/manifest`, range reads, and bidirectional edition switching isolation (retired boot ID returns `409`, retired handle returns `404`).
   3. `remotes` — Calls `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
   4. `pins` — Validates `--indices` and/or `--loose` via `parsePins()` and `validateLoose()` from `lib/native-app.js` when supplied.

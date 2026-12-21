@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **320** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **340** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -32,11 +32,11 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | [Native Modules & Render Graph v4](#native-modules-render-graph-v4) | 33 | `public/native/*.mjs`, API locks, v2/v3/v4 render graphs, culling, haptics, PBR, VRAM budgets |
 | [Audio & Mirror Parity](#audio-mirror-parity) | 5 | EFX-to-WebAudio zones, route parity, `GameAudio` contract, 21 normalized mirror pairs |
 | [UDP Relay & Coverage](#udp-relay-coverage) | 10 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
-| [Flywheel & Tooling](#flywheel-tooling) | 26 | Evaluator (`--test-concurrency=8`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
+| [Flywheel & Tooling](#flywheel-tooling) | 26 | Evaluator (`--test-concurrency=12`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
 | [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 52 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
-| [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 16 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
-| **Total** | **320** | **All `test/*.test.js` suites verified present** |
+| [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 36 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
+| **Total** | **340** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway & Security
 
@@ -216,7 +216,7 @@ Evaluator, health doctor, activity timeline/graphic, remote push locks, shipping
 | `test/cli-tools-adversarial.test.js` | Adversarial CLI argument and error-handling fuzzing across `tools/*.mjs` |
 | `test/flywheel-activity.test.js` | Development activity timeline report and offline SVG graphic (`flywheel-activity.mjs`, `activity-graphic.mjs`) |
 | `test/flywheel-doctor.test.js` | Node version, remote locks, `OWN` assets, forbidden tokens, and syntax checks |
-| `test/flywheel-eval.test.js` | Evaluator CLI flags, `--test-concurrency=8`, four-gate runner, and scorecard generation |
+| `test/flywheel-eval.test.js` | Evaluator CLI flags, `--test-concurrency=12`, four-gate runner, and scorecard generation |
 | `test/flywheel-remotes.test.js` | `origin=no_push` and `fork` push URL safety (`tools/flywheel-remotes.mjs`) |
 | `test/flywheel-ship.test.js` | Preflight, rebase, and fast-forward shipping guard logic |
 | `test/flywheel-summary.test.js` | History JSONL parsing, delta formatting, and Markdown summary output |
@@ -286,9 +286,9 @@ Existing WebGL 2 client UI, offline preview, interiors/portals, terrain/Rori, ma
 
 ## Wave 5 Audit & Fuzz Suites
 
-Deep fuzz, residual hardening, display counter, and roundtrip property suites added in Wave 5. (**16** suites)
+Deep fuzz, residual hardening, display counter, and roundtrip property suites added in Wave 5. (**36** suites)
 
-`test/f5-466-chromium-graphics-audit.test.js`, `test/f5-468-public-native-modules-fuzz.test.js`, `test/f5-469-core-parsers-fuzz.test.js`, `test/f5-470-lib-rori-and-width-fuzz.test.js`, `test/f5-471-public-app-js-deep-fuzz.test.js`, `test/f5-478-network-hd-residual-audit.test.js`, `test/f5-481-activity-audit.test.js`, `test/f5-482-viewport-browser-fixture.test.js`, `test/f5-483-flywheel-cli-residual-audit.test.js`, `test/f5-486-terrain-deep-fuzz.test.js`, `test/f5-489-parity-roundtrip-properties.test.js`, `test/f5-490-parity-social-world-deep-fuzz.test.js`, `test/f5-492-boot-stock-env-residual-audit.test.js`, `test/f5-493-parity-objects-econ-deep-fuzz.test.js`, `test/f5-498-display-counters-audit.test.js`, `test/native-screen-stats.test.js`
+`test/f5-466-chromium-graphics-audit.test.js`, `test/f5-468-public-native-modules-fuzz.test.js`, `test/f5-469-core-parsers-fuzz.test.js`, `test/f5-470-lib-rori-and-width-fuzz.test.js`, `test/f5-471-public-app-js-deep-fuzz.test.js`, `test/f5-478-network-hd-residual-audit.test.js`, `test/f5-481-activity-audit.test.js`, `test/f5-482-viewport-browser-fixture.test.js`, `test/f5-483-flywheel-cli-residual-audit.test.js`, `test/f5-486-terrain-deep-fuzz.test.js`, `test/f5-489-parity-roundtrip-properties.test.js`, `test/f5-490-parity-social-world-deep-fuzz.test.js`, `test/f5-492-boot-stock-env-residual-audit.test.js`, `test/f5-493-parity-objects-econ-deep-fuzz.test.js`, `test/f5-498-display-counters-audit.test.js`, `test/f5-503-browser-server-assets-residual.test.js`, `test/f5-504-parity-remaining-deep-fuzz.test.js`, `test/f5-505-native-tools-deep-audit.test.js`, `test/f5-506-lib-core-residual-fuzz.test.js`, `test/f5-509-native-runtime-state-fuzz.test.js`, `test/f5-513-native-cross-boundary-audit.test.js`, `test/f5-514-public-pkg-docs-audit.test.js`, `test/f5-516-parity-snapshot-immutability.test.js`, `test/f5-517-parity-final4-deep-fuzz.test.js`, `test/f5-519-native-csp-fetch-warnings.test.js`, `test/f5-521-parity-rules-ui-codecs-residual.test.js`, `test/f5-523-remaining-coverage-fuzz.test.js`, `test/f5-528-native-stock-and-visual-tools.test.js`, `test/f5-530-archive-regex-consistency.test.js`, `test/f5-534-lib-render-loaders-fuzz.test.js`, `test/f5-536-flywheel-check-stress-audit.test.js`, `test/f5-538-space-tracker-and-public-residual.test.js`, `test/f5-539-visual-hd-tools-residual.test.js`, `test/f5-542-test-coverage-invariants.test.js`, `test/f5-546-native-integration-fuzz.test.js`, `test/native-screen-stats.test.js`
 
 ## Adding a New Suite
 
