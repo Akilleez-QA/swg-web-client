@@ -250,20 +250,89 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
 function stripSource(source) {
   const withoutComments = [];
   const codeOnly = [];
+  const PAREN_REGEX_FLAG = 1;
+  const PAREN_BLOCK_FLAG = 2;
+  const BLOCK_PRECEDING_KEYWORDS = new Set(['else', 'do', 'try', 'finally', 'catch']);
   let lastSig = '';
   let lastWord = '';
   let inWord = false;
-  const recordCode = str => {
+  let afterDot = false;
+  let wordIsProperty = false;
+  let adjOp = '';
+  let adjEq = false;
+  let isArrow = false;
+  let lastIsIncDec = false;
+  let lastParenFlags = 0;
+  let lastBraceWasBlock = false;
+  const parenStack = [];
+  const braceStack = [];
+  const recordCode = (str, trackDelimiters = true) => {
     for (let k = 0; k < str.length; k += 1) {
       const c = str[k];
       if (c === ' ' || c === '\t' || c === '\r' || c === '\n') {
         inWord = false;
+        adjOp = '';
+        adjEq = false;
         continue;
       }
       if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || c === '$') {
-        lastWord = inWord ? lastWord + c : c;
+        if (inWord) {
+          lastWord += c;
+        } else {
+          lastWord = c;
+          wordIsProperty = afterDot;
+          afterDot = false;
+        }
         inWord = true;
+        adjOp = '';
+        adjEq = false;
+        isArrow = false;
+        lastIsIncDec = false;
       } else {
+        if (trackDelimiters) {
+          if (c === '(') {
+            let flags = 0;
+            if (!wordIsProperty) {
+              if (lastWord === 'if' || lastWord === 'while' || lastWord === 'for' || lastWord === 'with') {
+                flags = PAREN_REGEX_FLAG | PAREN_BLOCK_FLAG;
+              } else if (lastWord === 'switch' || lastWord === 'catch') {
+                flags = PAREN_BLOCK_FLAG;
+              }
+            }
+            parenStack.push(flags);
+          } else if (c === ')') {
+            lastParenFlags = parenStack.pop() ?? 0;
+          } else if (c === '{') {
+            const isBlock = (
+              isArrow ||
+              lastSig === '' ||
+              lastSig === ';' ||
+              (lastSig === '{' && braceStack[braceStack.length - 1] === 'block') ||
+              (lastSig === '}' && lastBraceWasBlock) ||
+              (lastSig === ')' && (lastParenFlags & PAREN_BLOCK_FLAG) !== 0) ||
+              (!wordIsProperty && BLOCK_PRECEDING_KEYWORDS.has(lastWord))
+            );
+            braceStack.push(isBlock ? 'block' : 'expr');
+          } else if (c === '}') {
+            lastBraceWasBlock = (braceStack.pop() ?? 'expr') === 'block';
+          }
+        } else if (c === '}') {
+          lastBraceWasBlock = false;
+        }
+        if ((c === '+' || c === '-') && adjOp === c) {
+          lastIsIncDec = true;
+          adjOp = '';
+        } else if (c === '+' || c === '-') {
+          lastIsIncDec = false;
+          adjOp = c;
+        } else {
+          lastIsIncDec = false;
+          adjOp = '';
+        }
+        isArrow = adjEq && c === '>';
+        adjEq = c === '=';
+        afterDot = c === '.';
+        wordIsProperty = false;
         lastWord = '';
         inWord = false;
       }
@@ -272,17 +341,25 @@ function stripSource(source) {
   };
   const canStartRegex = () => (
     lastSig === '' ||
-    '([{,;:=!&|?+-*%^~<>'.includes(lastSig) ||
-    REGEX_PRECEDING_KEYWORDS.has(lastWord)
+    (lastSig === ')' ? (lastParenFlags & PAREN_REGEX_FLAG) !== 0
+      : lastSig === '}' ? lastBraceWasBlock
+        : !lastIsIncDec && '([{,;:=!&|?+-*%^~<>'.includes(lastSig)) ||
+    (!wordIsProperty && REGEX_PRECEDING_KEYWORDS.has(lastWord))
   );
-  const push = (str, isCode) => {
+  const push = (str, isCode, trackDelimiters = true) => {
     withoutComments.push(str);
     codeOnly.push(isCode ? str : str.replace(/[^\r\n]/g, ' '));
-    if (isCode) recordCode(str);
+    if (isCode) recordCode(str, trackDelimiters);
     else {
       lastSig = '"';
       lastWord = '';
       inWord = false;
+      afterDot = false;
+      wordIsProperty = false;
+      adjOp = '';
+      adjEq = false;
+      isArrow = false;
+      lastIsIncDec = false;
     }
   };
   const pushComment = str => {
@@ -290,6 +367,8 @@ function stripSource(source) {
     withoutComments.push(blank);
     codeOnly.push(blank);
     inWord = false;
+    adjOp = '';
+    adjEq = false;
   };
 
   let i = 0;
@@ -302,7 +381,7 @@ function stripSource(source) {
 
     if (ch === '}' && templateBraceStack.length > 0 && templateBraceStack[templateBraceStack.length - 1] === 0) {
       templateBraceStack.pop();
-      push('}', true);
+      push('}', true, false);
       i += 1;
       const tailStart = i;
       while (i < n) {
@@ -314,7 +393,7 @@ function stripSource(source) {
           break;
         } else if (source[i] === '$' && source[i + 1] === '{') {
           push(source.slice(tailStart, i), false);
-          push('${', true);
+          push('${', true, false);
           i += 2;
           templateBraceStack.push(0);
           break;
@@ -406,7 +485,7 @@ function stripSource(source) {
           break;
         } else if (source[i] === '$' && source[i + 1] === '{') {
           push(source.slice(start, i), false);
-          push('${', true);
+          push('${', true, false);
           i += 2;
           templateBraceStack.push(0);
           closed = true;
@@ -469,8 +548,15 @@ export function checkAsmConsts(source) {
       else if (')]}'.includes(ch) && stack.pop() !== ch) throw new Error('Invalid ASM_CONSTS nesting');
     }
     if (stack.length || index >= codeOnly.length) throw new Error('Incomplete ASM_CONSTS entry');
-    for (const [name] of codeOnly.slice(from, index).matchAll(/(?<![\w$.])\$\d+(?![\w$])/g)) {
+    const body = codeOnly.slice(from, index);
+    for (const m of body.matchAll(/(?<![\w$.])\$\d+(?![\w$])/g)) {
+      const name = m[0];
       if (!names.has(name)) {
+        let p = m.index - 1;
+        while (p >= 0 && /\s/.test(body[p])) p--;
+        let q = m.index + name.length;
+        while (q < body.length && /\s/.test(body[q])) q++;
+        if ((body[p] === '{' || body[p] === ',') && body[q] === ':') continue;
         firstError ??= 'ASM_CONSTS entry ' + ids.size + ' refers to undeclared ' + name.slice(0, 12);
         break;
       }
