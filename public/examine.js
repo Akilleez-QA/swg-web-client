@@ -46,7 +46,7 @@ export function inspector({ ui, close, retry }) {
         note.textContent=status === 'preview' ? 'Offline preview' : result.rows.length ?
           'Server attributes' : 'No additional attributes returned.';
       } else {
-        note.textContent=messages[status] || messages.unavailable;
+        note.textContent=Object.hasOwn(messages,status)?messages[status]:messages.unavailable;
         refresh.textContent='Retry';
       }
     },

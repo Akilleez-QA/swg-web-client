@@ -66,7 +66,7 @@ export function placementPanel({ signal, action, notice }) {
     if (!result) { status.textContent = 'Move over the map to choose a lot.'; return; }
     const where = Math.round(result.at[0]) + ', ' + Math.round(result.at[2]);
     const rise = result.rise != null ? ' · rise ' + result.rise.toFixed(1) + ' m' : '';
-    status.textContent = (result.ok ? 'Lot available' : reasons[result.reason] || 'This lot is not available.') +
+    status.textContent = (result.ok ? 'Lot available' : Object.hasOwn(reasons,result.reason)?reasons[result.reason]:'This lot is not available.') +
       ' · ' + where + ' · facing ' + names[rotation] + rise;
     confirm.disabled = !result.ok || asking;
   }

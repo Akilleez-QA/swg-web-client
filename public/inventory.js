@@ -22,11 +22,11 @@ function button(label,fn,cls) {
 function tile(item) {
   const disk=el('span',null,'gear-icon');
   disk.dataset.kind=item.kind;
-  disk.append(icon(symbols[item.kind] || 'gear-item'));
+  disk.append(icon(Object.hasOwn(symbols,item.kind)?symbols[item.kind]:'gear-item'));
   return disk;
 }
 function locationLabel(item) {
-  return item.slots?.map(s=>labels[s]||s.replaceAll('_',' ')).join(', ');
+  return item.slots?.map(s=>Object.hasOwn(labels,s)?labels[s]:s.replaceAll('_',' ')).join(', ');
 }
 
 export function inventoryPanel({signal,preview,view,character,action}) {

@@ -1070,7 +1070,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       if(notice.textContent===errors.clock)status('');
     }).catch(error=>{
       if(serial!==inputId || signal.aborted)return;
-      status(errors[error.message] || 'Movement interrupted. Check your connection.');
+      status(Object.hasOwn(errors,error.message)?errors[error.message]:'Movement interrupted. Check your connection.');
       resetKeys();
     }).finally(()=>{if(serial===inputId)pending=false;});
   }

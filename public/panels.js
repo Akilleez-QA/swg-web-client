@@ -80,7 +80,7 @@ export function panels({signal, preview, action, pause}) {
     const old=stack.get(event.slot);
     const same=old && old.layout===event.layout;
     const state={...event};
-    if (same && !event.resetText && event.input) state.value=old.value.slice(0,event.maximum);
+    if (same && !event.resetText && event.input && typeof old.value==='string') state.value=old.value.slice(0,event.maximum);
     if (same && !event.resetRow && old.selected>=0 && old.selected<event.rows?.length) state.selected=old.selected;
     if (event.slot==='npc' && !old && stack.size) {
       const pages=[...stack];
@@ -104,7 +104,7 @@ export function panels({signal, preview, action, pause}) {
       notice(intent.kind==='use'?'Contacting '+name+'…':'Waiting for '+name+'…');
       await send(intent,name);
     }
-    catch (err) { if (!signal.aborted) notice(errors[err.message] || 'No confirmation. Check your game messages.'); }
+    catch (err) { if (!signal.aborted) notice(Object.hasOwn(errors,err.message)?errors[err.message]:'No confirmation. Check your game messages.'); }
     finally { starting=false; }
   }
 
@@ -133,8 +133,9 @@ export function panels({signal, preview, action, pause}) {
         receive({type:'windowClose',slot:state.slot});
         notice(errors.expired);
       } else {
-        if (!errors[err.message]) state.uncertain=true;
-        note.textContent=errors[err.message] || 'No confirmation. Check the game before trying again.';
+        const known=Object.hasOwn(errors,err.message);
+        if (!known) state.uncertain=true;
+        note.textContent=known?errors[err.message]:'No confirmation. Check the game before trying again.';
       }
     }
   }
@@ -147,7 +148,7 @@ export function panels({signal, preview, action, pause}) {
   function dismiss() {
     if (!active || busy) return;
     if (active.layout==='conversation') return submit(active,{kind:'stopConversation'});
-    const cancel=active.buttons.find(b=>b.role==='cancel' && !b.disabled && /^(cancel|no|close|back)$/i.test(b.label));
+    const cancel=active.buttons?.find(b=>b.role==='cancel' && !b.disabled && /^(cancel|no|close|back)$/i.test(b.label));
     if (cancel && !active.uncertain) sendEvent(active,cancel.event);
     else submit(active,{kind:'dismissPage'});
   }

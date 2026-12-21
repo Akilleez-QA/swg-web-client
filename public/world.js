@@ -103,7 +103,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     for (const id of ['chat-log', 'tell-log', 'letters', 'player', 'galaxy', 'planet-name', 'coordinates',
       'objects', 'phase', 'subject', 'byline', 'letter-text', 'feedback', 'mail-count', 'room-name']) $(id).replaceChildren();
     $('planet-name').removeAttribute('title');
-    if (!navigating) onReturn(['loggedOut', 'cancelled'].includes(reason) ? '' : errors[reason] || errors.lost,
+    if (!navigating) onReturn(['loggedOut', 'cancelled'].includes(reason) ? '' : Object.hasOwn(errors, reason) ? errors[reason] : errors.lost,
       reason === 'loggedOut', reason);
   }
 
@@ -264,7 +264,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         'Not allowed (' + event.result + (event.detail ? '/' + event.detail : '') + ')') : 'Done';
       return;
     }
-    const message = error ? chatErrors[event.result] || 'Server declined the message (' + event.result + ').'
+    const message = error ? (Object.hasOwn(chatErrors, event.result) ? chatErrors[event.result] : 'Server declined the message (' + event.result + ').')
       : event.kind === 'mail' ? 'Mail accepted by the server.' : 'Accepted';
     if (item.status) item.status.textContent = message;
     if (error || event.kind === 'mail') feedback(message);
@@ -310,7 +310,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         $('speech').value = '';
         drafts.local = '';
       } catch (error) {
-        if (!signal.aborted) feedback(errors[error.message] || 'The command could not be sent.');
+        if (!signal.aborted) feedback(Object.hasOwn(errors, error.message) ? errors[error.message] : 'The command could not be sent.');
       } finally {
         if (!signal.aborted) { sending = false; controls(); $('speech').focus(); }
       }
@@ -355,7 +355,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         }
       }
     } catch (error) {
-      if (!signal.aborted) feedback(errors[error.message] || 'No confirmation. Check before resending.');
+      if (!signal.aborted) feedback(Object.hasOwn(errors, error.message) ? errors[error.message] : 'No confirmation. Check before resending.');
     } finally {
       if (!waiting && !signal.aborted) {
         sending = false;

@@ -18,7 +18,7 @@ export function indexReleaseArtwork({ library, names }, catalog = release) {
   if (typeof library !== 'string' || !isAbsolute(library) ||
       !Array.isArray(names) || !names.length || names.length > 1024) throw Error(usage);
   if (new Set(names).size !== names.length ||
-      names.some(name => typeof name !== 'string' || name.length >= 260 || !member.test(name)))
+      Array.from(names).some(name => typeof name !== 'string' || name.length >= 260 || !member.test(name)))
     throw Error('Use unique lowercase texture DDS or appearance MSH paths.');
   const source = openLibrary(library, catalog);
   if (!source) throw Error('Missing HD library receipt.');

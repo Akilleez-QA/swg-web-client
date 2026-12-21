@@ -75,7 +75,7 @@ function fileIssue({ issue, detail, ready }) {
     settings: 'Could not read game-folders.json. Choose the installation again.',
     save: 'Cannot save the folder. Extract the web client to a writable folder and try again.',
   };
-  const error = messages[issue] || errors[issue];
+  const error = (Object.hasOwn(messages, issue) ? messages[issue] : undefined) || (Object.hasOwn(errors, issue) ? errors[issue] : undefined);
   if (issue === 'noRemaster' || issue === 'invalidRemaster') return error;
   return error ? error + (ready ? ' Your current folder is still in use.' : '') : '';
 }
@@ -137,7 +137,7 @@ editions.addEventListener('change', async event => {
     // before enabling entry to the world, never guess which reader is live.
     try { displayFiles(await api('game-files',{action:'status'})); }
     catch { displayFiles({ ready:false, issue:'internal' }); }
-    $('folder-error').textContent = errors[error.message] || 'Unable to change the visual mode. Check your game files and retry.';
+    $('folder-error').textContent = Object.hasOwn(errors, error.message) ? errors[error.message] : 'Unable to change the visual mode. Check your game files and retry.';
     $('folder-error').hidden = false;
   } finally {
     selectingFolder = false;
@@ -187,7 +187,7 @@ async function setupFiles(action) {
     const result = await api('game-files', { action });
     displayFiles(result);
   } catch (error) {
-    displayFiles({ ready: false, issue: errors[error.message] ? error.message : 'internal' });
+    displayFiles({ ready: false, issue: Object.hasOwn(errors, error.message) ? error.message : 'internal' });
   } finally {
     selectingFolder = false;
   }
@@ -272,15 +272,15 @@ async function openFolder(folder, verify = false) {
       displayFiles(result);
       folderDialog.close();
       if (location.hash === '#preview') $('explore').click();
-      if (location.hash === '#rori') $('rori').click();
-      if (!$('survey').hidden && location.hash === '#survey') $('survey').click();
+      else if (location.hash === '#rori') $('rori').click();
+      else if (!$('survey').hidden && location.hash === '#survey') $('survey').click();
       else setupFocus();
       return;
     }
   } catch (error) {
     if (controller.signal.aborted) return;
     const fallback = verify ? 'internal' : folder ? 'folder' : 'drives';
-    const issue = error.message === 'invalid' || errors[error.message] ? error.message : fallback;
+    const issue = error.message === 'invalid' || Object.hasOwn(errors, error.message) ? error.message : fallback;
     folderMessage(fileIssue({ issue }), 'error');
   } finally {
     if (folderRequest === controller) folderRequest = undefined;
@@ -427,7 +427,7 @@ async function checkConnection() {
     connectionStatus(true, latencyMs);
   } catch (error) {
     connectionStatus(false);
-    if (!$('check').hidden) $('status').textContent = errors[error.message] || errors.internal;
+    if (!$('check').hidden) $('status').textContent = Object.hasOwn(errors, error.message) ? errors[error.message] : errors.internal;
   } finally {
     checking = false;
     setServerBusy(false);
@@ -621,7 +621,7 @@ async function loadRoster(refresh) {
   } catch (error) {
     if (error.message === 'gameFiles') return returnToSetup();
     if (error.message === 'offline') connectionStatus(false);
-    notice.textContent = errors[error.message] || errors.internal;
+    notice.textContent = Object.hasOwn(errors, error.message) ? errors[error.message] : errors.internal;
     notice.hidden = false;
   } finally {
     setServerBusy(false);

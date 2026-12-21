@@ -22,7 +22,8 @@ export function pathTo(state,parent) {
 
 export function wornModel(state) {
   const top=state.items.find(item=>item.parent==='worn' && item.changeable);
-  return state.outfits?.[top?.key ?? 'none'];
+  const key=top?.key ?? 'none';
+  return state.outfits && Object.hasOwn(state.outfits,key) ? state.outfits[key] : undefined;
 }
 
 // A complete offline kit replaces the fixed preview boots and trousers.
@@ -52,7 +53,7 @@ export function changePack(state,action) {
   const changed={...state,items,revision:state.revision+1};
   const {kind,to,quantity}=action;
   let message,selected=row;
-  if (kind==='equip' && row.changeable && row.parent!=='worn' && state.outfits[row.key]) {
+  if (kind==='equip' && row.changeable && row.parent!=='worn' && Object.hasOwn(state.outfits,row.key) && state.outfits[row.key]) {
     const old=items.find(item=>item.parent==='worn' && item.changeable);
     if (old) old.parent=row.parent;
     row.parent='worn';
