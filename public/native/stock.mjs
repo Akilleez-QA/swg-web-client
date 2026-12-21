@@ -30,8 +30,12 @@ export function filterStockConfig(name, text, overridden) {
   let section, changed = /^[^\S\r\n]*\/\/[^\r\n]*=/m.test(text);
   const selected = [];
   for (const line of lines) {
-    if (name === 'client.cfg' && !line.includes('&') && /^\.include "(?:login|live|options|preload|user)\.cfg"(?:\s*(?:[#;]|\/\/).*)?$/.test(line)) {
-      selected.push(line);
+    const include = name === 'client.cfg' &&
+      /^(\.include "(?:login|live|options|preload|user)\.cfg")(?:\s*(?:[#;]|\/\/).*)?$/.exec(line);
+    if (include) {
+      // The native include reader ignores a comment after the closing quote.
+      if (line.includes('&')) changed = true;
+      selected.push(include[1]);
       continue;
     }
     // The native parser stops at the first ']', including in a mixed login file.

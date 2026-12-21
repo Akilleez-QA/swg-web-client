@@ -44,3 +44,11 @@ for (const [source, read] of paths) {
     }
   });
 }
+
+test('an ampersand in a comment cannot drop a stock include or carry a second assignment', () => {
+  for (const [, read] of paths) {
+    const text = '.include "login.cfg" ; Accounts & settings\n.include "user.cfg" # A & B\n';
+    assert.equal(Buffer.from(read('client.cfg', Buffer.from(text))).toString(),
+      '.include "login.cfg"\n.include "user.cfg"\n');
+  }
+});

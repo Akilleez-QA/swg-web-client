@@ -26,6 +26,7 @@ const OWN_NATIVE_ROUTES = [
   'native-render-graph-v3.mjs',
   'native-render-graph-v4.mjs',
   'native-screenshots.mjs',
+  'native-stock.mjs',
   'native.css',
 ];
 
