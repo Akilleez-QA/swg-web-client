@@ -109,10 +109,10 @@ export function chaseZoom(from,to) {
 // isolated from the unmodified stock lens and the remaster chase camera.
 // Positions relative to the measured 6328,75,6422 grid centre in SWG axes.
 export const bankViews = Object.freeze([
-  { label:'Canopy', position:[-2.342285,1.834,.020508],
-    forward:[.99072552,-.02254984,-.13399409], horizontal:75 },
-  { label:'Waterline', position:[-3.837891,2.018997,1.799316],
-    forward:[.87713534,-.00366955,-.48022923], horizontal:71.4 }
+  Object.freeze({ label:'Canopy', position:Object.freeze([-2.342285,1.834,.020508]),
+    forward:Object.freeze([.99072552,-.02254984,-.13399409]), horizontal:75 }),
+  Object.freeze({ label:'Waterline', position:Object.freeze([-3.837891,2.018997,1.799316]),
+    forward:Object.freeze([.87713534,-.00366955,-.48022923]), horizontal:71.4 })
 ]);
 export function applyBankView(camera,view) {
   if(!camera || !Array.isArray(view?.position) || view.position.length<3 || !view.position.slice(0,3).every(Number.isFinite) ||

@@ -13,6 +13,9 @@ export function previewDialogues(emit) {
   function close() {
     const slot=panel.slot;
     panel=undefined;
+    step=undefined;
+    speaker=undefined;
+    draft='';
     emit({type:'windowClose',slot});
   }
   function talk(title,prompt,choices=[]) {
