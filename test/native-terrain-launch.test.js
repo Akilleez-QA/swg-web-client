@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { keys } from '../tools/native-environment-fixture.mjs';
 import { boot } from '../public/native/boot.mjs';
 
 test('the graphics link stages a one-launch profile after all installed configs', async t => {
@@ -21,12 +22,7 @@ test('the graphics link stages a one-launch profile after all installed configs'
   const preset = '[ClientTerrain]\nmaterialRepeat=1\n[NextGen/Renderer]\nanisotropyLevel=16\n';
   const installed = '[NextGen/Renderer]\nanisotropyLevel=4\n';
   const decoder = new TextDecoder();
-  const extra = ['remasterBump', 'remasterBrdf', 'remasterLighting', 'sceneRadiance',
-    'farProgramLighting', 'leafTransmission', 'leafContinuity', 'surfaceResponse',
-    'canopyLighting', 'leafProjectedLobe', 'stockMaterialFeatures', 'mipRoughness',
-    'surfaceMaskFiltering', 'masonryIrradiance', 'masonryFilter', 'masonryInteriors',
-    'windowIrradiance', 'signedMasonrySky', 'masonryRelief', 'masonryLedgeGuard',
-    'masonryDistrictTrim', 'masonryDistricts', 'lampEmissionShoulder'].map(k => k + '=1\n').join('');
+  const extra = keys.map(k => k + '=1\n').join('');
   const full = preset + extra;
   const headers = { 'X-SWG-Materials': '1' };
   let config, calls, staged, invoked, corrupted, available, supports, fault;

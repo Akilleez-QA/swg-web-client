@@ -11,6 +11,8 @@ import { isAbsolute, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createNativeApp } from '../lib/native-app.js';
 import { controller } from './native-browser.mjs';
+import { fixture, both } from './native-environment-fixture.mjs';
+import { environmentProfiles } from '../lib/native-environment.js';
 import { stageArtwork, clearArtwork } from './native-artwork.mjs';
 
 const [, , flag, executable] = process.argv;
@@ -21,7 +23,9 @@ const tmp = await mkdtemp(join(tmpdir(), 'native-art-test-'));
 const app = join(tmp, 'app'), folder = join(tmp, 'game'), from = join(tmp, 'source');
 const state = { edition: 'hd', ready: true, folder };
 let route, browser, send;
+const settings = [];
 const server = createServer(async (req, res) => {
+  if (/^\/native\/(terrain|materials)\.cfg$/.test(req.url)) settings.push(req.url);
   try { if (!await route(req, res)) res.writeHead(404).end(); }
   catch { res.destroy(); }
 });
@@ -38,7 +42,7 @@ async function publish(value) {
   stageArtwork({ app, from });
 }
 
-async function open() {
+async function open(graphics = false) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   const call = (cmd, args) => send(cmd, args, sessionId);
@@ -60,8 +64,38 @@ async function open() {
     }
     throw Error('Browser boot timed out. ' + await evaluate('document.querySelector("#status")?.textContent'));
   }
-  await call('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/native/' });
-  return { check, read: () => evaluate('probe()'), reload: () => call('Page.reload', {}) };
+  await call('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/native/' + (graphics ? '#graphics' : '') });
+  async function choose(id, wanted, width, height) {
+    const hd = state.edition === 'hd';
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    for (let i = 0; i < 200; i++) {
+      if (await evaluate("document.querySelector('#graphics')?.open")) break;
+      await wait(50);
+    }
+    assert.deepEqual(await evaluate(`(() => {
+      const dialog = document.querySelector('#graphics');
+      return [dialog.open, document.activeElement.id, dialog.clientWidth >= dialog.scrollWidth,
+        dialog.getBoundingClientRect().height <= innerHeight,
+        ...[...dialog.querySelectorAll('button')].map(b => b.disabled)];
+    })()`), [true, 'terrain-current', true, true, false, !hd, !hd]);
+    if (id === 'escape') {
+      for (const type of ['keyDown', 'keyUp'])
+        await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    } else {
+      const point = await evaluate(`(() => {
+        const button = document.getElementById('${id}');
+        button.scrollIntoView({ block: 'center' });
+        const r = button.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      })()`);
+      for (const type of ['mousePressed', 'mouseReleased'])
+        await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    }
+    await check([0, null, null]);
+    assert.deepEqual(await evaluate('globalThis.launch'), [wanted ? '@hd_environment.cfg' : null, wanted]);
+    assert.equal(await evaluate("document.querySelector('#graphics').open"), false);
+  }
+  return { check, choose, read: () => evaluate('probe()'), reload: () => call('Page.reload', {}) };
 }
 
 try {
@@ -70,17 +104,20 @@ try {
   const archive = Buffer.alloc(64);
   await writeFile(join(folder, 'stock.tre'), archive);
   await writeFile(join(folder, 'client.cfg'), '[SharedFile]\nsearchTree_00_0=stock.tre\n');
-  const pins = JSON.stringify([{ name: 'stock.tre', bytes: archive.length, head: archive.length,
-    sha256: createHash('sha256').update(archive).digest('hex'), priority: 0, role: 'stock' }]);
-  const memory = [3, ...Buffer.from('env'), 6, ...Buffer.from('memory'), 2, 7, 1, 8];
-  await writeFile(join(app, 'SwgClient.wasm'), Buffer.from([
-    0, 97, 115, 109, 1, 0, 0, 0, 2, memory.length + 1, 1, ...memory,
-  ]));
+  await writeFile(join(folder, 'hd.tre'), archive);
+  const pins = JSON.stringify(['stock', 'hd'].map((role, priority) => ({
+    name: role + '.tre', bytes: archive.length, head: archive.length,
+    sha256: createHash('sha256').update(archive).digest('hex'), priority, role,
+  })));
+  const wasm = fixture(7, both());
+  const { terrain, materials } = environmentProfiles(wasm);
+  assert.ok(terrain && materials && materials !== terrain);
+  await writeFile(join(app, 'SwgClient.wasm'), wasm);
   await writeFile(join(app, 'SwgClient.mjs'), `
     export default async () => {
       const memory = new WebAssembly.Memory({ initial: 1n, maximum: 8n, shared: true, address: 'i64' });
       await WebAssembly.instantiateStreaming(fetch('/native/SwgClient.wasm'), { env: { memory } });
-      const heap = new Uint8Array(memory.buffer), files = new Map();
+      const heap = new Uint8Array(memory.buffer), files = new Map(), staged = new Map();
       const string = ptr => {
         const i = Number(ptr);
         return new TextDecoder().decode(heap.slice(i, heap.indexOf(0, i)));
@@ -94,11 +131,15 @@ try {
         return new Uint8Array(await r.arrayBuffer())[0];
       }
       return {
-        FS: { mkdir() {}, writeFile() {}, chdir() {} }, HEAPU8: heap,
+        FS: { mkdir() {}, writeFile(k, v) { staged.set(k, v); }, readFile(k) { return staged.get(k); }, chdir() {} },
+        HEAPU8: heap,
         _malloc: () => 256n, _free() {}, _swg_archive_count: () => files.size,
         _swg_archive_add(n, id) { files.set(string(n), string(id)); return 1; },
         _swg_archive_seal: () => files.size,
-        callMain() {
+        callMain(args) {
+          const cfg = staged.get('/swg/hd_environment.cfg');
+          globalThis.launch = [args.includes('@hd_environment.cfg') ? args.at(-1) : null,
+            cfg ? new TextDecoder().decode(cfg) : null];
           globalThis.probe = () => Promise.all([read('stock.tre', 0),
             read('texture/sample.dds', 128), read('appearance/sample.msh', 63)]);
         },
@@ -134,7 +175,23 @@ try {
   state.edition = 'historical';
   await tab.reload();
   await tab.check(stock);
+  assert.deepEqual(settings, []);
   console.log('PASS one gateway, two tabs, four refreshes, retained ranges, rollback and Historical');
+  clearArtwork({ app });
+  const chooser = await open(true);
+  await chooser.choose('terrain-current', null, 390, 844);
+  assert.deepEqual(settings, []);
+  state.edition = 'hd';
+  await chooser.reload();
+  await chooser.choose('materials-hd', materials, 568, 320);
+  await chooser.reload();
+  await chooser.choose('terrain-hd', terrain, 3840, 2160);
+  await chooser.reload();
+  await chooser.choose('escape', null, 320, 568);
+  await chooser.reload();
+  await chooser.choose('terrain-current', null, 1024, 768);
+  assert.deepEqual(settings, ['/native/terrain.cfg', '/native/materials.cfg', ...Array(3).fill('/native/terrain.cfg')]);
+  console.log('PASS installed, Escape, Historical, terrain and material launches across five viewport sizes');
 } finally {
   if (browser?.pid && browser.exitCode === null) {
     const closed = once(browser, 'exit');

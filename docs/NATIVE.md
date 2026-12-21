@@ -205,12 +205,17 @@ node tools/check-native-refresh.mjs --chromium /usr/bin/chromium
 
 Both browser checks use `tools/native-browser.mjs` to control their own
 temporary Chromium process over a private pipe. The helper is a shared
-module and takes no command-line arguments.
+module and takes no command-line arguments. The refresh and unit tests share
+`tools/native-environment-fixture.mjs`, a Memory64 fixture with synthetic
+capability markers. It has no command-line options or game data.
 
 The test starts one local gateway, loads a tiny Memory64 module, changes
 both asset types, reads the old versions in a second tab and verifies rollback
-and Historical isolation. It exercises byte delivery with generated fixtures.
-It does not render a game scene.
+and Historical isolation. It then opens the graphics dialog in a third tab,
+checks focus, clicks the options and presses Escape across five window sizes.
+It compares the mounted settings and the final launch argument against the
+gateway presets. Generated fixtures exercise delivery and launch behavior.
+A real game scene is still needed to judge the lighting.
 
 ### Select artwork from an installed HD release
 

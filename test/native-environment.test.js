@@ -7,16 +7,7 @@ import test from 'node:test';
 import { createNativeApp } from '../lib/native-app.js';
 import { environmentPreset, environmentProfiles, ENVIRONMENT_TAIL } from '../lib/native-environment.js';
 
-const names = [
-  'ClientTerrain', 'distanceFogPercent', 'outdoorSkyFillPercent', 'outdoorKeySeparationPercent',
-  'materialRepeat', 'keepMaterialVariants', 'terrainFanNormals', 'cloudHorizon', 'terrainHexBlend',
-  'terrainLandscape', 'terrainFlightResponse', 'terrainReliefFilter', 'terrainDetailContinuity',
-  'terrainPreserveVariance', 'NextGen/Renderer', 'anisotropyLevel',
-  'NextGen/Materials', 'groundIrradiance', 'groundFilter', 'groundFilterMode',
-];
-const terrain = 'vec2 tileOffset() {}\nvec4 terrainValue() {}';
-const make = (list = names, shader = terrain) => Buffer.from([...list, shader, ''].join('\0'));
-const bytes = make();
+import { names, terrain, make, bytes, fixture, keys, shaderParts, both } from '../tools/native-environment-fixture.mjs';
 
 test('terrain settings stay together and require a matching shader', () => {
   for (const key of names) assert.equal(environmentPreset(make(names.filter(k => k !== key))), null);
@@ -28,15 +19,6 @@ test('terrain settings stay together and require a matching shader', () => {
   assert.deepEqual(lines.filter(l => l.includes('=')).map(l => Number(l.split('=')[1])),
     [85, 1, 90, ...Array(10).fill(1), 16, 1, 1, 4]);
 });
-
-// A real shared-memory import and an optional, inert custom section.
-function fixture(flags = 7, extra = bytes) {
-  const header = [0, 97, 115, 109, 1, 0, 0, 0];
-  const memory = [3, ...Buffer.from('env'), 6, ...Buffer.from('memory'), 2, flags, 1, 8];
-  const size = extra.length + 1;
-  assert.ok(size >= 128 && size < 16384);
-  return Buffer.from([...header, 2, memory.length + 1, 1, ...memory, 0, (size & 127) | 128, size >> 7, 0, ...extra]);
-}
 
 function gateway(t, { stockOnly = false, flags = 7, extra } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'terrain-option-'));
@@ -102,19 +84,6 @@ test('an older client and a stock-only install never advertise enhanced terrain'
     assert.equal((await get('terrain.cfg', bootId)).status, 404);
   }
 });
-
-const keys = [
-  'remasterBump', 'remasterBrdf', 'remasterLighting', 'sceneRadiance',
-  'farProgramLighting', 'leafTransmission', 'leafContinuity', 'surfaceResponse',
-  'canopyLighting', 'leafProjectedLobe', 'stockMaterialFeatures', 'mipRoughness',
-  'surfaceMaskFiltering', 'masonryIrradiance', 'masonryFilter', 'masonryInteriors',
-  'windowIrradiance', 'signedMasonrySky', 'masonryRelief', 'masonryLedgeGuard',
-  'masonryDistrictTrim', 'masonryDistricts', 'lampEmissionShoulder',
-];
-const shaderParts = ['AK_MASONRY_IRRADIANCE', 'AK_SCENE_RADIANCE', 'float surfaceRoughness(',
-  'vec3 surfaceSpecular(', 'AK_MIP_ROUGHNESS', 'defined(AK_LEAF_CONTINUITY)'];
-const both = (settings = keys, shader = shaderParts.join(' ')) =>
-  Buffer.concat([bytes, Buffer.from([...settings, shader, ''].join('\0'))]);
 
 test('the material option requires all 23 switches and one complete program', () => {
   const { materials, terrain } = environmentProfiles(both());
