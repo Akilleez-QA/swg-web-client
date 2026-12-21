@@ -279,3 +279,24 @@ Additional standalone utilities in `tools/`:
    copies in sync and run `node --test test/native-audio-mirror-parity.test.js`.
 5. Run `npm run flywheel` (or `npm test` + `npm run native:modules` + `npm run native:graph`)
    before publishing changes.
+
+### Optional native terrain profile
+
+Open `/native/#graphics` in a fresh tab or reload that link. The chooser runs before
+the native client takes focus. Select **Installed settings** or press Escape to
+keep the normal launch. **Remastered terrain** applies to one launch. Going
+directly to `/native/` skips the chooser and the optional probe entirely.
+
+The gateway checks the selected HD catalog for a mounted HD archive and the
+standard Memory64 build for the 17 setting names and terrain shader markers.
+It reads at most the final 4 MiB on request. This is a conservative compatibility
+check. A differently laid out build may leave the button disabled. The
+`/native/terrain.cfg` response is a generated preset tied to the current boot ID.
+The page verifies its in-memory contents after mounting the user profile and
+passes `@hd_environment.cfg` last. The profile sets terrain blending, normals,
+material filtering, sky fill, fog and a 16× anisotropy request. Actual filtering
+depends on the device. Native saved preferences may override individual controls.
+
+Historical Preservation never requests the preset. Neither mode restores a
+saved file over the reserved name. The launch leaves `nextgen.cfg`, camera,
+bloom, post-processing and display resolution untouched.

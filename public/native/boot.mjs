@@ -134,11 +134,11 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
     // Reserved names may be staged this launch, but never replace those
     // inputs with a prior save from the profile. Keep HD options writable.
     if (config.edition === 'historical') {
-      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'];
+      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG];
       const { mapStockRestore } = await import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs');
       options.mapRestoredFile = mapStockRestore;
     }
-    if (config.edition === 'hd') options.ignoredRootNames = ['historical.cfg'];
+    if (config.edition === 'hd') options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG];
     await Module.SWGUSERFS.attach(options);
     if (typeof screenshots?.attachToUserFs === 'function') {
       screenshots.attachToUserFs(Module.SWGUSERFS);
@@ -349,6 +349,41 @@ function setNativeStatus(status, text, state) {
   status.hidden = state === 'running';
 }
 
+const TERRAIN_CFG = 'hd_environment.cfg';
+
+// Only the explicit graphics page pauses startup. No query string, saved
+// preference, or game-folder cfg can silently enable this launch override.
+async function chooseTerrain(doc, config, catalog) {
+  if (doc.location?.hash !== '#graphics') return null;
+  const panel = doc.getElementById('graphics');
+  const current = doc.getElementById('terrain-current');
+  const enhanced = doc.getElementById('terrain-hd');
+  const note = doc.getElementById('graphics-note');
+  let preset = null;
+  if (config.edition === 'hd' && config.memory64 === true && catalog?.edition === 'hd') {
+    const r = await fetch(BASE + 'terrain.cfg', { mode: 'same-origin', credentials: 'omit',
+      cache: 'no-store', redirect: 'error', headers: { 'X-SWG-Boot': config.bootId } });
+    if (r.ok) {
+      preset = new Uint8Array(await r.arrayBuffer());
+      if (!preset.length || preset.length > 1024) throw Error('Invalid native terrain profile.');
+    } else if (r.status !== 404) throw Error('Cannot confirm the current terrain profile. Reload the page.');
+  }
+  enhanced.disabled = !preset;
+  if (!preset) note.textContent = config.edition === 'historical'
+    ? 'Historical Preservation uses original terrain settings. Select HD Remaster to change terrain detail.'
+    : 'Enhanced terrain needs a compatible 64-bit client and mounted HD archives.';
+  panel.returnValue = '';
+  current.onclick = () => panel.close('installed');
+  enhanced.onclick = () => panel.close('terrain');
+  return new Promise(resolve => {
+    panel.addEventListener('close', () => {
+      current.onclick = enhanced.onclick = null;
+      resolve(panel.returnValue === 'terrain' ? preset : null);
+    }, { once: true });
+    panel.showModal();
+  });
+}
+
 export async function boot(doc = document) {
   const telemetry = createBootTelemetry();
   let published = false;
@@ -377,6 +412,8 @@ export async function boot(doc = document) {
     : null;
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
+  const terrain = await chooseTerrain(doc, config, catalog);
+  if (terrain) await confirmSelection();
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
   // #canvas is the HWND: the only visible, focusable element. In present=draw the
   // module's renderer owns its context; #draw stays hidden and is moved to the
@@ -413,6 +450,11 @@ export async function boot(doc = document) {
   FS.mkdir('/swg');
   const inputs = {};
   await telemetry.measure('cfgsMs', async () => {
+    if (terrain) {
+      if (!adapter) throw Error('Remastered terrain needs the native archive adapter.');
+      inputs[TERRAIN_CFG] = terrain.slice();
+      FS.writeFile('/swg/' + TERRAIN_CFG, inputs[TERRAIN_CFG]);
+    }
     for (const name of config.cfgs) {
       const r = await fetch(BASE + 'cfg/' + name, { redirect: 'error', mode: 'same-origin',
         credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } });
@@ -429,6 +471,12 @@ export async function boot(doc = document) {
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter();
   }
   userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots }));
+  if (terrain) {
+    // The native command-line parser silently ignores missing @files.
+    const staged = FS.readFile('/swg/' + TERRAIN_CFG);
+    if (staged.length !== terrain.length || terrain.some((b, i) => b !== staged[i]))
+      throw Error('Cannot confirm the mounted terrain settings. Reload with installed settings.');
+  }
   telemetry.setProfileMode(userProfile?.mode);
   const { createHapticsController } = await import(
     import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
@@ -451,7 +499,7 @@ export async function boot(doc = document) {
   FS.chdir('/swg');
   say('Running (' + config.edition + ').', 'running');
   publishTelemetry();
-  Module.callMain(config.args);
+  Module.callMain(terrain ? [...config.args, '@' + TERRAIN_CFG] : config.args);
   return Module;
   } finally {
     publishTelemetry();

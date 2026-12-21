@@ -9,3 +9,16 @@
   <canvas id="canvas" tabindex="0" width="1024" height="768"></canvas>
 </div>
 <p id="status" role="status">Loading the native client…</p>
+<dialog id="graphics" aria-labelledby="graphics-title" aria-describedby="graphics-note">
+  <p class="eyebrow">SWG Source &nbsp; / &nbsp; Native client</p>
+  <h1 id="graphics-title">Terrain detail</h1>
+  <p id="graphics-note">Choose a profile for this launch. Your saved settings stay in place.</p>
+  <button type="button" id="terrain-current" autofocus>
+    <strong>Installed settings</strong>
+    <span>Use the game folder and your saved preferences.</span>
+  </button>
+  <button type="button" id="terrain-hd" disabled>
+    <strong>Remastered terrain</strong>
+    <span>Blend terrain layers, tune outdoor lighting and request 16× texture filtering. May lower frame rate.</span>
+  </button>
+</dialog>
