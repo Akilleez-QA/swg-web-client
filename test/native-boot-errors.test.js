@@ -790,6 +790,21 @@ test('onExit, onAbort, and pagehide invoke haptics.stopAll() and userProfile.flu
   assert.equal(typeof state.opts?.onExit, 'function');
   assert.equal(typeof state.opts?.onAbort, 'function');
 
+  await t.test('failed profile writes cannot hide the original abort or block the other save', async t => {
+    const before = state.syncfsSaveCalls;
+    const warnings = t.mock.method(console, 'warn', () => {});
+    const flush = t.mock.method(Module.SWGUSERFS, 'flush', () => { throw Error('storage unavailable'); });
+    state.opts.onAbort('game error');
+    assert.equal(status.textContent, 'The native client stopped: game error');
+    assert.equal(state.syncfsSaveCalls, before + 1);
+    flush.mock.mockImplementation(() => Promise.reject(Error('disk full')));
+    state.opts.onAbort('next error');
+    await Promise.resolve();
+    assert.equal(status.textContent, 'The native client stopped: next error');
+    assert.equal(state.syncfsSaveCalls, before + 2);
+    assert.equal(warnings.mock.callCount(), 2);
+  });
+
   await t.test('onExit calls haptics.stopAll() and userProfile.flush()', () => {
     const startResets = gamepad.resetCalls;
     const startUserFsFlush = state.userFsFlushCalls;

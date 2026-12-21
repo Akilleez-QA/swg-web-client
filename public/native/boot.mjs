@@ -144,8 +144,17 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
     mode: hasUserFs ? (hasIdbfs ? 'userfs+idbfs' : 'userfs') : 'idbfs',
     ...(screenshots ? { screenshots } : {}),
     flush: () => {
-      if (hasUserFs) Module.SWGUSERFS.flush?.();
-      if (hasIdbfs) Module.FS.syncfs(false, () => {});
+      // An abort can leave one storage backend unavailable. Still attempt the
+      // other save and let the original exit or error reach the status bar.
+      const failed = () => console.warn('native client: profile save did not complete');
+      if (hasUserFs) {
+        try { Module.SWGUSERFS.flush?.()?.catch?.(failed); }
+        catch { failed(); }
+      }
+      if (hasIdbfs) {
+        try { Module.FS.syncfs(false, error => { if (error) failed(); }); }
+        catch { failed(); }
+      }
     },
   };
 }
