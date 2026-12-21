@@ -240,7 +240,8 @@ export function createOriginalWalls(THREE,cell,contacts=false){
   };
   function setFloor(data){
     if(!floor)return;
-    floor.floorVisibility.value?.dispose();
+    if(floor.floorVisibility.value && floor.floorVisibility.value!==data?.map)
+      floor.floorVisibility.value.dispose();
     floor.floorVisibility.value=data?.map??null;
     if(data?.rect && Number.isFinite(data.y) && Number.isFinite(data.range??0)){
       floor.floorRect.value.copy(data.rect);
@@ -260,6 +261,7 @@ export function createOriginalWalls(THREE,cell,contacts=false){
     if(!pos || !idx)return false;
     for(let i=0;i+2<idx.length;i+=3){
       const a=idx[i],b=idx[i+1],c=idx[i+2];
+      if(a>=pos.count||b>=pos.count||c>=pos.count)continue;
       const y=pos.getY(a),s=pos.getY(b),t=pos.getY(c);
       if(Math.max(y,s,t)<low || Math.min(y,s,t)>high)continue;
       if(!prelit){
@@ -289,6 +291,7 @@ export function createOriginalWalls(THREE,cell,contacts=false){
         high=band[1]+.086;
       }
       if(room?.props?.length && Array.isArray(room.triangles))for(const tri of room.triangles){
+        if(!Array.isArray(tri)||tri.length<9||!Number.isFinite(tri[1])||!Number.isFinite(tri[4])||!Number.isFinite(tri[7]))continue;
         low=Math.min(low,tri[1]-.086,tri[4]-.086,tri[7]-.086);
         high=Math.max(high,tri[1]+.086,tri[4]+.086,tri[7]+.086);
       }

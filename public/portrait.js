@@ -60,7 +60,7 @@ export function portrait({signal,model,host,status,left,right}) {
   function render(now) {
     if (!visible || !renderer || lost) return;
     frame=requestAnimationFrame(render);
-    if (!actor || (now-last<30 && !drag)) return;
+    if (!Number.isFinite(now) || !actor || (now-last<30 && !drag)) return;
     actor.rotation.y=angle;
     actor.animate?.(Math.max(0,Math.min(0.06,(now-last)/1000)),0);
     last=now;
@@ -132,8 +132,10 @@ export function portrait({signal,model,host,status,left,right}) {
     const size=bounds.getSize(new THREE.Vector3()), center=bounds.getCenter(new THREE.Vector3());
     height=size.y || 2;
     width=Math.max(size.x,size.z,0.5);
-    camera.position.set(0,center.y,5);
-    camera.lookAt(0,center.y,0);
+    if(Number.isFinite(center.y)){
+      camera.position.set(0,center.y,5);
+      camera.lookAt(0,center.y,0);
+    }
     status.textContent='';
     resize();
   }

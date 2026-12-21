@@ -101,7 +101,7 @@ export async function checkReleaseArtwork(download, log = console.log) {
 // Exercise the operator's actual HTTPS index in an isolated temporary cache.
 // The same reader handles both a static folder and a GitHub release recipe.
 export async function checkConfiguredFeed(source, request = fetch) {
-  if (typeof source !== 'string' || !source) throw Error('Missing artwork directory.');
+  if (typeof source !== 'string' || !source || source.includes('\0')) throw Error('Missing artwork directory.');
   if (typeof request !== 'function') throw Error('Invalid request handler.');
   return withTempDir('swg-configured-check-', async root => {
     const results = [];

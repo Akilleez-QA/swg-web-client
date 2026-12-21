@@ -13,6 +13,18 @@ const member = /^(?:texture\/[a-z0-9_-]+\.dds|appearance\/(?:[a-z0-9_-]+\/)*[a-z
 const maxFile = 4 * 1024 * 1024, maxTotal = 32 * 1024 * 1024;
 const usage = 'Use --app DIR --library ABSOLUTE_RECEIPT FILE [FILE ...]';
 
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
 // The CLI always uses the shipped release catalog. A test may supply a miniature catalog.
 export async function stageReleaseArtwork(options, catalog) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error(usage);
@@ -70,7 +82,7 @@ if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURL
     });
     console.log(JSON.stringify(result));
   } catch (error) {
-    console.error(error?.code || error instanceof SyntaxError ? 'Could not read the release or its arguments.' : (error?.message ?? 'Could not read the release or its arguments.'));
+    console.error(error?.code || error instanceof SyntaxError ? 'Could not read the release or its arguments.' : redactSecrets(error?.message ?? 'Could not read the release or its arguments.'));
     process.exitCode = 1;
   }
 }

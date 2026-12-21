@@ -395,7 +395,9 @@ export function createRoriSky(THREE,{scene,sun,hemi,ambient,far=280,maps={},prof
   function update(now) {
     if(!sky||closed||!Number.isFinite(now))return;
     start??=now;
-    sky.mesh.material.uniforms.time.value=(now-start)*.001;
+    const elapsed=(now-start)*.001;
+    if(!Number.isFinite(elapsed))return;
+    sky.mesh.material.uniforms.time.value=elapsed;
   }
   // The sky owns this texture. Only share the actual, animated data
   // ramp when every phase draws the authored HD dome.

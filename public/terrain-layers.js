@@ -977,7 +977,9 @@ export async function terrainLayers({field,terrain,texture,resource,profile,sign
     function setLight(phase,sunPosition){
       const authored=lights&&Object.hasOwn(lights,phase?.x)?lights[phase.x]:undefined;
       const values=(hd&&roriHDLights(authored,phase?.raw))||authored;
-      if(!Array.isArray(values)||values.length<keys.length||!Array.isArray(phase?.fog)||phase.fog.length!==3||!phase.fog.every(Number.isFinite))return false;
+      if(!Array.isArray(values)||values.length<keys.length||
+         !values.slice(0,keys.length).every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite))||
+         !Array.isArray(phase?.fog)||phase.fog.length!==3||!phase.fog.every(Number.isFinite))return false;
       if(Array.isArray(phase.keyDirection)&&phase.keyDirection.length===3&&phase.keyDirection.every(Number.isFinite)&&
          Math.hypot(...phase.keyDirection)>0){
         uniforms.sunDir.value.fromArray(phase.keyDirection).normalize();

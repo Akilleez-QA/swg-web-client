@@ -675,8 +675,16 @@ function podStand(cards,parts,group,stem){
     members.push(mesh);
     return mesh;
   }
-  const core=member(parts[0],false,0),fade=member(parts[0],true,-5);
-  const branches=member(parts[2],false,-4),leaves=member(parts[1],false,-3);
+  let core,fade,branches,leaves;
+  try{
+    core=member(parts[0],false,0);
+    fade=member(parts[0],true,-5);
+    branches=member(parts[2],false,-4);
+    leaves=member(parts[1],false,-3);
+  }catch(error){
+    for(const mesh of members){mesh.removeFromParent();mesh.material?.dispose();mesh.dispose?.();}
+    throw error;
+  }
   function submit(mesh){
     const index=mesh.count++;
     mesh.setMatrixAt(index,matrix);
@@ -836,18 +844,24 @@ export async function buildRadial({field,surface,camera,group,texture,profile,si
       if(!lights||!Object.hasOwn(lights,phase.x))return;
       if(hd)uniforms.airSurvey.value=surveyAir(field,profile,phase);
       const authored=lights[phase.x];
-      const [ambient,key,,fill,bounce,back,tangent]=(hd&&roriHDLights(authored,phase.raw))||authored;
+      const rows=(hd&&roriHDLights(authored,phase.raw))||authored;
+      if(!Array.isArray(rows)||rows.length<7||!rows.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))return;
+      const [ambient,key,,fill,bounce,back,tangent]=rows;
       for(const [name,color] of Object.entries({ambient,key,upper:fill,lower:bounce,back,tangent}))
         uniforms[name+'Light'].value.fromArray(color);
       if(Array.isArray(phase.fog)&&phase.fog.length===3&&phase.fog.every(Number.isFinite))
         uniforms.skyFog.value.fromArray(new THREE.Color(...phase.fog).convertLinearToSRGB().toArray());
     }else for(const name of ['ambient','lower','upper','key']){
-      if(Array.isArray(phase[name])&&phase[name].length===3)
+      if(Array.isArray(phase[name])&&phase[name].length===3&&phase[name].every(Number.isFinite))
         uniforms[name+'Light'].value.fromArray(phase[name]);
     }
-    if(Array.isArray(phase.keyDirection)&&phase.keyDirection.length===3)uniforms.sunlight.value.fromArray(phase.keyDirection);
-    else if(sun)uniforms.sunlight.value.copy(sun);
-    uniforms.sunlight.value.normalize();
+    if(Array.isArray(phase.keyDirection)&&phase.keyDirection.length===3&&phase.keyDirection.every(Number.isFinite)){
+      const len=Math.hypot(...phase.keyDirection);
+      if(len>0&&Number.isFinite(len))uniforms.sunlight.value.set(phase.keyDirection[0]/len,phase.keyDirection[1]/len,phase.keyDirection[2]/len);
+    }else if(sun&&Number.isFinite(sun.x)&&Number.isFinite(sun.y)&&Number.isFinite(sun.z)){
+      const len=Math.hypot(sun.x,sun.y,sun.z);
+      if(len>0&&Number.isFinite(len))uniforms.sunlight.value.set(sun.x/len,sun.y/len,sun.z/len);
+    }
   }
   function update(view=camera,here=anchor,seconds=0){
     if(closed)return;

@@ -419,42 +419,55 @@ export function river({scene,camera,renderer,surface,maps={},lights,sun,resoluti
   const cap=Number.isFinite(resolution)?Math.max(256,Math.min(3840,Math.round(resolution))):1440;
   const mirrorDepth=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
   mirrorDepth.minFilter=mirrorDepth.magFilter=THREE.NearestFilter;
-  const target=new THREE.WebGLRenderTarget(1,1,{depthBuffer:true,depthTexture:mirrorDepth});
-  // Three r180 writes display values directly to RGBA8 presentation targets.
-  // Match the camera transfer before alpha blending and omit re-encoding when
-  // the reflected color is sampled. No global renderer or XR state changes.
-  const display=THREE.REVISION==='180'&&renderer.outputColorSpace===THREE.SRGBColorSpace&&
-                !renderer.xr?.isPresenting;
-  if(display){
-    target.texture.colorSpace=THREE.SRGBColorSpace;
-    target.texture.internalFormat='RGBA8';
-    target.isXRRenderTarget=true;
+  let target,output,field,material;
+  try{
+    target=new THREE.WebGLRenderTarget(1,1,{depthBuffer:true,depthTexture:mirrorDepth});
+    // Three r180 writes display values directly to RGBA8 presentation targets.
+    // Match the camera transfer before alpha blending and omit re-encoding when
+    // the reflected color is sampled. No global renderer or XR state changes.
+    const display=THREE.REVISION==='180'&&renderer.outputColorSpace===THREE.SRGBColorSpace&&
+                  !renderer.xr?.isPresenting;
+    if(display){
+      target.texture.colorSpace=THREE.SRGBColorSpace;
+      target.texture.internalFormat='RGBA8';
+      target.isXRRenderTarget=true;
+    }
+    target.texture.name='Rori reflection';
+    output=riverTarget(renderer,target);
+    field=makeRiverWaves(renderer,THREE);
+    if(!output||!field)throw Error('River offscreen target unavailable');
+    const percent=Number.isFinite(ripplePercent)?Math.max(0,Math.min(100,ripplePercent)):18;
+    const uniforms={
+      waveField:{value:field.texture},waveReady:{value:0},rippleGain:{value:percent*.01},
+      mirrorFocus:{value:1},mirrorDepth:{value:mirrorDepth},inverseClip:{value:new THREE.Matrix4()},
+      image:{value:target.texture},viewClip:{value:new THREE.Matrix4()},mirrorSize:{value:new THREE.Vector2(1,1)},
+      sceneColor:{value:null},screenSize:{value:new THREE.Vector2(1,1)},
+      surfaceMap:{value:normal||null},pigment:{value:base||null},environmentMap:{value:null},
+      reflectionReady:{value:0},sceneReady:{value:0},cubeReady:{value:0},
+      sky:{value:new THREE.Color()},rho:{value:0},keyDir:{value:new THREE.Vector3(0,1,0)},keyRGB:{value:new THREE.Vector3()},
+      tintOffset:{value:new THREE.Vector2()},microOffset:{value:new THREE.Vector2()},normalOffset:{value:new THREE.Vector4()},
+      ripplePhase:{value:new THREE.Vector2()},swellPhase:{value:new THREE.Vector2()}
+    };
+    const sampleRipples=resolveRipples===true && percent>0;
+    const longSwell=sampleRipples && cap===1440 && percent<=18;
+    if(longSwell)uniforms.swellDrive={value:field.swellDrive};
+    if(sampleRipples)uniforms.rippleBandwidth={value:new THREE.Vector2()};
+    material=new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:false,toneMapped:false,
+      defines:{RIVER_LONG_SWELL:longSwell?1:0,RIVER_RESOLVE_RIPPLES:sampleRipples?1:0,RIVER_DISPLAY_MIRROR:display?1:0,RIVER_NORMALS:normal?1:0,RIVER_PIGMENT:base?1:0,RIVER_BED:useBed?1:0},
+      vertexShader,fragmentShader});
+  }catch(error){
+    field?.dispose();
+    if(output)output.dispose();
+    else{mirrorDepth.dispose();target?.dispose();}
+    material?.dispose();
+    geometry.dispose();
+    throw error;
   }
-  target.texture.name='Rori reflection';
-  const output=riverTarget(renderer,target);
   const camera2=new THREE.PerspectiveCamera(),size=new THREE.Vector2();
   const drawReflection=()=>renderer.render(scene,camera2);
-  const matrix=new THREE.Matrix4(),clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
-  const field=makeRiverWaves(renderer,THREE);
-  const percent=Number.isFinite(ripplePercent)?Math.max(0,Math.min(100,ripplePercent)):18;
-  const uniforms={
-    waveField:{value:field.texture},waveReady:{value:0},rippleGain:{value:percent*.01},
-    mirrorFocus:{value:1},mirrorDepth:{value:mirrorDepth},inverseClip:{value:new THREE.Matrix4()},
-    image:{value:target.texture},viewClip:{value:matrix},mirrorSize:{value:new THREE.Vector2(1,1)},
-    sceneColor:{value:null},screenSize:{value:new THREE.Vector2(1,1)},
-    surfaceMap:{value:normal||null},pigment:{value:base||null},environmentMap:{value:null},
-    reflectionReady:{value:0},sceneReady:{value:0},cubeReady:{value:0},
-    sky:{value:new THREE.Color()},rho:{value:0},keyDir:{value:new THREE.Vector3(0,1,0)},keyRGB:{value:new THREE.Vector3()},
-    tintOffset:{value:new THREE.Vector2()},microOffset:{value:new THREE.Vector2()},normalOffset:{value:new THREE.Vector4()},
-    ripplePhase:{value:new THREE.Vector2()},swellPhase:{value:new THREE.Vector2()}
-  };
-  const sampleRipples=resolveRipples===true && percent>0;
-  const longSwell=sampleRipples && cap===1440 && percent<=18;
-  if(longSwell)uniforms.swellDrive={value:field.swellDrive};
-  if(sampleRipples)uniforms.rippleBandwidth={value:new THREE.Vector2()};
-  const material=new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:false,toneMapped:false,
-    defines:{RIVER_LONG_SWELL:longSwell?1:0,RIVER_RESOLVE_RIPPLES:sampleRipples?1:0,RIVER_DISPLAY_MIRROR:display?1:0,RIVER_NORMALS:normal?1:0,RIVER_PIGMENT:base?1:0,RIVER_BED:useBed?1:0},
-    vertexShader,fragmentShader});
+  const uniforms=material.uniforms,matrix=uniforms.viewClip.value;
+  const clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
+  const sampleRipples=material.defines.RIVER_RESOLVE_RIPPLES===1;
   const mesh=new THREE.Mesh(geometry,material);
   // Keep the exact successful source pose. A hit never advances its timestamp.
   const maxAge=Number.isFinite(mirrorAgeMs)?Math.max(0,Math.min(90,Math.trunc(mirrorAgeMs))):33;
@@ -469,11 +482,23 @@ export function river({scene,camera,renderer,surface,maps={},lights,sun,resoluti
     uniforms.environmentMap.value=cube?.isCubeTexture?cube:null;
     const source=lights?.[phase.x];
     const rows=roriHDLights(source,phase.raw)||source;
-    uniforms.keyRGB.value.fromArray(rows?.[1]??phase.key??[0,0,0]);
+    const keyColor=rows?.[1]??phase.key;
+    if(Array.isArray(keyColor)&&keyColor.length>=3&&keyColor.slice(0,3).every(Number.isFinite))
+      uniforms.keyRGB.value.fromArray(keyColor);
+    else uniforms.keyRGB.value.set(0,0,0);
     const light=uniforms.keyDir.value;
-    if(phase.keyDirection)light.fromArray(phase.keyDirection).normalize();
-    else if(sun)light.subVectors(sun.position,sun.target.position).normalize();
-    else light.set(0,1,0);
+    if(Array.isArray(phase.keyDirection)&&phase.keyDirection.length===3&&phase.keyDirection.every(Number.isFinite)){
+      const len=Math.hypot(...phase.keyDirection);
+      if(len>0&&Number.isFinite(len))light.set(phase.keyDirection[0]/len,phase.keyDirection[1]/len,phase.keyDirection[2]/len);
+      else light.set(0,1,0);
+    }else if(sun?.position&&sun?.target?.position){
+      const dx=sun.position.x-sun.target.position.x;
+      const dy=sun.position.y-sun.target.position.y;
+      const dz=sun.position.z-sun.target.position.z;
+      const len=Math.hypot(dx,dy,dz);
+      if(len>0&&Number.isFinite(len))light.set(dx/len,dy/len,dz/len);
+      else light.set(0,1,0);
+    }else light.set(0,1,0);
     light.z*=-1;
     last=-Infinity;
     return true;
@@ -483,7 +508,7 @@ export function river({scene,camera,renderer,surface,maps={},lights,sun,resoluti
   mesh.onBeforeRender=(gl,_,view)=>{
     uniforms.sceneReady.value=0;
     if(closed||!useBed||gl!==renderer||view!==camera||gl.getRenderTarget()!==null||
-       gl.outputColorSpace!==THREE.SRGBColorSpace)return;
+       gl.outputColorSpace!==THREE.SRGBColorSpace||gl.getContext?.()?.isContextLost?.())return;
     gl.getDrawingBufferSize(size);
     if(!Number.isFinite(size.x)||!Number.isFinite(size.y)||size.x<=0||size.y<=0)return;
     if(!bed||!uniforms.screenSize.value.equals(size)){
@@ -511,14 +536,18 @@ export function river({scene,camera,renderer,surface,maps={},lights,sun,resoluti
     const ordered=now>=previousTime;
     previousTime=now;
     firstFrame??=now;
-    const drift=riverPhases((now-firstFrame)*.001);
+    const elapsed=(now-firstFrame)*.001;
+    const drift=riverPhases(elapsed);
     uniforms.tintOffset.value.fromArray(drift.tint);
     uniforms.normalOffset.value.fromArray(drift.normals);
     uniforms.microOffset.value.fromArray(drift.micro);
     uniforms.ripplePhase.value.fromArray(drift.ripple);
     uniforms.swellPhase.value.fromArray(drift.swell);
-    if(scene.fog)uniforms.sky.value.copy(scene.fog.color);
-    uniforms.rho.value=scene.fog?.isFogExp2?scene.fog.density:0;
+    const fogColor=scene.fog?.color;
+    if(fogColor&&Number.isFinite(fogColor.r)&&Number.isFinite(fogColor.g)&&Number.isFinite(fogColor.b))
+      uniforms.sky.value.copy(fogColor);
+    const fogDensity=scene.fog?.isFogExp2?scene.fog.density:0;
+    uniforms.rho.value=Number.isFinite(fogDensity)&&fogDensity>=0?fogDensity:0;
     if(!geometry.index.count)return;
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
@@ -526,7 +555,7 @@ export function river({scene,camera,renderer,surface,maps={},lights,sun,resoluti
       uniforms.reflectionReady.value=0;return;
     }
     // The wave clock follows the normal maps, including between mirror refreshes.
-    uniforms.waveReady.value=field.update((now-firstFrame)*.001)?1:0;
+    uniforms.waveReady.value=field.update(elapsed)?1:0;
     uniforms.waveField.value=uniforms.waveReady.value?field.texture:null;
     renderer.getDrawingBufferSize(size);
     if(!Number.isFinite(size.x)||!Number.isFinite(size.y)||size.x<=0||size.y<=0)return;
@@ -575,9 +604,11 @@ export function river({scene,camera,renderer,surface,maps={},lights,sun,resoluti
     mesh.visible=false;
     try{
       if(!output.bind()){
-        uniforms.image.value=uniforms.mirrorDepth.value=null;
+        uniforms.reflectionReady.value=0;
         return;
       }
+      uniforms.image.value=target.texture;
+      uniforms.mirrorDepth.value=mirrorDepth;
       if(reflectCards)reflectCards(drawReflection);
       else drawReflection();
     }finally{

@@ -441,12 +441,20 @@ export async function fieldZone({field,room,scene,player,camera,renderer,hemi,am
   const forceFlora=remastered && field.survey?.radial?.version===2;
   const trees=treeStand({forceFlora,models:field.species,placements:field.placements,fixtures:field.fixtures,surface,model,signal,redraw});
   const ground=landscape(surface,maps,profile.terrainRelief);
-  let layers,cards,brush,flight;
+  let layers,cards,brush,flight,plants,water;
   function unloadIncomplete(){
     flight?.dispose();
     brush?.dispose();
     cards?.dispose();
     layers?.dispose();
+    water?.dispose?.();
+    water?.mesh?.geometry?.dispose?.();
+    water?.mesh?.material?.dispose?.();
+    for(const set of plants?.children||[]){
+      set.geometry?.dispose?.();
+      set.material?.dispose?.();
+      set.dispose?.();
+    }
     ground.geometry.dispose();
     ground.material.dispose();
     sky.dispose();
@@ -462,24 +470,24 @@ export async function fieldZone({field,room,scene,player,camera,renderer,hemi,am
     if(signal.aborted){unloadIncomplete();return;}
     if(!cards && field.survey)throw Error('Measured ground cover unavailable');
     const gl=forceFlora && renderer.getContext?.();
-    const lensCoverage=gl?.getContextAttributes?.()?.antialias===true && gl.getParameter(gl.SAMPLES)>1;
+    const lensCoverage=!gl?.isContextLost?.() && gl?.getContextAttributes?.()?.antialias===true && gl.getParameter(gl.SAMPLES)>1;
     brush=brushStand(THREE,{forceFlora,brush:field.brush,model,signal,redraw,hd:remastered,lensCoverage});
     if(brush)root.add(brush.root);
     flight=dragonflyStand(THREE,{brush:field.brush,model,signal,redraw,height:surface.height});
     if(flight)root.add(flight.root);
+    plants=cards ? new THREE.Group() : groundCover(surface,maps,profile);
+    water=profile.planarReflection
+      ? river({scene,camera,renderer,surface,sun,maps,lights:field.survey?.layers?.lights,
+          terrainFans:measured&&layers&&field.survey.layers.horizon.far===1536&&
+            profile.riverFans!==false?ground.geometry:undefined,
+          resolution:profile.mirrorLimit,ripplePercent:profile.mirrorRipplePercent,
+          resolveRipples:measured && profile.resolveRipples!==false,
+          transmission:profile.waterTransmission,reflectCards:cards?.reflectCards})
+      : stockWater({scene,sun,geometry:wetCells(surface),maps,lights:field.survey?.layers?.lights});
   }catch(err){
     unloadIncomplete();
     throw err;
   }
-  const plants=cards ? new THREE.Group() : groundCover(surface,maps,profile);
-  const water=profile.planarReflection
-    ? river({scene,camera,renderer,surface,sun,maps,lights:field.survey?.layers?.lights,
-        terrainFans:measured&&layers&&field.survey.layers.horizon.far===1536&&
-          profile.riverFans!==false?ground.geometry:undefined,
-        resolution:profile.mirrorLimit,ripplePercent:profile.mirrorRipplePercent,
-        resolveRipples:measured && profile.resolveRipples!==false,
-        transmission:profile.waterTransmission,reflectCards:cards?.reflectCards})
-    : stockWater({scene,sun,geometry:wetCells(surface),maps,lights:field.survey?.layers?.lights});
   root.add(ground,plants,water.mesh,trees.root);
   if(profile.directionalShadows){
     renderer.shadowMap.enabled=true;
@@ -550,6 +558,8 @@ export async function fieldZone({field,room,scene,player,camera,renderer,hemi,am
     caster?.dispose();
     layers?.dispose();
     water.dispose();
+    water.mesh?.geometry?.dispose?.();
+    water.mesh?.material?.dispose?.();
     sky.dispose();
     for(const set of plants.children){
       set.geometry?.dispose?.();

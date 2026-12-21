@@ -76,6 +76,7 @@ function reedPassage(THREE) {
     // Put the highest tip below eye level, retaining shape, normals,
     // cutouts, shadow participation and submerged parts in every pass.
     const top=center.y-origin.y+r*unit;
+    if(!(top>0))return matrix;
     const target=THREE.MathUtils.clamp((eye.y-origin.y-radius)/top,.2,1);
     if(!(target<1))return matrix;
     return adjusted.copy(matrix).scale(scale.setScalar(1-(1-target)*t*t*(3-2*t)));
@@ -190,7 +191,7 @@ export function brushStand(THREE,{brush,model,signal,redraw,hd,forceFlora=false,
   const lastEye=new THREE.Vector3(NaN,NaN,NaN),lastHere=lastEye.clone();
   const ready=entry=>sources.has(entry.model);
   function update(camera,here,follow=0,firstPerson=false,bankPreset=false) {
-    if(closed||signal.aborted)return false;
+    if(closed||signal.aborted||!camera?.position||!here)return false;
     lensCamera=camera;
     const boom=Number.isFinite(follow) && follow>0 && camera.isPerspectiveCamera ? Math.min(follow,3.4) : 0;
     clearance=bankPreset?0:boom;

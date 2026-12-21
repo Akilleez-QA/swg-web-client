@@ -25,6 +25,18 @@ const regular = (s, max) => s?.isFile() && s.size <= BigInt(max);
 import { unlinkSync } from 'node:fs';
 const writeHandle = fs.O_CREAT | fs.O_WRONLY | fs.O_NOFOLLOW | (fs.O_NONBLOCK ?? 0);
 
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
 // Never print a signed mirror URL or forward credentials on a redirect.
 function secure(url) {
   try {
@@ -101,7 +113,7 @@ async function receive(temp, row, url, fetcher, log) {
     if (status === 206 && (!offset || headers.get('content-range') !== 'bytes '+start+'-'+(row.bytes-1)+'/'+row.bytes))
       throw Error('Invalid resume offset.');
     const length = headers.get('content-length');
-    if ((length !== null && (!/^\d+$/.test(length) || Number(length) !== row.bytes-start)) ||
+    if ((length !== null && (!/^\d+$/.test(length) || BigInt(length) !== BigInt(row.bytes-start))) ||
         ![null,'identity'].includes(headers.get('content-encoding'))) throw Error('Unexpected archive size or encoding.');
     if (!response.body) throw Error('Empty download body.');
     handle = await open(temp, writeHandle | (prior ? 0 : fs.O_EXCL),0o600);
@@ -295,7 +307,7 @@ async function readSettings(file) {
   const data = JSON.parse(loaded.text);
   if (data?.version !== 1 || !['starter','core','full'].includes(data.tier) ||
       typeof data.id !== 'string' || !/^[0-9a-f]{64}$/.test(data.id) ||
-      typeof data.root !== 'string' || !isAbsolute(data.root) ||
+      typeof data.root !== 'string' || data.root.includes('\0') || !isAbsolute(data.root) ||
       !Array.isArray(data.stamps) || !data.stamps.length || data.stamps.length>128 ||
       !data.stamps.every(v=>typeof v==='string' && /^-?\d+(?::-?\d+){4}$/.test(v)) ||
       Object.keys(data).some(key=>!['version','tier','id','root','stamps'].includes(key)))
@@ -438,7 +450,7 @@ async function menu() {
       if (!['1','2','3'].includes(key)) throw Error('Choose 1, 2 or 3.');
       args = [modes[Number(key)-1]];
       const file = process.env.SWG_HD_LIBRARY ?? libraryFile;
-      if (!isAbsolute(file)) throw Error('Use an absolute HD settings filename.');
+      if (typeof file !== 'string' || file.includes('\0') || !isAbsolute(file)) throw Error('Use an absolute HD settings filename.');
       const selected = (await readSettings(file))?.data;
       if (selected) {
         console.log('Current selection  '+selected.tier+' · '+selected.root);
@@ -483,7 +495,7 @@ async function main(args) {
   const [action] = positionals;
   if (positionals.length !== 1 || (to !== undefined && use !== undefined)) throw Error(help);
   const file = process.env.SWG_HD_LIBRARY ?? libraryFile;
-  if (!isAbsolute(file)) throw Error('Set SWG_HD_LIBRARY to an absolute settings filename or unset it.');
+  if (typeof file !== 'string' || file.includes('\0') || !isAbsolute(file)) throw Error('Set SWG_HD_LIBRARY to an absolute settings filename or unset it.');
   let result;
   if (['verify','status','detach'].includes(action)) {
     if (Object.keys(values).length) throw Error(help);
@@ -535,7 +547,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   main(process.argv.slice(2)).catch(error => {
     // JSON syntax errors can include a fragment of an expiring URL.
     console.error(error instanceof SyntaxError ? 'Invalid JSON input.' :
-      ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE'].includes(error?.code) ? help : error?.message);
+      ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE'].includes(error?.code) ? help : redactSecrets(error?.message ?? 'HD library command failed.'));
     process.exitCode = 1;
   });
 }

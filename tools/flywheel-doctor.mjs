@@ -1,13 +1,28 @@
 #!/usr/bin/env node
 // Fast CPU-only read-only health check for the Akilleez-QA/swg-web-client fork.
 import { execFile, spawnSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGateRemotes } from './flywheel-remotes.mjs';
 
 const DEFAULT_REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const MIN_NODE_MAJOR = 24;
+const MAX_DOCTOR_READ_BYTES = 8 * 1024 * 1024;
+
+function readBoundedUtf8(fd, maxBytes = MAX_DOCTOR_READ_BYTES) {
+  const chunks = [];
+  const block = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
+  let total = 0;
+  while (total <= maxBytes) {
+    const got = readSync(fd, block, 0, Math.min(block.length, maxBytes + 1 - total), total);
+    if (got <= 0) break;
+    total += got;
+    if (total > maxBytes) throw Error('file exceeds size limit');
+    chunks.push(Buffer.from(block.subarray(0, got)));
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
 
 function redactSecrets(text) {
   return String(text ?? '')
@@ -218,10 +233,18 @@ function isSafeRelativeFile(rel) {
 export function checkOwnFiles(repoRoot) {
   const nativeAppPath = join(repoRoot, 'lib', 'native-app.js');
   let source;
+  let fd;
   try {
-    source = readFileSync(nativeAppPath, 'utf8');
+    fd = openSync(nativeAppPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_DOCTOR_READ_BYTES) {
+      return { ok: false, count: 0, present: 0, missing: [], invalid: [], detail: 'missing lib/native-app.js' };
+    }
+    source = readBoundedUtf8(fd);
   } catch {
     return { ok: false, count: 0, present: 0, missing: [], invalid: [], detail: 'missing lib/native-app.js' };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   const entries = parseOwnEntries(source);
   if (!entries) {
@@ -315,12 +338,13 @@ export function checkForbiddenTokens(repoRoot) {
     let text;
     let fd;
     try {
-      fd = openSync(join(repoRoot, file), constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-      if (!fstatSync(fd).isFile()) {
+      fd = openSync(join(repoRoot, file), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.size > MAX_DOCTOR_READ_BYTES) {
         missing.push(file);
         continue;
       }
-      text = readFileSync(fd, 'utf8');
+      text = readBoundedUtf8(fd);
     } catch {
       missing.push(file);
       continue;
@@ -478,7 +502,7 @@ function parseArgs(argv) {
       out.json = true;
     } else if (a === '--root') {
       const val = argv[i + 1];
-      if (!val || val.startsWith('--')) throw Error('Missing value for --root');
+      if (!val || val.startsWith('--') || val.includes('\0')) throw Error('Missing value for --root');
       out.root = resolve(val);
       i++;
     } else {

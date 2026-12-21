@@ -456,7 +456,9 @@ export function bindDye(THREE,material,part) {
 // Only the bank terminal's a_specmap_bump effect uses MAIN.a for specular.
 // The chest stores an environment weight there. It stays opaque.
 export function propMaterial(THREE,part,map,normalMap,environment) {
+  if(!THREE||!part?.prop)return null;
   const {specular,power,terminal}=part.prop;
+  if(!Array.isArray(specular)||specular.length<3||!specular.slice(0,3).every(Number.isFinite)||!Number.isFinite(power))return null;
   const mat=new THREE.MeshPhongMaterial({map,side:THREE.DoubleSide,
     specular:new THREE.Color(...specular),shininess:power});
   if(terminal){
@@ -482,10 +484,11 @@ function chestReflection(shader){
   shader.vertexShader=varyings+shader.vertexShader.replace('#include <project_vertex>',`
     #include <project_vertex>
     chestNormal = normal;
-    chestToEye = normalize(inverse(mat3(modelViewMatrix)) * -mvPosition.xyz);`);
+    vec3 chestEye = inverse(mat3(modelViewMatrix)) * -mvPosition.xyz;
+    chestToEye = chestEye * inversesqrt(max(dot(chestEye, chestEye), 1.e-10));`);
   shader.fragmentShader=varyings+shader.fragmentShader.replace('#include <envmap_fragment>',`
     #if defined( USE_MAP ) && defined( ENVMAP_TYPE_CUBE )
-      vec3 ray = reflect(-normalize(chestToEye), normalize(chestNormal));
+      vec3 ray = reflect(-chestToEye * inversesqrt(max(dot(chestToEye, chestToEye), 1.e-10)), chestNormal * inversesqrt(max(dot(chestNormal, chestNormal), 1.e-10)));
       vec3 reflected = textureCube(envMap, vec3(ray.xy, -ray.z)).rgb;
       vec3 lit = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
       outgoingLight = mix(lit, reflected, sampledDiffuseColor.a)
@@ -499,8 +502,10 @@ export function screenTracks(texture) {
   const tracks=new Map();
   let closed=false;
   // Some switchers drive a raw shader uniform, not a color-managed map.
-  function add(material,{keys,seconds},rank,sheet,role='hdEncoded'){
-    if(closed || !material || tracks.has(material) || !Array.isArray(keys) || !keys.length || !Number.isFinite(seconds) || seconds<=0)return;
+  function add(material,spec,rank,sheet,role='hdEncoded'){
+    if(closed || !material || !spec || typeof spec!=='object' || tracks.has(material))return;
+    const {keys,seconds}=spec;
+    if(!Array.isArray(keys) || !keys.length || !Number.isFinite(seconds) || seconds<=0)return;
     const track={index:0,time:0,seconds,sheet,frames:[sheet ? sheet.value : material.map]};
     tracks.set(material,track);
     Promise.all(keys.map(key=>sheet ? texture(key,rank,role) : texture(key,rank))).then(frames=>{
@@ -519,7 +524,7 @@ export function screenTracks(texture) {
         if(!steps)t.time=nextTime;
         continue;
       }
-      t.time=nextTime-steps*t.seconds;
+      t.time=Math.max(0,nextTime-steps*t.seconds);
       t.index=(t.index+steps)%t.frames.length;
       if(t.sheet)t.sheet.value=t.frames[t.index];
       else material.map=t.frames[t.index];

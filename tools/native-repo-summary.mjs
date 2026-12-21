@@ -98,7 +98,7 @@ export function parseArgs(argv) {
     }
     if (raw === '--root' || raw.startsWith('--root=')) {
       const value = raw === '--root' ? argv[++i] : raw.slice('--root='.length);
-      if (!value || (raw === '--root' && value.startsWith('-'))) {
+      if (!value || (raw === '--root' && value.startsWith('-')) || value.includes('\0')) {
         throw new UsageError('Missing value for --root');
       }
       out.root = resolve(value);

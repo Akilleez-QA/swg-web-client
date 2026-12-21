@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Strictly read-only Markdown summary of recent flywheel history runs and origin=no_push guard status.
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGateRemotes } from './flywheel-remotes.mjs';
@@ -64,8 +64,10 @@ export function parseArgs(argv) {
       throw Error(`Missing value for --${redactSecrets(key)}`);
     }
     if (key === 'history') {
+      if (value.includes('\0')) throw Error(`Invalid value for --${redactSecrets(key)}`);
       out.history = value;
     } else if (key === 'repo') {
+      if (value.includes('\0')) throw Error(`Invalid value for --${redactSecrets(key)}`);
       out.repo = value;
     } else if (key === 'limit') {
       if (!/^\d+$/.test(value)) {
@@ -307,9 +309,19 @@ function main(argv = process.argv.slice(2)) {
   const historyPath = args.history ? resolve(args.history) : join(repoDir, defaultHistoryRel);
   let fd;
   try {
-    fd = openSync(historyPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    fd = openSync(historyPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (err) {
     if (err?.code === 'ENOENT') throw Error('History file not found');
+    if (err?.code === 'ELOOP') {
+      let st;
+      try { st = lstatSync(historyPath); } catch {}
+      if (st?.isSymbolicLink()) {
+        try { statSync(historyPath); } catch (e) {
+          if (e?.code === 'ENOENT') throw Error('History file not found');
+        }
+        throw Error('History path must not be a symlink');
+      }
+    }
     throw err;
   }
   let text;
@@ -320,7 +332,17 @@ function main(argv = process.argv.slice(2)) {
     }
     if (!st.isFile()) throw Error('History path is not a regular file');
     if (st.size > MAX_HISTORY_BYTES) throw Error(`History file exceeds ${MAX_HISTORY_BYTES} bytes`);
-    const raw = readFileSync(fd);
+    const chunks = [];
+    const block = Buffer.allocUnsafe(Math.min(64 * 1024, MAX_HISTORY_BYTES + 1));
+    let total = 0;
+    while (total <= MAX_HISTORY_BYTES) {
+      const got = readSync(fd, block, 0, Math.min(block.length, MAX_HISTORY_BYTES + 1 - total), total);
+      if (got <= 0) break;
+      total += got;
+      if (total > MAX_HISTORY_BYTES) throw Error(`History file exceeds ${MAX_HISTORY_BYTES} bytes`);
+      chunks.push(Buffer.from(block.subarray(0, got)));
+    }
+    const raw = Buffer.concat(chunks, total);
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
     } catch {

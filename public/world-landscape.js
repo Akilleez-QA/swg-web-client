@@ -116,7 +116,7 @@ export function worldLandscape({THREE,scene,sun,hemi,ambient,action,texture,reso
     }catch{ /* Retain the previous clock until the next region or weather update. */ }
   }
   function animate(now){
-    if(disposed||now-lastSky<100)return;
+    if(disposed||!Number.isFinite(now)||now-lastSky<100)return;
     lastSky=now;
     if(sky.step())redraw();
   }
@@ -173,14 +173,21 @@ export function worldLandscape({THREE,scene,sun,hemi,ambient,action,texture,reso
     if(disposed||signal.aborted)return;
     const next=landscapeGrid(packet.terrain);
     const {geo,slots}=groundGeometry(THREE,next);
-    const blend=await terrainBlend({THREE,surface:packet.terrain.surface,resource,signal,rank:priority.room,anisotropy});
-    const maps=blend?[]:await Promise.all(slots.map(async id=>{
-      const key=next.materials[id]?.texture;
-      try{return key&&await texture(key,priority.room);}catch{return null;}
-    }));
-    if(disposed||signal.aborted){geo.dispose();blend?.dispose();return;}
-    const materials=blend||maps.map(map=>new THREE.MeshLambertMaterial({map:map||null,color:map?0xffffff:0x888888}));
-    const mesh=new THREE.Mesh(geo,materials);
+    let blend,maps,mesh;
+    try{
+      blend=await terrainBlend({THREE,surface:packet.terrain.surface,resource,signal,rank:priority.room,anisotropy});
+      maps=blend?[]:await Promise.all(slots.map(async id=>{
+        const key=next.materials[id]?.texture;
+        try{return key&&await texture(key,priority.room);}catch{return null;}
+      }));
+      if(disposed||signal.aborted){geo.dispose();blend?.dispose();return;}
+      const materials=blend||maps.map(map=>new THREE.MeshLambertMaterial({map:map||null,color:map?0xffffff:0x888888}));
+      mesh=new THREE.Mesh(geo,materials);
+    }catch(error){
+      geo.dispose();
+      blend?.dispose();
+      throw error;
+    }
     mesh.receiveShadow=true;
     releaseGround(ground);
     if(version===skyRevision){
@@ -198,7 +205,7 @@ export function worldLandscape({THREE,scene,sun,hemi,ambient,action,texture,reso
     redraw();
   }
   function step(position){
-    if(disposed||signal.aborted)return;
+    if(disposed||signal.aborted||!Array.isArray(position)||!Number.isFinite(position[0])||!Number.isFinite(position[2]))return;
     const [x,,z]=position;
     requested=position;
     if(pending)return pending;

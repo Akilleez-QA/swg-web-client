@@ -56,7 +56,9 @@ function footprint(room,limit){
 function bent(lights){
   let x=0,y=0,z=0;
   for(const p of lights||[]){
-    if(p.kind!=='parallel' || !(p.direction?.[1]>0))continue;
+    if(p?.kind!=='parallel' || !Array.isArray(p.direction) || p.direction.length!==3 ||
+       !p.direction.every(Number.isFinite) || !(p.direction[1]>0) ||
+       !Array.isArray(p.diffuse) || p.diffuse.length!==3 || !p.diffuse.every(Number.isFinite))continue;
     const [r,g,b]=p.diffuse;
     const e=(.21*r+.72*g+.07*b)*p.direction[1];
     x-=e*p.direction[0];y+=e*p.direction[1];z+=e*p.direction[2];
@@ -168,16 +170,24 @@ function stamp(field,{xyz,ids,a},near,wide,bend,light){
   if(!Number.isFinite(low+high) || high<-.03)return;
   if(!r){
     if(low>field.range+1.65)return;
-    for(let i=0;i<ids.length;i+=3)raster(field,near,q,3*ids[i],3*ids[i+1],3*ids[i+2],wide);
+    for(let i=0;i+2<ids.length;i+=3){
+      const a=3*ids[i],b=3*ids[i+1],c=3*ids[i+2];
+      if(a+2>=q.length||b+2>=q.length||c+2>=q.length)continue;
+      raster(field,near,q,a,b,c,wide);
+    }
     return;
   }
   if(cast && low<5.){
-    for(let i=0;i<ids.length;i+=3)
-      raster(field,light.mask,cast,3*ids[i],3*ids[i+1],3*ids[i+2]);
+    for(let i=0;i+2<ids.length;i+=3){
+      const a=3*ids[i],b=3*ids[i+1],c=3*ids[i+2];
+      if(a+2>=cast.length||b+2>=cast.length||c+2>=cast.length)continue;
+      raster(field,light.mask,cast,a,b,c);
+    }
   }
   if(low>.82)return;
-  for(let i=0;i<ids.length;i+=3){
+  for(let i=0;i+2<ids.length;i+=3){
     const a=3*ids[i],b=3*ids[i+1],c=3*ids[i+2];
+    if(a+2>=r.length||b+2>=r.length||c+2>=r.length)continue;
     const base=Math.min(r[a+2],r[b+2],r[c+2]);
     if(base>1.5)continue;
     if(base<.4)raster(field,near,q,a,b,c);

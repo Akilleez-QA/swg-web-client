@@ -68,7 +68,7 @@ export function stockWater({scene,sun,geometry,maps={},lights}){
         #if SWAMP_BASE
           pigment=sRGBTransferOETF(texture2D(swamp,a));
         #endif
-        vec3 ray=reflect(-normalize(toEye),n);
+        vec3 ray=reflect(-toEye*inversesqrt(max(dot(toEye,toEye),1.e-10)),n);
         if(hasCube)sky=sRGBTransferOETF(textureCube(surroundings,ray)).rgb;
         float glint=pow(clamp(dot(keyDir,ray),0.,1.),16.);
         float mask=pigment.a;
@@ -96,17 +96,24 @@ export function stockWater({scene,sun,geometry,maps={},lights}){
     if(!Number.isFinite(now))return;
     start??=now;
     const t=(now-start)*.001;
+    if(!Number.isFinite(t))return;
     // Two independent Rori swamp scroll rates. Wrap before GPU upload.
     const slow=-.1233*t%1,fast=.1277*t%1;
     uniforms.drift.value.set(slow,slow,-fast,fast);
     uniforms.phaseAngle.value=(6328+6422+2*t)%(2*Math.PI);
     const light=uniforms.keyDir.value;
     if(sun?.position&&sun?.target?.position){
-      light.subVectors(sun.position,sun.target.position).normalize();
-      light.z=-light.z;
+      const dx=sun.position.x-sun.target.position.x;
+      const dy=sun.position.y-sun.target.position.y;
+      const dz=sun.position.z-sun.target.position.z;
+      const len=Math.hypot(dx,dy,dz);
+      if(len>0&&Number.isFinite(len))light.set(dx/len,dy/len,-dz/len);
     }
-    uniforms.density.value=lights&&scene?.fog?.isFogExp2?scene.fog.density:0;
-    if(scene?.fog)uniforms.fallback.value.copy(scene.fog.color);
+    const density=lights&&scene?.fog?.isFogExp2?scene.fog.density:0;
+    uniforms.density.value=Number.isFinite(density)&&density>=0?density:0;
+    const fogColor=scene?.fog?.color;
+    if(fogColor&&Number.isFinite(fogColor.r)&&Number.isFinite(fogColor.g)&&Number.isFinite(fogColor.b))
+      uniforms.fallback.value.copy(fogColor);
   }
   setPhase('noon');
   return {mesh,setPhase,update,dispose(){material.dispose();}};

@@ -60,11 +60,19 @@ export function pilotShadow(THREE,renderer,player,sun,receiver,profile){
      receiver?.name!=='Rori HD layers' || !receiver.defines?.OFEN_FANS || !receiver.uniforms)return;
   const size=shadowSize>=2048?192:128;
   const depth=new THREE.DepthTexture(size,size,THREE.UnsignedShortType);
-  depth.minFilter=depth.magFilter=THREE.LinearFilter;
-  depth.compareFunction=THREE.LessEqualCompare;
-  const target=new THREE.WebGLRenderTarget(size,size,{depthTexture:depth});
+  let target,depthOnly;
+  try{
+    depth.minFilter=depth.magFilter=THREE.LinearFilter;
+    depth.compareFunction=THREE.LessEqualCompare;
+    target=new THREE.WebGLRenderTarget(size,size,{depthTexture:depth});
+    depthOnly=new THREE.MeshDepthMaterial({side:THREE.DoubleSide,colorWrite:false});
+  }catch(error){
+    depthOnly?.dispose();
+    depth.dispose();
+    target?.dispose();
+    throw error;
+  }
   const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1.6,1.6,1.6,-1.6,.1,22);
-  const depthOnly=new THREE.MeshDepthMaterial({side:THREE.DoubleSide,colorWrite:false});
   depthOnly.name='HD pilot depth';
   const view=new THREE.Matrix4(),center=new THREE.Vector4(0,0,0,0);
   const toSun=new THREE.Vector3(),focus=new THREE.Vector3();
@@ -93,6 +101,7 @@ export function pilotShadow(THREE,renderer,player,sun,receiver,profile){
   function update(){
     if(closed)return;
     center.w=0;
+    if(renderer.getContext?.()?.isContextLost?.())return;
     if(body!==player.body)bind();
     if(!draws.length || !player.visible || !body?.visible || !sun?.position || !sun?.target?.position)return;
     toSun.subVectors(sun.position,sun.target.position).normalize();

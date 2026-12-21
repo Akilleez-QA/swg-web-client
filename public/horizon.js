@@ -20,15 +20,16 @@ export function horizonGeometry(input,decode){
   const elements=count*9>65535?new Uint32Array(indices):new Uint16Array(indices);
   let at=0,id=0;
   for(let i=0;i<count;i++){
+    need(at+116<=bytes);
     const x=src.getInt16(at,true),z=src.getInt16(at+2,true),span=src.getUint16(at+4,true);
     const mask=view[at+6],mode=view[at+7];
     need((mask&170)===170&&mode<=2&&span>=4&&span<=8192&&!(span&(span-1))&&
-      x>=-8192&&z>=-8192&&x+span<=8192&&z+span<=8192);
+      x>=-8192&&z>=-8192&&x+span<=8192&&z+span<=8192&&at+(mode===2?188:116)<=bytes);
     let first=0,last=0;
     for(let k=0;k<9;k++){
       if(k&&mask&(1<<(k-1))){
         if(!first)first=k;
-        if(last){elements[id++]=i*9;elements[id++]=i*9+k;elements[id++]=i*9+last}
+        if(last){need(id+3<=indices);elements[id++]=i*9;elements[id++]=i*9+k;elements[id++]=i*9+last}
         last=k;
       }
       const b=at+8+k*12,t=i*9+k;
@@ -46,6 +47,7 @@ export function horizonGeometry(input,decode){
       need(Number.isFinite(uv[t*2])&&Number.isFinite(uv[t*2+1]));
     }
     // Relative world Z is reflected. Reverse each native winding once.
+    need(id+3<=indices);
     elements[id++]=i*9;elements[id++]=i*9+first;elements[id++]=i*9+last;
     at+=mode===2?188:116;
   }

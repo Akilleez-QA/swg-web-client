@@ -94,6 +94,7 @@ export function riverTarget(renderer,target){
   let ready=false,disabled=false;
   function invalidate(){ready=false;}
   const canvas=renderer.domElement;
+  canvas?.addEventListener?.('webglcontextlost',invalidate);
   canvas?.addEventListener?.('webglcontextrestored',invalidate);
   target.addEventListener?.('dispose',invalidate);
   return {
@@ -105,8 +106,9 @@ export function riverTarget(renderer,target){
         return true;
       }
       try{
-        renderer.setRenderTarget(target);
         const gl=renderer.getContext?.();
+        if(gl?.isContextLost?.()){ready=false;return false;}
+        renderer.setRenderTarget(target);
         // Only a WebGLRenderer supplies a context. Controller test doubles
         // have no GPU allocation to inspect.
         if(gl){
@@ -127,6 +129,7 @@ export function riverTarget(renderer,target){
     },
     dispose(){
       disabled=true;
+      canvas?.removeEventListener?.('webglcontextlost',invalidate);
       canvas?.removeEventListener?.('webglcontextrestored',invalidate);
       target.removeEventListener?.('dispose',invalidate);
       ready=false;
@@ -147,49 +150,58 @@ export function makeRiverWaves(renderer,THREE){
     type:THREE.UnsignedByteType,format:THREE.RGBAFormat,colorSpace:THREE.NoColorSpace
   });
   target.texture.name='Rori swell field';
-  const output=riverTarget(renderer,target);
-  const data=new Float32Array(2*modes.length);
-  const material=new THREE.ShaderMaterial({
-    uniforms:{modeInput:{value:data}},vertexShader,fragmentShader,
-    toneMapped:false,depthWrite:false,depthTest:false,blending:THREE.NoBlending
-  });
-  const scene=new THREE.Scene(),camera=new THREE.Camera();
-  const geometry=new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
-  const mesh=new THREE.Mesh(geometry,material);
-  mesh.frustumCulled=false;
-  scene.add(mesh);
-  let closed=false,then,dx=0,dz=0;
-  function update(seconds,windX=.5,windZ=0) {
-    if(closed||!Number.isFinite(seconds)||seconds<0||seconds>=1e8){then=undefined;return false;}
-    const t=Math.fround(seconds),dt=t-then;
-    const valid=Number.isFinite(windX)&&Number.isFinite(windZ)&&Math.max(Math.abs(windX),Math.abs(windZ))<=100;
-    if(valid) {
-      const a=dt>=0&&dt<=.5?dt/(dt+.85):1;
-      dx+=a*(windX-dx);
-      dz+=a*(windZ-dz);
+  let output,material,geometry;
+  try{
+    output=riverTarget(renderer,target);
+    const data=new Float32Array(2*modes.length);
+    material=new THREE.ShaderMaterial({
+      uniforms:{modeInput:{value:data}},vertexShader,fragmentShader,
+      toneMapped:false,depthWrite:false,depthTest:false,blending:THREE.NoBlending
+    });
+    const scene=new THREE.Scene(),camera=new THREE.Camera();
+    geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
+    const mesh=new THREE.Mesh(geometry,material);
+    mesh.frustumCulled=false;
+    scene.add(mesh);
+    let closed=false,then,dx=0,dz=0;
+    function update(seconds,windX=.5,windZ=0) {
+      if(closed||!Number.isFinite(seconds)||seconds<0||seconds>=1e8||renderer.getContext?.()?.isContextLost?.()){then=undefined;return false;}
+      const t=Math.fround(seconds),dt=t-then;
+      const valid=Number.isFinite(windX)&&Number.isFinite(windZ)&&Math.max(Math.abs(windX),Math.abs(windZ))<=100;
+      if(valid) {
+        const a=dt>=0&&dt<=.5?dt/(dt+.85):1;
+        dx+=a*(windX-dx);
+        dz+=a*(windZ-dz);
+      }
+      const scale=1/(.82+Math.hypot(dx,dz)),wind=1-.82*scale;
+      for(let i=0;i<modes.length;i++){
+        const m=modes[i];
+        data[2*i]=(m[3]-m[2]*t)%(2*Math.PI);
+        data[2*i+1]=valid?m[6]+wind*(.84-m[6])+.34*scale*(m[4]*dx+m[5]*dz):1;
+      }
+      const last=renderer.getRenderTarget(),face=renderer.getActiveCubeFace?.()??0,level=renderer.getActiveMipmapLevel?.()??0;
+      then=undefined;
+      try{
+        if(!output.bind())return false;
+        renderer.render(scene,camera);
+        if(valid)then=t;
+        return true;
+      }finally{
+        renderer.setRenderTarget(last,face,level);
+      }
     }
-    const scale=1/(.82+Math.hypot(dx,dz)),wind=1-.82*scale;
-    for(let i=0;i<modes.length;i++){
-      const m=modes[i];
-      data[2*i]=(m[3]-m[2]*t)%(2*Math.PI);
-      data[2*i+1]=valid?m[6]+wind*(.84-m[6])+.34*scale*(m[4]*dx+m[5]*dz):1;
+    function dispose() {
+      if(closed)return;
+      closed=true;
+      output.dispose();geometry.dispose();material.dispose();
     }
-    const last=renderer.getRenderTarget(),face=renderer.getActiveCubeFace?.()??0,level=renderer.getActiveMipmapLevel?.()??0;
-    then=undefined;
-    try{
-      if(!output.bind())return false;
-      renderer.render(scene,camera);
-      if(valid)then=t;
-      return true;
-    }finally{
-      renderer.setRenderTarget(last,face,level);
-    }
+    return {texture:target.texture,swellDrive:data.subarray(0,8),update,dispose};
+  }catch(error){
+    if(output)output.dispose();
+    else target.dispose?.();
+    geometry?.dispose();
+    material?.dispose();
+    throw error;
   }
-  function dispose() {
-    if(closed)return;
-    closed=true;
-    output.dispose();geometry.dispose();material.dispose();
-  }
-  return {texture:target.texture,swellDrive:data.subarray(0,8),update,dispose};
 }

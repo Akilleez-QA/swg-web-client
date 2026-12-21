@@ -13,7 +13,9 @@ export function prepareRig(THREE, input) {
     if(!Array.isArray(clip?.tracks))continue;
     const tracks=[];
     for(const {bone,times,values,offsets} of clip.tracks){
-      if(!Number.isInteger(bone)||bone<0||bone>=boneData.length)continue;
+      if(!Number.isInteger(bone)||bone<0||bone>=boneData.length||
+         (!Array.isArray(values)&&!ArrayBuffer.isView(values))||values.length%4!==0||
+         !Array.isArray(offsets))continue;
       const {lhs,rhs,t}=boneData[bone];
       const quaternions=[], rot=new THREE.Quaternion();
       for(let i=0;i<values.length;i+=4){
@@ -61,6 +63,8 @@ export function createActor(THREE, meshes, {boneData,actions}) {
     [key,{action:mixer.clipAction(clip),speed}]));
   let current;
   root.animate = (dt,speed) => {
+    if(!Number.isFinite(dt)||dt<0)return;
+    speed=Number.isFinite(speed)&&speed>0?speed:0;
     const next = speed>2.75 && states.run || speed>0.12 && (states.walk||states.run) || states.idle;
     if(!next){
       if(current){mixer.stopAllAction();current=undefined;}

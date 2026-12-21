@@ -16,6 +16,18 @@ const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
 function parseArgs(argv) {
   const options = new Set(['base-indices', 'hd-dir', 'pbr-dir', 'mount-cfg', 'out-indices',
     'base-loose', 'loose-dir', 'out-loose']);
@@ -24,9 +36,9 @@ function parseArgs(argv) {
     const arg = argv[i];
     const key = arg.slice(2);
     const val = argv[i + 1];
-    if (!arg.startsWith('--') || !options.has(key)) throw Error('Unknown pin option: ' + arg);
+    if (!arg.startsWith('--') || !options.has(key)) throw Error('Unknown pin option: ' + redactSecrets(arg));
     if (!val || val.startsWith('--') || val.includes('\0')) throw Error(`Missing value for --${key}`);
-    if (Object.hasOwn(out, key)) throw Error('Duplicate pin option: ' + arg);
+    if (Object.hasOwn(out, key)) throw Error('Duplicate pin option: ' + redactSecrets(arg));
     out[key] = val;
     i++;
   }
@@ -133,7 +145,7 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
     const bytes = Number(stat.size);
     if (bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
     const head = readSlice(full, 0, HEAD_BYTES);
-    if (!head.subarray(0, 8).equals(MAGIC_TRE5)) throw Error(`Invalid TRE magic in ${name}: ${head.subarray(0, 8).toString('latin1')}`);
+    if (!head.subarray(0, 8).equals(MAGIC_TRE5)) throw Error(`Invalid TRE magic in ${name}: ${head.subarray(0, 8).toString('latin1').replace(/[^\x20-\x7e]/g, '?')}`);
     const indexOffset = head.readUInt32LE(12);
     const indexSize = head.readUInt32LE(20) + head.readUInt32LE(28);
     if (indexOffset < HEAD_BYTES || indexSize <= 0 || indexSize > MAX_INDEX || indexOffset + indexSize > bytes) {
@@ -235,7 +247,8 @@ function main() {
     const looseRows = [];
     for (const [name, expectedBytes] of [...sizes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const full = join(baseDir, name);
-      const stat = lstatSync(full, { bigint: true });
+      const stat = lstatSync(full, { bigint: true, throwIfNoEntry: false });
+      if (!stat) throw Error(`ENOENT: missing loose root file: ${basename(full)}`);
       if (!stat.isFile() || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
       const bytes = Number(stat.size);
       if (expectedBytes !== undefined && bytes !== expectedBytes) throw Error(`Loose root file size mismatch for ${name}: got ${bytes}, expected ${expectedBytes}`);
@@ -296,4 +309,9 @@ function main() {
   }
 }
 
-main();
+try {
+  main();
+} catch (err) {
+  console.error(redactSecrets(err?.message ?? String(err)));
+  process.exitCode = 1;
+}

@@ -19,6 +19,18 @@ function check(ok, message) {
 
 const maxManifestBytes = 16 * 1024 * 1024;
 
+function redactSecrets(text) {
+  return String(text ?? '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
 async function inspect(file, expectedLength) {
   if (expectedLength !== undefined) {
     check(Number.isSafeInteger(expectedLength) && expectedLength > 0, 'Unexpected length for ' + basename(file));
@@ -77,7 +89,9 @@ async function main(args) {
   catch { throw new Error('Archive directory is invalid or unavailable'); }
   check((await stat(root)).isDirectory(), 'Archive directory is invalid or unavailable');
   const output = resolve(args[1]);
-  const parent = await realpath(dirname(output));
+  let parent;
+  try { parent = await realpath(dirname(output)); }
+  catch { throw new Error('Use a separate, existing directory for the private receipt'); }
   const rel = relative(root, join(parent, basename(output)));
   check(parent === dirname(output) && (isAbsolute(rel) || rel.startsWith('..' + sep)),
     'Use a separate, existing directory for the private receipt');
@@ -89,7 +103,10 @@ async function main(args) {
   for (const name of manifests) {
     const { sha, data } = await inspect(join(root, name));
     inventory.push([name, sha]);
-    if (name === manifests[0]) pack = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data));
+    if (name === manifests[0]) {
+      try { pack = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)); }
+      catch { throw new Error('Unrecognized HD archive set'); }
+    }
   }
   check(pack && typeof pack === 'object' && !Array.isArray(pack) &&
     Array.isArray(pack.shards) && pack.shards.length === 10, 'Expected ten archives');
@@ -148,6 +165,6 @@ async function main(args) {
 }
 
 main(process.argv.slice(2)).catch(err => {
-  console.error(err?.message ?? String(err));
+  console.error(redactSecrets(err?.message ?? String(err)));
   process.exitCode = 1;
 });

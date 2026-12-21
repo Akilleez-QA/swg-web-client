@@ -82,7 +82,7 @@ export function previewDoors(scene,load,redraw){
     }
   }
   function step(pose,dt){
-    if(!pairs.size||!pose)return false;
+    if(!pairs.size||!pose||!Number.isFinite(dt))return false;
     let changed=false;
     for(const p of pairs.values()){
       const m=p.matrix,x=pose.position[0]-m[3],y=pose.position[1]-m[7],z=pose.position[2]-m[11];
@@ -208,8 +208,9 @@ export function trimPortalArm(THREE,geometry,room){
   // reach 4.52 m, beyond the straight view through the junction.
   const limit=room.index===19?10:5;
   const active=[];
-  for(let i=0;i<index.count;i+=3){
+  for(let i=0;i+2<index.count;i+=3){
     const a=index.getX(i),b=index.getX(i+1),c=index.getX(i+2);
+    if(a>=distances.length||b>=distances.length||c>=distances.length)continue;
     const u=distances[a],v=distances[b],w=distances[c];
     if(Math.max(u,v,w)>=-.01 && Math.min(u,v,w)<=limit)active.push(a,b,c);
   }
@@ -240,6 +241,7 @@ export function roomClearance(THREE){
       parts.push({pos,index});
       for(let i=0;i<index.length;i+=3){
         const u=index[i]*3,v=index[i+1]*3,w=index[i+2]*3;
+        if(u<0||v<0||w<0||u+2>=xyz.length||v+2>=xyz.length||w+2>=xyz.length)return;
         const x0=Math.floor(Math.min(xyz[u],xyz[v],xyz[w])-radius);
         const x1=Math.floor(Math.max(xyz[u],xyz[v],xyz[w])+radius);
         const z0=Math.floor(Math.min(xyz[u+2],xyz[v+2],xyz[w+2])-radius);
