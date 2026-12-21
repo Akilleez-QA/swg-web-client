@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { release } from '../lib/hd-release.js';
 import { createNativeApp } from '../lib/native-app.js';
 import { checkArtwork, parseArtwork } from '../lib/native-artwork.js';
 import { bindArchives } from '../public/native/boot.mjs';
@@ -292,6 +293,48 @@ test('a late update from a previous HD launch cannot roll back the next launch',
   assert.deepEqual(offline.artwork, ['offline', '1']);
   assert.deepEqual((await read(JSON.parse(offline.data).loose[0])).data, texture(7));
 });
+
+for (const count of [0, 1]) {
+  test('reconfirming ' + count + ' files supersedes a delayed release download', async t => {
+    const artworkUrl = 'https://art.example.test/';
+    const started = Promise.withResolvers(), resume = Promise.withResolvers();
+    t.after(() => resume.resolve());
+    const archive = release.core[0];
+    const old = texture(6), chosen = texture(5);
+    const recipe = data => ({ version: 2, tag: release.tag, files: data ? [{
+      name: image, bytes: data.length, sha256: digest(data), archive: archive.name,
+      offset: 46, packed: data.length, method: 0,
+    }] : [] });
+    const stable = recipe(count ? chosen : null);
+    let next = stable;
+    const { launch, state, read } = fixture(t, 7, { artworkUrl, async artworkFetch(url) {
+      if (!next) throw Error('offline');
+      if (url.pathname === '/active.json') return Response.json(next);
+      const data = next === stable ? chosen : old;
+      if (data === old) { started.resolve(); await resume.promise; }
+      return new Response(data, { status: 206, headers: {
+        'Content-Range': 'bytes 46-' + (45 + data.length) + '/' + archive.bytes,
+      } });
+    } });
+    assert.deepEqual((await launch()).artwork, ['current', String(count)]);
+    next = recipe(old);
+    const pending = launch();
+    await started.promise;
+    state.edition = 'historical';
+    assert.equal((await launch()).artwork, undefined);
+    state.edition = 'hd';
+    next = stable;
+    const latest = await launch();
+    assert.deepEqual(latest.artwork, ['current', String(count)]);
+    resume.resolve();
+    assert.equal((await pending).status, 409);
+    next = null;
+    const offline = await launch();
+    assert.deepEqual(offline.artwork, ['offline', String(count)]);
+    assert.deepEqual(offline.data, latest.data);
+    assert.deepEqual((await read(JSON.parse(offline.data).loose[0])).data, count ? chosen : texture(1));
+  });
+}
 
 test('an unavailable or corrupt feed cache leaves installed files playable', async t => {
   const artworkUrl = 'https://art.example.test/';
