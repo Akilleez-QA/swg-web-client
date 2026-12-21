@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cerrno>
+#include <atomic>
 #define MA_NO_ENCODING
 #define MA_NO_ENGINE
 #define MA_NO_RESOURCE_MANAGER
@@ -745,7 +746,11 @@ struct GameMovieStream
         if (paused) return;
         for (unsigned i = 0; i < frames; ++i)
         {
-            if (queued < 2*channels) return;
+            if (queued < 2*channels)
+            {
+                if (phase >= 1) phase = 0;
+                return;
+            }
             float const t = float(phase);
             for (int c = 0; c < 2; ++c)
             {
@@ -760,6 +765,7 @@ struct GameMovieStream
                 queued -= channels;
                 phase -= 1;
             }
+            if (phase >= 1) phase = 0;
         }
     }
 };
@@ -789,7 +795,8 @@ struct GameMixer
     float reverbTime = rooms[0].time, reverbPredelay = rooms[0].predelay, reverbDamping = rooms[0].damping;
     float masterDry = 1, masterWet = 1, roomTrim = 1;   // Miles: master wet is 1 until a room type is set
     bool online = false;
-    int cpu = 0, delay = 0, latency = 0;
+    int cpu = 0, delay = 0;
+    std::atomic<int> latency{0};
     Ticks previous = 0;
     GameMixer() { mutexInit(mutex); }
     ~GameMixer() { mutexDestroy(mutex); }
@@ -829,7 +836,7 @@ namespace GameAudio
 {
     void lock() { if (mixer) mutexLock(mixer->mutex); }
     void unlock() { if (mixer) mutexUnlock(mixer->mutex); }
-    int latency() { return mixer ? mixer->latency : 0; }
+    int latency() { return mixer ? mixer->latency.load(std::memory_order_acquire) : 0; }
     int cpu() { Guard guard; return mixer ? mixer->cpu : 0; }
     int delay() { Guard guard; return mixer ? mixer->delay : 0; }
     const char *version() { return "miniaudio " MA_VERSION_STRING; }
@@ -1169,6 +1176,7 @@ namespace GameAudio
             delete w;
             return false;
         }
+        mixer->latency.store(w->latencyMs, std::memory_order_release);
         w->active.store(1);   // the mixer is ready; the node may render as soon as it exists
         onMain(webStart, w);
         timespec deadline;
@@ -1184,7 +1192,6 @@ namespace GameAudio
             sem_destroy(&w->done);
             return false;
         }
-        mixer->latency = w->latencyMs;
         web = w;
         return true;
     }
@@ -1305,7 +1312,7 @@ namespace GameAudio
         mixer->online = true;
         const auto &p = mixer->device.playback;
         if (p.internalSampleRate)
-            mixer->latency = int(1000ULL*p.internalPeriodSizeInFrames*p.internalPeriods/p.internalSampleRate);
+            mixer->latency.store(int(1000ULL*p.internalPeriodSizeInFrames*p.internalPeriods/p.internalSampleRate), std::memory_order_release);
         if (ma_device_start(&mixer->device) != MA_SUCCESS)
             shutdown();
         return mixer;
@@ -1809,7 +1816,8 @@ int swg_movie_audio_write(void *stream, const short *pcm, int count)
     int at = (m->readAt + m->queued) % GameMovieStream::capacity;
     int const first = count < GameMovieStream::capacity - at ? count : GameMovieStream::capacity - at;
     memcpy(m->ring + at, pcm, first*sizeof(short));
-    memcpy(m->ring, pcm + first, (count - first)*sizeof(short));
+    if (count > first)
+        memcpy(m->ring, pcm + first, (count - first)*sizeof(short));
     m->queued += count;
     return 1;
 }
