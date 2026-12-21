@@ -198,7 +198,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     connectionsCheckingInterval: Math.min(requestTimeout, 5000),
   }, async (req, res) => {
     const address = server.address();
-    if (!address || typeof address !== 'object' || !Number.isInteger(address.port)) { res.destroy(); return; }
+    if (!address || typeof address !== 'object' || !Number.isInteger(address.port) || address.port < 1 || address.port > 65535) { res.destroy(); return; }
     const local = '127.0.0.1:' + address.port;
     res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -375,7 +375,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (error?.closeConnection) res.setHeader('Connection', 'close');
         const reqPath = (req.url ?? '').split('?')[0];
         const port = server.address()?.port;
-        if (nativeRoute && port != null && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
+        if (nativeRoute && Number.isInteger(port) && port >= 1 && port <= 65535 && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
           for (const [k, v] of Object.entries(nativeHeaders(port))) res.setHeader(k, v);
         }
         json(status, { error: code });
