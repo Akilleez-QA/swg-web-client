@@ -401,7 +401,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   }
 
   function receive(event) {
-    if (signal.aborted || !event || typeof event !== 'object') return;
+    if (signal.aborted || !event || typeof event !== 'object' || Array.isArray(event)) return;
     clearTimeout(timeout);
     timeout = setTimeout(() => finish('lost'), 35000);
     switch (event.type) {
@@ -526,7 +526,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
           let event;
           try { event=JSON.parse(row); }
           catch { return finish('invalidStream'); }
-          if (!event || typeof event !== 'object') return finish('invalidStream');
+          if (!event || typeof event !== 'object' || Array.isArray(event)) return finish('invalidStream');
           try { receive(event); }
           catch (error) {
             // Report the stage and code location without including game messages or credentials.

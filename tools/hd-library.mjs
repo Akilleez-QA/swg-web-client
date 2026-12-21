@@ -54,8 +54,21 @@ async function responseFor(url, offset, fetcher, signal) {
   if (offset) headers.Range = 'bytes='+offset+'-';
   for (let i=0; i<6; i++) {
     const response = await fetcher(url,{headers, signal, redirect:'manual', credentials:'omit'});
-    if (![301,302,303,307,308].includes(response.status)) return response;
-    await response.body?.cancel();
+    if (response.redirected) {
+      await response.body?.cancel().catch(() => {});
+      throw Error('Download redirect failed.');
+    }
+    if (![301,302,303,307,308].includes(response.status)) {
+      if (response.url) {
+        try { secure(response.url); }
+        catch (error) {
+          await response.body?.cancel().catch(() => {});
+          throw error;
+        }
+      }
+      return response;
+    }
+    await response.body?.cancel().catch(() => {});
     const location = response.headers.get('location');
     if (!location) break;
     url = secure(new URL(location,url));
@@ -84,7 +97,7 @@ async function receive(temp, row, url, fetcher, log) {
     const {status, headers} = response;
     const start = status === 206 ? offset : 0;
     if (![200,206].includes(status)) throw Error('Server returned HTTP '+status+'.');
-    if (status === 206 && headers.get('content-range') !== 'bytes '+start+'-'+(row.bytes-1)+'/'+row.bytes)
+    if (status === 206 && (!offset || headers.get('content-range') !== 'bytes '+start+'-'+(row.bytes-1)+'/'+row.bytes))
       throw Error('Invalid resume offset.');
     const length = headers.get('content-length');
     if ((length !== null && (!/^\d+$/.test(length) || Number(length) !== row.bytes-start)) ||
@@ -98,10 +111,11 @@ async function receive(temp, row, url, fetcher, log) {
     let pos = start, last = 0;
     for await (const block of response.body) {
       reset();
-      if (pos+block.length > row.bytes) throw Error('Download exceeds declared size.');
+      if (!(block instanceof Uint8Array)) throw Error('Unexpected download chunk.');
+      if (pos+block.byteLength > row.bytes) throw Error('Download exceeds declared size.');
       let n=0;
-      while (n<block.length) {
-        const {bytesWritten} = await handle.write(block,n,block.length-n,pos);
+      while (n<block.byteLength) {
+        const {bytesWritten} = await handle.write(block,n,block.byteLength-n,pos);
         if (!bytesWritten) throw Error('Cannot write archive.');
         pos += bytesWritten;
         n += bytesWritten;
@@ -148,9 +162,12 @@ async function supportsLinks(root) {
 // A completed partial costs no bandwidth but may still need a second slot
 // on disk. The copy is released before downloading the next archive.
 export function downloadSpace(pending,block) {
+  if (typeof block !== 'bigint' || block <= 0n) throw Error('Invalid filesystem block size.');
   const blocks = n => (BigInt(n)+block-1n)/block;
   let download = 0, growth = 0n, peak = 0n;
   for (const {bytes,offset} of pending) {
+    if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(offset) || bytes < 0 || offset < 0 || offset > bytes)
+      throw Error('Invalid download space entry.');
     download += bytes-offset;
     growth += blocks(bytes)-blocks(offset);
     const copying = growth+blocks(bytes);
@@ -201,11 +218,24 @@ async function acquire(root, row, options, seen) {
   try { await link(temp,path); }
   catch (error) {
     if (!noLink(error.code)) throw error;
-    await copyFile(temp,path,fs.COPYFILE_EXCL);
+    try { await copyFile(temp,path,fs.COPYFILE_EXCL); }
+    catch (copyError) {
+      if (copyError.code !== 'EEXIST') await unlink(path).catch(() => {});
+      throw copyError;
+    }
     copied = true;
   }
+  if (copied) {
+    let copyStamp;
+    try { copyStamp = verifyArchive(path,row); }
+    catch (verifyError) {
+      await unlink(path).catch(() => {});
+      throw verifyError;
+    }
+    await unlink(temp);
+    return copyStamp;
+  }
   await unlink(temp);
-  if (copied) return verifyArchive(path,row);
   const final = await stat(path);
   // Linking and unlinking change ctime. Device, inode, size and mtime must match.
   if (!regular(final,row.bytes) || stamp(final).split(':').slice(0,4).join(':') !== verified.split(':').slice(0,4).join(':'))
@@ -233,6 +263,10 @@ async function readRegularFile(file, max, errorMessage, optional = false) {
       total += bytesRead;
     }
     if (total > max) throw Error(errorMessage);
+    const after = await handle.stat({bigint:true});
+    const pathAfter = await stat(file);
+    if (!pathAfter || !regular(after, max) || stamp(after) !== stamp(current) || stamp(pathAfter) !== stamp(current))
+      throw Error(errorMessage);
     let text;
     try {
       text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf.subarray(0, total));

@@ -305,7 +305,7 @@ export async function runBench(options = {}) {
         if (res.status !== 200) throw Error(`status.json returned HTTP ${res.status}`);
         if (verify) {
           const parsed = JSON.parse(res.body.toString('utf8'));
-          if (parsed.ready !== true || parsed.edition !== 'historical') {
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.ready !== true || parsed.edition !== 'historical') {
             throw Error('status.json returned unexpected payload');
           }
         }
@@ -321,7 +321,7 @@ export async function runBench(options = {}) {
         if (res.status !== 200) throw Error(`udp-stats.json returned HTTP ${res.status}`);
         if (verify) {
           const parsed = JSON.parse(res.body.toString('utf8'));
-          if (typeof parsed.activeSessions !== 'number') {
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.activeSessions !== 'number') {
             throw Error('udp-stats.json returned unexpected payload');
           }
         }
@@ -336,7 +336,10 @@ export async function runBench(options = {}) {
       throw Error(`archive/manifest returned HTTP ${manifestRes.status}`);
     }
     const manifest = JSON.parse(manifestRes.body.toString('utf8'));
-    const archiveEntry = manifest.files?.find(file => file.name === 'data_bench_00.tre');
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) || !Array.isArray(manifest.files)) {
+      throw Error('archive/manifest returned unexpected payload');
+    }
+    const archiveEntry = manifest.files.find(file => file && typeof file === 'object' && !Array.isArray(file) && file.name === 'data_bench_00.tre');
     if (!archiveEntry?.id) {
       throw Error('archive/manifest missing data_bench_00.tre entry');
     }
