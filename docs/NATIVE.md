@@ -29,6 +29,23 @@ In both modes `#canvas` is the HWND: it is the only visible, focusable element a
 `getContext`, runs a flush loop, transfers a canvas or layers anything over `#canvas`. Its box size comes from the
 `#stage` CSS.
 
+## Refresh local HD resources
+
+To retain a reviewed UI, appearance and texture selection while refreshing an HD install,
+supply the previous trusted list. The tool rehashes the current files selected by name.
+Review the result before replacing a working list.
+
+```sh
+npm run pins -- --loose-dir "$GAME_DIR" --base-loose "$APP_DIR/loose.json" --out-loose "$APP_DIR/loose.new.json"
+```
+
+Without `--base-loose`, the tool selects the four required root resources and up to three
+optional GL07 programs in `shaders_nextgen/gl07_parity` (fullscreen vertex, color grade and
+fast ambient occlusion). It never scans arbitrary subdirectories for new overrides. Missing
+previously selected resources fail the refresh. The gateway verifies sizes and SHA-256 against
+the final `loose.json` before serving HD. A registered file alone does not prove it ran in a frame.
+Historical ignores the loose list.
+
 ## Check archive transfers locally
 
 To inspect one native page load, put a JSON array of virtual asset keys in a local
@@ -68,8 +85,8 @@ Only a draw trace can confirm what appeared on screen.
 | `/native/native-boot.mjs`, `/native/native.css` | Boot script and style (`public/native/`) |
 | `/native/config.json` | Ready state, edition, entry module, cfg names present, launcher arguments, relay URL |
 | `/native/<file>` | App files, allow-listed by a one-level scan at startup: names `[A-Za-z0-9_][A-Za-z0-9_.-]*.(mjs\|js\|wasm)`, regular files only |
-| `/native/cfg/<name>` | Loose cfgs from the selected game folder. Fixed list: client, login, live, preload, options, user, custom, remaster_gfx, nextgen `.cfg`. At most 1 MiB, single Range supported |
-| `/native/archive/manifest` | `{version:1, edition, files:[{name,id,bytes,priority}]}`. Ids are random per catalog |
+| `/native/cfg/<name>` | Edition-specific snapshot of approved configuration files, including a generated `historical.cfg` when applicable. At most 1 MiB per file, single Range supported |
+| `/native/archive/manifest` | `{version:1, edition, files:[{name,id,bytes,priority}]}` plus optional HD `loose` entries. IDs are random per catalog |
 | `/native/archive/<id>` | Exactly one explicit `Range: bytes=a-b`, at most 512 KiB, `b` inside the file. 206 with `Content-Range`. Otherwise 416 |
 
 Archive requests need `X-SWG-Archive: range-v1`. This matches the native OsFile replacement, which issues synchronous
@@ -82,8 +99,10 @@ manifest. Then it instantiates the module with the display options above and
 `SWG_UDP_RELAY_URL=ws://127.0.0.1:<port>/udp` (the key `library_swg_winsock.js` reads), with `locateFile` under
 `/native/`. It writes the cfgs
 into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed archive catalog (`_swg_archive_add` /
-`_seal`), changes directory to `/swg` and calls `callMain(['--','@custom.cfg','@remaster_gfx.cfg'])`. The stock cfgs
-carry their own `searchTOC`/`searchTree` keys, so no second SharedFile section is merged. A build without the archive
+`_seal`), changes directory to `/swg` and calls `callMain` with the validated arguments for the same boot.
+HD starts with `-- @custom.cfg @remaster_gfx.cfg` and appends `@nextgen.cfg` when selected.
+Historical starts with `--` and appends `@historical.cfg` when the gateway supplies the stock mount list.
+A build without the archive
 exports can still boot. With no adapter or no catalog, the browser tab indicates that game archives are unavailable
 and the console and exit message give the reason. This does not verify game data access. With a supplied catalog,
 an incomplete adapter or a failed archive registration stops startup before the native client runs.
