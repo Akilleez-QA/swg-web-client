@@ -1,7 +1,8 @@
 // Geometry, materials and animation clips can be shared. Bones, inverse
 // matrices and playheads are per instance, even for two identical guards.
-export function prepareRig(THREE, {joints,clips}) {
-  if(!joints?.length)return;
+export function prepareRig(THREE, input) {
+  const {joints,clips}=input||{};
+  if(!Array.isArray(joints)||!joints.length||!clips||typeof clips!=='object')return;
   const q = value => new THREE.Quaternion().fromArray(value).normalize();
   const boneData = joints.map(({pre,post,bind,parent,t})=>{
     const lhs=q(post),rhs=q(bind).multiply(q(pre));
@@ -9,8 +10,10 @@ export function prepareRig(THREE, {joints,clips}) {
   });
   const actions = {};
   for(const [type,clip] of Object.entries(clips)){
+    if(!Array.isArray(clip?.tracks))continue;
     const tracks=[];
     for(const {bone,times,values,offsets} of clip.tracks){
+      if(!Number.isInteger(bone)||bone<0||bone>=boneData.length)continue;
       const {lhs,rhs,t}=boneData[bone];
       const quaternions=[], rot=new THREE.Quaternion();
       for(let i=0;i<values.length;i+=4){
@@ -68,7 +71,8 @@ export function createActor(THREE, meshes, {boneData,actions}) {
       const action=next.action.reset().play();
       if(previous){
         if(previous!==states.idle && next!==states.idle){
-          action.time=previous.action.time/previous.action.getClip().duration*action.getClip().duration;
+          const prevDuration=previous.action.getClip().duration;
+          action.time=prevDuration>0?previous.action.time/prevDuration*action.getClip().duration:0;
         }
         action.crossFadeFrom(previous.action,0.16,false);
       }else if(next===states.idle)action.time=Math.random()*action.getClip().duration;

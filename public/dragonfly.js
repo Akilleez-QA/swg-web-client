@@ -19,7 +19,7 @@ export function dragonflyStand(THREE,{brush,model,height,signal,redraw,random=Ma
   if(!brush?.flock)return;
   const {profile:q,anchors,key}=brush.flock;
   const {range}=brush;
-  if(!key||q.limit!==3||q.period!==30||q.rate!==1||!anchors.length||anchors.length>brush.count)
+  if(!key||!q||q.limit!==3||q.period!==30||q.rate!==1||!Array.isArray(anchors)||!anchors.length||anchors.length>brush.count)
     throw Error('Invalid measured emitter');
   const root=new THREE.Group();
   root.name='Rori airborne mesh emitters';

@@ -163,8 +163,8 @@ function makePattern(length, seed) {
   return buf;
 }
 
-function createFixture(archiveBytes) {
-  const root = mkdtempSync(join(tmpdir(), 'swg-native-bench-'));
+function createFixture(archiveBytes, existingRoot = null) {
+  const root = existingRoot ?? mkdtempSync(join(tmpdir(), 'swg-native-bench-'));
   try {
     const appDir = join(root, 'app');
     const gameDir = join(root, 'game');
@@ -281,9 +281,50 @@ export async function runBench(options = {}) {
   }
 
   const totalStart = process.hrtime.bigint();
-  const fixture = createFixture(archiveBytes);
+  const root = mkdtempSync(join(tmpdir(), 'swg-native-bench-'));
   let server, agent;
+  let closePromise = null;
+  let interruptedSignal = null;
+  const cleanupTmp = () => {
+    try { rmSync(root, { recursive: true, force: true }); } catch {}
+  };
+  const closeServer = () => {
+    if (closePromise) return closePromise;
+    agent?.destroy();
+    agent = undefined;
+    if (!server) return Promise.resolve();
+    const s = server;
+    server = undefined;
+    if (!s.listening) {
+      try { s.closeAllConnections?.(); } catch {}
+      closePromise = Promise.resolve();
+      return closePromise;
+    }
+    closePromise = new Promise(resolveClose => s.close(() => resolveClose()));
+    try { s.closeAllConnections?.(); } catch {}
+    return closePromise;
+  };
+  const exitIfInterrupted = () => {
+    if (!interruptedSignal) return;
+    process.exit(interruptedSignal === 'SIGINT' ? 130 : 143);
+  };
+  const onSignal = sig => {
+    const first = !interruptedSignal;
+    if (first) interruptedSignal = sig;
+    if (!first) {
+      cleanupTmp();
+      process.exit(interruptedSignal === 'SIGINT' ? 130 : 143);
+    }
+    closeServer().finally(() => {
+      cleanupTmp();
+      exitIfInterrupted();
+    });
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
   try {
+    const fixture = createFixture(archiveBytes, root);
+    if (interruptedSignal) return null;
     const state = { ready: true, folder: fixture.gameDir, edition: 'historical' };
     const game = {
       requireAssets: async () => ({ edition: state.edition }),
@@ -399,12 +440,11 @@ export async function runBench(options = {}) {
       },
     };
   } finally {
-    agent?.destroy();
-    server?.closeAllConnections?.();
-    if (server?.listening) {
-      await new Promise(resolveClose => server.close(() => resolveClose()));
-    }
-    rmSync(fixture.root, { recursive: true, force: true });
+    await closeServer();
+    cleanupTmp();
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    exitIfInterrupted();
   }
 }
 

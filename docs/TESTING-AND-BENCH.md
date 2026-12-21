@@ -23,7 +23,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 
 | Command | Entrypoint | Mode | Purpose |
 | --- | --- | --- | --- |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 343 repository unit and integration test suites. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 345 repository unit and integration test suites. |
 | `npm run flywheel` | `tools/flywheel-eval.mjs` | Writes scorecard | Run the four-gate CPU-only evaluator and record `latest.json` / `history.jsonl`. |
 | `npm run flywheel:doctor` | `tools/flywheel-doctor.mjs` | Read-only | Run 7 fast health checks (Node, remotes, `/native/` assets, tokens, tracked files, syntax). |
 | `npm run flywheel:summary` | `tools/flywheel-summary.mjs` | Read-only | Print a Markdown summary table of recent flywheel runs and `origin=no_push` status. |
@@ -41,7 +41,7 @@ Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm
 ## Test Suites (`npm test`)
 
 Run the full suite from the repository root with `npm test`, or isolate individual files with
-`node --test test/<name>.test.js`. The 343 `test/*.test.js` files use synthetic fixtures and
+`node --test test/<name>.test.js`. The 345 `test/*.test.js` files use synthetic fixtures and
 loopback services. Key suites added for the 64-bit native route, flywheel tooling, and UDP relay:
 
 ### Flywheel Tooling & Remote Safety
@@ -90,7 +90,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 
 Runs `tools/flywheel-eval.mjs` with CPU-only environment overrides and enforces four gates:
 
-1. `tests` — executes all 343 `test/*.test.js` files via `node --test --test-concurrency=12` (capped to `min(12, files.length)`). Measured wall time dropped from `90.5 s` (`012036e`, 1,946 tests) / `43.2 s` (`964607a`, 1,956 tests) to `20.7–29.3 s` after `--test-concurrency=12` (`fcc9a88`); at `a8f4e52` the gate ran **2,024** tests (`2,013` pass, `0` fail, `11` skipped) in **`25.2 s`**.
+1. `tests` — executes all 345 `test/*.test.js` files via `node --test --test-concurrency=12` (capped to `min(12, files.length)`). Measured wall time dropped from `90.5 s` (`012036e`, 1,946 tests) / `43.2 s` (`964607a`, 1,956 tests) to `20.7–29.3 s` after `--test-concurrency=12` (`fcc9a88`); at `a8f4e52` the gate ran **2,024** tests (`2,013` pass, `0` fail, `11` skipped) in **`25.2 s`**.
 2. `nativeProbe` — launches a temporary loopback `gateway()` with synthetic HD fixtures (`present: 'draw'`) and checks `/native/`, COOP/COEP headers, `userfs+idbfs` boot support, `#stage { height: 100vh; }`, `/native/config.json` (`edition: 'hd'`, `profileNamespace`, `@nextgen.cfg`), and `/native/archive/manifest` (4 loose entries).
 3. `remotes` — runs `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
 4. `pins` — when `--indices` or `--loose` is provided, validates each sidecar via `parsePins()` / `validateLoose()` from `lib/native-app.js`.

@@ -17,7 +17,9 @@ function starSequence(seed) {
   };
 }
 
-export function starVertices({count,palette}={}) {
+export function starVertices(input) {
+  if(!input||typeof input!=='object')return;
+  const {count,palette}=input;
   if(!Number.isInteger(count)||count<1||count>65536||!Array.isArray(palette)||!palette.length||
     palette.length>256||!palette.every(row=>Array.isArray(row)&&row.length===4&&
       row.every(v=>Number.isInteger(v)&&v>=0&&v<256)))return;
@@ -68,9 +70,12 @@ export function createStarField(THREE,descriptor) {
   points.frustumCulled=false;
   points.renderOrder=-9999;
   return {points,set(p){
-    opacity.value=Math.max(0,Math.min(1,(p.stars||0)/255));
+    if(!p||typeof p!=='object')return;
+    const stars=Number.isFinite(p.stars)?p.stars:0;
+    opacity.value=Math.max(0,Math.min(1,stars/255));
     points.visible=opacity.value>0;
-    const t=p.raw<.7 ? .5*p.raw/.7 : .5+.5*(p.raw-.7)/.3;
+    const raw=Number.isFinite(p.raw)?Math.max(0,Math.min(1,p.raw)):0;
+    const t=raw<.7 ? .5*raw/.7 : .5+.5*(raw-.7)/.3;
     points.rotation.z=2*Math.PI*t;
   },dispose(){geometry.dispose();material.dispose();}};
 }

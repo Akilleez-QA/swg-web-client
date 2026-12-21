@@ -10,14 +10,20 @@ function rotate(a,b,t) {
   return q.map(x=>x/length);
 }
 
+const vec3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+const quat4=q=>Array.isArray(q)&&q.length===4&&q.every(Number.isFinite);
+
 // sampleAt uses gateway time. Each track learns the offset to the browser
 // clock, and plays just behind the arriving stream to absorb uneven delivery.
 export class MotionTrack {
   samples=[];
   interval=280;
   speed=0;
-  push({position,rotation=[0,0,0,1],sampleAt,speed},now){
+  push(input,now){
+    if(!input||typeof input!=='object'||!Number.isFinite(now))return;
+    const {position,rotation=[0,0,0,1],sampleAt,speed}=input;
     const at=sampleAt??now;
+    if(!vec3(position)||!quat4(rotation)||!Number.isFinite(at))return;
     const last=this.samples.at(-1);
     if(last && at<=last.at)return;
     const gap=last?at-last.at:0;
@@ -51,6 +57,7 @@ export class MotionTrack {
   }
   sample(now,dt){
     const queue=this.samples;
+    if(!queue.length||!Number.isFinite(now)||!Number.isFinite(dt)||dt<0)return this;
     const delay=clamp(this.interval*1.15,115,420);
     const time=now-this.offset-delay;
     while(queue.length>2 && queue[1].at<=time)queue.shift();

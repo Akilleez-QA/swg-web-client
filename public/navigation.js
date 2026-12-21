@@ -1,7 +1,10 @@
 // SWG uses Y up and local coordinates inside a building. Resolve height on
 // the actual floor triangles, including sloped ramps and overlapping levels.
 export function floorAt(triangles, x, y, z, tolerance = 0.4) {
-  if (triangles.sample) return triangles.sample(x,y,z,tolerance);
+  if (!triangles || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) ||
+      !Number.isFinite(tolerance) || tolerance < 0) return;
+  if (typeof triangles.sample === 'function') return triangles.sample(x,y,z,tolerance);
+  if (!Array.isArray(triangles)) return;
   let best, nearest = tolerance;
   for (const [ax, ay, az, bx, by, bz, cx, cy, cz] of triangles) {
     if (x < Math.min(ax,bx,cx) - 0.001 || x > Math.max(ax,bx,cx) + 0.001 ||
@@ -40,8 +43,9 @@ function step(rooms, pose, dx, dz, guard) {
 
 export function walk(rooms, pose, input, seconds, guard) {
   const { forward, right, yaw } = input;
+  if (!Number.isFinite(seconds) || seconds <= 0) return { ...pose, yaw, speed: 0 };
   const length = Math.hypot(forward, right);
-  if (!length) return { ...pose, yaw, speed: 0 };
+  if (!Number.isFinite(length) || !length) return { ...pose, yaw, speed: 0 };
   const speed = input.run ? 3.8 : 1.75;
   const distance = speed * Math.min(0.15, seconds);
   const count = Math.max(1, Math.ceil(distance / 0.085));

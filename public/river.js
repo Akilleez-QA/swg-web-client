@@ -5,7 +5,7 @@ import {roriHDLights} from './rori-sky.js';
 // Reflect the view, then promote the water plane to the near plane. The
 // render target includes only the air side of the bank, trees and sky.
 export function reflectCamera(eye,mirror,height,viewScale=1,clipBias=.008) {
-  if(eye.position.y<=height+.02)return false;
+  if(!eye?.position||!Number.isFinite(eye.position.y)||!Number.isFinite(height)||!Number.isFinite(clipBias)||eye.position.y<=height+.02)return false;
   mirror.position.copy(eye.position);
   mirror.position.y=2*height-eye.position.y;
   const dir=eye.getWorldDirection(new THREE.Vector3());

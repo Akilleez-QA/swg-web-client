@@ -49,6 +49,12 @@ class UsageError extends Error {
   }
 }
 
+function redactUrlInput(input) {
+  return String(input)
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]');
+}
+
 export function parseLoopbackOrigin(input) {
   if (typeof input !== 'string' || input.length === 0) {
     throw new UsageError('Gateway URL must be a non-empty http://127.0.0.1:<port> origin.');
@@ -57,7 +63,7 @@ export function parseLoopbackOrigin(input) {
   // decimal/hex IPs, credentials, extra paths, query strings, and non-http schemes are rejected.
   const match = LOOPBACK_ORIGIN_RE.exec(input);
   if (!match) {
-    throw new UsageError(`Refusing non-loopback or invalid gateway URL: ${input} (expected http://127.0.0.1:<port>).`);
+    throw new UsageError(`Refusing non-loopback or invalid gateway URL: ${redactUrlInput(input)} (expected http://127.0.0.1:<port>).`);
   }
   const port = Number(match[1]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -77,7 +83,7 @@ export function parseLoopbackOrigin(input) {
     parsed.search !== '' ||
     parsed.hash !== ''
   ) {
-    throw new UsageError(`Refusing non-loopback gateway URL: ${input}`);
+    throw new UsageError(`Refusing non-loopback gateway URL: ${redactUrlInput(input)}`);
   }
   return { origin: canonical, port };
 }

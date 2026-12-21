@@ -80,6 +80,62 @@ export function checkNodeVersion(versionString = process.versions.node) {
   };
 }
 
+function checkExtraPushDestinations(repoRoot) {
+  const list = gitRun(repoRoot, ['remote']);
+  if (list.status !== 0 || list.error || list.signal) return 'unable to list git remotes';
+  const names = list.stdout ? list.stdout.replace(/\n$/, '').split('\n').filter(Boolean) : [];
+  const allowed = new Set();
+  if (names.includes('origin')) allowed.add('origin');
+  if (names.includes('fork')) allowed.add('fork');
+  for (const name of names) {
+    if (name === 'origin' || name === 'fork') continue;
+    const urls = getPushUrls(repoRoot, name);
+    if (!urls || urls.length !== 1 || (urls[0] !== 'no_push' && !FORK_PUSH_RE.test(urls[0]))) {
+      return 'unapproved remote push destination configured';
+    }
+    allowed.add(name);
+  }
+  const checkConfiguredRef = key => {
+    const res = gitRun(repoRoot, ['config', '--get-all', '-z', '--', key]);
+    if (res.status === 1 && !res.error && !res.signal) return null;
+    if (res.status !== 0 || res.error || res.signal) return `unable to verify ${key}`;
+    for (const value of res.stdout.replace(/\0$/, '').split('\0')) {
+      if (!allowed.has(value)) return `${key} points to an unapproved remote`;
+    }
+    return null;
+  };
+  const pushDefaultIssue = checkConfiguredRef('remote.pushDefault');
+  if (pushDefaultIssue) return pushDefaultIssue;
+  const branchRes = gitRun(repoRoot, ['branch', '--show-current']);
+  const branch = branchRes.status === 0 && !branchRes.error && !branchRes.signal ? branchRes.stdout.trim() : '';
+  if (branch) {
+    const branchPushIssue = checkConfiguredRef(`branch.${branch}.pushRemote`);
+    if (branchPushIssue) return branchPushIssue;
+    const branchRemoteIssue = checkConfiguredRef(`branch.${branch}.remote`);
+    if (branchRemoteIssue) return branchRemoteIssue;
+  }
+  const commonRes = gitRun(repoRoot, ['rev-parse', '--git-common-dir']);
+  if (commonRes.status !== 0 || commonRes.error || commonRes.signal || !commonRes.stdout.trim()) {
+    return 'unable to resolve git common dir';
+  }
+  const commonDir = resolve(repoRoot, commonRes.stdout.trim());
+  for (const legacyDir of ['remotes', 'branches']) {
+    const legacyPath = join(commonDir, legacyDir);
+    try {
+      const st = lstatSync(legacyPath);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        return `legacy .git/${legacyDir} must be a regular directory`;
+      }
+      if (readdirSync(legacyPath).length > 0) {
+        return `legacy .git/${legacyDir} entries are not permitted`;
+      }
+    } catch (err) {
+      if (err?.code !== 'ENOENT') return `unable to inspect legacy .git/${legacyDir}`;
+    }
+  }
+  return null;
+}
+
 export function checkOriginRemote(repoRoot) {
   const urls = getPushUrls(repoRoot, 'origin');
   if (!urls) {
@@ -90,16 +146,31 @@ export function checkOriginRemote(repoRoot) {
       ? list.stdout.replace(/\n$/, '').split('\n')
       : [];
     if (list.status === 0 && !list.error && !list.signal && !names.includes('origin') &&
-        checkForkRemote(repoRoot).ok && runGateRemotes(repoRoot).ok)
+        checkForkRemote(repoRoot).ok && runGateRemotes(repoRoot).ok && !checkExtraPushDestinations(repoRoot))
       return { ok: true, state: 'absent', detail: 'absent (fork checkout)' };
     return { ok: false, state: 'missing', detail: 'origin remote not configured' };
   }
   if (urls.length !== 1) return { ok: false, state: 'multiple', detail: `origin has ${urls.length} push URLs (expected no_push)` };
   const ok = urls[0] === 'no_push';
+  if (!ok) {
+    return {
+      ok: false,
+      state: 'other',
+      detail: 'origin push URL is not locked to no_push',
+    };
+  }
+  const extraIssue = checkExtraPushDestinations(repoRoot);
+  if (extraIssue) {
+    return {
+      ok: false,
+      state: 'other',
+      detail: `origin is no_push, but ${extraIssue}`,
+    };
+  }
   return {
-    ok,
-    state: ok ? 'no_push' : 'other',
-    detail: ok ? 'no_push' : 'origin push URL is not locked to no_push',
+    ok: true,
+    state: 'no_push',
+    detail: 'no_push',
   };
 }
 

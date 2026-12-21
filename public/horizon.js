@@ -7,10 +7,13 @@ const need=(ok)=>{if(!ok)throw Error('Bad terrain fan geometry')};
 // Use one indexed mesh for both near and far. Do not add a skirt or join
 // interpolated terrain to native triangles at the old survey edge.
 export function horizonGeometry(input,decode){
+  need(input&&typeof input==='object'&&typeof decode==='function');
   const {v,count,indices,bytes,data}=input;
   need(v===1&&Number.isInteger(count)&&count>0&&count<=65536&&Number.isInteger(indices)&&
     indices>=count*18&&indices<=count*24&&Number.isInteger(bytes)&&bytes>=count*116&&bytes<=count*188);
   const packet=decode(data,bytes);
+  need(ArrayBuffer.isView(packet)&&packet.byteLength===bytes);
+  const view=new Uint8Array(packet.buffer,packet.byteOffset,packet.byteLength);
   const src=new DataView(packet.buffer,packet.byteOffset,packet.byteLength);
   const position=new Float32Array(count*27),uv=new Float32Array(count*18);
   const color=new Uint8Array(count*27),normal=new Uint16Array(count*27);
@@ -18,7 +21,7 @@ export function horizonGeometry(input,decode){
   let at=0,id=0;
   for(let i=0;i<count;i++){
     const x=src.getInt16(at,true),z=src.getInt16(at+2,true),span=src.getUint16(at+4,true);
-    const mask=packet[at+6],mode=packet[at+7];
+    const mask=view[at+6],mode=view[at+7];
     need((mask&170)===170&&mode<=2&&span>=4&&span<=8192&&!(span&(span-1))&&
       x>=-8192&&z>=-8192&&x+span<=8192&&z+span<=8192);
     let first=0,last=0;
@@ -34,7 +37,7 @@ export function horizonGeometry(input,decode){
       need(y>-1000&&y<1000&&n<0x40000000);
       position[3*t]=x+nx-6328;position[3*t+1]=y-75;position[3*t+2]=6422-z-nz;
       for(let j=0;j<3;j++){
-        color[3*t+j]=packet[b+6-j];
+        color[3*t+j]=view[b+6-j];
         normal[3*t+j]=Math.round(Math.max(0,((n>>(20-j*10))&1023)-1)*(65535/1022));
       }
       const pos=at+116+8*k;

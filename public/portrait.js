@@ -48,7 +48,7 @@ export function portrait({signal,model,host,status,left,right}) {
   function resize() {
     if (!visible || !renderer) return;
     const w=host.clientWidth,h=host.clientHeight;
-    if (!w || !h) return;
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w<=0 || h<=0) return;
     renderer.setSize(w,h,false);
     const aspect=w/h, span=Math.max(height*0.56,width*0.53/aspect);
     Object.assign(camera,{left:-span*aspect,right:span*aspect,top:span,bottom:-span});
@@ -70,12 +70,12 @@ export function portrait({signal,model,host,status,left,right}) {
     const context=canvas.getContext('webgl2',{antialias:true,alpha:true});
     if (!context) return;
     renderer=new THREE.WebGLRenderer({canvas,context,alpha:true,antialias:true});
-    renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+    renderer.setPixelRatio(Number.isFinite(devicePixelRatio)&&devicePixelRatio>0?Math.min(devicePixelRatio,2):1);
     host.replaceChildren(canvas);
     observer.observe(host);
     canvas.addEventListener('pointerdown',e=>{
       if (e.button!==0) return;
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
       drag={id:e.pointerId,start:e.clientX,angle};
     },{signal});
     canvas.addEventListener('pointermove',e=>{

@@ -8,7 +8,7 @@ const normalize=v=>scale(v,1/Math.max(1,...v));
 
 export function environmentFrame(env,rgba,elapsed=0){
   if(!env || rgba?.length!==10240 || !Number.isFinite(elapsed) ||
-    !(env.cycle>0 && Number.isFinite(env.cycle)) || !Number.isFinite(env.seconds))return;
+    !(env.cycle>0 && Number.isFinite(env.cycle)) || !Number.isFinite(env.seconds) || env.seconds<0)return;
   // GroundEnvironment::computeNormalizedTimeRatio and getTime. Native time
   // allocates 70% to daylight but exactly half the palette to each phase.
   const t=f(((env.seconds+(env.locked?0:Math.max(0,elapsed)))%env.cycle)/env.cycle);
@@ -104,7 +104,7 @@ export function worldSky({THREE,scene,sun,hemi,ambient,texture,redraw,now=()=>pe
     // These directional transforms move continuously between the stepped
     // ramp samples. Offsets are relative to the current target for shadows.
     if(lamps){
-      sun.position.fromArray(q.main).multiplyScalar(100).add(sun.target.position);
+      if(sun.target?.position)sun.position.fromArray(q.main).multiplyScalar(100).add(sun.target.position);
       bounce.position.fromArray(q.bounce);
     }
     if(q.index!==last){

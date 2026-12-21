@@ -24,6 +24,14 @@ function formatStatus(res) {
   return String(res.status);
 }
 
+function redactSecrets(text) {
+  return String(text || '')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
+    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
+    .replace(/(Authorization:\s*(?:Basic|Bearer|token)\s+)\S+/gi, '$1[REDACTED]');
+}
+
 function run(cmd, args, { allowFail = false } = {}) {
   const res = spawnSync(cmd, args, {
     cwd: repoRoot,
@@ -32,7 +40,7 @@ function run(cmd, args, { allowFail = false } = {}) {
     maxBuffer: 16 * 1024 * 1024,
   });
   if ((res.status !== 0 || res.error || res.signal) && !allowFail) {
-    throw Error(`${cmd} ${args.join(' ')} failed (${formatStatus(res)}):\n${res.stdout || ''}\n${res.stderr || ''}`);
+    throw Error(redactSecrets(`${cmd} ${args.join(' ')} failed (${formatStatus(res)}):\n${res.stdout || ''}\n${res.stderr || ''}`));
   }
   return res;
 }
@@ -49,7 +57,7 @@ function ensureNoRebaseInProgress() {
 function abortRebase() {
   const res = run('git', ['rebase', '--abort'], { allowFail: true });
   if (res.status !== 0 || res.error || res.signal) {
-    return `\nWARNING: git rebase --abort failed (${formatStatus(res)}): ${(res.stderr || res.stdout || '').trim()}`;
+    return `\nWARNING: git rebase --abort failed (${formatStatus(res)}): ${redactSecrets((res.stderr || res.stdout || '').trim())}`;
   }
   return '';
 }
@@ -61,11 +69,24 @@ function updateLocalFlywheelBranch(head) {
 }
 
 function parseMsg(argv) {
-  const i = argv.indexOf('--message');
-  if (i !== -1 && argv[i + 1]) return argv[i + 1];
-  const j = argv.indexOf('-m');
-  if (j !== -1 && argv[j + 1]) return argv[j + 1];
-  return null;
+  let shortMsg = null;
+  let longMsg = null;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--message') {
+      const val = argv[i + 1];
+      if (val && val.trim()) longMsg = val;
+      i++;
+    } else if (a.startsWith('--message=')) {
+      const val = a.slice('--message='.length);
+      if (val && val.trim()) longMsg = val;
+    } else if (a === '-m') {
+      const val = argv[i + 1];
+      if (val && val.trim()) shortMsg = val;
+      i++;
+    }
+  }
+  return longMsg ?? shortMsg;
 }
 
 function checkDestinations() {
@@ -166,7 +187,7 @@ function main() {
   const forkMain = run('git', ['rev-parse', 'fork/main']).stdout.trim();
   const mb = run('git', ['merge-base', '--is-ancestor', forkMain, before], { allowFail: true });
   if (mb.error || mb.signal || (mb.status !== 0 && mb.status !== 1)) {
-    throw Error(`git merge-base --is-ancestor failed (${formatStatus(mb)}):\n${mb.stdout || ''}\n${mb.stderr || ''}`);
+    throw Error(redactSecrets(`git merge-base --is-ancestor failed (${formatStatus(mb)}):\n${mb.stdout || ''}\n${mb.stderr || ''}`));
   }
   const isAncestor = mb.status === 0;
   let rebased = false;
@@ -174,7 +195,7 @@ function main() {
     const rb = run('git', ['rebase', 'fork/main'], { allowFail: true });
     if (rb.status !== 0 || rb.error || rb.signal) {
       const warn = abortRebase();
-      throw Error(`Rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}${warn}`);
+      throw Error(redactSecrets(`Rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}${warn}`));
     }
     rebased = true;
   }
@@ -192,12 +213,12 @@ function main() {
       checkDestinations();
       const pushHd = run('git', ['push', 'fork', `${head}:refs/heads/hd-remaster-64bit`], { allowFail: true });
       if (pushHd.status !== 0 || pushHd.error || pushHd.signal) {
-        throw Error(`Partial push: fork/main was already pushed to ${short}, but git push fork ${head}:refs/heads/hd-remaster-64bit failed (${formatStatus(pushHd)}):\n${pushHd.stdout || ''}\n${pushHd.stderr || ''}`);
+        throw Error(redactSecrets(`Partial push: fork/main was already pushed to ${short}, but git push fork ${head}:refs/heads/hd-remaster-64bit failed (${formatStatus(pushHd)}):\n${pushHd.stdout || ''}\n${pushHd.stderr || ''}`));
       }
       try {
         updateLocalFlywheelBranch(head);
       } catch (err) {
-        throw Error(`Remote push complete (${short} -> fork/main & fork/hd-remaster-64bit), but updating local/akilleez-flywheel failed: ${err.message}`);
+        throw Error(redactSecrets(`Remote push complete (${short} -> fork/main & fork/hd-remaster-64bit), but updating local/akilleez-flywheel failed: ${err.message}`));
       }
       console.log(`flywheel:ship: PUSHED ${short} -> fork/main & fork/hd-remaster-64bit (rebased=${rebased}, attempts=${attempts}, origin=${originState})`);
       break;
@@ -205,13 +226,13 @@ function main() {
     const err = (pushMain.stderr || '') + (pushMain.stdout || '');
     const isRace = !pushMain.error && !pushMain.signal && /(?:non-fast-forward|fetch first)/i.test(err);
     if (!isRace || attempts >= 3) {
-      throw Error(`git push fork ${head}:refs/heads/main failed (${formatStatus(pushMain)}):\n${err}`);
+      throw Error(redactSecrets(`git push fork ${head}:refs/heads/main failed (${formatStatus(pushMain)}):\n${err}`));
     }
     run('git', ['fetch', 'fork']);
     const rb = run('git', ['rebase', 'fork/main'], { allowFail: true });
     if (rb.status !== 0 || rb.error || rb.signal) {
       const warn = abortRebase();
-      throw Error(`Retry rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}${warn}`);
+      throw Error(redactSecrets(`Retry rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}${warn}`));
     }
     rebased = true;
   }

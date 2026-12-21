@@ -7,12 +7,14 @@ const requireGrid=ok=>{if(!ok)throw Error('Incomplete terrain data');};
 const key=(x,z)=>x*65536+z;
 const index=(x,w)=>x>=0 ? Math.floor(Math.fround(x/w)) : Math.ceil(Math.fround(x/w))-1;
 
-export function landscapeGrid({chunkWidth:w,tilesPerChunk:t,size:n,chunks,surface,water}) {
+export function landscapeGrid(input) {
+  requireGrid(input&&typeof input==='object');
+  const {chunkWidth:w,tilesPerChunk:t,size:n,chunks,surface,water}=input;
   requireGrid(Number.isFinite(w)&&w>0&&Number.isInteger(t)&&t>0&&t<=64&&n===2*t+1&&
     Array.isArray(chunks)&&chunks.length>0&&chunks.length<=65*65&&chunks.length*n*n<=1500000);
   const lookup=new Map();
   for(const c of chunks){
-    requireGrid(Number.isInteger(c.cx)&&Number.isInteger(c.cz)&&Math.abs(c.cx)<32768&&Math.abs(c.cz)<32768&&
+    requireGrid(c&&typeof c==='object'&&Number.isInteger(c.cx)&&Number.isInteger(c.cz)&&Math.abs(c.cx)<32768&&Math.abs(c.cz)<32768&&
       c.poles?.length===n*n&&c.poles.every(Number.isFinite)&&!lookup.has(key(c.cx,c.cz))&&
       (!c.excluded||c.excluded.length===t*t));
     lookup.set(key(c.cx,c.cz),c);
@@ -130,14 +132,14 @@ export function worldLandscape({THREE,scene,sun,hemi,ambient,action,texture,reso
     else g.material.dispose();
   }
   function sync(items){
-    dynamic=new Set(items.filter(o=>o.model&&o.position).map(positionKey));
+    dynamic=new Set((Array.isArray(items)?items:[]).filter(o=>o?.model&&Array.isArray(o.position)).map(positionKey));
     for(const [id,item] of active)if(item.node)item.node.visible=!dynamic.has(id);
   }
   function surroundings(rows,x,z,rev){
     const retained=new Set();
     const queue=[];
-    for(const item of rows){
-      if(!item?.model||!item.position?.every(Number.isFinite))continue;
+    for(const item of (Array.isArray(rows)?rows:[])){
+      if(!item?.model||!Array.isArray(item.position)||item.position.length<3||!item.position.every(Number.isFinite))continue;
       const id=positionKey(item);
       if(retained.has(id))continue;
       retained.add(id);

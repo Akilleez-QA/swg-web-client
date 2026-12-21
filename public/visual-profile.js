@@ -27,8 +27,8 @@ const economy=Object.freeze({...remaster,contactRays:0,maxAnisotropy:4,mirrorLim
 // Keep the presented image through asynchronous compositing. Restrict the
 // extra storage to the affected path, including at reduced preview scales.
 export function sceneContext(profile,outdoorPreview) {
-  const options={antialias:profile.antialias,alpha:false};
-  if(outdoorPreview && profile.hd && profile.antialias)options.preserveDrawingBuffer=true;
+  const options={antialias:!!profile?.antialias,alpha:false};
+  if(outdoorPreview && profile?.hd && profile.antialias)options.preserveDrawingBuffer=true;
   return options;
 }
 
@@ -64,7 +64,7 @@ export function previewRatio(profile,width,height,dpr) {
 // on desktop. On narrower windows retain the 4:3 vertical framing and crop
 // horizontally, avoiding an impossible vertical angle in portrait mode.
 export function projectView(camera, aspect, profile, lock) {
-  const ratio = Math.max(.1, aspect || 1);
+  const ratio = Math.max(.1, Number.isFinite(aspect) && aspect > 0 ? aspect : 1);
   const degree = Math.PI / 180;
   camera.aspect = ratio;
   if (lock) {
@@ -86,7 +86,10 @@ export const fallbackChase=Object.freeze({
   stops:chaseStops, start:3, first:.5, anchor:Object.freeze([.4,1.7,0])
 });
 export function nextChase(index,delta,stops=chaseStops) {
-  return Math.max(0, Math.min(stops.length-1, index + Math.sign(delta)));
+  if(!Array.isArray(stops)||!stops.length)return 0;
+  const base=Number.isFinite(index)?index:0;
+  const step=Number.isFinite(delta)?Math.sign(delta):0;
+  return Math.max(0, Math.min(stops.length-1, base + step));
 }
 
 // Original client moves to the shoulder first, then pitches and moves

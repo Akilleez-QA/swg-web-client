@@ -39,6 +39,7 @@ const locator=[
 ];
 
 export function socketMounts(THREE,geo,cell){
+  if(!geo?.attributes)return [];
   const {position,uv}=geo.attributes;
   const shape=mounts.get(position?.count);
   if(!shape || cell!==shape[0] || position.count!==uv?.count || !geo.index)return [];
@@ -157,7 +158,7 @@ const fragmentShader=`
 `;
 
 export function addSockets(THREE,body,cell,segments=48){
-  if(segments!==24 && segments!==48)return;
+  if(!body?.geometry||(segments!==24 && segments!==48))return;
   const mounts=socketMounts(THREE,body.geometry,cell);
   if(!mounts.length)return;
   const bored=markSeats(THREE,body,mounts);

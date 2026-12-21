@@ -241,6 +241,43 @@ async function runGateTests(repoRoot) {
 async function runGateNativeProbe() {
   const root = mkdtempSync(join(tmpdir(), 'swg-flywheel-'));
   let srv;
+  let closePromise = null;
+  let interruptedSignal = null;
+  const cleanupTmp = () => {
+    try { rmSync(root, { recursive: true, force: true }); } catch {}
+  };
+  const closeServer = () => {
+    if (closePromise) return closePromise;
+    if (!srv) return Promise.resolve();
+    const s = srv;
+    srv = null;
+    if (!s.listening) {
+      try { s.closeAllConnections?.(); } catch {}
+      closePromise = Promise.resolve();
+      return closePromise;
+    }
+    closePromise = new Promise(ok => s.close(() => ok()));
+    try { s.closeAllConnections?.(); } catch {}
+    return closePromise;
+  };
+  const exitIfInterrupted = () => {
+    if (!interruptedSignal) return;
+    process.exit(interruptedSignal === 'SIGINT' ? 130 : 143);
+  };
+  const onSignal = sig => {
+    const first = !interruptedSignal;
+    if (first) interruptedSignal = sig;
+    if (!first) {
+      cleanupTmp();
+      process.exit(interruptedSignal === 'SIGINT' ? 130 : 143);
+    }
+    closeServer().finally(() => {
+      cleanupTmp();
+      exitIfInterrupted();
+    });
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
   try {
     const app = join(root, 'app'), game = join(root, 'game');
     mkdirSync(app); mkdirSync(game);
@@ -271,8 +308,16 @@ async function runGateNativeProbe() {
       requireAssets: async () => ({ edition }),
       status: async () => ({ ready: true, folder: game, edition }),
     };
+    if (interruptedSignal) return { ok: false, checks: {} };
     srv = gateway({ host: '127.0.0.1', port: 41002 }, gameApi, { native: { appDir: app, present: 'draw' } });
-    await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
+    await new Promise((ok, bad) => {
+      const onError = err => bad(err);
+      srv.once('error', onError);
+      srv.listen(0, '127.0.0.1', () => {
+        srv?.off('error', onError);
+        ok();
+      });
+    });
     const port = srv.address().port;
 
     const checks = {};
@@ -339,8 +384,11 @@ async function runGateNativeProbe() {
     const ok = Object.values(checks).every(Boolean);
     return { ok, checks };
   } finally {
-    if (srv) { srv.closeAllConnections?.(); await new Promise(ok => srv.close(() => ok())); }
-    rmSync(root, { recursive: true, force: true });
+    await closeServer();
+    cleanupTmp();
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    exitIfInterrupted();
   }
 }
 
