@@ -323,7 +323,8 @@ export async function boot(doc = document) {
   };
   try {
   const status = doc.getElementById('status');
-  const say = (text, state) => setNativeStatus(status, text, state);
+  let notice = '';
+  const say = (text, state) => setNativeStatus(status, text + notice, state);
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated.');
   const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json'));
   if (!config.ready) throw Error('Choose a game folder in the web client first.');
@@ -338,6 +339,7 @@ export async function boot(doc = document) {
     ? await telemetry.measure('manifestMs', () =>
         getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId }))
     : null;
+  if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
   // #canvas is the HWND: the only visible, focusable element. In present=draw the
@@ -364,6 +366,10 @@ export async function boot(doc = document) {
     onAbort: what => { stopHaptics(); save(); say('The native client stopped: ' + what, 'error'); },
   }));
   telemetry.setMemory64(detectMemory64(Module));
+  const adapter = hasArchiveExports(Module);
+  if (catalog && !adapter &&
+      ['_swg_archive_add', '_swg_archive_seal', '_swg_archive_count'].some(key => typeof Module[key] === 'function'))
+    throw Error('The native archive adapter is incomplete. Use a matching client build.');
   const FS = Module.FS;
   FS.mkdir('/swg');
   const inputs = {};
@@ -391,13 +397,18 @@ export async function boot(doc = document) {
   haptics = createHapticsController();
   haptics.bindModuleHaptics(Module);
   globalThis.addEventListener?.('pagehide', () => { stopHaptics(); save(); });
-  if (catalog && hasArchiveExports(Module)) {
+  if (catalog && adapter) {
     await telemetry.measure('archiveBindMs', () => bindArchives(Module, catalog, info => {
       telemetry.setMemory64(info.memory64);
       telemetry.setArchiveCount(info.archiveCount);
     }));
-  } else console.warn('native client: this build has no archive exports; TRE archives are not bound');
+  }
   await confirmSelection();
+  if (!catalog || !adapter) {
+    notice = catalog ? ' This build has no game archive adapter.' : ' No game archive catalog was supplied.';
+    doc.title = 'SWG native client — game archives unavailable';
+    console.warn('native client:' + notice + ' TRE archives are not bound.');
+  }
   FS.chdir('/swg');
   say('Running (' + config.edition + ').', 'running');
   publishTelemetry();

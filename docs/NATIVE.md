@@ -53,7 +53,9 @@ manifest. Then it instantiates the module with the display options above and
 into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed archive catalog (`_swg_archive_add` /
 `_seal`), changes directory to `/swg` and calls `callMain(['--','@custom.cfg','@remaster_gfx.cfg'])`. The stock cfgs
 carry their own `searchTOC`/`searchTree` keys, so no second SharedFile section is merged. A build without the archive
-exports, such as the current master boot build, still boots but gets a console warning: TRE archives are not bound.
+exports can still boot. With no adapter or no catalog, the browser tab indicates that game archives are unavailable
+and the console and exit message give the reason. This does not verify game data access. With a supplied catalog,
+an incomplete adapter or a failed archive registration stops startup before the native client runs.
 The profile is synced out on exit and on `pagehide`.
 
 ## Security model
