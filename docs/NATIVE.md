@@ -243,8 +243,9 @@ Each address gets a separate cache in `.swg-feeds` under the native app.
 A feed takes precedence over the local selection. If the host is
 unreachable or the next release fails verification, the gateway uses the
 last verified selection for that address. On the first launch it uses the
-installed files. A damaged active cache stops that launch. Close all tabs
-and the gateway before moving a damaged cache aside. A publisher can
+installed files. If the update cache is missing or damaged, a warning
+appears and the client uses the installed files. Close all tabs and the
+gateway before moving a damaged cache aside. A publisher can
 withdraw an update by publishing a valid empty index.
 
 Only enable this for a publisher you trust to supply native game assets.

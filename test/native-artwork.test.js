@@ -75,7 +75,7 @@ function fixture(t, flags = 7, options = {}) {
     renameSync(join(store, 'pending'), join(store, 'active.json'));
   }
   const read = item => get('archive/' + item.id, undefined, 'bytes=0-' + (item.bytes - 1));
-  return { launch, get, row, read, publish, state, blobs };
+  return { launch, get, row, read, publish, state, blobs, appDir };
 }
 
 test('a browser refresh changes the model and texture without disturbing running tabs', async t => {
@@ -258,4 +258,65 @@ test('feed URLs come from local configuration, and a short, large or redirected 
     assert.deepEqual(calls, [artworkUrl + 'active.json']);
     assert.deepEqual((await read(JSON.parse(response.data).loose[0])).data, texture(1));
   }
+});
+
+test('a late update from a previous HD launch cannot roll back the next launch', async t => {
+  const artworkUrl = 'https://art.example.test/';
+  let revision = 5, signal, unblock;
+  const busy = new Promise(resolve => { signal = resolve; });
+  const paused = new Promise(resolve => { unblock = resolve; });
+  const content = new Map();
+  const { launch, state, read } = fixture(t, 7, { artworkUrl, async artworkFetch(url) {
+    if (!revision) throw Error('offline');
+    if (url.pathname !== '/active.json') return new Response(content.get(url.pathname));
+    const data = texture(revision);
+    const entry = { name: image, bytes: data.length, sha256: digest(data) };
+    content.set('/blobs/' + entry.sha256, data);
+    if (revision === 6) { signal(); await paused; }
+    return new Response(index([entry]));
+  } });
+  assert.deepEqual((await launch()).artwork, ['current', '1']);
+  revision = 6;
+  const old = launch();
+  await busy;
+  state.edition = 'historical';
+  assert.equal((await launch()).artwork, undefined);
+  state.edition = 'hd';
+  revision = 7;
+  const latest = await launch();
+  assert.deepEqual(latest.artwork, ['current', '1']);
+  unblock();
+  assert.equal((await old).status, 409);
+  revision = 0;
+  const offline = await launch();
+  assert.deepEqual(offline.artwork, ['offline', '1']);
+  assert.deepEqual((await read(JSON.parse(offline.data).loose[0])).data, texture(7));
+});
+
+test('an unavailable or corrupt feed cache leaves installed files playable', async t => {
+  const artworkUrl = 'https://art.example.test/';
+  const data = texture(9);
+  const entry = { name: image, bytes: data.length, sha256: digest(data) };
+  let requests = 0;
+  const { launch, read, appDir, publish, row } = fixture(t, 7, { artworkUrl, async artworkFetch(url) {
+    requests++;
+    return new Response(url.pathname === '/active.json' ? index([entry]) : data);
+  } });
+  publish([row(image, texture(4))]);
+  const parent = join(appDir, '.swg-feeds');
+  writeFileSync(parent, 'no cache directory here');
+  const initial = await launch();
+  assert.deepEqual(initial.artwork, ['offline', '0']);
+  assert.deepEqual((await read(JSON.parse(initial.data).loose[0])).data, texture(1));
+  assert.equal(requests, 0);
+  rmSync(parent);
+  const current = await launch();
+  assert.deepEqual(current.artwork, ['current', '1']);
+  const active = JSON.parse(current.data).loose[0];
+  assert.deepEqual((await read(active)).data, data);
+  writeFileSync(join(parent, digest(artworkUrl), '.swg-artwork', 'blobs', entry.sha256), texture(11));
+  assert.equal((await read(active)).status, 409);
+  const damaged = await launch();
+  assert.deepEqual(damaged.artwork, ['offline', '0']);
+  assert.deepEqual((await read(JSON.parse(damaged.data).loose[0])).data, texture(1));
 });
