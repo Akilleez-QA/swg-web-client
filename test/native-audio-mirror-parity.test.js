@@ -17,6 +17,7 @@ const FUNCTIONAL_MIRROR_PAIRS = [
   'engine/client/library/clientAudio/src/win32/GameAudio.h',
   'engine/client/library/clientAudio/src/win32/GameAudioMilesPan.h',
   'engine/client/library/clientAudio/src/win32/GameAudioMilesSpeakers.h',
+  'engine/client/library/clientAudio/src/win32/GameAudioWebAudio.cpp',
   'engine/client/library/clientAudio/src/win32/GameAudioWebAudio.h',
   'engine/client/library/clientGraphics/src/Bink/MovieAudio.h',
   'engine/client/library/clientGraphics/src/Bink/MovieAudioStream.cpp',
@@ -83,13 +84,13 @@ function discoverMirrorPairs() {
   return found.sort();
 }
 
-test('native mirror layout matches the 14 known normalized pairs (13 functional + 1 comment-only)', () => {
-  assert.equal(FUNCTIONAL_MIRROR_PAIRS.length, 13);
+test('native mirror layout matches the 15 known normalized pairs (14 functional + 1 comment-only)', () => {
+  assert.equal(FUNCTIONAL_MIRROR_PAIRS.length, 14);
   assert.equal(COMMENT_ONLY_MIRROR_PAIRS.length, 1);
   assert.deepEqual(discoverMirrorPairs(), ALL_MIRROR_PAIRS);
 });
 
-test('all 13 functional clientAudio and Bink mirror pairs are byte-identical', () => {
+test('all 14 functional clientAudio and Bink mirror pairs are byte-identical', () => {
   const mismatches = [];
   for (const norm of FUNCTIONAL_MIRROR_PAIRS) {
     const platRel = platformPathFor(norm);
