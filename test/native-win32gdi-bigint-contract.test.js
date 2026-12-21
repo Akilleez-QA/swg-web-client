@@ -367,6 +367,10 @@ function tokenizeJs(js, baseLine = 1) {
       i++;
       continue;
     }
+    if (ch === '#' && (i === 0 || js[i - 1] === '\n')) {
+      while (i < len && js[i] !== '\n') i++;
+      continue;
+    }
     if (ch === '/' && js[i + 1] === '/') {
       i += 2;
       while (i < len && js[i] !== '\n') i++;
