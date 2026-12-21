@@ -11,27 +11,32 @@ import { opcode } from '../lib/login.js';
 
 const READ = (rel) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
 
+// A preceding suite may already have imported the real world and viewport.
+// Give this fixture its own module identity in both the client and direct imports.
+const CLIENT_FIXTURE_URL = new URL('../public/client.js?f5538-fixture', import.meta.url).href;
+const INVENTORY_FIXTURE_URL = new URL('../public/inventory.js?f5538-fixture', import.meta.url).href;
+const WORLD_FIXTURE_URL = new URL('../public/world.js?f5538-fixture', import.meta.url).href;
 const VIEWPORT_STUB_URL = 'data:text/javascript,' + encodeURIComponent(
   'export function viewport() { return { model: async () => null, previewOutfit() {}, pause() {}, phase() {}, environment() {}, receive() {} }; }',
 );
 const PORTRAIT_STUB_URL = 'data:text/javascript,' + encodeURIComponent(
   'export function portrait() { return { show() {}, hide() {}, clear() {}, update() {}, set() {}, render() {}, dispose() {} }; } export function createPortrait() { return portrait(); }',
 );
-const THREE_STUB_URL = 'data:text/javascript,' + encodeURIComponent(
-  'export const MathUtils = { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) }; export default {};',
-);
 
 async function importWithPublicStubs(specifier) {
   const hooks = registerHooks({
     resolve(spec, context, nextResolve) {
-      if (spec === './viewport.js' && context.parentURL?.endsWith('/public/world.js')) {
+      if (spec === './world.js' && context.parentURL === CLIENT_FIXTURE_URL) {
+        return { url: WORLD_FIXTURE_URL, shortCircuit: true };
+      }
+      if (spec === './inventory.js' && context.parentURL === WORLD_FIXTURE_URL) {
+        return { url: INVENTORY_FIXTURE_URL, shortCircuit: true };
+      }
+      if (spec === './viewport.js' && context.parentURL === WORLD_FIXTURE_URL) {
         return { url: VIEWPORT_STUB_URL, shortCircuit: true };
       }
-      if (spec === './portrait.js' || spec === './three.module.js') {
-        return {
-          url: spec === './portrait.js' ? PORTRAIT_STUB_URL : THREE_STUB_URL,
-          shortCircuit: true,
-        };
+      if (spec === './portrait.js' && context.parentURL === INVENTORY_FIXTURE_URL) {
+        return { url: PORTRAIT_STUB_URL, shortCircuit: true };
       }
       return nextResolve(spec, context);
     },
@@ -586,7 +591,7 @@ test('public/client.js: reset() aborts openFolder, stale loadRoster cannot resur
   };
 
   try {
-    await importWithPublicStubs('../public/client.js?f5538=' + Date.now());
+    await importWithPublicStubs(CLIENT_FIXTURE_URL);
     await new Promise((r) => setTimeout(r, 10));
 
     // explainPreview must not display NaN dimensions.
@@ -675,7 +680,7 @@ test('public/world.js: slash command ignores post-abort resolution and stream ca
 
   let enterWorld;
   try {
-    ({ enterWorld } = await importWithPublicStubs('../public/world.js'));
+    ({ enterWorld } = await importWithPublicStubs(WORLD_FIXTURE_URL));
     let returned = false;
     const enterPromise = enterWorld({
       character: { id: '1', name: 'Pilot', galaxyId: 1 },
@@ -685,7 +690,8 @@ test('public/world.js: slash command ignores post-abort resolution and stream ca
       target: { host: '127.0.0.1', port: 49153 },
       onReturn() { returned = true; },
     });
-    await new Promise((r) => setTimeout(r, 20));
+    // Observe startup errors immediately so fixture cleanup runs before the next test.
+    await Promise.race([enterPromise, new Promise((r) => setTimeout(r, 20))]);
     assert.equal(get('phase').textContent, 'In world');
 
     // Submit a slash command, then abort the world session before /api/action resolves.

@@ -29,7 +29,7 @@ four variables into child processes they spawn.
 | Script | `npm` Alias | Exit Codes | Mutation Guarantee | Purpose |
 | --- | --- | --- | --- | --- |
 | `tools/activity-graphic.mjs` | *(none — library)* | N/A | Read-only | Offline SVG report renderer used by `flywheel-activity.mjs`. |
-| `tools/check-native-presentation.mjs` | *(none)* | `0`, `1` | Read-only | Offline diagnostic catching stalled gameplay presentation from timestamped display counters. |
+| `tools/check-native-presentation.mjs` | *(none)* | `0`, `1`, `2` | Read-only | Offline diagnostic catching stalled gameplay presentation from timestamped display counters. |
 | `tools/check-native-refresh.mjs` | *(none)* | `0`, `1` | Temp-only | Opt-in headless browser refresh/Memory64 boot check. |
 | `tools/check-native-viewport.mjs` | *(none)* | `0`, `1` | Temp-only | Headless Chromium layout/viewport regression for `/native/`. |
 | `tools/check-release-artwork.mjs` | *(none)* | `0`, `1` | Temp-only | Opt-in integration check against pinned public Theed members. |
@@ -222,6 +222,19 @@ above.
 ---
 
 ## Assets, Pin Generation & Browser Regression
+
+### `tools/check-native-presentation.mjs`
+
+Run `node tools/check-native-presentation.mjs < samples.json` on a continuous gameplay window
+that you have confirmed separately. Supply a JSON array of `[timestamp, screenSnapshot]` pairs
+from one active display, up to 1 MiB and 10,000 samples. Use milliseconds or UTC timestamps
+with millisecond precision. Sample every five seconds for at least 15 seconds. Exclude loading,
+resizes and restarts.
+
+The command returns a JSON summary. Exit `0` requires the shown count to advance without new
+display errors, gaps over 7.5 seconds or a sampled stall of 10 seconds or more. Exit `1` means
+the measurement failed or was insufficient. Exit `2` indicates unreadable, malformed or
+oversized input. This check measures delivery only. Inspect the actual frames for image quality.
 
 ### `tools/check-native-viewport.mjs`
 
