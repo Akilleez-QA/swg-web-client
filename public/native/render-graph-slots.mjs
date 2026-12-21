@@ -1,5 +1,5 @@
 // Zero-dependency, browser-safe WebGL2 render-graph slot registry and validator.
-// Intended to live at public/native/render-graph-slots.mjs and be served at /native/render-graph-slots.mjs.
+// Intended to live at public/native/render-graph-slots.mjs and be served at /native/native-render-graph-slots.mjs.
 // Source of truth: wave5/engine_41_shader_registry_v2/render_graph_v2.json (schema 2.0.0, worker E5-41).
 // Safe to import in browsers and Node tests without DOM, WebGL, or Node built-in APIs.
 

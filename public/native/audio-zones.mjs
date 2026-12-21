@@ -1,5 +1,5 @@
 // Zero-dependency, browser-safe WebAudio reverb & footstep surface helper.
-// Intended to live at public/native/audio-zones.mjs and be served at /native/audio-zones.mjs.
+// Intended to live at public/native/audio-zones.mjs and be served at /native/native-audio-zones.mjs.
 // Incorporates E5-32 verified parity fixes:
 //   1. mapEfxToWebAudio() clamps derived ConvolverNode wet/early/dry gains into [0, 1]
 //      (prevents clipping on RT_underWater=2.2656, RT_bathRoom=1.0464, RT_sewerPipe=1.0464).

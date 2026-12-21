@@ -16,6 +16,7 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | `pbr_materials.json` validator and material profile resolver | Standalone helper | `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | WebGL2 render-graph texture-unit, UBO, and pass-DAG registry/validator (schema `2.0.0`) | Standalone helper | `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` |
+| `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | WebGL2 render-graph v3 registry, VRAM budget tables, and DAG validator (schema `3.0.0`) | Standalone helper | `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | Float64 WebGL2 frustum culling, conservative Hi-Z pyramid, and 64-bit `BigInt` sort keys | Standalone helper | `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` |
 
 Companion static assets in `public/native/`:
@@ -83,6 +84,16 @@ Frozen WebGL2 render-graph slot contract and binding validator (schema `2.0.0`):
   - Functions: `validatePassBindings`
 - **Tests:** `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js`
 
+### `public/native/render-graph-v3.mjs` — `/native/native-render-graph-v3.mjs`
+
+Frozen WebGL2 Render Graph v3 registry, VRAM budget tables, and DAG validator (schema `3.0.0`, superseding schema `2.0.0` for the 19-module shader pack): 16 guaranteed texture-image units (`0..15`), 36 `std140` UBO entries across slots `0..23` (`0..18` dedicated, `19` reserved for `IblShBlock` / `256 B`, `20..23` stage-disjoint; 35 active = `7,760 B`), a 23-pass acyclic DAG (`P01_CSM_ShadowAtlas` through `P23_Bloom_AE_Tonemap_CAS`), and 29-target VRAM budgets for `1080p`, `1440p`, and `4k`. `validateGraphV3()` checks hardware limits, texture-unit bounds/collisions/sampler types, UBO limits/layout/size/stage-disjoint ownership/slot `19` reservation, DAG acyclicity and ordering (Kahn topological sort), and VRAM tier sums across camelCase, raw snake_case, or bare pass-array inputs.
+
+- **Exports (26):**
+  - Constants: `DEDICATED_UBO_SLOTS`, `HARDWARE_LIMITS_V3`, `MAX_TEXTURE_UNITS` (`16`), `MAX_UBO_BINDINGS` (`24`), `MODULE_IDS_V3`, `RENDER_GRAPH_V3`, `RENDER_GRAPH_V3_PASSES`, `RENDER_GRAPH_V3_PASS_BY_ID`, `RENDER_GRAPH_V3_SCHEMA_VERSION` (`"3.0.0"`), `RENDER_GRAPH_V3_SOURCE_SHA256`, `RENDER_GRAPH_V3_SUPERSEDES`, `RENDER_GRAPH_V3_TARGET_API` (`"WebGL2 / GLSL ES 3.00"`), `RENDER_GRAPH_V3_WORKER`, `RESERVED_IN_PROGRESS_MODULES_V3`, `RESERVED_UBO_SLOTS`, `STAGE_DISJOINT_UBO_SLOTS`, `TEXTURE_UNITS_V3`, `TEXTURE_UNIT_V3_BY_RESOURCE`, `UBO_BINDINGS_V3`, `UBO_BINDINGS_V3_BY_SLOT`, `UBO_BINDING_V3_BY_NAME`, `VERIFICATION_TOTALS_V3`, `VRAM_BUDGETS_V3`, `VRAM_RESERVED_E5_54_V3`
+  - Functions: `getVramBudgetV3`, `validateGraphV3`
+- **Notes:** Preserves one non-fatal upstream `resource-alias` warning on `P06_Clouds_NightSky` unit `0` (`mat_slot_0_or_atmos_sky` vs canonical `mat_slot_0`); `validateGraphV3()` returns `ok: true` with `errors: []`.
+- **Tests:** `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js`
+
 ### `public/native/frustum-hiz-cull.mjs` — `/native/native-frustum-hiz-cull.mjs`
 
 CPU/browser-safe Float64 geometry, culling, and draw-batch sorting module aligned with WebGL2 GLSL ES 3.00 clip space (column-major matrices, NDC Z in `[-1, 1]`). Provides Gribb-Hartmann 6-plane frustum extraction (with an explicit `ndcDepthMode` option), conservative sphere/AABB/point frustum tests, an odd/NPOT-safe conservative `HiZPyramid` (supporting standard and reversed-Z depth), distance and screen-space pixel-size culling, exact 64-bit unsigned `BigInt` sort keys (opaque front-to-back, transparent/additive/overlay back-to-front), and a unified `cullSceneBatch()` pipeline outputting `BigUint64Array` keys.
@@ -111,6 +122,8 @@ node --test --test-isolation=none \
   test/native-pbr-profile-route.test.js \
   test/native-render-graph-slots.test.js \
   test/native-render-graph-slots-route.test.js \
+  test/native-render-graph-v3.test.js \
+  test/native-render-graph-v3-route.test.js \
   test/native-frustum-hiz-cull.test.js \
   test/native-frustum-hiz-route.test.js
 ```

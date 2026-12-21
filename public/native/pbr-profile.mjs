@@ -1,5 +1,5 @@
 // Zero-dependency, browser-safe PBR material sidecar resolver & validator.
-// Intended to live at public/native/pbr-profile.mjs and be served at /native/pbr-profile.mjs.
+// Intended to live at public/native/pbr-profile.mjs and be served at /native/native-pbr-profile.mjs.
 // Incorporates E5-46 verified parity fixes for pbr_materials.json (schema v1):
 //   1. Clamps roughness strictly to [0.045, 1.0] (E5-25 safe range), never E5-10's
 //      [0.32, 0.90] legacy clamp which clips 6 families and 23/33 curated overrides
