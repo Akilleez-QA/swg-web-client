@@ -377,7 +377,7 @@ test('generate-native-pins.mjs: usage/error exits and temp loose.json generation
 
   const errorCases = [
     { args: [], match: /Usage: generate-native-pins\.mjs/ },
-    { args: ['--help'], match: /Missing value for --help/ },
+    { args: ['--help'], match: /Unknown pin option: --help/ },
     { args: ['--out-indices'], match: /Missing value for --out-indices/ },
     { args: ['--out-loose'], match: /Missing value for --out-loose/ },
     { args: ['--hd-dir', '--out-indices'], match: /Missing value for --hd-dir/ },
