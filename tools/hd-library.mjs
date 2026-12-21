@@ -22,7 +22,8 @@ const stat = async path => lstat(path,{bigint:true}).catch(error => {
   if (error.code !== 'ENOENT') throw error;
 });
 const regular = (s, max) => s?.isFile() && s.size <= BigInt(max);
-const writeHandle = fs.O_CREAT | fs.O_WRONLY | fs.O_NOFOLLOW;
+import { unlinkSync } from 'node:fs';
+const writeHandle = fs.O_CREAT | fs.O_WRONLY | fs.O_NOFOLLOW | (fs.O_NONBLOCK ?? 0);
 
 // Never print a signed mirror URL or forward credentials on a redirect.
 function secure(url) {
@@ -139,23 +140,28 @@ const noLink = code => ['EXDEV','EPERM','EACCES','ENOTSUP','EOPNOTSUPP','ENOSYS'
 
 // exFAT and some Windows/network drives cannot publish a verified partial
 // with a hard link. Use a private probe only if that affects the decision.
-async function supportsLinks(root) {
+async function supportsLinks(root, tempFiles) {
   const source = join(root,'.swg-link-'+randomUUID());
   const target = source+'.tmp';
   let linked = false;
+  tempFiles?.add(source);
   await writeFile(source,'',{flag:'wx',mode:0o600});
   try {
-    try { await link(source,target); linked = true; }
+    try { tempFiles?.add(target); await link(source,target); linked = true; }
     catch (error) {
+      tempFiles?.delete(target);
       if (noLink(error.code)) return false;
       throw error;
     }
     await unlink(target);
+    tempFiles?.delete(target);
     linked = false;
     return true;
   } finally {
     if (linked) await unlink(target).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    tempFiles?.delete(target);
     await unlink(source).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    tempFiles?.delete(source);
   }
 }
 
@@ -297,18 +303,27 @@ async function readSettings(file) {
   return {data, identity:loaded.identity};
 }
 
-async function activate(file,receipt,catalog,previous) {
+async function activate(file,receipt,catalog,previous,tempFiles) {
   const temp = file+'.'+randomUUID()+'.tmp';
-  await writeFile(temp,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
+  tempFiles?.add(temp);
+  let handle;
   try {
+    handle = await open(temp,'wx',0o600);
+    await handle.writeFile(JSON.stringify(receipt,null,2)+'\n');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
     const library = openLibrary(temp,catalog);
     if (library.check()) throw Error('Library changed during verification.');
     if ((await readSettings(file))?.identity !== previous)
       throw Error('HD settings changed during this installation. Retry when the other installer has finished.');
     await rename(temp,file);
+    tempFiles?.delete(temp);
     return library.status;
   } finally {
+    await handle?.close();
     await unlink(temp).catch(error=>{if(error.code!=='ENOENT')throw error;});
+    tempFiles?.delete(temp);
   }
 }
 
@@ -318,16 +333,29 @@ export async function install(options) {
     fetcher = fetch, log = console.log, retry = delay, catalog = release} = options;
   let root = rawRoot;
   const {rows, bytes, files, id} = selection(tier,catalog);
-  if (!isAbsolute(file) || !isAbsolute(root)) throw Error('Use absolute local paths.');
+  if (typeof file !== 'string' || file.includes('\0') || !isAbsolute(file) ||
+      typeof root !== 'string' || root.includes('\0') || !isAbsolute(root)) throw Error('Use absolute local paths.');
   if (Number(local)+Number(mirror!==undefined)+Number(links!==undefined)>1)
     throw Error('Choose one source.');
+  const tempFiles = new Set();
+  const onSignal = signal => {
+    for (const p of tempFiles) {
+      try { unlinkSync(p); } catch {}
+    }
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  try {
   // Check the intended destination and settings directory before spending bandwidth.
   const previous = (await readSettings(file))?.identity;
   const probe = file+'.'+randomUUID()+'.tmp';
+  tempFiles.add(probe);
   try {
     await writeFile(probe,'',{flag:'wx',mode:0o600});
   } finally {
     await unlink(probe).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    tempFiles.delete(probe);
   }
   if (!local && !await stat(root)) await mkdir(root,{recursive:true,mode:0o700});
   root = await realpath(root);
@@ -354,7 +382,7 @@ export async function install(options) {
     log('To download  '+formatSize(download)+' · Free space  '+formatSize(Number(available)));
     if (available < growth)
       throw Error('Not enough free space. The archives need '+formatSize(Number(growth-available))+' more on this drive.');
-    if (available < peak && !await supportsLinks(root))
+    if (available < peak && !await supportsLinks(root,tempFiles))
       throw Error('Not enough free space. This drive needs '+formatSize(Number(peak))+' free including temporary copies.');
   }
   const stamps = [], seen = new Set();
@@ -373,7 +401,11 @@ export async function install(options) {
       log('Rori riverbank layout verified.');
     } catch { log('Rori riverbank unavailable. Check '+riverbank.name+' in the library or rerun the download. Other previews remain available.'); }
   }
-  return activate(file,{version:1,tier,id,root,stamps},catalog,previous);
+  return await activate(file,{version:1,tier,id,root,stamps},catalog,previous,tempFiles);
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
 }
 
 const help = [
@@ -431,11 +463,12 @@ async function menu() {
 
 async function main(args) {
   if (args.length === 1 && args[0] === '--menu') return menu();
+  const strOpt = {type:'string', multiple:true};
   const {values,positionals} = parseArgs({args, allowPositionals:true, options:{
-    to:{type:'string'}, use:{type:'string'}, mirror:{type:'string'}, links:{type:'string'},
+    to:strOpt, use:strOpt, mirror:strOpt, links:strOpt,
     help:{type:'boolean',short:'h'}
   }});
-  if (values.help || !positionals.length) {
+  if (values.help || (!positionals.length && !Object.keys(values).length)) {
     console.log(help);
     for (const tier of ['starter','core','full']) {
       const {rows,bytes} = selection(tier);
@@ -443,8 +476,12 @@ async function main(args) {
     }
     return;
   }
+  for (const key of ['to','use','mirror','links']) {
+    if (values[key] && (values[key].length !== 1 || values[key][0].includes('\0'))) throw Error(help);
+  }
+  const to = values.to?.[0], use = values.use?.[0], mirror = values.mirror?.[0], linksPath = values.links?.[0];
   const [action] = positionals;
-  if (positionals.length !== 1 || (values.to !== undefined && values.use !== undefined)) throw Error(help);
+  if (positionals.length !== 1 || (to !== undefined && use !== undefined)) throw Error(help);
   const file = process.env.SWG_HD_LIBRARY ?? libraryFile;
   if (!isAbsolute(file)) throw Error('Set SWG_HD_LIBRARY to an absolute settings filename or unset it.');
   let result;
@@ -480,16 +517,16 @@ async function main(args) {
     }
     result = await install({tier:data.tier,root:data.root,file,local:true});
   } else {
-    const location = values.use ?? values.to ?? join(homedir(),'.swg-web-client',release.tag);
+    const location = use ?? to ?? join(homedir(),'.swg-web-client',release.tag);
     if (!location.trim()) throw Error('Select a library folder.');
     let links;
-    if (values.links !== undefined) {
-      const loaded = await readRegularFile(values.links, 1024*1024, 'Invalid links file.');
+    if (linksPath !== undefined) {
+      const loaded = await readRegularFile(linksPath, 1024*1024, 'Invalid links file.');
       links = JSON.parse(loaded.text.replace(/^\uFEFF/,''));
       if (!links || typeof links !== 'object' || Array.isArray(links)) throw Error('Invalid links file.');
     }
-    result = await install({tier:action,root:resolve(location),file,local:values.use!==undefined,
-      mirror:values.mirror,links});
+    result = await install({tier:action,root:resolve(location),file,local:use!==undefined,
+      mirror,links});
   }
   console.log('Verified '+formatArchives(result.project)+'. Restart the gateway and choose Akilleez HD Remaster.');
 }
@@ -498,7 +535,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   main(process.argv.slice(2)).catch(error => {
     // JSON syntax errors can include a fragment of an expiring URL.
     console.error(error instanceof SyntaxError ? 'Invalid JSON input.' :
-      error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' ? help : error.message);
+      ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE'].includes(error?.code) ? help : error?.message);
     process.exitCode = 1;
   });
 }

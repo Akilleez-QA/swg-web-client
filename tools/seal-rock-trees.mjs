@@ -1,7 +1,7 @@
 // Offline verification for the optional HD rock materials. No gateway, game
 // assets or credentials are needed to run the rest of the client.
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, unlinkSync } from 'node:fs';
 import { lstat, open, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { selectRockSource } from '../lib/rock-orm.js';
@@ -72,7 +72,10 @@ async function main(args) {
   check(Array.isArray(args) && args.length === 2 &&
     args.every(a => typeof a === 'string' && a.length > 0 && !a.includes('\0')),
     'Usage: node tools/seal-rock-trees.mjs ARCHIVE_DIRECTORY NEW_PRIVATE_RECEIPT');
-  const root = await realpath(args[0]);
+  let root;
+  try { root = await realpath(args[0]); }
+  catch { throw new Error('Archive directory is invalid or unavailable'); }
+  check((await stat(root)).isDirectory(), 'Archive directory is invalid or unavailable');
   const output = resolve(args[1]);
   const parent = await realpath(dirname(output));
   const rel = relative(root, join(parent, basename(output)));
@@ -109,10 +112,18 @@ async function main(args) {
   }
   for (const [name, entry] of Object.entries(files))
     check(stamp(await stat(join(root, name))) === entry.stamp, 'Archive changed during verification');
-  let created = false;
+  let pendingReceipt = null;
+  const onSignal = signal => {
+    if (pendingReceipt) {
+      try { unlinkSync(pendingReceipt); } catch {}
+    }
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
   try {
     const file = await open(output, 'wx', 0o600);
-    created = true;
+    pendingReceipt = output;
     try {
       await file.writeFile(JSON.stringify({ version: 1, root, files }, null, 2));
       await file.sync();
@@ -125,9 +136,13 @@ async function main(args) {
     for (const id of ['lg', 'm', 'm_a1', 'sm'])
       check(read('w4_rock_endr_mossyrock_' + id + '_l0')?.length === 5592560,
         'The reader rejected the receipt. Keep this set disabled and check archive identity.');
+    pendingReceipt = null;
   } catch (err) {
-    if (created) await unlink(output).catch(() => {});
+    if (pendingReceipt) await unlink(pendingReceipt).catch(() => {});
     throw err;
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
   }
   console.log('Verified all four rock materials. Keep the receipt private.');
 }

@@ -112,7 +112,7 @@ function write(path, data, replace) {
     if (replace) renameSync(temp, path);
     else linkSync(temp, path);
   } finally {
-    try { unlinkSync(temp); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    try { unlinkSync(temp); } catch (e) { if (e?.code !== 'ENOENT') throw e; }
   }
 }
 
@@ -131,7 +131,11 @@ export function exportArtwork(options) {
   if (!stat(target)) mkdirSync(target, { mode: 0o755 });
   directory(target);
   const lockName = '.export.lock', lock = join(target, lockName);
-  mkdirSync(lock, { mode: 0o700 });
+  try { mkdirSync(lock, { mode: 0o700 }); }
+  catch (e) {
+    if (e?.code === 'EEXIST') throw Error('Artwork export locked');
+    throw e;
+  }
   try {
     const active = join(target, 'active.json'), store = join(target, 'blobs');
     const previous = stat(active);

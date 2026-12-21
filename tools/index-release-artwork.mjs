@@ -17,7 +17,7 @@ const usage = 'Use --library ABSOLUTE_RECEIPT FILE [FILE ...]';
 export function indexReleaseArtwork(options, catalog = release) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error(usage);
   const { library, names } = options;
-  if (typeof library !== 'string' || !isAbsolute(library) ||
+  if (typeof library !== 'string' || library.includes('\0') || !isAbsolute(library) ||
       !Array.isArray(names) || !names.length || names.length > 1024) throw Error(usage);
   if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) throw Error('Unexpected release tag.');
   if (new Set(names).size !== names.length ||
@@ -40,7 +40,7 @@ export function indexReleaseArtwork(options, catalog = release) {
         (total += bytes) > maxTotal || (stored += packed) > maxTotal)
       throw Error('Artwork budget exceeded at ' + name);
     const hit = source.read(name);
-    if (!hit || hit.archive !== archive || hit.bytes.length !== bytes)
+    if (!hit || hit.archive !== archive || !(hit.bytes instanceof Uint8Array) || hit.bytes.length !== bytes)
       throw Error('The HD library changed during indexing.');
     checkArtwork(name, hit.bytes);
     const sha256 = createHash('sha256').update(hit.bytes).digest('hex');
@@ -61,7 +61,7 @@ if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURL
     const index = indexReleaseArtwork({ library: values.library[0], names: positionals });
     process.stdout.write(JSON.stringify(index));
   } catch (error) {
-    console.error(error.code || error instanceof SyntaxError ? 'Could not read the release or its arguments.' : error.message);
+    console.error(error?.code || error instanceof SyntaxError ? 'Could not read the release or its arguments.' : error?.message ?? 'Could not read the release or its arguments.');
     process.exitCode = 1;
   }
 }

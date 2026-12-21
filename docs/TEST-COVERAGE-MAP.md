@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **361** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **367** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -26,21 +26,21 @@ node --test --test-isolation=none test/udp-relay*.test.js
 
 | Area | Suites | Primary Focus |
 | --- | ---: | --- |
-| [Gateway & Security](#gateway-security) | 27 | Loopback `/native/` gateway, headers, CLI matrix, schemas, `OWN` assets, static/upgrade fuzzing |
+| [Gateway & Security](#gateway-security) | 28 | Loopback `/native/` gateway, headers, CLI matrix, schemas, `OWN` assets, static/upgrade fuzzing |
 | [Archive & Config](#archive-config) | 35 | TOC/TRE archives, Range serving, pins, HD tiers, artwork updates, optional profiles, config matrices |
 | [Boot & Profile](#boot-profile) | 17 | Boot lifecycle, Memory64 prefix detection, `SWGUSERFS`/`IDBFS`, telemetry, editions |
 | [Native Modules & Render Graph v4](#native-modules-render-graph-v4) | 33 | `public/native/*.mjs`, API locks, v2/v3/v4 render graphs, culling, haptics, PBR, VRAM budgets |
 | [Audio & Mirror Parity](#audio-mirror-parity) | 5 | EFX-to-WebAudio zones, route parity, `GameAudio` contract, 21 normalized mirror pairs |
-| [UDP Relay & Coverage](#udp-relay-coverage) | 10 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
+| [UDP Relay & Coverage](#udp-relay-coverage) | 11 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
 | [Flywheel & Tooling](#flywheel-tooling) | 27 | Evaluator (`--test-concurrency=12`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
 | [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 54 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
-| [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 54 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
-| **Total** | **361** | **All `test/*.test.js` suites verified present** |
+| [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 58 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
+| **Total** | **367** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway & Security
 
-Loopback HTTP gateway routing, strict security/isolation headers, CLI flags/shutdown, JSON API schemas, `OWN` asset enforcement, static/upgrade/protocol fuzzing, and offline preview gating. (**27** suites)
+Loopback HTTP gateway routing, strict security/isolation headers, CLI flags/shutdown, JSON API schemas, `OWN` asset enforcement, static/upgrade/protocol fuzzing, and offline preview gating. (**28** suites)
 
 | Suite | Coverage |
 | --- | --- |
@@ -64,6 +64,7 @@ Loopback HTTP gateway routing, strict security/isolation headers, CLI flags/shut
 | `test/native-server-static-fuzz.test.js` | `readConfinedFile()` confinement, `O_NOFOLLOW`, and duplicate `Host` `400` fuzzing |
 | `test/native-server-upgrade-edge.test.js` | WebSocket upgrade header and framing edge rejections |
 | `test/native-snapshot.test.js` | Boot snapshot consistency and cfg contents for concurrent readers |
+| `test/native-startup-flags.test.js` | `SWG_NATIVE_PRESENT`, `entry`, `indices.json` fail-closed, CLI precedence, and `--preview-only` startup flags |
 | `test/native-status-and-diag-edge.test.js` | Status lifecycle edge cases across edition switch and cfg rotation |
 | `test/native-status.test.js` | Read-only `GET /native/status.json` contract and 404 gating |
 | `test/native-ui-shell-contract.test.js` | `public/native/index.html` and `native.css` DOM/CSS shell contract |
@@ -192,7 +193,7 @@ EFX-to-WebAudio zone mapping, its `/native/` route, numeric/input hardening, `Ga
 
 ## UDP Relay & Coverage
 
-Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metrics, `udp-stats.json`, and archive transfer coverage counters. (**10** suites)
+Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metrics, `udp-stats.json`, and archive transfer coverage counters. (**11** suites)
 
 | Suite | Coverage |
 | --- | --- |
@@ -200,6 +201,7 @@ Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metric
 | `test/native-coverage.test.js` | Transfer coverage counters isolated from status and UDP stats |
 | `test/native-udp-relay-adversarial-fuzz.test.js` | Adversarial WebSocket/UDP framing and address fuzzing |
 | `test/native-udp-relay-bounds.test.js` | IPv4-mapped IPv6, broadcast, multicast, CGNAT, and link-local rejection |
+| `test/native-udp-relay-leak-fix.test.js` | Bare TCP FIN cleanup, close+FIN idempotency, and reject+RST regression checks |
 | `test/native-udp-stats-edge.test.js` | Counter normalization and NaN/negative/overflow clamping on `udp-stats.json` |
 | `test/native-udp-stats.test.js` | `GET /native/udp-stats.json` schema and preview-mode 404 gating |
 | `test/udp-relay-fuzz.test.js` | Framing fuzz tests and allow-list boundary checks |
@@ -287,9 +289,9 @@ Existing WebGL 2 client UI, offline preview, interiors/portals, terrain/Rori, ma
 
 ## Wave 5 Audit & Fuzz Suites
 
-Deep fuzz, residual hardening, display counter, and roundtrip property suites added in Wave 5. (**54** suites)
+Deep fuzz, residual hardening, display counter, and roundtrip property suites added in Wave 5. (**58** suites)
 
-`test/f5-466-chromium-graphics-audit.test.js`, `test/f5-468-public-native-modules-fuzz.test.js`, `test/f5-469-core-parsers-fuzz.test.js`, `test/f5-470-lib-rori-and-width-fuzz.test.js`, `test/f5-471-public-app-js-deep-fuzz.test.js`, `test/f5-478-network-hd-residual-audit.test.js`, `test/f5-481-activity-audit.test.js`, `test/f5-482-viewport-browser-fixture.test.js`, `test/f5-483-flywheel-cli-residual-audit.test.js`, `test/f5-486-terrain-deep-fuzz.test.js`, `test/f5-489-parity-roundtrip-properties.test.js`, `test/f5-490-parity-social-world-deep-fuzz.test.js`, `test/f5-492-boot-stock-env-residual-audit.test.js`, `test/f5-493-parity-objects-econ-deep-fuzz.test.js`, `test/f5-498-display-counters-audit.test.js`, `test/f5-503-browser-server-assets-residual.test.js`, `test/f5-504-parity-remaining-deep-fuzz.test.js`, `test/f5-505-native-tools-deep-audit.test.js`, `test/f5-506-lib-core-residual-fuzz.test.js`, `test/f5-509-native-runtime-state-fuzz.test.js`, `test/f5-513-native-cross-boundary-audit.test.js`, `test/f5-514-public-pkg-docs-audit.test.js`, `test/f5-516-parity-snapshot-immutability.test.js`, `test/f5-517-parity-final4-deep-fuzz.test.js`, `test/f5-519-native-csp-fetch-warnings.test.js`, `test/f5-521-parity-rules-ui-codecs-residual.test.js`, `test/f5-523-remaining-coverage-fuzz.test.js`, `test/f5-528-native-stock-and-visual-tools.test.js`, `test/f5-530-archive-regex-consistency.test.js`, `test/f5-534-lib-render-loaders-fuzz.test.js`, `test/f5-536-flywheel-check-stress-audit.test.js`, `test/f5-538-space-tracker-and-public-residual.test.js`, `test/f5-539-visual-hd-tools-residual.test.js`, `test/f5-542-test-coverage-invariants.test.js`, `test/f5-546-native-integration-fuzz.test.js`, `test/f5-548-hd-archive-range-adversarial.test.js`, `test/f5-549-lib-final-remaining-fuzz.test.js`, `test/f5-551-json-proto-assign-audit.test.js`, `test/f5-552-viewport-abort-lifecycle.test.js`, `test/f5-554-remaining-public-udp-audit.test.js`, `test/f5-558-native-rg-pbr-audio-fuzz.test.js`, `test/f5-561-flywheel-doctor-probe-residuals.test.js`, `test/f5-566-public-visual-fx-fuzz.test.js`, `test/f5-567-lib-last4-fuzz.test.js`, `test/f5-570-live-loopback-soak.test.js`, `test/f5-575-error-sanitization-audit.test.js`, `test/f5-578-nonjs-assets-and-ps1.test.js`, `test/f5-580-import-graph-audit.test.js`, `test/f5-588-http-hardening-drain.test.js`, `test/f5-589-parity-e2e-state-fuzz.test.js`, `test/f5-590-native-pipeline-e2e.test.js`, `test/f5-596-public-webgl2-lifecycle.test.js`, `test/f5-597-rebased-518-540.test.js`, `test/native-screen-stats.test.js`
+`test/f5-466-chromium-graphics-audit.test.js`, `test/f5-468-public-native-modules-fuzz.test.js`, `test/f5-469-core-parsers-fuzz.test.js`, `test/f5-470-lib-rori-and-width-fuzz.test.js`, `test/f5-471-public-app-js-deep-fuzz.test.js`, `test/f5-478-network-hd-residual-audit.test.js`, `test/f5-481-activity-audit.test.js`, `test/f5-482-viewport-browser-fixture.test.js`, `test/f5-483-flywheel-cli-residual-audit.test.js`, `test/f5-486-terrain-deep-fuzz.test.js`, `test/f5-489-parity-roundtrip-properties.test.js`, `test/f5-490-parity-social-world-deep-fuzz.test.js`, `test/f5-492-boot-stock-env-residual-audit.test.js`, `test/f5-493-parity-objects-econ-deep-fuzz.test.js`, `test/f5-498-display-counters-audit.test.js`, `test/f5-503-browser-server-assets-residual.test.js`, `test/f5-504-parity-remaining-deep-fuzz.test.js`, `test/f5-505-native-tools-deep-audit.test.js`, `test/f5-506-lib-core-residual-fuzz.test.js`, `test/f5-509-native-runtime-state-fuzz.test.js`, `test/f5-513-native-cross-boundary-audit.test.js`, `test/f5-514-public-pkg-docs-audit.test.js`, `test/f5-516-parity-snapshot-immutability.test.js`, `test/f5-517-parity-final4-deep-fuzz.test.js`, `test/f5-519-native-csp-fetch-warnings.test.js`, `test/f5-521-parity-rules-ui-codecs-residual.test.js`, `test/f5-523-remaining-coverage-fuzz.test.js`, `test/f5-528-native-stock-and-visual-tools.test.js`, `test/f5-530-archive-regex-consistency.test.js`, `test/f5-534-lib-render-loaders-fuzz.test.js`, `test/f5-536-flywheel-check-stress-audit.test.js`, `test/f5-538-space-tracker-and-public-residual.test.js`, `test/f5-539-visual-hd-tools-residual.test.js`, `test/f5-542-test-coverage-invariants.test.js`, `test/f5-546-native-integration-fuzz.test.js`, `test/f5-548-hd-archive-range-adversarial.test.js`, `test/f5-549-lib-final-remaining-fuzz.test.js`, `test/f5-551-json-proto-assign-audit.test.js`, `test/f5-552-viewport-abort-lifecycle.test.js`, `test/f5-554-remaining-public-udp-audit.test.js`, `test/f5-558-native-rg-pbr-audio-fuzz.test.js`, `test/f5-561-flywheel-doctor-probe-residuals.test.js`, `test/f5-566-public-visual-fx-fuzz.test.js`, `test/f5-567-lib-last4-fuzz.test.js`, `test/f5-570-live-loopback-soak.test.js`, `test/f5-575-error-sanitization-audit.test.js`, `test/f5-578-nonjs-assets-and-ps1.test.js`, `test/f5-580-import-graph-audit.test.js`, `test/f5-588-http-hardening-drain.test.js`, `test/f5-589-parity-e2e-state-fuzz.test.js`, `test/f5-590-native-pipeline-e2e.test.js`, `test/f5-595-tools-cli-hardening.test.js`, `test/f5-596-public-webgl2-lifecycle.test.js`, `test/f5-597-rebased-518-540.test.js`, `test/f5-602-archive-tre-toc-fuzz.test.js`, `test/f5-603-parity-wire-boundary-fuzz.test.js`, `test/f5-612-native-hd-config-fuzz.test.js`, `test/native-screen-stats.test.js`
 
 ## Adding a New Suite
 

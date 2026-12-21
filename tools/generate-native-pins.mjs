@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Generate verified 64-bit HD Remaster pin manifests (indices.json and loose.json)
 // strictly validated against lib/native-app.js parsePins() and validateLoose().
-import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { checkLooseProgram, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 
 const INT_MAX = 2147483647;
@@ -25,7 +25,7 @@ function parseArgs(argv) {
     const key = arg.slice(2);
     const val = argv[i + 1];
     if (!arg.startsWith('--') || !options.has(key)) throw Error('Unknown pin option: ' + arg);
-    if (!val || val.startsWith('--')) throw Error(`Missing value for --${key}`);
+    if (!val || val.startsWith('--') || val.includes('\0')) throw Error(`Missing value for --${key}`);
     if (Object.hasOwn(out, key)) throw Error('Duplicate pin option: ' + arg);
     out[key] = val;
     i++;
@@ -248,12 +248,50 @@ function main() {
     outputs.push(['loose', JSON.stringify(looseRows, null, 2) + '\n', looseRows.length]);
   }
 
-  // Validate both selections before changing either list.
+  // Validate all selections and output targets before changing either list.
+  const targets = [];
+  const canonicalPaths = new Set();
+  const existingIds = new Set();
   for (const [kind, bytes, count] of outputs) {
     const path = args['out-' + kind];
-    const existing = lstatSync(path, { throwIfNoEntry: false });
+    const abs = resolve(path);
+    let realParent;
+    try {
+      realParent = realpathSync.native(dirname(abs));
+    } catch {
+      throw Error(`Output directory is invalid or unavailable for --out-${kind}`);
+    }
+    const target = join(realParent, basename(abs));
+    if (canonicalPaths.has(target)) throw Error('Use separate paths for each pin list');
+    canonicalPaths.add(target);
+    const existing = lstatSync(target, { bigint: true, throwIfNoEntry: false });
     if (existing?.isSymbolicLink()) throw Error(`Refusing to write through symlink: ${basename(path)}`);
-    writeFileSync(path, bytes, 'utf8');
+    if (existing && !existing.isFile()) throw Error(`Refusing to write to non-regular file: ${basename(path)}`);
+    if (existing) {
+      const id = `${existing.dev}:${existing.ino}`;
+      if (existingIds.has(id)) throw Error('Use separate paths for each pin list');
+      existingIds.add(id);
+    }
+    targets.push({ kind, path, target, realParent, bytes, count });
+  }
+  for (const { kind, path, target, realParent, bytes, count } of targets) {
+    const temp = join(realParent, `.${basename(target)}.pending-${randomUUID()}`);
+    const fd = openSync(temp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o644);
+    let renamed = false;
+    try {
+      try {
+        writeFileSync(fd, bytes, 'utf8');
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(temp, target);
+      renamed = true;
+    } finally {
+      if (!renamed) {
+        try { unlinkSync(temp); } catch (e) { if (e?.code !== 'ENOENT') throw e; }
+      }
+    }
     console.log(`${kind}: wrote ${count} validated rows -> ${path}`);
   }
 }

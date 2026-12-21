@@ -34,14 +34,31 @@ export function releaseScenario() {
   return structuredClone({ starter, core });
 }
 
+async function withTempDir(prefix, fn) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const cleanup = () => rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  const onSignal = signal => {
+    cleanup();
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  try {
+    return await fn(root);
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    cleanup();
+  }
+}
+
 export async function checkReleaseArtwork(download, log = console.log) {
   if (typeof download !== 'function' || typeof log !== 'function') throw Error('Invalid check handler.');
   const { starter, core } = releaseScenario();
   const empty = { ...core, files: [] };
   for (const index of [starter, core, empty]) parseReleaseIndex(index);
-  const root = mkdtempSync(join(tmpdir(), 'swg-release-check-'));
-  const results = [];
-  try {
+  return withTempDir('swg-release-check-', async root => {
+    const results = [];
     async function step(name, index, expected, sizes, offline = false) {
       const seen = [];
       // Only the publisher's index is simulated. The gateway constructs and
@@ -78,9 +95,7 @@ export async function checkReleaseArtwork(download, log = console.log) {
     await step('Withdraw', empty, empty, []);
     await step('Restore', core, core, []);
     return results;
-  } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
-  }
+  });
 }
 
 // Exercise the operator's actual HTTPS index in an isolated temporary cache.
@@ -88,8 +103,7 @@ export async function checkReleaseArtwork(download, log = console.log) {
 export async function checkConfiguredFeed(source, request = fetch) {
   if (typeof source !== 'string' || !source) throw Error('Missing artwork directory.');
   if (typeof request !== 'function') throw Error('Invalid request handler.');
-  const root = mkdtempSync(join(tmpdir(), 'swg-configured-check-'));
-  try {
+  return withTempDir('swg-configured-check-', async root => {
     const results = [];
     let selected;
     for (const phase of ['cold', 'warm', 'offline']) {
@@ -117,9 +131,7 @@ export async function checkConfiguredFeed(source, request = fetch) {
       });
     }
     return results;
-  } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
-  }
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
