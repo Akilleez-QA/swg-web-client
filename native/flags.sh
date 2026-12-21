@@ -68,10 +68,14 @@ lib_dir() { case $2 in ours) echo $R/external/ours/library/$1;; 3rd) echo $R/ext
 # Per-library preprocessor definitions from each native vcxproj (only where they matter beyond the global set).
 lib_defs() { case $1 in
   ui) echo "-DWIN32=1 -D_WIN32=1";;
-  lcdui_src) echo "-DWIN32=1 -D_MBCS=1 -D_MSC_VER=1800";;
+  lcdui_src) echo "-DWIN32=1 -D_MBCS=1 -D_MSC_VER=1800 -I$R/sdk-replacements/lcdui";;
   blat194) echo "-DWIN32=1 -DGENSOCK_STATIC_LINK=1";;
   libEverQuestTCG) echo "-DWIN32=1 -D_MBCS=1 -DENABLE_TCG=1";;
-  vivoxSharedWrapper) echo "-I$R/external/3rd/library/vivox/include";;
+  vivoxSharedWrapper) echo "-I$R/sdk-replacements/vivox";;
+  # SDK burn-down (21 Dec 2026): our own headers for the proprietary SDKs, ahead of the vcxproj SDK include dirs.
+  clientUserInterface) echo "-I$R/sdk-replacements/vivox";;
+  clientGame) echo "-I$R/sdk-replacements/trackIR";;
+  swgClientUserInterface) echo "-I$R/sdk-replacements/libMozilla -I$R/sdk-replacements/lcdui";;
 esac
 # wasm64: the NextGen hook defines exactly as the native x64 Release build sets them (qualification/desktop/
 # reference/verified/build.log; clientX.vcxproj PreprocessorDefinitions). CLIENT_MILES_DEV_FACADE (clientAudio,

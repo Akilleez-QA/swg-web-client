@@ -1,11 +1,11 @@
-// hang_probe_test.mjs (online-connect lane): offline check of app/online/hang-probe.mjs in chromium-automation.
+// hang_probe_test.mjs (online-connect lane): offline check of app/online/dbg-loading/hang-probe.mjs in chromium-automation.
 // A page starts two workers: one spins in spinForever(), one blocks in Atomics.wait. The probe must report the
 // first paused in spinForever and the second paused in blockedWait (V8 services the pause inside Atomics.wait, so
 // blocked threads report their stacks too). Exit 0 = pass.
 import {chromium} from '${SWG_LAB}/evidence/cekis-web/node_modules/playwright-core/index.mjs';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {probeWorkers} from '../online/hang-probe.mjs';
+import {probeWorkers} from '../online/dbg-loading/hang-probe.mjs';
 const spin = 'function spinForever(){let x=0;for(;;){x=(x+1)|0;}} onmessage=()=>spinForever();';
 const block = 'onmessage=e=>{const a=new Int32Array(e.data);function blockedWait(){Atomics.wait(a,0,0);} blockedWait();};';
 const html = `<script>const s=new SharedArrayBuffer(4);
