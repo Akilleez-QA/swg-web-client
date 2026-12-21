@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -151,21 +152,32 @@ function createRepo(t, { branch = 'hd-remaster-64bit', commit = true } = {}) {
     git('commit', '-q', '-m', 'seed');
     head = git('rev-parse', '--short', 'HEAD').trim();
   }
+  const configPath = join(root, '.git', 'config');
+  const baseConfig = readFileSync(configPath, 'utf8');
+  const escCfg = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\t/g, '\\t');
   const resetRemotes = (pairs = []) => {
-    const existing = git('remote').split(/\r?\n/).filter(Boolean);
-    for (const name of existing) {
-      git('config', '--remove-section', `remote.${name}`);
-    }
+    const blocks = [baseConfig.trimEnd()];
     for (const [name, url, pushUrls] of pairs) {
+      if (url === null || url === undefined) {
+        if (!pushUrls || pushUrls.length === 0) continue;
+      }
+      if (/["\\]|\r|\n/.test(name)) {
+        // Fall back to git config for exotic remote names.
+        if (url !== null && url !== undefined) git('config', `remote.${name}.url`, url);
+        if (pushUrls) for (const pu of pushUrls) git('config', '--add', `remote.${name}.pushurl`, pu);
+        continue;
+      }
+      blocks.push(`[remote "${name}"]`);
       if (url !== null && url !== undefined) {
-        git('config', `remote.${name}.url`, url);
+        blocks.push(`\turl = "${escCfg(url)}"`);
       }
       if (pushUrls) {
         for (const pu of pushUrls) {
-          git('config', '--add', `remote.${name}.pushurl`, pu);
+          blocks.push(`\tpushurl = "${escCfg(pu)}"`);
         }
       }
     }
+    writeFileSync(configPath, `${blocks.join('\n')}\n`, 'utf8');
   };
   const callGate = (extraEnv = {}) => withHermeticEnv(emptyCfg, () => runGateRemotes(root), extraEnv);
   return { dir, root, emptyCfg, env, git, head, resetRemotes, callGate };
