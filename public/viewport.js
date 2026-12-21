@@ -1067,9 +1067,22 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       if(next.room!==pose.room){
         walking=false;
         subjects?.refresh(false);
-        fetch('/api/preview',{method:'POST',headers:{'Content-Type':'application/json','X-Visual-Edition':profile.edition},
-          body:JSON.stringify({room:next.room}),signal}).then(async res=>{
-            if(!res.ok)throw Error('Preview room unavailable');
+        fetch('/api/preview',{
+          method:'POST',
+          mode:'same-origin',
+          credentials:'same-origin',
+          cache:'no-store',
+          redirect:'error',
+          headers:{'Content-Type':'application/json','X-Visual-Edition':profile.edition},
+          body:JSON.stringify({room:next.room}),
+          signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),
+        }).then(async res=>{
+            const rawType=res.headers?.get?.('content-type');
+            const mime=typeof rawType==='string'?rawType.split(';',1)[0].trim().toLowerCase():null;
+            if(res.status!==200||(mime!==null&&mime!=='application/json')){
+              try{await res.body?.cancel?.();}catch{}
+              throw Error('Preview room unavailable');
+            }
             const data=await res.json();
             if(!signal.aborted)await view({...data,pose:next});
           }).catch(()=>{walking=true;status('Could not load the next room.');});

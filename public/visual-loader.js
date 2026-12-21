@@ -14,11 +14,26 @@ export function visualLoader(signal, request = fetch) {
     // Start the deadline when dispatched, and keep the slot until the body
     // has arrived. A model releases its slot before requesting its textures.
     const response = await request('/api/visual', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      mode: 'same-origin',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
     });
-    if (!response.ok) throw Error('Asset unavailable');
+    if (!response.ok || (response.status !== undefined && response.status !== 200)) {
+      try { await response.body?.cancel?.(); } catch {}
+      throw Error('Asset unavailable');
+    }
+    if (format !== 'texture') {
+      const rawType = response.headers?.get?.('content-type');
+      if (typeof rawType === 'string' && rawType.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+        try { await response.body?.cancel?.(); } catch {}
+        throw Error('Asset unavailable');
+      }
+    }
     return format === 'texture' ? response.arrayBuffer() : response.json();
   }
 

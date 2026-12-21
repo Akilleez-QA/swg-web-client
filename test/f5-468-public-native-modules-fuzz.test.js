@@ -219,7 +219,8 @@ test('haptics: null options, throwing getters, hostile length Proxy, Symbol/thro
   }
 });
 
-test('screenshots: null options, throwing buffer getters, missing anchor.click, Symbol revokeDelayMs, frozen/readonly userFs', async () => {
+test('screenshots: null options, throwing buffer getters, missing anchor.click, Symbol revokeDelayMs, frozen/readonly userFs', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const tracker = trackUnhandledRejections();
   try {
     // Null options do not throw.
@@ -249,7 +250,7 @@ test('screenshots: null options, throwing buffer getters, missing anchor.click, 
       const entry = exp.capture('/swg/screenshots/no_click.jpg', new Uint8Array([1, 2]));
       assert.equal(entry.downloaded, false);
     }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    t.mock.timers.tick(0);
     assert.equal(revoked.length, 2);
 
     // Non-extensible, frozen, inherited readonly, and throwing-getter userFs targets return safe no-op detach.

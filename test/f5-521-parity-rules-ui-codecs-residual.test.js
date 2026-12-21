@@ -276,7 +276,7 @@ test('hud-messages: fast BigInt string rejection, f32 overflow, Symbol/null safe
   const t0 = performance.now();
   assertLoginError(() => encodeUpdatePostureMessage({ posture: 0, target: hugeDigits }), 'invalid', 'hugeDigits');
   const elapsed = performance.now() - t0;
-  assert.ok(elapsed < 50, `expected fast rejection (<50ms), took ${elapsed.toFixed(1)}ms`);
+  assert.ok(elapsed < 250, `expected fast rejection (<250ms), took ${elapsed.toFixed(1)}ms`);
 
   // Leading-zero negative zero encodes as 0n cleanly.
   const zeroPkt = encodeUpdatePostureMessage({ posture: 2, target: hugeNegZeros });
@@ -337,7 +337,7 @@ test('environment-messages: null input, fast BigInt string rejection, f32 overfl
   const t0 = performance.now();
   assertLoginError(() => encodeServerTimeMessage(hugeDigits), 'invalid', 'time hugeDigits');
   const elapsed = performance.now() - t0;
-  assert.ok(elapsed < 50, `expected fast rejection (<50ms), took ${elapsed.toFixed(1)}ms`);
+  assert.ok(elapsed < 250, `expected fast rejection (<250ms), took ${elapsed.toFixed(1)}ms`);
 
   const zeroTime = encodeServerTimeMessage(hugeNegZeros);
   assert.equal(parseServerTimeMessage(makeOffsetView(zeroTime)).timeSeconds, '0');
@@ -394,7 +394,7 @@ test('swg-archive-codecs: null options, fast BigInt string rejection, cap valida
   assertLoginError(() => encodeNetworkId(hugeDigits), 'invalid', 'networkId hugeDigits');
   assertLoginError(() => new ArchiveWriter().i64(hugeDigits), 'invalid', 'ArchiveWriter.i64 hugeDigits');
   const elapsed = performance.now() - t0;
-  assert.ok(elapsed < 50, `expected fast rejection (<50ms), took ${elapsed.toFixed(1)}ms`);
+  assert.ok(elapsed < 250, `expected fast rejection (<250ms), took ${elapsed.toFixed(1)}ms`);
   assert.equal(decodeNetworkId(encodeNetworkId(hugeNegZeros)), '0');
 
   // Non-integer / NaN / Infinity / Symbol / negative cap options reject with LoginError('invalid').

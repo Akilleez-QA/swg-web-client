@@ -106,12 +106,58 @@ export function bindArchives(m, catalog, onTelemetry) {
 export const hasArchiveExports = m => Boolean(m) && ['_swg_archive_add', '_swg_archive_seal', '_swg_archive_count', '_malloc', '_free']
   .every(k => typeof m[k] === 'function');
 
+const FETCH_TIMEOUT_MS = 15000;
+
+function hasUnexpectedMime(response, expected) {
+  const raw = response?.headers?.get?.('content-type');
+  if (typeof raw !== 'string') return false;
+  return raw.split(';', 1)[0].trim().toLowerCase() !== expected;
+}
+
+async function cancelBody(response) {
+  try { await response?.body?.cancel?.(); } catch {}
+}
+
+async function withTimeout(fn, timeoutMs = FETCH_TIMEOUT_MS) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer;
+  if (controller && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      const err = typeof DOMException === 'function'
+        ? new DOMException('Request timed out', 'TimeoutError')
+        : Error('Request timed out');
+      controller.abort(err);
+    }, timeoutMs);
+    timer?.unref?.();
+  }
+  try {
+    return await fn(controller?.signal);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function getJson(url, headers = {}, inspect) {
-  const r = await fetch(url, { mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', headers });
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw Error((body && typeof body === 'object' && body.error) || String(r.status));
-  inspect?.(r.headers);
-  return body;
+  return withTimeout(async signal => {
+    const init = { mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', headers };
+    if (signal) init.signal = signal;
+    const r = await fetch(url, init);
+    if (r.status !== 200) {
+      if (hasUnexpectedMime(r, 'application/json')) {
+        await cancelBody(r);
+        throw Error(String(r.status));
+      }
+      const body = await r.json().catch(() => null);
+      throw Error((body && typeof body === 'object' && typeof body.error === 'string' && body.error) || String(r.status));
+    }
+    if (hasUnexpectedMime(r, 'application/json')) {
+      await cancelBody(r);
+      throw Error('Invalid native response.');
+    }
+    const body = await r.json();
+    inspect?.(r.headers);
+    return body;
+  });
 }
 
 // Module options for the two display contracts. present=draw: canvas #draw (offscreen,
@@ -392,7 +438,7 @@ export function artworkNotice(config, headers) {
 const TERRAIN_CFG = 'hd_environment.cfg';
 const MAX_CFG = 1024 * 1024;
 
-async function readProfileBytes(response, maxBytes, message) {
+async function readProfileBytes(response, maxBytes, message, signal) {
   const lengthHeader = response.headers?.get?.('content-length');
   const encoding = response.headers?.get?.('content-encoding');
   let expectedLength = null;
@@ -405,6 +451,7 @@ async function readProfileBytes(response, maxBytes, message) {
   }
   const reader = response.body?.getReader?.();
   if (!reader) {
+    signal?.throwIfAborted?.();
     const data = new Uint8Array(await response.arrayBuffer());
     if (data.length > maxBytes || (expectedLength !== null && data.length !== expectedLength)) throw Error(message);
     return data.slice();
@@ -414,7 +461,9 @@ async function readProfileBytes(response, maxBytes, message) {
   let completed = false;
   try {
     for (;;) {
+      signal?.throwIfAborted?.();
       const step = await reader.read();
+      signal?.throwIfAborted?.();
       if (!step || typeof step !== 'object') throw Error(message);
       const { done, value } = step;
       if (done) { completed = true; break; }
@@ -451,19 +500,29 @@ async function chooseEnvironment(doc, config, catalog, notice) {
   const note = doc.getElementById('graphics-note');
   const materials = doc.getElementById('materials-hd');
   let preset = null, supported = false;
-  const request = name => fetch(BASE + name, { mode: 'same-origin', credentials: 'omit',
-    cache: 'no-store', redirect: 'error', headers: { 'X-SWG-Boot': config.bootId } });
+  const request = (name, signal) => {
+    const init = { mode: 'same-origin', credentials: 'omit',
+      cache: 'no-store', redirect: 'error', headers: { 'X-SWG-Boot': config.bootId } };
+    if (signal) init.signal = signal;
+    return fetch(BASE + name, init);
+  };
   if (config.edition === 'hd' && config.memory64 === true && catalog?.edition === 'hd') {
-    const r = await request('terrain.cfg');
-    if (r.status === 200) {
-      preset = await readProfileBytes(r, 1024, 'Invalid native terrain profile.');
-      if (!preset.length || preset.length > 1024 || preset.includes(0))
-        throw Error('Invalid native terrain profile.');
-      supported = r.headers?.get?.('X-SWG-Materials') === '1';
-    } else {
-      try { await r.body?.cancel?.(); } catch {}
-      if (r.status !== 404) throw Error('Cannot confirm the current terrain profile. Reload the page.');
-    }
+    await withTimeout(async signal => {
+      const r = await request('terrain.cfg', signal);
+      if (r.status === 200) {
+        if (hasUnexpectedMime(r, 'text/plain')) {
+          await cancelBody(r);
+          throw Error('Invalid native terrain profile.');
+        }
+        preset = await readProfileBytes(r, 1024, 'Invalid native terrain profile.', signal);
+        if (!preset.length || preset.length > 1024 || preset.includes(0))
+          throw Error('Invalid native terrain profile.');
+        supported = r.headers?.get?.('X-SWG-Materials') === '1';
+      } else {
+        await cancelBody(r);
+        if (r.status !== 404) throw Error('Cannot confirm the current terrain profile. Reload the page.');
+      }
+    });
   }
   enhanced.disabled = !preset;
   materials.disabled = !supported;
@@ -499,12 +558,18 @@ async function chooseEnvironment(doc, config, catalog, notice) {
 
   // Only retrieve the extended profile on explicit selection. Verify it
   // extends the same terrain bytes and contains only the approved switches.
-  const r = await request('materials.cfg');
-  if (r.status !== 200 || r.headers?.get?.('X-SWG-Materials') !== '1') {
-    try { await r.body?.cancel?.(); } catch {}
-    throw Error('Cannot confirm the current HD materials profile. Reload the page.');
-  }
-  const full = await readProfileBytes(r, 1024, 'Invalid native materials profile. Reload the page.');
+  const full = await withTimeout(async signal => {
+    const r = await request('materials.cfg', signal);
+    if (r.status !== 200 || r.headers?.get?.('X-SWG-Materials') !== '1') {
+      await cancelBody(r);
+      throw Error('Cannot confirm the current HD materials profile. Reload the page.');
+    }
+    if (hasUnexpectedMime(r, 'text/plain')) {
+      await cancelBody(r);
+      throw Error('Invalid native materials profile. Reload the page.');
+    }
+    return readProfileBytes(r, 1024, 'Invalid native materials profile. Reload the page.', signal);
+  });
   const suffix = new TextEncoder().encode([
     'remasterBump', 'remasterBrdf', 'remasterLighting', 'sceneRadiance',
     'farProgramLighting', 'leafTransmission', 'leafContinuity', 'surfaceResponse',
@@ -662,13 +727,21 @@ export async function boot(doc = document) {
       FS.writeFile('/swg/' + TERRAIN_CFG, inputs[TERRAIN_CFG]);
     }
     for (const name of config.cfgs) {
-      const r = await fetch(BASE + 'cfg/' + name, { redirect: 'error', mode: 'same-origin',
-        credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } });
-      if (r.status !== 200) {
-        try { await r.body?.cancel?.(); } catch {}
-        throw Error('Cannot read ' + name + ' (' + r.status + ').');
-      }
-      const data = await readProfileBytes(r, MAX_CFG, 'Cannot read ' + name + ' (invalid size).');
+      const data = await withTimeout(async signal => {
+        const init = { redirect: 'error', mode: 'same-origin',
+          credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } };
+        if (signal) init.signal = signal;
+        const r = await fetch(BASE + 'cfg/' + name, init);
+        if (r.status !== 200) {
+          await cancelBody(r);
+          throw Error('Cannot read ' + name + ' (' + r.status + ').');
+        }
+        if (hasUnexpectedMime(r, 'text/plain')) {
+          await cancelBody(r);
+          throw Error('Cannot read ' + name + ' (invalid type).');
+        }
+        return readProfileBytes(r, MAX_CFG, 'Cannot read ' + name + ' (invalid size).', signal);
+      });
       inputs[name] = data;
       FS.writeFile('/swg/' + name, data);
     }

@@ -77,7 +77,7 @@ function mountMap(file) {
     if (!shared) continue;
     const limit = /^maxSearchPriority\s*=\s*(\d{1,2})$/.exec(line);
     if (limit && max === undefined) { max = Number(limit[1]); continue; }
-    const entry = /^searchTree_00_(0|[1-9]\d?)\s*=\s*([a-z0-9_.-]+\.tre)$/.exec(line);
+    const entry = /^searchTree_00_(0|[1-9]\d?)\s*=\s*([a-z0-9_][a-z0-9_.-]{0,90}\.tre)$/.exec(line);
     if (!entry || trees.has(entry[2]) || entry[2].includes('..')) throw Error('Expected unique, flat HD searchTree mounts');
     trees.set(entry[2], Number(entry[1]));
   }

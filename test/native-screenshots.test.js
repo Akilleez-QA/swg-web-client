@@ -179,7 +179,8 @@ test('createScreenshotExporter maintains a bounded immutable metadata ring', () 
   assert.throws(() => createScreenshotExporter({ onCapture: 'bad' }), TypeError);
 });
 
-test('download trigger uses detached anchor and copies bytes out of SharedArrayBuffer views', async () => {
+test('download trigger uses detached anchor and copies bytes out of SharedArrayBuffer views', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const dom = makeFakeDom();
   const exporter = createScreenshotExporter({
     document: dom.doc,
@@ -211,7 +212,7 @@ test('download trigger uses detached anchor and copies bytes out of SharedArrayB
   assert.equal(exporter.capture('/swg/screenshots/empty.jpg', new Uint8Array(0)), null);
   assert.equal(dom.clicks.length, 1);
 
-  await new Promise(resolve => setTimeout(resolve, 10));
+  t.mock.timers.tick(0);
   assert.deepEqual(dom.revoked, ['blob:test/0']);
 });
 

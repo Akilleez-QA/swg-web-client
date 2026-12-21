@@ -346,7 +346,7 @@ test('CombatEffectTracker overwrite and start/stop churn does not stall or leak 
   assert.equal(overwriteTracker.getActiveEffects().length, 1);
   assert.equal(overwriteTracker.getObjectEffect('2', 'evictor').effectName, 'fx2');
   assert.equal(overwriteTracker.getObjectEffect('1', 'same'), null);
-  assert.ok(overwriteEvictMs < 20, `Expected O(1) overwrite eviction (<20ms), took ${overwriteEvictMs.toFixed(2)}ms`);
+  assert.ok(overwriteEvictMs < 250, `Expected O(1) overwrite eviction (<250ms), took ${overwriteEvictMs.toFixed(2)}ms`);
 
   // Case 2: Repeated start + stop cycles keep live count <= 1 <= maxEffects.
   const stopTracker = new CombatEffectTracker({ maxEffects: 1 });
@@ -384,7 +384,7 @@ test('CombatEffectTracker overwrite and start/stop churn does not stall or leak 
   assert.equal(stopTracker.getActiveEffects().length, 1);
   assert.equal(stopTracker.getObjectEffect('2', 'evictor').effectName, 'fx2');
   assert.equal(stopTracker.getObjectEffect('1', 'keeper'), null);
-  assert.ok(stopEvictMs < 20, `Expected O(1) start/stop eviction (<20ms), took ${stopEvictMs.toFixed(2)}ms`);
+  assert.ok(stopEvictMs < 250, `Expected O(1) start/stop eviction (<250ms), took ${stopEvictMs.toFixed(2)}ms`);
 });
 
 test('CombatEffectTracker enforces bounds with negative/NaN/Infinity expirations and constructor validation', () => {

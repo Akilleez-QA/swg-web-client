@@ -456,17 +456,21 @@ test('game-files: guards oversized/proto-polluted config, non-string paths, DEL 
   assert.equal(({}).polluted, undefined);
 
   // Close race: calling close() before returning from async picker must not resurrect state
-  let resolvePick;
+  const pickEntered = Promise.withResolvers();
+  const pickGate = Promise.withResolvers();
   const raceGf = new GameFiles({
     file,
     client: '',
-    pick: () => new Promise(resolve => { resolvePick = resolve; }),
+    pick: () => {
+      pickEntered.resolve();
+      return pickGate.promise;
+    },
   });
   t.after(() => raceGf.close());
   const pending = raceGf.choose();
-  await new Promise(r => setTimeout(r, 10));
+  await pickEntered.promise;
   raceGf.close();
-  resolvePick(dir);
+  pickGate.resolve(dir);
   const res = await pending;
   assert.equal(res.ready, false);
   assert.equal(raceGf.assets, undefined);

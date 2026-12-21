@@ -75,10 +75,6 @@ function makeFakeDom(overrides = {}) {
   return { doc, url, Blob: BlobCtor, created, revoked, clicks, blobs };
 }
 
-async function flushTimers(ms = 20) {
-  await new Promise(resolve => setTimeout(resolve, ms));
-}
-
 function trackUnhandledRejections() {
   const seen = [];
   const handler = reason => { seen.push(reason); };
@@ -365,7 +361,8 @@ test('capture rejects empty, null, malformed, spoofed-view, and detached-buffer 
   assert.equal(dom.clicks.length, 0);
 });
 
-test('capture handles sub-views, snapshot isolation, corrupt/disguised payloads, and oversized buffers', async () => {
+test('capture handles sub-views, snapshot isolation, corrupt/disguised payloads, and oversized buffers', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const dom = makeFakeDom();
   const exporter = createScreenshotExporter({
     maxHistory: 4,
@@ -423,11 +420,12 @@ test('capture handles sub-views, snapshot isolation, corrupt/disguised payloads,
   assert.equal(copied[size16MiB - 1], 0xad);
   assert.equal(exporter.getHistory().length, 4);
 
-  await flushTimers();
+  t.mock.timers.tick(0);
   assert.equal(dom.revoked.length, 5);
 });
 
-test('download anchor stays detached, handles absent style/APIs, and revokes URLs safely on click throw or delay', async () => {
+test('download anchor stays detached, handles absent style/APIs, and revokes URLs safely on click throw or delay', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   // Absent style and documentElement/body appendChild guards.
   for (const domOpts of [{ omitStyle: true }, { nullStyle: true }, {}]) {
     const dom = makeFakeDom(domOpts);
@@ -441,7 +439,7 @@ test('download anchor stays detached, handles absent style/APIs, and revokes URL
     if (!domOpts.omitStyle && !domOpts.nullStyle) {
       assert.equal(dom.clicks[0].display, 'none');
     }
-    await flushTimers();
+    t.mock.timers.tick(0);
     assert.deepEqual(dom.revoked, ['blob:edge/0']);
   }
 
@@ -486,9 +484,9 @@ test('download anchor stays detached, handles absent style/APIs, and revokes URL
     delayExp.capture(`/swg/screenshots/burst_${i}.jpg`, new Uint8Array([i + 1]));
   }
   assert.equal(delayDom.revoked.length, 0);
-  await flushTimers(10);
+  t.mock.timers.tick(24);
   assert.equal(delayDom.revoked.length, 0);
-  await flushTimers(40);
+  t.mock.timers.tick(1);
   assert.deepEqual(delayDom.revoked, [
     'blob:edge/0',
     'blob:edge/1',
@@ -511,7 +509,7 @@ test('download anchor stays detached, handles absent style/APIs, and revokes URL
     () => clickThrowExp.capture('/swg/screenshots/clickerr.jpg', new Uint8Array([1])),
     /click blocked/,
   );
-  await flushTimers();
+  t.mock.timers.tick(0);
   assert.deepEqual(clickThrowDom.revoked, ['blob:edge/0']);
 
   // autoDownload: false never invokes Blob, createObjectURL, or createElement.
@@ -565,6 +563,7 @@ test('createScreenshotExporter validates degenerate options and tolerates absent
 });
 
 test('browser API throws produce zero unhandled rejections and revoke URLs on createElement throw', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const tracker = trackUnhandledRejections();
   try {
     await t.test('Blob constructor throw propagates directly and is isolated via attachToUserFs', () => {
@@ -591,7 +590,7 @@ test('browser API throws produce zero unhandled rejections and revoke URLs on cr
       assert.deepEqual(dom.revoked, []);
     });
 
-    await t.test('document.createElement throw still revokes the just-created object URL', async () => {
+    await t.test('document.createElement throw still revokes the just-created object URL', () => {
       const dom = makeFakeDom({ onCreateElement() { throw new Error('createElement failed'); } });
       const exp = createScreenshotExporter({ document: dom.doc, url: dom.url, Blob: dom.Blob });
       assert.throws(() => exp.capture('/swg/screenshots/el.jpg', new Uint8Array([1])), /createElement failed/);
@@ -602,31 +601,31 @@ test('browser API throws produce zero unhandled rejections and revoke URLs on cr
       assert.equal(userFs.onFileWritten('/swg/screenshots/el2.jpg', new Uint8Array([1])), 'persisted');
       assert.equal(dom.blobs.length, 2);
 
-      await flushTimers();
+      t.mock.timers.tick(0);
       // createObjectURL runs inside try/finally in triggerDownload, so both URLs are revoked.
       assert.deepEqual(dom.revoked, ['blob:edge/0', 'blob:edge/1']);
     });
 
-    await t.test('anchor.click throw revokes URL and is isolated via attachToUserFs', async () => {
+    await t.test('anchor.click throw revokes URL and is isolated via attachToUserFs', () => {
       const dom = makeFakeDom({ onClick() { throw new Error('click failed'); } });
       const exp = createScreenshotExporter({ document: dom.doc, url: dom.url, Blob: dom.Blob });
       const userFs = { onFileWritten: () => 'done' };
       exp.attachToUserFs(userFs);
       assert.equal(userFs.onFileWritten('/swg/screenshots/click.bmp', new Uint8Array([1, 2])), 'done');
       assert.equal(exp.getHistory().length, 0);
-      await flushTimers();
+      t.mock.timers.tick(0);
       assert.deepEqual(dom.revoked, ['blob:edge/0']);
     });
 
-    await t.test('URL.revokeObjectURL synchronous throw inside timer is swallowed safely', async () => {
+    await t.test('URL.revokeObjectURL synchronous throw inside timer is swallowed safely', () => {
       const dom = makeFakeDom({ onRevokeObjectURL() { throw new Error('revoke boom'); } });
       const exp = createScreenshotExporter({ document: dom.doc, url: dom.url, Blob: dom.Blob, revokeDelayMs: 0 });
       const entry = exp.capture('/swg/screenshots/revoke.tga', new Uint8Array([3, 4]));
       assert.equal(entry.downloaded, true);
-      await flushTimers();
+      t.mock.timers.tick(0);
     });
 
-    await t.test('throwing now() skips history and onCapture after download already triggered', async () => {
+    await t.test('throwing now() skips history and onCapture after download already triggered', () => {
       let called = false;
       const dom = makeFakeDom();
       const exp = createScreenshotExporter({
@@ -646,7 +645,7 @@ test('browser API throws produce zero unhandled rejections and revoke URLs on cr
       assert.equal(userFs.onFileWritten('/swg/screenshots/clock2.jpg', new Uint8Array([9])), 'ok');
       assert.equal(dom.clicks.length, 2);
       assert.equal(exp.getHistory().length, 0);
-      await flushTimers();
+      t.mock.timers.tick(0);
       assert.equal(dom.revoked.length, 2);
     });
 
@@ -656,7 +655,8 @@ test('browser API throws produce zero unhandled rejections and revoke URLs on cr
   }
 });
 
-test('attachToUserFs edge cases preserve descriptors, handle primitives/prototypes, and avoid clobbering third-party wrappers', async () => {
+test('attachToUserFs edge cases preserve descriptors, handle primitives/prototypes, and avoid clobbering third-party wrappers', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const tracker = trackUnhandledRejections();
   try {
     const dom = makeFakeDom();
@@ -741,7 +741,7 @@ test('attachToUserFs edge cases preserve descriptors, handle primitives/prototyp
     const res = await Promise.resolve().then(() => asyncFs.onFileWritten('/swg/screenshots/async.jpg', new Uint8Array([1])));
     assert.equal(res, 'persisted-async');
 
-    await flushTimers();
+    t.mock.timers.tick(0);
     assert.deepEqual(tracker.seen, []);
   } finally {
     tracker.stop();

@@ -41,7 +41,8 @@ function hasUnsafePathValue(line) {
         value = part.slice(start, i);
         if (value === '//') continue;
       }
-      if (/^(?:[a-z]:|[\\/]|\.\.)/i.test(value) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(value)) return true;
+      const normalized = value.replaceAll('\ufeff', '').replaceAll('\xef\xbb\xbf', '').trimStart();
+      if (/^(?:[a-z]:|[\\/]|\.\.)/i.test(normalized) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(normalized)) return true;
     }
   }
   return false;

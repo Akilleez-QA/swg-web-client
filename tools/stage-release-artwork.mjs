@@ -39,7 +39,7 @@ export async function stageReleaseArtwork({ app, library, names }, catalog) {
           (total += bytes) > maxTotal || (stored += packed) > maxTotal)
         throw Error('Artwork budget exceeded at ' + name);
       const hit = source.read(name);
-      if (!hit || hit.archive !== archive || hit.bytes.length !== bytes)
+      if (!hit || hit.archive !== archive || !(hit.bytes instanceof Uint8Array) || hit.bytes.length !== bytes)
         throw Error('The HD library changed while staging.');
       const data = hit.bytes;
       checkArtwork(name, data);

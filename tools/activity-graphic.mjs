@@ -41,9 +41,14 @@ export function activityGraphic(report) {
       !Number.isSafeInteger(t.added + t.removed) || !Number.isSafeInteger(lines(t)) ||
       t.bulkLines > t.added + t.removed || t.bulkCommits > t.commits)
     throw Error('Invalid activity totals.');
-  if (!Array.isArray(bins) || !bins.length || bins.length > maxBins ||
-      !bins.every(b => b && typeof b === 'object' && countKeys.every(k => isCount(b[k])) && Number.isSafeInteger(lines(b))))
+  if (!Array.isArray(bins) || !bins.length || bins.length > maxBins)
     throw Error('Invalid activity bins.');
+  for (let i = 0; i < bins.length; i++) {
+    const b = bins[i];
+    if (!Object.hasOwn(bins, i) || !b || typeof b !== 'object' ||
+        !countKeys.every(k => isCount(b[k])) || !Number.isSafeInteger(lines(b)))
+      throw Error('Invalid activity bins.');
+  }
   if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(start) ||
       !Number.isFinite(first) || !Number.isFinite(last) || last < first ||
       Math.abs(first) > maxEpoch || Math.abs(last + step) > maxEpoch ||

@@ -48,11 +48,24 @@ async function api(path, data, signal) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   } : {};
   const timeout = AbortSignal.timeout(data?.action === 'browse' ? 8000 : 30000);
-  const response = await fetch('/api/' + path, { ...options, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  const response = await fetch('/api/' + path, {
+    ...options,
+    mode: 'same-origin',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  const contentType = response.headers?.get?.('content-type');
+  const badMime = typeof contentType === 'string' && contentType.split(';', 1)[0].trim().toLowerCase() !== 'application/json';
+  if (badMime || (response.ok && response.status !== 200)) {
+    try { await response.body?.cancel?.(); } catch {}
+    throw new Error('internal');
+  }
   let result;
   try { result = await response.json(); } catch { throw new Error('internal'); }
   if (!response.ok) throw new Error(result?.error || 'internal');
-  if (!result || typeof result !== 'object') throw new Error('internal');
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('internal');
   return result;
 }
 

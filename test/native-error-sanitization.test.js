@@ -645,13 +645,17 @@ test('HTTP 409 error responses sanitize conflict/race/corruption paths with full
   });
 
   // Busy 409 while choosing (recheck) is in flight.
-  let releaseRecheck;
-  recheckImpl = () => new Promise(resolve => { releaseRecheck = resolve; });
+  const recheckEntered = Promise.withResolvers();
+  const recheckGate = Promise.withResolvers();
+  recheckImpl = () => {
+    recheckEntered.resolve();
+    return recheckGate.promise;
+  };
   const firstRecheck = apiPost(port, '/api/game-files', { action: 'recheck' });
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await recheckEntered.promise;
   const busyRes = await apiPost(port, '/api/preview', {});
   assertJsonError(busyRes, 409, 'busy', 'gateway 409 busy during recheck', { extraSecrets: f.secrets });
-  releaseRecheck({ ready: true });
+  recheckGate.resolve({ ready: true });
   await firstRecheck;
 
   // /native/* 409s via gateway() -> FULL nativeHeaders(port).

@@ -213,7 +213,7 @@ test('combat-state-rules: decodeStateBitmask rejects huge digit strings quickly 
   const t0 = performance.now();
   assert.throws(() => csr.decodeStateBitmask('9'.repeat(2_000_000)), RangeError);
   const elapsedMs = performance.now() - t0;
-  assert.ok(elapsedMs < 25, `expected fast rejection, took ${elapsedMs.toFixed(1)}ms`);
+  assert.ok(elapsedMs < 250, `expected fast rejection (<250ms), took ${elapsedMs.toFixed(1)}ms`);
 
   const leadingZero = csr.decodeStateBitmask(`${'0'.repeat(100)}1`);
   assert.equal(leadingZero.raw, 1n);

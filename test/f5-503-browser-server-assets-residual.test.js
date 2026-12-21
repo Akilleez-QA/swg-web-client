@@ -157,12 +157,16 @@ test('tools/native-browser.mjs discards oversized frame tail through NUL delimit
 });
 
 test('server.js closes connection on oversized Content-Length/chunked body and rejects CL+TE smuggling', async t => {
-  let resolveVisual;
+  const visualEntered = Promise.withResolvers();
+  const visualGate = Promise.withResolvers();
   const game = {
     status: async () => ({ ready: false }),
     requireAssets: async () => ({ edition: 'historical' }),
     assets: {
-      resource: () => new Promise(resolve => { resolveVisual = resolve; }),
+      resource: () => {
+        visualEntered.resolve();
+        return visualGate.promise;
+      },
     },
   };
   const server = gateway({ host: '', port: '' }, game, { previewOnly: true });
@@ -219,11 +223,12 @@ test('server.js closes connection on oversized Content-Length/chunked body and r
   sock.write(
     `POST /api/visual HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
   );
-  await new Promise(r => setTimeout(r, 40));
+  await visualEntered.promise;
+  const closed = once(sock, 'close');
   sock.destroy();
-  await new Promise(r => setTimeout(r, 20));
-  resolveVisual?.({ type: 'application/octet-stream', bytes: Buffer.from('late') });
-  await new Promise(r => setTimeout(r, 20));
+  await closed;
+  visualGate.resolve({ type: 'application/octet-stream', bytes: Buffer.from('late') });
+  await new Promise(r => setImmediate(r));
   const health = await sendRawTcp(
     port,
     `GET /api/target HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`,

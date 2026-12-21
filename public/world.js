@@ -59,11 +59,33 @@ async function post(path, data, signal, key) {
   // so a stale setup screen never opens an unselected visual edition.
   if (path === 'enter' || path === 'preview')
     headers['X-Visual-Edition'] = document.documentElement.dataset.edition ?? 'historical';
-  const response = await fetch('/api/' + path, { method: 'POST', headers, body: JSON.stringify(data), signal });
-  if (!response.ok) {
+  const response = await fetch('/api/' + path, {
+    method: 'POST',
+    mode: 'same-origin',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    headers,
+    body: JSON.stringify(data),
+    signal,
+  });
+  const rawType = response.headers?.get?.('content-type');
+  const mime = typeof rawType === 'string' ? rawType.split(';', 1)[0].trim().toLowerCase() : null;
+  if (response.status !== 200) {
     let code = 'internal';
-    try { code = (await response.json())?.error || code; } catch {}
+    if (mime === 'application/json') {
+      try { code = (await response.json())?.error || code; } catch {}
+    } else {
+      try { await response.body?.cancel?.(); } catch {}
+    }
     throw new Error(code);
+  }
+  const badMime = path === 'enter'
+    ? mime !== null && mime !== 'application/x-ndjson' && mime !== 'text/plain'
+    : mime !== null && mime !== 'application/json';
+  if (badMime) {
+    try { await response.body?.cancel?.(); } catch {}
+    throw new Error(path === 'enter' ? 'invalidStream' : 'internal');
   }
   return response;
 }
@@ -472,7 +494,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       unread: true, text: 'Meet me by the terminal before departure.' });
     updateInbox();
     try {
-      const data = await (await post('preview', field ? {scene} : {}, signal)).json();
+      const data = await (await post('preview', field ? {scene} : {}, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).json();
       if (!signal.aborted) { view.receive(data); inventory.receive(data); }
     } catch (error) {
       if (error.message === 'gameFiles') return finish('gameFiles');

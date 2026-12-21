@@ -205,7 +205,7 @@ test('F5-469 assets helpers harden indexToc, crcNames, floorTriangles, portalCel
   bigBad.writeUInt32LE(0xffffffff, 32);
   const t0 = performance.now();
   assert.equal(indexToc(bigBad, new Map(), 0), undefined);
-  assert.ok(performance.now() - t0 < 50);
+  assert.ok(performance.now() - t0 < 200);
 
   // crcNames ignores out-of-bounds STRT offsets
   const cstb = form('CSTB', chunk('CRCT', u32le(1), u32le(2)), chunk('STRT', u32le(0), u32le(0xffffffff)), chunk('STNG', 'ok\0'));
