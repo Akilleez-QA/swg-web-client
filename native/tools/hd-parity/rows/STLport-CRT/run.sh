@@ -69,7 +69,7 @@ done > $WK/noinclude.txt
   done
   # wasm/win32/include/win32api/WasmWin32Api.h: its wasm64 static_asserts (the native x64 sizes) compile.
   printf '#include <windows.h>\n#include <win32api/WasmWin32Api.h>\nint main(){return 0;}\n' > $WK/w32.cpp
-  if em++ $CXXFLAGS -fsyntax-only $WK/w32.cpp 2> $WK/w32.err; then echo "win32api-asserts compile-ok"; else echo "win32api-asserts compile-FAILED"; head -5 $WK/w32.err; fi
+  if em++ $CXXFLAGS $INC -fsyntax-only $WK/w32.cpp 2> $WK/w32.err; then echo "win32api-asserts compile-ok"; else echo "win32api-asserts compile-FAILED"; head -5 $WK/w32.err; fi
 } >> $WK/noinclude.txt
 cp $WK/noinclude.txt $W/facts.txt
 python3 $W/classify.py "$TREE" $WK/w.json $WK/n.json $WK/noinclude.txt > $W/check.log

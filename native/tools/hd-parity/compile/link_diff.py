@@ -149,11 +149,6 @@ def i386_only(name):
 rows = []
 for n in libs:
     k = n[:-4].lower()
-    why32 = i386_only(n) if k not in arch and k not in PLATFORM else None
-    if why32:
-        f = REPL.get(k, ('-', 'library ' + k, 'unowned'))
-        rows.append((n, 'not-applicable', '-', '-', f[1] + ' [' + why32 + ']', f[2]))
-        continue
     if k in arch and k not in REPL:
         tag, p = arch[k]; rows.append((n, 'archive-present', '%s:%s' % (tag, os.path.basename(p)), str(linked.get(k, 0)), 'library ' + k, 'P3-wasm64' if tag == 'set' else 'codex'))
     elif k in REPL:
@@ -169,14 +164,19 @@ for n in libs:
         rows.append((n, 'not-applicable', '-', '-', 'debug/MFC/tool library on the native link line (verify no runtime use)', 'P3-wasm64'))
     else:
         rows.append((n, 'missing', '-', '0', 'unclassified', 'unowned'))
+    # only a row that would be `missing` can become not-applicable; feature/owner stay (the feature keys the row id)
+    if rows[-1][1] == 'missing':
+        why32 = i386_only(n)
+        if why32: rows[-1] = rows[-1][:1] + ('not-applicable',) + rows[-1][2:6] + (why32,)
 with open(os.path.join(A.out, 'link-diff.tsv'), 'w') as w:
-    w.write('native_lib\tstatus\twasm64_counterpart\tlinked_members\tfeature\towner\tseverity\n')
+    w.write('native_lib\tstatus\twasm64_counterpart\tlinked_members\tfeature\towner\tseverity\tevidence\n')
     for r in rows:
+        ev = r[6] if len(r) > 6 else ''; r = r[:6]
         st, f = r[1], r[4]
         if st in ('archive-present', 'platform-provided', 'not-applicable'): sev = 'cosmetic-log'
         elif re.search(r'renderer|D3DX|Direct3D|Miles|Bink|audio|DirectSound|DirectInput|JPEG|ChatAPI|CommodityAPI|Winsock', f): sev = 'player-visible'
         else: sev = 'latent'
-        w.write('\t'.join(r) + '\t' + sev + '\n')
+        w.write('\t'.join(r) + '\t' + sev + '\t' + ev + '\n')
 
 # --- stub symbols: which real archive defines each
 defs = {}

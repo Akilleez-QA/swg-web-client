@@ -40,6 +40,8 @@ typedef int errno_t;
 errno_t strcpy_s(char *dest, size_t size, const char *src);
 errno_t strncpy_s(char *dest, size_t size, const char *src, size_t count);
 errno_t strcat_s(char *dest, size_t size, const char *src);
+// secure CRT (stdio.h): HD Remaster atmospheric logs (ProjectileManager.cpp, ClientShipTargeting.cpp) open with it.
+errno_t fopen_s(struct _IO_FILE **file, const char *name, const char *mode);
 
 // string.h
 int    _stricmp(const char *a, const char *b);

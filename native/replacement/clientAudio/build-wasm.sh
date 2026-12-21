@@ -18,7 +18,7 @@ O=$B/obj/client/clientAudio; A=$B/lib/clientAudio.a; T=$A.tmp.$$
 trap 'rm -f "$T"' EXIT
 em++ -std=gnu++17 -O2 -pthread -fwasm-exceptions -msimd128 $SWG_W64FLAGS -DSWG_MINIAUDIO -DSWG_WEB_AUDIO_WORKLET -Wno-deprecated-pragma -I$MA -c $GA -o $O/GameAudio_miniaudio.o
 # Opt-in AudioWorklet calls (own member; pulled in only by -Wl,--undefined=swg_gameaudio_webaudio, see GameAudioWebAudio.h)
-em++ -std=gnu++17 -O2 -pthread -fwasm-exceptions -msimd128 $SWG_W64FLAGS -I$(dirname $GA) -I$M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32 -c $M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32/GameAudioWebAudio.cpp -o $O/GameAudio_webaudio.o
+em++ -std=gnu++17 -O2 -pthread -fwasm-exceptions -msimd128 $SWG_W64FLAGS -I$(dirname $GA) -I$M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32 -c $([ -f $(dirname $GA)/GameAudioWebAudio.cpp ] && echo $(dirname $GA) || echo $M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32)/GameAudioWebAudio.cpp -o $O/GameAudio_webaudio.o
 cp $A $T
 emar rcs $T $O/GameAudio_miniaudio.o $O/GameAudio_webaudio.o
 n=$(emar t $T | wc -l); hooks=$(emnm $T 2>/dev/null | grep -c " T swg_movie_audio_" || true)

@@ -9,7 +9,7 @@
 //
 // The browser cannot load native libraries, so the wasm client takes exactly that branch. This header reproduces it:
 // same key order, same defaults, same candidate names, same log line. Header-only so the unit test
-// (tests/nextgen_fallback_test.cpp) runs it without ConfigFile.
+// (app/tests/audio_nextgen_fallback_test.cpp) runs it without ConfigFile.
 #ifndef INCLUDED_AudioNextGenFallback_H
 #define INCLUDED_AudioNextGenFallback_H
 

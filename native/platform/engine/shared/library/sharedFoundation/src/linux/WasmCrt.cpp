@@ -460,6 +460,18 @@ extern "C" errno_t strcat_s(char *dest, size_t size, const char *src)
 	return 0;
 }
 
+// fopen_s (msvcr120): 0 and the stream on success; on failure *file is NULL and the errno value is returned.
+// Null arguments return EINVAL (MSVC first calls the invalid parameter handler; logged here, as secureFail does).
+// MSVC opens without sharing; the browser file layer has no concurrent opener, so plain fopen is equivalent.
+extern "C" errno_t fopen_s(FILE **file, const char *name, const char *mode)
+{
+	if (!file) { fprintf(stderr, "[crt] fopen_s: invalid parameter (null or zero size)\n"); errno = EINVAL; return EINVAL; }
+	*file = 0;
+	if (!name || !mode) { fprintf(stderr, "[crt] fopen_s: invalid parameter (null or zero size)\n"); errno = EINVAL; return EINVAL; }
+	*file = fopen(name, mode);
+	return *file ? 0 : errno;
+}
+
 #if defined(__wasm64__)
 // ----------------------------------------------------------------------
 // wasm64 (LP64): MSVC x64 (LLP64) 32-bit long semantics for the CRT conversions bound by WasmCrtNames.h.

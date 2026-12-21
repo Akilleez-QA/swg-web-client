@@ -98,7 +98,22 @@ static void testApi()
 	CHECK(gethostbyname("login.example.com") == 0 && WSAGetLastError() == WSAHOST_NOT_FOUND);
 
 	// socket creation errors
-	CHECK(socket(AF_INET, SOCK_STREAM, 0) == INVALID_SOCKET && WSAGetLastError() == WSAESOCKTNOSUPPORT);
+	// winsock.h wasm64 branch (div-branch-build-plumbing-429cadafff6e): u_long and the Winsock `long` keep the
+	// native x64 (LLP64) width of 4 bytes, so FIONBIO/FIONREAD arguments and fd_set match the SDK layout.
+	CHECK(sizeof(u_long) == 4 && sizeof(swg_ws_long) == 4 && sizeof(SOCKET) == sizeof(void *));
+	CHECK(sizeof(fd_set) == sizeof(SOCKET) * (FD_SETSIZE + 1) && FD_SETSIZE == 64);
+	CHECK(socket(AF_INET, 99, 0) == INVALID_SOCKET && WSAGetLastError() == WSAESOCKTNOSUPPORT);
+	CHECK(socket(AF_INET, SOCK_DGRAM, IPPROTO_TCP) == INVALID_SOCKET && WSAGetLastError() == WSAEPROTOTYPE);
+	CHECK(socket(AF_INET, SOCK_DGRAM, 200) == INVALID_SOCKET && WSAGetLastError() == WSAEPROTONOSUPPORT);
+	{ // stream sockets exist (no transport; see tcp_test); bind with a family other than the socket's: WSAEFAULT
+		SOCKET st = socket(AF_INET, SOCK_STREAM, 0);
+		CHECK(st != INVALID_SOCKET);
+		CHECK(closesocket(st) == 0);
+		SOCKET c = socket(AF_INET, SOCK_DGRAM, 0);
+		sockaddr_in f6; memset(&f6, 0, sizeof(f6)); f6.sin_family = 23;
+		CHECK(bind(c, (sockaddr *)&f6, sizeof(f6)) == SOCKET_ERROR && WSAGetLastError() == WSAEFAULT);
+		CHECK(closesocket(c) == 0);
+	}
 	CHECK(socket(23, SOCK_DGRAM, 0) == INVALID_SOCKET && WSAGetLastError() == WSAEAFNOSUPPORT);
 	CHECK(closesocket(12345) == SOCKET_ERROR && WSAGetLastError() == WSAENOTSOCK);
 

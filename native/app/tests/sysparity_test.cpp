@@ -17,6 +17,8 @@
 #include "sharedFoundation/Clock.h"
 #include "sharedFoundation/SetupSharedFoundation.h"
 #include "sharedThread/SetupSharedThread.h"
+#include "sharedDebug/Profiler.h"
+#include "sharedFoundation/ExitChain.h"
 
 #include <emscripten/heap.h>
 #include <ctype.h>
@@ -32,6 +34,29 @@
 extern "C" LPVOID VirtualAlloc(LPVOID address, SIZE_T size, DWORD allocationType, DWORD protect);
 extern "C" BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType);
 #endif
+
+// 15. crypto misc.h rotates: native MSVC takes INTEL_INTRINSICS (_lrotl/_lrotr on 32-bit unsigned long, y == 0 returns x;
+// Mod forms rotate by y mod 32); wasm takes the generic shift templates. Reached through the archive include root.
+#include "../../crypto/src/shared/original/misc.h"
+
+namespace FatalNamespace { extern char ms_buffer[32 * 1024]; }
+
+// 13. Profiler.h: the native release client (no _DEBUG, no PLATFORM_LINUX) compiles profiler blocks out
+#define P13_STR2(x) #x
+#define P13_STR(x) P13_STR2(x)
+static_assert(sizeof(P13_STR(PROFILER_BLOCK_DEFINE(a, "b"))) == 1, "PROFILER_BLOCK_DEFINE is empty in the native release client");
+static_assert(sizeof(P13_STR(PROFILER_AUTO_BLOCK_DEFINE("b"))) == sizeof(P13_STR(NOP)), "PROFILER_AUTO_BLOCK_DEFINE is NOP in the native release client");
+
+// 14. Fatal(): native x64 __debugbreak()s after reporting; with no debugger that is EXCEPTION_BREAKPOINT to the
+// unhandled-exception filter, and the ExitChain/dialog lines after it never run. The test filter escapes by throwing.
+static DWORD s_fatalCode;
+static bool s_exitChainRan;
+static LONG WINAPI fatalFilter(EXCEPTION_POINTERS *p)
+{
+	s_fatalCode = p->ExceptionRecord->ExceptionCode;
+	throw 14;
+}
+static void fatalExitChainProbe() { s_exitChainRan = true; }
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
@@ -330,6 +355,53 @@ int main()
 		CHECK(TlsSetValue(old, &fails) && TlsGetValue(old) == &fails);
 		TlsFree(old);
 		CloseHandle(t); CloseHandle(s_tlsSet); CloseHandle(s_tlsGo);
+	}
+
+	// 14. Fatal reaches the unhandled-exception filter with EXCEPTION_BREAKPOINT, before ExitChain::fatal
+	{
+		ExitChain::add(fatalExitChainProbe, "sysparity fatal probe", 0, true);
+		LPTOP_LEVEL_EXCEPTION_FILTER const previous = SetUnhandledExceptionFilter(fatalFilter);
+		bool escaped = false;
+		try
+		{
+			FATAL(true, ("sysparity fatal probe %d", 14));
+		}
+		catch (int v)
+		{
+			escaped = v == 14;
+		}
+		SetUnhandledExceptionFilter(previous);
+		CHECK(escaped && s_fatalCode == 0x80000003UL && !s_exitChainRan);
+		CHECK(strstr(FatalNamespace::ms_buffer, "sysparity fatal probe 14") != 0);
+		ExitChain::remove(fatalExitChainProbe);
+	}
+
+	// 15. crypto rotates equal the native intrinsic results for every count
+	{
+		int bad = 0;
+		volatile unsigned int vx = 0x9E3779B9u;
+		for (unsigned int y = 0; y < 64; ++y)
+		{
+			volatile unsigned int vy = y;
+			unsigned int const x = vx, m = vy & 31u;
+			unsigned int const l = m ? ((x << m) | (x >> (32 - m))) : x;   // _lrotl(x, y) on a 32-bit unsigned long
+			unsigned int const r = m ? ((x >> m) | (x << (32 - m))) : x;   // _lrotr
+			if (CryptoPP::rotlMod<CryptoPP::word32>(x, vy) != l || CryptoPP::rotrMod<CryptoPP::word32>(x, vy) != r)
+				++bad;
+			if (y < 32 && (CryptoPP::rotlFixed<CryptoPP::word32>(x, vy) != l || CryptoPP::rotrFixed<CryptoPP::word32>(x, vy) != r
+				|| CryptoPP::rotlVariable<CryptoPP::word32>(x, vy) != l || CryptoPP::rotrVariable<CryptoPP::word32>(x, vy) != r))
+				++bad;
+		}
+		CHECK(bad == 0);
+		CHECK(CryptoPP::byteReverse(static_cast<CryptoPP::word32>(0x11223344u)) == 0x44332211u);
+	}
+
+	// 16. a DLL or file the native HD install does not ship (the TCG client: libEverQuestTCG Manager::init/preloadFile)
+	{
+		CHECK(LoadLibraryExA("C:\\SWG\\SWGTCG.dll", 0, LOAD_WITH_ALTERED_SEARCH_PATH) == 0 && GetLastError() == ERROR_MOD_NOT_FOUND);
+		CHECK(LoadLibraryA("NPClient64.dll") == 0 && GetLastError() == ERROR_MOD_NOT_FOUND);
+		HANDLE const f = CreateFileA("p13-sysparity-no-such-file.rcc", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, 0);
+		CHECK(f == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND);
 	}
 
 	// 9. OutputDebugStringA goes to the console of the calling thread (no proxied fd_write)

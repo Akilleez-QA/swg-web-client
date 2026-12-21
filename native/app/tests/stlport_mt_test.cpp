@@ -43,8 +43,8 @@ template <class A> struct same<A, A> { enum { v = 1 }; };
 static const int kThreads = 8;
 
 // ---------------------------------------------------------------- 2. mutexes
-static _STLP_mutex s_dynMutex;
-static _STLP_STATIC_MUTEX s_staticMutex _STLP_MUTEX_INITIALIZER;
+static _STLP_STD::_STLP_mutex s_dynMutex;
+static _STLP_STD::_STLP_STATIC_MUTEX s_staticMutex _STLP_MUTEX_INITIALIZER;
 static volatile long s_dynCount, s_staticCount;
 static const int kLockIters = 50000;
 
@@ -58,7 +58,7 @@ static void *lockWorker(void *)
 		s_dynCount = v + 1;
 		s_dynMutex._M_release_lock();
 		{
-			_STLP_auto_lock guard(s_staticMutex);
+			_STLP_STD::_STLP_auto_lock guard(s_staticMutex);
 			long w = s_staticCount;
 			if ((i & 127) == 0) sched_yield();
 			s_staticCount = w + 1;

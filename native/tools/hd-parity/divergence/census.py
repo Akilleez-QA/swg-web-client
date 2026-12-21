@@ -681,6 +681,12 @@ def main():
         dirs.sort()
         for f in sorted(fs):
             p = os.path.join(root, f); rel = os.path.relpath(p, pd)
+            # flywheel: the patched file as FROZEN in this tree, not the live master/patches copy (which moves between
+            # freezes: the HD rebase rewrote it while 115844 was being measured, changing 20 rows of a frozen tree).
+            # A patches/ file added after the freeze is not in the tree and is skipped.
+            fz = os.path.join(TREE, rel)
+            if not os.path.isfile(fz): continue
+            p = fz
             up = os.path.join(NS, rel)
             if not os.path.exists(up):
                 add('patch', rel, 1, 'patch-no-upstream', owner_for(rel), 'latent', sh('nup|' + rel),

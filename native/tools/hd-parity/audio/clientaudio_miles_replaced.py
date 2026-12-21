@@ -6,7 +6,7 @@ Checks, on the built wasm64 archive and the proof logs:
   2. no DirectSound / libsndfile / miles-pipe symbol is referenced by clientAudio.a;
   3. Miles parity: GameAudio renders (x64 == wasm64) vs the game's own mss32.dll captures (miles_parity64);
   4. decode (the facade's libsndfile + engine worker): every archive .wav/.mp3 decodes (clientaudio_archive_decode64);
-  5. speaker configurations and the Windows fold-down on the browser devices (worklet_speaker_test, speaker_device_test64).
+  5. speaker configurations and the Windows fold-down on the browser devices (worklet_speaker_test, audio_speaker_device_test).
   python3 -I clientaudio_miles_replaced.py > clientaudio_miles_replaced.log
 """
 import os, re, subprocess, sys
@@ -23,8 +23,9 @@ def read(p): return open(p, errors="replace").read() if os.path.isfile(p) else "
 
 out = subprocess.run([NM, "--format=just-symbols", "-u", A], capture_output=True, text=True).stdout.split()
 defined = subprocess.run([NM, "--format=just-symbols", "--defined-only", A], capture_output=True, text=True).stdout.split()
-und_ail = sorted({s for s in out if s.startswith("AIL_")})
-def_ail = set(s for s in defined if s.startswith("AIL_"))
+ail = re.compile(r"^(?:_Z\d+)?AIL_")   # GameAudio declares the AIL_* API as C++ (mangled), Miles as C
+und_ail = sorted({s for s in out if ail.match(s)})
+def_ail = set(s for s in defined if ail.match(s))
 check(len(def_ail) > 30, "clientAudio.a defines %d AIL_* functions (GameAudio)" % len(def_ail))
 check(not [s for s in und_ail if s not in def_ail], "every AIL_* reference resolves inside clientAudio.a (%d referenced; missing: %s)"
       % (len(und_ail), [s for s in und_ail if s not in def_ail]))
@@ -38,8 +39,8 @@ check(re.search(r"scenes vs mss32.dll captures: 0 of \d+ out of tolerance", mp) 
       "GameAudio vs the game's mss32.dll captures within tolerance (2D/3D/reverb scenes and every speaker configuration)")
 for name, pat in (("clientaudio_archive_decode64", r"clientaudio_archive_decode64: (\d+) checks, 0 failures"),
                   ("worklet_speaker_test", r"worklet_speaker_test: \d+ checks, 0 failures"),
-                  ("speaker_device_test64", r"speaker_device_test64: \d+ checks, 0 failures")):
-    t = read(M + "/logs/wasm64-tests/%s.log" % name)
+                  ("audio_speaker_device_test", r"audio_speaker_device_test: \d+ checks, 0 failures")):
+    t = read(M + "/logs/wasm64-tests/%s.log" % name) or read(M + "/logs/wasm64-tests/%s.out" % name)
     check(re.search(pat, t) is not None, "%s passes" % name)
 print("clientaudio_miles_replaced: %d checks, %d failures" % (n, fails))
 sys.exit(1 if fails else 0)

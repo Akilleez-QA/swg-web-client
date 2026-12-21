@@ -62,4 +62,7 @@ expect 1 other-set-log-reopens env RATCHET_FREEZE=fs-4 RATCHET_SET=fx-other $H/r
 check "other-set log rejected" "grep -q 'produced against set fx-set' $S2/backlog.tsv"
 expect 0 fresh-stamp-closes-again env RATCHET_FREEZE=fs-5 RATCHET_SET=fx-set $H/ratchet.sh $F/tree
 check "counts record stamp requirement" "jq -e '.stamp_required==true and .set==\"fx-set\"' $S2/counts.json >/dev/null"
+expect 0 older-freeze-remeasure env RATCHET_FREEZE=fs-0 $H/ratchet.sh $F/tree
+check "older freeze has no later baseline" "jq -e '.baseline==null' $S2/counts.json >/dev/null"
+check "older freeze keeps its place in history" "[ \"\$(head -1 $S2/history.jsonl | jq -r .freeze)\" = fs-0 ]"
 echo "fixture failures: $fails"; exit $((fails>0))

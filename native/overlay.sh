@@ -5,7 +5,9 @@
 # PROPOSED=1 additionally overlays proposed/ (behaviour-affecting upstream patches awaiting a decision; see NOTES.md);
 # such a tree is marked with src/.proposed and is NOT the clean platform-layer build.
 set -euo pipefail
-NS=${SWG_NEXTGEN_SRC}
+# Upstream: the native HD shipping source (hd-base 8ceea362 + Codex release cut f53d6ec7, cut2/src.sha fbbc56fe), pinned
+# private and read-only. SWG_UPSTREAM=nextgen selects the previous nextgen upstream.
+NS=$([ "${SWG_UPSTREAM:-hd}" = nextgen ] && echo ${SWG_NEXTGEN_SRC} || echo ${SWG_PORT_ROOT}/.src-trees/hd-cut-f53d6ec7/src)
 XS=${SWG_SOURCE_SRC}
 M=${SWG_PORT_ROOT}
 # Safe while others compile: build a new tree under .src-trees/, then atomically repoint the src symlink

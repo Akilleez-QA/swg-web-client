@@ -382,6 +382,7 @@ namespace
 	// Every wait and every state change of a waitable object happens under
 	// s_waitMutex; s_waitCondition is broadcast on any change.
 	pthread_mutex_t s_waitMutex;
+	pthread_cond_t  s_waitCondition;
 	pthread_once_t  s_waitOnce = PTHREAD_ONCE_INIT;
 	void initWaitMutex()
 	{
@@ -390,8 +391,15 @@ namespace
 		pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
 		pthread_mutex_init(&s_waitMutex, &a);
 		pthread_mutexattr_destroy(&a);
+		// Windows wait timeouts count elapsed time and ignore wall-clock changes:
+		// time out against CLOCK_MONOTONIC. Every user of s_waitCondition takes
+		// waitLock() (and so this once) first.
+		pthread_condattr_t c;
+		pthread_condattr_init(&c);
+		pthread_condattr_setclock(&c, CLOCK_MONOTONIC);
+		pthread_cond_init(&s_waitCondition, &c);
+		pthread_condattr_destroy(&c);
 	}
-	pthread_cond_t  s_waitCondition = PTHREAD_COND_INITIALIZER;
 
 	inline int handleToIndex(HANDLE h)
 	{
@@ -884,7 +892,13 @@ namespace
 	enum { cs_tlsSlots = 1088 };
 	unsigned char s_tlsUsed[cs_tlsSlots];
 	pthread_mutex_t s_tlsMutex = PTHREAD_MUTEX_INITIALIZER;
-	__thread void *t_tls[cs_tlsSlots];
+	// Windows TlsFree zeroes the slot in every thread (ThreadZeroTlsCell), so a
+	// later TlsAlloc of the same index reads NULL everywhere. Each free bumps the
+	// slot's generation; a thread's value counts only if it was stored in the
+	// slot's current generation.
+	unsigned        s_tlsGeneration[cs_tlsSlots];   // guarded by s_tlsMutex for writes
+	__thread void    *t_tls[cs_tlsSlots];
+	__thread unsigned t_tlsGeneration[cs_tlsSlots];
 }
 
 extern "C" DWORD TlsAlloc()
@@ -909,8 +923,17 @@ extern "C" BOOL TlsFree(DWORD index)
 		setError(ERROR_INVALID_PARAMETER);
 		return FALSE;
 	}
-	t_tls[index] = 0;   // Windows clears the slot in all threads; other threads' copies die with them
+	pthread_mutex_lock(&s_tlsMutex);
+	if (!s_tlsUsed[index])
+	{
+		pthread_mutex_unlock(&s_tlsMutex);
+		setError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	t_tls[index] = 0;
+	__atomic_add_fetch(&s_tlsGeneration[index], 1, __ATOMIC_RELEASE);   // every other thread's value is now stale
 	s_tlsUsed[index] = 0;
+	pthread_mutex_unlock(&s_tlsMutex);
 	return TRUE;
 }
 
@@ -922,7 +945,7 @@ extern "C" LPVOID TlsGetValue(DWORD index)
 		return 0;
 	}
 	setError(ERROR_SUCCESS);   // documented: TlsGetValue clears the last error on success
-	return t_tls[index];
+	return (t_tlsGeneration[index] == __atomic_load_n(&s_tlsGeneration[index], __ATOMIC_ACQUIRE)) ? t_tls[index] : 0;
 }
 
 extern "C" BOOL TlsSetValue(DWORD index, LPVOID value)
@@ -933,6 +956,7 @@ extern "C" BOOL TlsSetValue(DWORD index, LPVOID value)
 		return FALSE;
 	}
 	t_tls[index] = value;
+	t_tlsGeneration[index] = __atomic_load_n(&s_tlsGeneration[index], __ATOMIC_ACQUIRE);
 	return TRUE;
 }
 
@@ -1075,7 +1099,7 @@ extern "C" BOOL ReleaseSemaphore(HANDLE semaphore, LONG releaseCount, LPLONG pre
 	if (!o)
 		return FALSE;
 	waitLock();
-	if (releaseCount <= 0 || o->count + releaseCount > o->maximum)
+	if (releaseCount <= 0 || releaseCount > o->maximum - o->count)   // no signed overflow: 0 <= count <= maximum
 	{
 		waitUnlock();
 		setError(releaseCount <= 0 ? ERROR_INVALID_PARAMETER : ERROR_TOO_MANY_POSTS);
@@ -1196,7 +1220,7 @@ static DWORD waitObjects(DWORD count, Object *const *objects, bool waitAll, DWOR
 	struct timespec deadline;
 	if (milliseconds != INFINITE)
 	{
-		clock_gettime(CLOCK_REALTIME, &deadline);
+		clock_gettime(CLOCK_MONOTONIC, &deadline);   // s_waitCondition times out on CLOCK_MONOTONIC
 		deadline.tv_sec += static_cast<time_t>(milliseconds / 1000);
 		deadline.tv_nsec += static_cast<long>(milliseconds % 1000) * 1000000L;
 		if (deadline.tv_nsec >= 1000000000L)

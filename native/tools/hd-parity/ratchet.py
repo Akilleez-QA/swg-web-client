@@ -279,7 +279,11 @@ def main():
 
     hist_path = os.path.join(S, "history.jsonl")
     history = [json.loads(l) for l in open(hist_path)] if os.path.isfile(hist_path) else []
-    base = next((h for h in reversed(history) if h.get("gate_ok") and h["freeze"] != freeze), None)
+    # Baseline = the last passing freeze BEFORE this one (freeze names sort by time). Re-measuring an older freeze
+    # (flywheel turn.sh --fast on the published set while a newer freeze exists) must not compare it with a later one.
+    older = [h for h in history if h["freeze"] < freeze] if any(h["freeze"] > freeze for h in history) else \
+            [h for h in history if h["freeze"] != freeze]
+    base = next((h for h in reversed(older) if h.get("gate_ok")), None)
     prev_rows = {}
     if base and os.path.isfile(os.path.join(S, "runs", base["freeze"], "backlog.tsv")):
         prev_rows = {r["id"]: r for r in read_tsv(os.path.join(S, "runs", base["freeze"], "backlog.tsv"))}
@@ -328,6 +332,14 @@ def main():
     if bad_owner:
         reasons.append(f"{len(bad_owner)} open row(s) carry an owner tag outside the vocabulary: " +
                        ", ".join(sorted({t for _, t in bad_owner})))
+    # flywheel: claims.tsv is authoritative, so a lane label there ("P11 worker (Claude)") is refused outright, with the
+    # line to fix, instead of silently dropping the owner.
+    bad_claims = sorted({(i, o) for i, o in claims.items()
+                         if not (CANON.get(o.strip().lower()) or OWNER_ALIAS.get(o.strip().lower()))})
+    if bad_claims:
+        reasons.append(f"claims.tsv has {len(bad_claims)} owner tag(s) outside the vocabulary ("
+                       + ", ".join(sorted({repr(o) for _, o in bad_claims})) + "; e.g. " + ", ".join(i for i, _ in bad_claims[:3])
+                       + "): use one of " + ", ".join(sorted(OWNERS)))
     accept = os.environ.get("RATCHET_ACCEPT", "").strip()
     gate_ok = not reasons or bool(accept)
     prev_open = {i for i, r in prev_rows.items() if not r.get("proof")}
@@ -358,6 +370,8 @@ def main():
              "open_by_owner": counts["open_by_owner"], "open_player_by_owner": counts["open_player_by_owner"],
              "stamp_required": REQUIRE_STAMP, "set": counts.get("set")}
     history = [h for h in history if h["freeze"] != freeze] + [entry]
+    if any(h["freeze"] > freeze for h in history[:-1]):                 # a re-measured older freeze keeps its place
+        history.sort(key=lambda h: h["freeze"])
     with open(hist_path + ".tmp", "w") as f:
         f.writelines(json.dumps(h) + "\n" for h in history)
     os.replace(hist_path + ".tmp", hist_path)

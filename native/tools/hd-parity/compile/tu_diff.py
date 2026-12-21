@@ -30,7 +30,7 @@ Statuses (wasm64_status):
 import argparse, collections, hashlib, os, re, subprocess, sys
 
 ap = argparse.ArgumentParser()
-for a in ['tree', 'native-log', 'native-sha', 'set', 'gfx', 'renderer', 'dpvs', 'app-script', 'units', 'linkmap', 'stubs',
+for a in ['port-base', 'portdiff', 'tree', 'native-log', 'native-sha', 'set', 'gfx', 'renderer', 'dpvs', 'app-script', 'units', 'linkmap', 'stubs',
           'exclude', 'master', 'native-src', 'out', 'nm', 'ar']:
     ap.add_argument('--' + a, default='')
 A = ap.parse_args()
@@ -183,6 +183,28 @@ RULES = [  # (regex on native path, feature, owner)  first match wins
     (r'shared', 'shared engine libraries', 'P3-wasm64'),
 ]
 VISIBLE = re.compile(r'GL07|graphics|terrain|audio|video|NextGen|UI|game logic|objects|texture renderer|visibility|app entry|input')
+# Flywheel fix (2026-12-21, rebase/PLAN.md section 6): a file that carries the whole HD change plus only a documented
+# port delta (R2-game portdiff rules: SWG_W64_FMT width blocks, #line, template<>/typename spelling, the literal
+# conformance list of NOTES.md 177-180) is HD-complete. Compared with the HD base file (--port-base <dir>/src/<rel>,
+# the release cut) through portdiff.compare; any other difference keeps hd_delta=absent.
+_pd = None
+def port_delta_only(rel, wpath, ev):
+    global _pd
+    if not A.port_base or not A.portdiff or not os.path.isfile(A.portdiff): return False
+    nat = os.path.join(A.port_base, 'src', rel)
+    if not os.path.isfile(nat) or not os.path.isfile(wpath): return False
+    if _pd is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('portdiff', A.portdiff); _pd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_pd)
+    try:
+        cls, used, prob = _pd.compare(open(nat, errors='replace').read(), open(wpath, errors='replace').read(), rel)
+    except Exception as e:
+        return False
+    if prob or not cls: return False
+    ev.append('content~=nativeHD: port delta only (%s; portdiff rules %s)' % (cls, ','.join(sorted(used)) or '-'))
+    return True
+
 def severity(rel, status, hd, feat):
     if status == 'compiled': return 'cosmetic-log'          # closed row; impact if it regressed is tracked by the ratchet
     if status == 'excluded': return 'cosmetic-log'          # PCH-only units
@@ -300,6 +322,7 @@ for proj, rel, defs in native:
         if up and up != nh: hd = 'native-overlay-modifies'   # 7e1a2185 differs from upstream checkout
     if hd == 'native-overlay-modifies' and wrel:
         hd = 'present' if 'content==nativeHD' in ev else 'absent'
+        if hd == 'absent' and wpath and port_delta_only(rel, wpath, ev): hd = 'present'
     elif hd == 'native-overlay-modifies':
         hd = 'absent'
     wd = wasm_defs(wasm[wrel][0]) if wrel else WDEFS
