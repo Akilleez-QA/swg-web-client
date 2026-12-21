@@ -8,7 +8,8 @@ This guide covers the local verification, shipping, pin-generation, and runtime 
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for test suites, CLI flags, exit codes, and benchmark
 figures see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md); for security and isolation
 guarantees see [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md); for a subsystem index of test
-suites see [TEST-COVERAGE-MAP.md](TEST-COVERAGE-MAP.md).
+suites see [TEST-COVERAGE-MAP.md](TEST-COVERAGE-MAP.md); for full CLI flags, exit codes, and
+mutation guarantees across `tools/*.mjs` see [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md).
 
 ## Quick commands
 

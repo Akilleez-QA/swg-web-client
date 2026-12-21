@@ -7,7 +7,8 @@ route architecture see [NATIVE.md](NATIVE.md); for the overall 64-bit topology s
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for shipping and pin generation see
 [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md); for security and isolation guarantees see
 [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md); for a subsystem index of test suites see
-[TEST-COVERAGE-MAP.md](TEST-COVERAGE-MAP.md).
+[TEST-COVERAGE-MAP.md](TEST-COVERAGE-MAP.md); for full CLI flags, exit codes, and mutation
+guarantees across `tools/*.mjs` see [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md).
 
 All commands target Node.js `>=24` and run strictly CPU-only without game archives or a GPU:
 
