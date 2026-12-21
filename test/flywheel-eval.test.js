@@ -89,6 +89,7 @@ before(() => {
   // while symlinking shared runtime modules to avoid duplicating the whole repo.
   fakeScript = join(fakeRepo, 'tools', 'flywheel-eval.mjs');
   copyFileSync(flywheelSrc, fakeScript);
+  copyFileSync(join(repoRoot, 'tools', 'flywheel-remotes.mjs'), join(fakeRepo, 'tools', 'flywheel-remotes.mjs'));
   symlinkSync(join(repoRoot, 'package.json'), join(fakeRepo, 'package.json'));
   symlinkSync(join(repoRoot, 'server.js'), join(fakeRepo, 'server.js'));
   symlinkSync(join(repoRoot, 'lib'), join(fakeRepo, 'lib'));
@@ -197,8 +198,7 @@ test('CLI writes valid scorecard JSON, appends history.jsonl with looseCount, an
 
   assert.deepEqual(scorecard.gates.remotes, {
     ok: true,
-    originPush: 'no_push',
-    forkPush: VALID_FORK_URL,
+    targets: ['fork', 'disabled'],
     head: expectedHead,
     branch: 'hd-remaster-64bit',
   });
@@ -273,7 +273,7 @@ test('CLI writes valid scorecard JSON, appends history.jsonl with looseCount, an
   assert.equal(hist2[1].wave4Patches, 0);
 });
 
-test('remotes gate fails when origin push URL is not no_push or fork URL is unexpected', () => {
+test('remotes check rejects unexpected push URLs without storing their values', () => {
   try {
     runGit(fakeRepo, ['remote', 'set-url', '--push', 'origin', 'https://example.invalid/upstream.git']);
     const badOrigin = runFlywheel(fakeRepo, fakeScript, ['--report', reportPath]);
@@ -282,7 +282,8 @@ test('remotes gate fails when origin push URL is not no_push or fork URL is unex
     const sc1 = JSON.parse(readFileSync(reportPath, 'utf8'));
     assert.equal(sc1.ok, false);
     assert.equal(sc1.gates.remotes.ok, false);
-    assert.equal(sc1.gates.remotes.originPush, 'https://example.invalid/upstream.git');
+    assert.deepEqual(sc1.gates.remotes.targets, ['fork', 'other']);
+    assert.doesNotMatch(JSON.stringify(sc1), /example\.invalid/);
 
     runGit(fakeRepo, ['remote', 'set-url', '--push', 'origin', 'no_push']);
     runGit(fakeRepo, ['remote', 'set-url', '--push', 'fork', 'https://example.invalid/other/fork.git']);
@@ -292,8 +293,8 @@ test('remotes gate fails when origin push URL is not no_push or fork URL is unex
     const sc2 = JSON.parse(readFileSync(reportPath, 'utf8'));
     assert.equal(sc2.ok, false);
     assert.equal(sc2.gates.remotes.ok, false);
-    assert.equal(sc2.gates.remotes.originPush, 'no_push');
-    assert.equal(sc2.gates.remotes.forkPush, 'https://example.invalid/other/fork.git');
+    assert.deepEqual(sc2.gates.remotes.targets, ['other', 'disabled']);
+    assert.doesNotMatch(JSON.stringify(sc2), /example\.invalid/);
 
     const hist = readJsonLines(historyPath);
     assert.equal(hist.at(-1).remotesOk, false);

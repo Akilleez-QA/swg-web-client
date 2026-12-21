@@ -7,6 +7,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runGateRemotes } from './flywheel-remotes.mjs';
 import { gateway } from '../server.js';
 import { looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 
@@ -143,24 +144,6 @@ async function runGateNativeProbe() {
     if (srv) { srv.closeAllConnections?.(); await new Promise(ok => srv.close(() => ok())); }
     rmSync(root, { recursive: true, force: true });
   }
-}
-
-function runGateRemotes(repoRoot) {
-  const originPush = spawnSync('git', ['-C', repoRoot, 'remote', 'get-url', '--push', 'origin'], { encoding: 'utf8' });
-  const forkPush = spawnSync('git', ['-C', repoRoot, 'remote', 'get-url', '--push', 'fork'], { encoding: 'utf8' });
-  const shaRes = spawnSync('git', ['-C', repoRoot, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' });
-  const branchRes = spawnSync('git', ['-C', repoRoot, 'branch', '--show-current'], { encoding: 'utf8' });
-  const originVal = (originPush.stdout || '').trim();
-  const forkVal = (forkPush.stdout || '').trim();
-  const originLockedNoPush = originVal === 'no_push';
-  const forkPointsToAkilleez = /^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/.test(forkVal);
-  return {
-    ok: originLockedNoPush && forkPointsToAkilleez,
-    originPush: originVal,
-    forkPush: forkVal,
-    head: (shaRes.stdout || '').trim(),
-    branch: (branchRes.stdout || '').trim(),
-  };
 }
 
 function runGatePins(indicesPath, loosePath) {
