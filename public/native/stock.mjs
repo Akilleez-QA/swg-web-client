@@ -2,6 +2,22 @@
 // before native config includes are evaluated, regardless of the file source.
 const startup = new Set(['client.cfg', 'live.cfg', 'login.cfg', 'preload.cfg', 'options.cfg', 'user.cfg']);
 
+// These enhanced controls live alongside original terrain preferences.
+// Keep stock draw distances, camera and flora visibility settings intact.
+const enhancedTerrain = new Set([
+  'outdoorSkyFillPercent', 'outdoorKeySeparationPercent', 'distanceFogPercent', 'layeredHazePercent',
+  'previewCyclePercent', 'previewClearWeather', 'farTerrainDetailPercent', 'farTerrainRadius',
+  'marshUnderstoryMeters', 'marshUnderstoryLimit', 'rememberFloraRanges', 'materialRepeat',
+  'materialWarpPercent', 'terrainFanNormals', 'terrainCavityPercent', 'keepMaterialVariants',
+  'terrainHexBlend', 'terrainLandscape', 'terrainFlightResponse', 'terrainReliefFilter',
+  'terrainDetailContinuity', 'terrainPreserveVariance', 'terrainBatchPacking', 'terrainPackTrace',
+  'farTreeProfile', 'stableFloraPlacement', 'groundCoverBakedRootPercent', 'groundCoverBatch',
+  'groundCoverContinuity', 'groundCoverCrossMeters', 'groundCoverDepthSort', 'groundCoverDrawCache',
+  'groundCoverHorizon', 'groundCoverHorizonTrace', 'groundCoverLighting', 'groundCoverNormalPercent',
+  'groundCoverRootShadePercent', 'groundCoverRootTrace', 'groundCoverSingleShade',
+  'groundCoverSpacingPercent', 'groundCoverTrimZero', 'groundCoverVaried',
+].map(k => k.toLowerCase()));
+
 export function stockLines(text) {
   return text.split(/\r\n?|\n/).map(s => s.trim())
     .filter(s => s && !/^(?:;|#|\/\/)/.test(s));
@@ -26,6 +42,7 @@ export function filterStockConfig(name, text, overridden) {
         /^(?:NextGen|Remaster)/i.test(section) ||
         /^(?:[a-z]:|[\\/]|\.\.)/i.test(line.split(/=\s*/)[1] ?? '') ||
         /^(?:sceneGrade|sceneContact|shadowMapTier|cloudHorizon)$/i.test(key) ||
+        (section?.trim().toLowerCase() === 'clientterrain' && enhancedTerrain.has(key?.toLowerCase())) ||
         overridden?.(section, key) ||
         (section === 'ClientAudio' && /(?:host|dll|uploadBudget)$/i.test(key)) ||
         line.startsWith('.') ||
