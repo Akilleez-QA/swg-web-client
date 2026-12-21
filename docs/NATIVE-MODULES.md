@@ -1,0 +1,118 @@
+# Native browser modules (`public/native/`)
+
+Every browser-safe ES module under `public/native/` is zero-dependency and safe to import in both modern browsers and Node.js (`>=24`) without DOM, WebGL, or Node built-in APIs.
+
+The gateway registers these modules in the `OWN` map of `lib/native-app.js` and serves them under the `native-`-prefixed route `/native/native-<file>` with `Content-Type: text/javascript`. Requests follow the `/native/` security model documented in `docs/NATIVE.md` (loopback-only `GET`, strict `Host`/`Origin`/`Sec-Fetch-Site` checks, and COOP/COEP/CORP/CSP isolation headers). `OWN` entries take precedence over files inside `SWG_NATIVE_APP`, preventing app directories from shadowing gateway modules. Unprefixed paths such as `/native/audio-zones.mjs` return `404`.
+
+> **Note:** Several standalone helper files carry older header comments naming unprefixed `/native/<file>` URLs. Always import them from the `native-`-prefixed routes listed below, which are the authoritative routes registered in `lib/native-app.js`.
+
+## Overview
+
+| Source file | Route | Role | Wiring | Primary tests |
+|---|---|---|---|---|
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | Page boot, config/launch checks, profile mount, archive binding, boot telemetry | Loaded by `public/native/index.html` | `test/native-app.test.js`, `test/native-boot-telemetry.test.js`, `test/native-launch.test.js` |
+| `public/native/haptics.mjs` | `/native/native-haptics.mjs` | Web Gamepad dual-rumble bridge (`Module.SWGHAPTICS`) | Imported by `boot.mjs` before `callMain()` | `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` |
+| `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` | Imported by `boot.mjs` when `SWGUSERFS.attach` exists | `test/native-screenshots.test.js` |
+| `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
+| `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | `pbr_materials.json` validator and material profile resolver | Standalone helper | `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` |
+| `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | WebGL2 render-graph texture-unit, UBO, and pass-DAG registry/validator (schema `2.0.0`) | Standalone helper | `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` |
+| `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | Float64 WebGL2 frustum culling, conservative Hi-Z pyramid, and 64-bit `BigInt` sort keys | Standalone helper | `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` |
+
+Companion static assets in `public/native/`:
+
+- `public/native/index.html` — served at `/native/` (`text/html; charset=utf-8`), loads `/native/native.css` and `/native/native-boot.mjs`.
+- `public/native/native.css` — served at `/native/native.css` (`text/css`).
+
+`test/native-own-assets.test.js` dynamically parses `OWN` from `lib/native-app.js` and verifies response bytes, MIME types, isolation headers, and shadowing protection for every registered asset.
+
+---
+
+## Module reference
+
+### `public/native/boot.mjs` — `/native/native-boot.mjs`
+
+Orchestrates the native WebAssembly client startup sequence: verifies `crossOriginIsolated`, validates `/native/config.json` and `/native/archive/manifest`, instantiates the Emscripten module for the active display contract (`canvas` or `draw`), writes loose cfgs into `/swg`, attaches persistent profile storage (`SWGUSERFS` and/or `IDBFS`), wires haptics and screenshot export, binds and seals the archive catalog (supporting both 32-bit and `bigint` Memory64 pointers), records stage timings on `globalThis.__swgBootTelemetry`, and invokes `callMain()`.
+
+- **Exports (8):**
+  - Functions: `attachUserProfile`, `bindArchives`, `boot`, `checkLaunch`, `createBootTelemetry`, `displayOptions`, `hasArchiveExports`, `sameLaunch`
+- **Notes:** Auto-runs `boot()` when loaded in a document containing `#status`; safe to import in Node tests without a DOM. `bindArchives()` validates archive names, opaque 32-hex IDs, byte bounds, optional loose HD resources, and seals the catalog once per module. `createBootTelemetry()` records only allow-listed enum values, booleans, counts, and millisecond stage durations.
+- **Tests:** `test/native-app.test.js`, `test/native-adapter.test.js`, `test/native-audioworklet-headers.test.js`, `test/native-boot-errors.test.js`, `test/native-boot-race.test.js`, `test/native-boot-telemetry.test.js`, `test/native-full-boot-smoke.test.js`, `test/native-haptics.test.js`, `test/native-historical.test.js`, `test/native-launch.test.js`, `test/native-memory64.test.js`, `test/native-pins.test.js`, `test/native-pins-to-boot-e2e.test.js`, `test/native-profile-lifecycle.test.js`, `test/native-route-security.test.js`, `test/native-v29-boundary.test.js`, `test/native-v29-preview-cfg.test.js`, `test/native-viewport.test.js`, `test/flywheel-doctor.test.js`, `test/flywheel-tools-cli.test.js`
+
+### `public/native/haptics.mjs` — `/native/native-haptics.mjs`
+
+Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` (`{ rumble, stopAll, isSupported }`) before `callMain()`. Supports both options-object calls and positional `rumble(index, weakMagnitude, strongMagnitude, durationMs)` calls, clamps magnitudes to `[0, 1]` and duration to `[0, MAX_HAPTIC_DURATION_MS]`, tracks active pads for cleanup on exit/`pagehide`, and degrades cleanly when the Gamepad API is absent.
+
+- **Exports (2):**
+  - Constants: `MAX_HAPTIC_DURATION_MS` (`5000`)
+  - Functions: `createHapticsController`
+- **Tests:** `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js`, `test/native-audioworklet-headers.test.js`, `test/flywheel-doctor.test.js`
+
+### `public/native/screenshots.mjs` — `/native/native-screenshots.mjs`
+
+Watches `Module.SWGUSERFS.onFileWritten` for safe image writes under `/swg/screenshots/<safe>.{tga,bmp,jpg,jpeg}`, maintains a bounded metadata ring (`maxHistory` default `32`), copies bytes out of Emscripten heap/`SharedArrayBuffer` views before constructing a `Blob`, and triggers a detached `<a download>` click without inserting overlays over `#canvas`.
+
+- **Exports (5):**
+  - Constants: `SCREENSHOT_MIME_TYPES`
+  - Functions: `createScreenshotExporter`, `isScreenshotPath`, `sanitizeDownloadName`, `screenshotMimeType`
+- **Tests:** `test/native-screenshots.test.js`, `test/native-audioworklet-headers.test.js`, `test/native-full-boot-smoke.test.js`, `test/native-route-security.test.js`, `test/flywheel-doctor.test.js`
+
+### `public/native/audio-zones.mjs` — `/native/native-audio-zones.mjs`
+
+Maps OpenAL EFX reverb preset fields to WebAudio `ConvolverNode` wet/early/dry/lowpass parameters and resolves footstep surface classes and sample parameters from `footstep_surface_map.json`. Clamps derived wet/early/dry gains into `[0, 1]` to prevent bus clipping, applies `FOOTSTEP_BUS_HEADROOM = 0.8` scaling so jittered high-gain surfaces remain below `1.0`, and evaluates `match_priority` (prefix then token, honoring `exclude_substrings`) before falling back to global `prefix_lookup`.
+
+- **Exports (6):**
+  - Constants: `DEFAULT_PRESET_GAIN` (`0.32`), `DEFAULT_WET_BUS_CAP` (`1.0`), `FOOTSTEP_BUS_HEADROOM` (`0.8`)
+  - Functions: `createFootstepResolver`, `mapEfxToWebAudio`, `normalizeTextureBasename`
+- **Tests:** `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js`, `test/flywheel-doctor.test.js`
+
+### `public/native/pbr-profile.mjs` — `/native/native-pbr-profile.mjs`
+
+Validates and resolves `pbr_materials.json` material profiles for runtime safety. Clamps roughness strictly to `[0.045, 1.0]` (never the legacy `[0.32, 0.90]` range), routes `F0_from_albedo=true` conductors through the metallic Fresnel path instead of the dielectric `0.16` `F0` scale cap, honors `alphaCutout` independently of `blendModeHint`, prioritizes explicit shader `c7.w` foliage markers (`-37.0` leaf, `-38.0` canopy) over stem regexes/substrings, and clamps all derived scalars after tag and pixel-program modifiers.
+
+- **Exports (17):**
+  - Constants: `CHAR_CLASS_IDS`, `E510_SPEC_F0_SCALE` (`0.16`), `EMISSIVE_SCALE_MAX` (`10.0`), `FAMILY_TO_CHAR_CLASS`, `OVERRIDE_CHAR_CLASS_OVERRIDES`, `PBR_ROUGHNESS_MAX` (`1.0`), `PBR_ROUGHNESS_MIN` (`0.045`), `SWG_CANOPY_MARKER` (`-38.0`), `SWG_LEAF_MARKER` (`-37.0`), `VALID_BLEND_MODES`
+  - Functions: `clampRoughness`, `computeEffectiveF0`, `createPbrProfileResolver`, `matchShaderFoliageMarker`, `normalizeTextureStem`, `resolveAlphaState`, `validateSidecar`
+- **Tests:** `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js`
+
+### `public/native/render-graph-slots.mjs` — `/native/native-render-graph-slots.mjs`
+
+Frozen WebGL2 render-graph slot contract and binding validator (schema `2.0.0`): 16 guaranteed texture-image units (`0..7` pass-local, `8..15` global bus with unit `10` dedicated to `samplerCube`), 19 reserved `std140` UBO bindings (`0..18`, leaving `19..23` free within the WebGL2 minimum of 24), and the 16-pass render-graph DAG (`P01_CSM_ShadowAtlas` through `P16_Tonemap_Grade_CAS`). `validatePassBindings()` checks range bounds, sampler-type conflicts, unit/UBO collisions, and block-name mismatches for DAG, explicit, and module-style binding specs.
+
+- **Exports (12):**
+  - Constants: `FREE_UBO_SLOTS`, `HARDWARE_LIMITS`, `MAX_TEXTURE_UNITS` (`16`), `MAX_UBO_BINDINGS` (`24`), `RENDER_GRAPH_PASSES`, `RENDER_GRAPH_SCHEMA_VERSION` (`'2.0.0'`), `RESERVED_UBO_RANGE`, `TEXTURE_UNITS`, `TEXTURE_UNIT_BY_RESOURCE`, `UBO_BINDINGS`, `UBO_BINDING_BY_NAME`
+  - Functions: `validatePassBindings`
+- **Tests:** `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js`
+
+### `public/native/frustum-hiz-cull.mjs` — `/native/native-frustum-hiz-cull.mjs`
+
+CPU/browser-safe Float64 geometry, culling, and draw-batch sorting module aligned with WebGL2 GLSL ES 3.00 clip space (column-major matrices, NDC Z in `[-1, 1]`). Provides Gribb-Hartmann 6-plane frustum extraction (with an explicit `ndcDepthMode` option), conservative sphere/AABB/point frustum tests, an odd/NPOT-safe conservative `HiZPyramid` (supporting standard and reversed-Z depth), distance and screen-space pixel-size culling, exact 64-bit unsigned `BigInt` sort keys (opaque front-to-back, transparent/additive/overlay back-to-front), and a unified `cullSceneBatch()` pipeline outputting `BigUint64Array` keys.
+
+- **Exports (39):**
+  - Constants: `BLEND_MODE`, `CULL_INSIDE`, `CULL_INTERSECT`, `CULL_OUTSIDE`, `PLANE_BOTTOM`, `PLANE_FAR`, `PLANE_LEFT`, `PLANE_NAMES`, `PLANE_NEAR`, `PLANE_RIGHT`, `PLANE_TOP`, `RENDER_PASS`
+  - Classes: `HiZPyramid`
+  - Functions: `cullSceneBatch`, `decodeSortKey`, `estimateSpherePixelDiameter`, `extractFrustumCorners`, `extractFrustumPlanes`, `isTransparentKey`, `makeSortKey`, `mat4Create`, `mat4Invert`, `mat4LookAtRH`, `mat4Multiply`, `mat4OrthoGL`, `mat4PerspectiveGL`, `packSortKeysBigUint64`, `planeSignedDistance`, `projectAabbToScreenRect`, `quantizeDepth24`, `sortDrawBatches`, `testAabbFrustum`, `testAabbHiZ`, `testDistanceCull`, `testPointFrustum`, `testSmallObjectCull`, `testSphereFrustum`, `testSphereHiZ`, `transformPoint4`
+- **Tests:** `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js`
+
+---
+
+## Verification
+
+Run the focused unit, route, and `OWN`-map asset tests without a browser or GPU:
+
+```sh
+node --test --test-isolation=none \
+  test/native-own-assets.test.js \
+  test/native-haptics.test.js \
+  test/native-haptics-bridge.test.js \
+  test/native-screenshots.test.js \
+  test/native-audio-zones.test.js \
+  test/native-audio-zones-route.test.js \
+  test/native-pbr-profile.test.js \
+  test/native-pbr-profile-route.test.js \
+  test/native-render-graph-slots.test.js \
+  test/native-render-graph-slots-route.test.js \
+  test/native-frustum-hiz-cull.test.js \
+  test/native-frustum-hiz-route.test.js
+```
+
+For full gateway security, display contracts, and boot-sequence behavior, see `docs/NATIVE.md` and `lib/native-app.js`.
