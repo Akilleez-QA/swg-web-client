@@ -305,6 +305,25 @@ test('remotes check rejects unexpected push URLs without storing their values', 
   }
 });
 
+test('requested pin checks cannot silently disappear from a passing report', () => {
+  const missing = join(fixturesDir, 'absent.json');
+  const report = join(fixturesDir, 'guarded.json');
+  writeFileSync(report, 'previous');
+  for (const [args, expected] of [
+    [['--indices', missing], /Missing --indices file/],
+    [['--loose', missing], /Missing --loose file/],
+    [['--indexes', missing], /Unknown option --indexes/],
+    [['--loose', missing, '--loose', missing], /Duplicate option --loose/],
+    [['indices', missing], /Unexpected positional argument/],
+  ]) {
+    const run = runFlywheel(fakeRepo, fakeScript, [...args, '--report', report]);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, expected);
+    assert.doesNotMatch(run.stdout, /PASS/);
+    assert.equal(readFileSync(report, 'utf8'), 'previous');
+  }
+});
+
 test('CLI fails with exit 1 on malformed --loose sidecar', () => {
   const badLoose = join(fixturesDir, 'bad-loose.json');
   writeFileSync(badLoose, JSON.stringify([{ name: 'invalid.bin', bytes: 10 }]), 'utf8');

@@ -19,10 +19,12 @@ function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (!a.startsWith('--')) continue;
+    if (!a.startsWith('--')) throw Error('Unexpected positional argument');
     const k = a.slice(2);
     const v = argv[i + 1];
     if (!v || v.startsWith('--')) throw Error(`Missing value for --${k}`);
+    if (!['report', 'reports', 'counts', 'indices', 'loose'].includes(k)) throw Error('Unknown option --' + k);
+    if (Object.hasOwn(out, k)) throw Error('Duplicate option --' + k);
     out[k] = v;
     i++;
   }
@@ -148,11 +150,13 @@ async function runGateNativeProbe() {
 
 function runGatePins(indicesPath, loosePath) {
   const result = { ok: true, indices: null, loose: null };
-  if (indicesPath && existsSync(indicesPath)) {
+  if (indicesPath) {
+    if (!existsSync(indicesPath)) throw Error('Missing --indices file');
     const rows = parsePins(readFileSync(indicesPath, 'utf8'));
     result.indices = { path: indicesPath, count: rows.length, hdCount: rows.filter(r => r.role === 'hd').length };
   }
-  if (loosePath && existsSync(loosePath)) {
+  if (loosePath) {
+    if (!existsSync(loosePath)) throw Error('Missing --loose file');
     const rows = validateLoose(JSON.parse(readFileSync(loosePath, 'utf8')), 'hd');
     result.loose = { path: loosePath, count: rows.length };
   }
@@ -167,11 +171,13 @@ async function main() {
   const indicesPath = args.indices || null;
   const loosePath = args.loose || null;
 
+  // Reject a bad request before running the suite or touching the last report.
+  const pins = runGatePins(indicesPath, loosePath);
   const gates = {
     tests: await runGateTests(repoRoot),
     nativeProbe: await runGateNativeProbe(),
     remotes: runGateRemotes(repoRoot),
-    pins: runGatePins(indicesPath, loosePath),
+    pins,
   };
 
   let parity = null;
