@@ -8,7 +8,7 @@ behaviour difference. Checks on the frozen tree:
   3. GameAudio.cpp: windows.h vs pthread.h/time.h: the POSIX branch keeps CRITICAL_SECTION semantics (recursive
      mutex) and QueryPerformanceCounter semantics (monotonic ticks + their frequency);
   4. Vivox.h u64: the wasm branch (flags.sh defines linux) yields an unsigned 64-bit type like unsigned __int64
-     (compiled: static_assert under em++ -sMEMORY64=1 with flags.sh's vivox include dir, which supplies sys/bitypes.h).
+     (compiled: static_assert under em++ -sMEMORY64=1 with flags.sh's include dir sdk-replacements/vivox, which supplies sys/bitypes.h).
   python3 -I clientaudio_build_plumbing.py [tree] > clientaudio_build_plumbing.log
 """
 import os, re, struct, subprocess, sys, tempfile
@@ -51,9 +51,14 @@ v = read(TREE + "/external/3rd/library/vivoxSharedWrapper/Vivox.h")
 check("typedef unsigned __int64 u64;" in v and re.search(r"#elif defined\( linux \)\s*\n\s*#include <sys/bitypes.h>\s*\n\s*typedef u_int64_t u64;", v) is not None,
       "Vivox.h u64: native unsigned __int64, wasm u_int64_t under linux")
 check("-Dlinux=1" in read(M + "/flags.sh"), "flags.sh defines linux for the wasm build")
+# Our own Vivox headers (SDK burn-down): flags.sh compiles vivoxSharedWrapper with -I$R/sdk-replacements/vivox.
+VIVOX_INC = TREE + "/sdk-replacements/vivox"
+if not os.path.isfile(VIVOX_INC + "/sys/bitypes.h"): VIVOX_INC = M + "/platform/sdk-replacements/vivox"
+check(re.search(r"vivoxSharedWrapper\)\s*echo \"-I\$R/sdk-replacements/vivox\"", read(M + "/flags.sh")) is not None and os.path.isfile(VIVOX_INC + "/sys/bitypes.h"),
+      "flags.sh builds vivoxSharedWrapper against sdk-replacements/vivox (%s)" % VIVOX_INC)
 with tempfile.TemporaryDirectory() as d:
     open(d + "/p.cpp", "w").write("#include <sys/bitypes.h>\ntypedef u_int64_t u64;\nstatic_assert(sizeof(u64) == 8 && (u64)-1 > 0, \"u64\");\nint main() { return 0; }\n")
-    r = subprocess.run(["bash", "-c", "source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1; em++ -sMEMORY64=1 -fsyntax-only -I" + TREE + "/external/3rd/library/vivox/include " + d + "/p.cpp"], capture_output=True, text=True)
+    r = subprocess.run(["bash", "-c", "source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1; em++ -sMEMORY64=1 -fsyntax-only -I" + VIVOX_INC + " " + d + "/p.cpp"], capture_output=True, text=True)
 check(r.returncode == 0, "wasm64 u64 is unsigned 64-bit (em++ static_assert)" + ("" if r.returncode == 0 else ": " + r.stderr[-200:]))
 print("clientaudio_build_plumbing: %d checks, %d failures" % (n, fails))
 sys.exit(1 if fails else 0)

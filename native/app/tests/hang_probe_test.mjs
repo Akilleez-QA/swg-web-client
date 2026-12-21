@@ -1,7 +1,7 @@
 // hang_probe_test.mjs (online-connect lane): offline check of app/online/dbg-loading/hang-probe.mjs in chromium-automation.
 // A page starts two workers: one spins in spinForever(), one blocks in Atomics.wait. The probe must report the
 // first paused in spinForever and the second paused in blockedWait (V8 services the pause inside Atomics.wait, so
-// blocked threads report their stacks too). Exit 0 = pass.
+// blocked threads report their stacks too). v2: each worker must be held under 1 s. Exit 0 = pass.
 import {chromium} from '${SWG_LAB}/evidence/cekis-web/node_modules/playwright-core/index.mjs';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
@@ -23,7 +23,10 @@ try {
   console.log(JSON.stringify(w));
   const spun = w.find(x => x.state === 'paused' && (x.stack || []).includes('spinForever'));
   const blocked = w.find(x => x.state === 'paused' && (x.stack || []).includes('blockedWait'));
-  ok = w.length === 2 && !!spun && !!blocked;
+  // v2: each worker is resumed from its paused event; the hold (pause -> resume ack) must stay under 1 s.
+  const held = w.map(x => x.heldMs ?? 1e9);
+  ok = w.length === 2 && !!spun && !!blocked && held.every(h => h < 1000);
+  console.log('heldMs', held.join(','));
 } finally { await browser.close(); srv.close(); }
 console.log('hang_probe_test: ' + (ok ? 'PASS' : 'FAIL'));
 process.exit(ok ? 0 : 1);

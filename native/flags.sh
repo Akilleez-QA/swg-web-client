@@ -74,7 +74,7 @@ lib_defs() { case $1 in
   vivoxSharedWrapper) echo "-I$R/sdk-replacements/vivox";;
   # SDK burn-down (21 Dec 2026): our own headers for the proprietary SDKs, ahead of the vcxproj SDK include dirs.
   clientUserInterface) echo "-I$R/sdk-replacements/vivox";;
-  clientGame) echo "-I$R/sdk-replacements/trackIR";;
+  clientGame) echo "-I$R/sdk-replacements/trackIR -I$R/sdk-replacements/libMozilla";;   # libMozilla: Game.cpp DEBUG include
   swgClientUserInterface) echo "-I$R/sdk-replacements/libMozilla -I$R/sdk-replacements/lcdui";;
 esac
 # wasm64: the NextGen hook defines exactly as the native x64 Release build sets them (qualification/desktop/
