@@ -344,6 +344,8 @@ test('present=draw follows the offscreen display contract; canvas keeps the harn
   assert.equal((page.match(/tabindex/g) || []).length, 1);
   assert.match(page, /<canvas id="canvas" tabindex="0"/);
   assert.doesNotMatch(boot, /hidden\s*=\s*false|getContext\(|transferControlToOffscreen|requestAnimationFrame/);
+  assert.match(css, /#stage \{[^}]*height: 100vh;/);
+  assert.doesNotMatch(css, /calc\(100vh - 2em\)/);
   assert.match(css, /#draw, #draw\[hidden\] \{ display: none; \}/);
   assert.doesNotMatch(css, /z-index|::before|::after/);
 });
@@ -481,60 +483,94 @@ test('HD resource selection rejects machine state, arbitrary root files and exte
   }
 });
 
-test('attachUserProfile mounts SWGUSERFS at /swg with namespace and inputs when available', async () => {
+test('attachUserProfile mounts SWGUSERFS at /swg and per-edition IDBFS /profile together when available', async () => {
   let attached = null;
   let flushed = 0;
-  let fsCalled = false;
+  const calls = [];
+  const IDBFS = { kind: 'idbfs' };
   const inputs = { 'client.cfg': new Uint8Array([1, 2]), 'nextgen.cfg': new Uint8Array([3, 4]) };
+  const ns = 'swg-v1-hd-abcdef012345';
   const Module = {
+    IDBFS,
     SWGUSERFS: {
       attach: async opts => { attached = opts; },
       flush: () => { flushed++; },
     },
     FS: {
-      mkdir: () => { fsCalled = true; },
-      mount: () => { fsCalled = true; },
-      syncfs: () => { fsCalled = true; },
+      mkdir: dir => calls.push(['mkdir', dir]),
+      mount: (fs, opts, dir) => calls.push(['mount', fs, opts, dir]),
+      symlink: (target, link) => calls.push(['symlink', target, link]),
+      syncfs: (populate, cb) => { calls.push(['syncfs', populate]); cb?.(null); },
     },
   };
-  const profile = await attachUserProfile(Module, { profileNamespace: 'swg-v1-hd-abcdef012345' }, inputs);
-  assert.equal(profile.mode, 'userfs');
-  assert.deepEqual(attached, { mountpoint: '/swg', namespace: 'swg-v1-hd-abcdef012345', inputs });
+  const profile = await attachUserProfile(Module, { profileNamespace: ns }, inputs);
+  assert.equal(profile.mode, 'userfs+idbfs');
+  assert.deepEqual(attached, { mountpoint: '/swg', namespace: ns, inputs });
   assert.equal('nextgen.cfg' in attached.inputs, true);
-  assert.equal(fsCalled, false);
+  assert.deepEqual(calls, [
+    ['mkdir', '/profile-' + ns],
+    ['mount', IDBFS, {}, '/profile-' + ns],
+    ['symlink', '/profile-' + ns, '/profile'],
+    ['syncfs', true],
+  ]);
   profile.flush();
   assert.equal(flushed, 1);
+  assert.deepEqual(calls.at(-1), ['syncfs', false]);
 
-  const noFlushProfile = await attachUserProfile({ SWGUSERFS: { attach: async () => {} } }, { profileNamespace: 'swg-v1-hd-000000000000' }, inputs);
-  assert.equal(noFlushProfile.mode, 'userfs');
-  assert.doesNotThrow(() => noFlushProfile.flush());
+  const userfsOnly = await attachUserProfile(
+    { SWGUSERFS: { attach: async () => {} } },
+    { profileNamespace: 'swg-v1-hd-000000000000' },
+    inputs
+  );
+  assert.equal(userfsOnly.mode, 'userfs');
+  assert.doesNotThrow(() => userfsOnly.flush());
 });
 
-test('attachUserProfile falls back to IDBFS at /profile when SWGUSERFS or namespace is absent', async () => {
+test('attachUserProfile falls back to per-edition or plain IDBFS /profile when SWGUSERFS is absent', async () => {
   const calls = [];
   const IDBFS = { kind: 'idbfs' };
-  const Module = {
+  const ns = 'swg-v1-historical-abcdef012345';
+  const ModuleWithSymlink = {
     IDBFS,
     FS: {
       mkdir: dir => calls.push(['mkdir', dir]),
       mount: (fs, opts, dir) => calls.push(['mount', fs, opts, dir]),
-      syncfs: (populate, cb) => { calls.push(['syncfs', populate]); cb(null); },
+      symlink: (target, link) => calls.push(['symlink', target, link]),
+      syncfs: (populate, cb) => { calls.push(['syncfs', populate]); cb?.(null); },
     },
   };
-  const profile = await attachUserProfile(Module, { profileNamespace: 'swg-v1-historical-abcdef012345' }, {});
-  assert.equal(profile.mode, 'idbfs');
+  const namespaced = await attachUserProfile(ModuleWithSymlink, { profileNamespace: ns }, {});
+  assert.equal(namespaced.mode, 'idbfs');
+  assert.deepEqual(calls, [
+    ['mkdir', '/profile-' + ns],
+    ['mount', IDBFS, {}, '/profile-' + ns],
+    ['symlink', '/profile-' + ns, '/profile'],
+    ['syncfs', true],
+  ]);
+  namespaced.flush();
+  assert.deepEqual(calls.at(-1), ['syncfs', false]);
+
+  calls.length = 0;
+  const ModuleNoSymlink = {
+    IDBFS,
+    FS: {
+      mkdir: dir => calls.push(['mkdir', dir]),
+      mount: (fs, opts, dir) => calls.push(['mount', fs, opts, dir]),
+      syncfs: (populate, cb) => { calls.push(['syncfs', populate]); cb?.(null); },
+    },
+  };
+  const plainNoSymlink = await attachUserProfile(ModuleNoSymlink, { profileNamespace: ns }, {});
+  assert.equal(plainNoSymlink.mode, 'idbfs');
   assert.deepEqual(calls, [
     ['mkdir', '/profile'],
     ['mount', IDBFS, {}, '/profile'],
     ['syncfs', true],
   ]);
-  profile.flush();
-  assert.deepEqual(calls.at(-1), ['syncfs', false]);
 
   calls.length = 0;
   let userfsAttached = false;
   const fallbackNoNamespace = await attachUserProfile(
-    { ...Module, SWGUSERFS: { attach: async () => { userfsAttached = true; } } },
+    { ...ModuleWithSymlink, SWGUSERFS: { attach: async () => { userfsAttached = true; } } },
     { profileNamespace: null },
     {}
   );

@@ -103,19 +103,38 @@ export function displayOptions(config, input, draw) {
 }
 
 /**
- * Attach the per-edition persistent user profile filesystem.
- * Uses SWGUSERFS at /swg when available with a namespace; falls back to IDBFS at /profile.
+ * Attach per-edition persistent user filesystems.
+ * Uses SWGUSERFS at /swg when available with a namespace, and mounts IDBFS
+ * at /profile (namespaced via symlink when FS.symlink and profileNamespace are
+ * available) so Win32Registry's /profile/registry.dat persists across reloads.
  */
 export async function attachUserProfile(Module, config, inputs) {
-  if (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config?.profileNamespace) {
-    await Module.SWGUSERFS.attach({ mountpoint: '/swg', namespace: config.profileNamespace, inputs });
-    return { mode: 'userfs', flush: () => Module.SWGUSERFS.flush?.() };
+  const ns = config?.profileNamespace;
+  const hasUserFs = Boolean(Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && ns);
+  if (hasUserFs) {
+    await Module.SWGUSERFS.attach({ mountpoint: '/swg', namespace: ns, inputs });
   }
   const FS = Module.FS;
-  FS.mkdir('/profile');
-  FS.mount(Module.IDBFS, {}, '/profile');
-  await new Promise((ok, bad) => FS.syncfs(true, e => e ? bad(e) : ok()));
-  return { mode: 'idbfs', flush: () => Module.FS.syncfs(false, () => {}) };
+  const hasIdbfs = Boolean(FS && Module.IDBFS);
+  if (hasIdbfs) {
+    if (ns && typeof FS.symlink === 'function') {
+      const mountDir = '/profile-' + ns;
+      FS.mkdir(mountDir);
+      FS.mount(Module.IDBFS, {}, mountDir);
+      FS.symlink(mountDir, '/profile');
+    } else {
+      FS.mkdir('/profile');
+      FS.mount(Module.IDBFS, {}, '/profile');
+    }
+    await new Promise((ok, bad) => FS.syncfs(true, e => e ? bad(e) : ok()));
+  }
+  return {
+    mode: hasUserFs ? (hasIdbfs ? 'userfs+idbfs' : 'userfs') : 'idbfs',
+    flush: () => {
+      if (hasUserFs) Module.SWGUSERFS.flush?.();
+      if (hasIdbfs) Module.FS.syncfs(false, () => {});
+    },
+  };
 }
 
 export async function boot(doc = document) {
