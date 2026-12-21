@@ -96,6 +96,9 @@ async function runGateNativeProbe() {
     writeFileSync(join(game, 'remaster_gfx.cfg'), '[ClientGraphics]\n');
     writeFileSync(join(game, 'nextgen.cfg'), '[NextGen]\n');
     const pins = [{ name: 'sku0_client.toc', role: 'stock', priority: 0, bytes: toc.length, head: toc.length, sha256: sha256(toc), indexHash: null }];
+    const detail = Buffer.alloc(64, 2);
+    writeFileSync(join(game, 'detail.tre'), detail);
+    pins.push({ name: 'detail.tre', role: 'hd', priority: 8, bytes: detail.length, head: detail.length, sha256: sha256(detail) });
     writeFileSync(join(app, 'indices.json'), JSON.stringify(pins));
     const looseRows = [];
     for (const [name, bytes] of [...looseRootSizes.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
@@ -106,9 +109,10 @@ async function runGateNativeProbe() {
     validateLoose(looseRows, 'hd');
     writeFileSync(join(app, 'loose.json'), JSON.stringify(looseRows));
 
+    let edition = 'hd';
     const gameApi = {
-      requireAssets: async () => ({ edition: 'hd' }),
-      status: async () => ({ ready: true, folder: game, edition: 'hd' }),
+      requireAssets: async () => ({ edition }),
+      status: async () => ({ ready: true, folder: game, edition }),
     };
     srv = gateway({ host: '127.0.0.1', port: 41002 }, gameApi, { native: { appDir: app, present: 'draw' } });
     await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
@@ -135,10 +139,45 @@ async function runGateNativeProbe() {
     checks.hasProfileNs = /^swg-v1-hd-[0-9a-f]{12}$/.test(cfg.profileNamespace ?? '');
     checks.hasNextgenArg = Array.isArray(cfg.args) && cfg.args.includes('@nextgen.cfg');
 
-    const manRes = await httpGet(port, '/native/archive/manifest', { 'X-SWG-Archive': 'range-v1' });
+    const manifest = launch => httpGet(port, '/native/archive/manifest',
+      { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': launch.bootId });
+    const cfgRead = (launch, name) => httpGet(port, '/native/cfg/' + name, { 'X-SWG-Boot': launch.bootId });
+    const readFirst = file => httpGet(port, '/native/archive/' + file.id,
+      { 'X-SWG-Archive': 'range-v1', Range: 'bytes=0-0' });
+    const manRes = await manifest(cfg);
     const man = JSON.parse(manRes.body.toString('utf8'));
     checks.manifest200 = manRes.status === 200;
     checks.manifestLoose4 = Array.isArray(man.loose) && man.loose.length === 4;
+
+    const overlay = man.files.find(file => file.name === 'detail.tre');
+    const first = overlay && await readFirst(overlay);
+    checks.overlayRange = first?.status === 206 && first.body.equals(detail.subarray(0, 1));
+
+    // Switch editions in the same gateway, including the return trip. Neither
+    // the previous profile nor its opaque file handles may follow the switch.
+    edition = 'historical';
+    const readConfig = async () => JSON.parse((await httpGet(port, '/native/config.json')).body);
+    const stock = await readConfig();
+    checks.stockProfile = stock.edition === 'historical' &&
+      /^swg-v1-historical-[0-9a-f]{12}$/.test(stock.profileNamespace) && stock.bootId !== cfg.bootId;
+    checks.stockArgs = stock.args.join(' ') === '-- @historical.cfg';
+    checks.retiredBoot = (await manifest(cfg)).status === 409 && (await cfgRead(cfg, 'custom.cfg')).status === 409;
+    const stockMan = JSON.parse((await manifest(stock)).body);
+    checks.stockOnly = stockMan.edition === 'historical' && !stockMan.loose &&
+      stockMan.files.length === 1 && stockMan.files[0].name === 'sku0_client.toc';
+    checks.retiredOverlay = !!overlay && (await readFirst(overlay)).status === 404;
+    const mounts = await cfgRead(stock, 'historical.cfg');
+    checks.stockMounts = mounts.status === 200 && mounts.body.toString() ===
+      '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0_client.toc\n';
+    checks.noHdConfig = (await cfgRead(stock, 'nextgen.cfg')).status === 404;
+
+    edition = 'hd';
+    const again = await readConfig();
+    const restored = JSON.parse((await manifest(again)).body);
+    checks.hdRestored = again.profileNamespace === cfg.profileNamespace && again.bootId !== cfg.bootId &&
+      (await manifest(stock)).status === 409 && (await cfgRead(again, 'nextgen.cfg')).status === 200 &&
+      restored.loose?.length === 4 && restored.files.some(file => file.name === 'detail.tre' && file.id !== overlay?.id) &&
+      (await readFirst(stockMan.files[0])).status === 404;
 
     const ok = Object.values(checks).every(Boolean);
     return { ok, checks };

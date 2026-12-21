@@ -192,6 +192,10 @@ test('CLI writes valid scorecard JSON, appends history.jsonl with looseCount, an
   assert.equal(typeof scorecard.gates.tests.durationMs, 'number');
 
   assert.equal(scorecard.gates.nativeProbe.ok, true);
+  for (const gate of ['overlayRange', 'stockProfile', 'stockArgs', 'retiredBoot', 'stockOnly',
+    'retiredOverlay', 'stockMounts', 'noHdConfig', 'hdRestored']) {
+    assert.equal(scorecard.gates.nativeProbe.checks[gate], true, gate);
+  }
   for (const [k, v] of Object.entries(scorecard.gates.nativeProbe.checks)) {
     assert.equal(v, true, `expected nativeProbe check ${k} to pass`);
   }
