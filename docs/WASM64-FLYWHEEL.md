@@ -1,8 +1,11 @@
 # 64-bit HD Remaster fork workflow
 
 This guide covers the local verification, shipping, pin-generation, and runtime contracts for the
-`Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For the general `/native/` route design and
-display modes, see [NATIVE.md](NATIVE.md).
+`Akilleez-QA/swg-web-client` 64-bit HD Remaster fork (50+ commits ahead of upstream
+`origin/main`). For the general `/native/` route design and display modes, see
+[NATIVE.md](NATIVE.md); for the `public/native/` module reference see
+[NATIVE-MODULES.md](NATIVE-MODULES.md); for test suites, CLI flags, exit codes, and benchmark
+figures see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
 
 ## Quick commands
 
@@ -13,7 +16,12 @@ All scripts are defined in `package.json` and target Node `>=24`:
 | `npm test` | `node --test --test-isolation=none test/*.test.js` | Run the repository unit and integration test suite. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Run the CPU-only flywheel gate suite (tests, live `/native/` probe, remote safety check, optional pin validation) and write a scorecard report. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Verify `origin=no_push`, optionally commit dirty changes (`-m "<message>"`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `fork/main` and `fork/hd-remaster-64bit`. |
+| `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only 7-check health probe covering Node version, `origin=no_push`/`fork` remotes, `OWN` assets, forbidden DOM/CSS tokens, tracked files, and syntax. |
+| `npm run flywheel:summary` | `node tools/flywheel-summary.mjs` | Read-only Markdown summary of recent flywheel history runs, test-count delta, and live `origin=no_push` guard status. |
 | `npm run pins` | `node tools/generate-native-pins.mjs` | Generate and validate `indices.json` and `loose.json` pin sidecars for the `SWG_NATIVE_APP` directory. |
+| `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback probe for `GET /native/status.json` and `GET /native/udp-stats.json`. |
+| `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic CPU-only loopback micro-benchmark for status, UDP stats, and 512 KiB archive range reads. |
+| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only audit of all `public/native/*.mjs` modules against `OWN`, Node-only restrictions, dynamic ESM import, and `validateGraphV3()`. |
 
 ### Flywheel evaluator (`tools/flywheel-eval.mjs`)
 
@@ -46,6 +54,27 @@ runs `tools/flywheel-eval.mjs`, updates local branch `local/akilleez-flywheel`, 
 `fork/main` and `fork/hd-remaster-64bit`. If a concurrent push causes a non-fast-forward rejection,
 it retries up to 3 times by fetching, rebasing onto `fork/main`, and re-running the evaluator before
 pushing again.
+
+### Health check and history summary (`tools/flywheel-doctor.mjs`, `tools/flywheel-summary.mjs`)
+
+Both tools are strictly read-only:
+
+- `npm run flywheel:doctor` runs 7 checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`,
+  `trackedFiles`, `syntax`) and supports `--json` and `--root <dir>`.
+- `npm run flywheel:summary` reads `.local/flywheel/history.jsonl` and emits a Markdown table
+  showing the `origin=no_push` guard status, run window, test-count delta, and per-commit results.
+
+### Native diagnostics, benchmarks, and module audit
+
+- `npm run native:diag` (`tools/native-diag.mjs`) validates loopback-only URLs and probes
+  `/native/status.json` and `/native/udp-stats.json` read-only.
+- `npm run native:bench` (`tools/native-bench.mjs`) runs a temporary synthetic `gateway()`
+  micro-benchmark over loopback keep-alive (reference 512 KiB range read: `246.120 MB/s`,
+  `1.353 ms` p50).
+- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 8
+  `public/native/*.mjs` modules for `OWN` registration, browser-safe ESM compliance, dynamic
+  import health, and `validateGraphV3()` verification. See
+  [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for all flags and exit codes.
 
 ### Pin generator (`tools/generate-native-pins.mjs`)
 
@@ -86,12 +115,15 @@ same-origin WebSocket relay connections.
 | `/native/udp-stats.json` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only loopback UDP relay counters: `activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`, `bytesOut`, `droppedPackets`, `rejectedOrigins`. |
 | `/native/native-haptics.mjs` | `public/native/haptics.mjs` | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()`. Accepts options object or positional `(index, weakMagnitude, strongMagnitude, durationMs)`, caps duration at `5000` ms, and calls `stopAll()` on exit, abort, and `pagehide`. |
 | `/native/native-screenshots.mjs` | `public/native/screenshots.mjs` | Attaches to `Module.SWGUSERFS.onFileWritten` for `/swg/screenshots/<safe>.{tga,bmp,jpg,jpeg}`, copies bytes out of heap/`SharedArrayBuffer` views, records a bounded metadata ring (default `32`), and triggers a detached `<a download>` without overlaying `#canvas`. |
+| `/native/native-render-graph-v3.mjs` | `public/native/render-graph-v3.mjs` | Frozen WebGL2 Render Graph v3 registry (schema `3.0.0`, 23-pass acyclic DAG, 16 texture units, 36 `std140` UBO entries, 29-target VRAM budgets for `1080p`/`1440p`/`4k`) and `validateGraphV3()`. Audited automatically by `npm run native:modules`. |
 | `/native/archive/*` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` (`403` otherwise). `/native/archive/manifest` returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs and optional `X-Swg-Boot` check. `/native/archive/<id>` requires a single explicit `Range: bytes=a-b` (`b - a < 524288`, max 512 KiB), returns `206` with `Content-Range`, `416` on invalid range, `404` on unknown ID, and `409` if file identity (`dev`/`ino`/`size`/`mtimeNs`/`ctimeNs`) or game selection changed. |
 
 Also served under `/native/`: `/native/native-boot.mjs` (`public/native/boot.mjs`),
-`/native/native.css` (`public/native/native.css`), `/native/cfg/<name>` (allow-listed loose cfgs up
-to 1 MiB, optional `Range` and `X-Swg-Boot`), and allow-listed `*.mjs`/`*.js`/`*.wasm` files from
-`SWG_NATIVE_APP`.
+`/native/native.css` (`public/native/native.css`), the remaining `OWN`-registered standalone
+helpers (`native-audio-zones.mjs`, `native-pbr-profile.mjs`, `native-render-graph-slots.mjs`,
+`native-frustum-hiz-cull.mjs`; see [NATIVE-MODULES.md](NATIVE-MODULES.md)), `/native/cfg/<name>`
+(allow-listed loose cfgs up to 1 MiB, optional `Range` and `X-Swg-Boot`), and allow-listed
+`*.mjs`/`*.js`/`*.wasm` files from `SWG_NATIVE_APP`.
 
 ## Per-edition profile layout and `@nextgen.cfg`
 
@@ -145,17 +177,26 @@ Both automation checks enforce this contract:
 - `tools/flywheel-ship.mjs` refuses to run unless `git remote get-url --push origin` is exactly
   `no_push` and `fork` pushes to `https://github.com/Akilleez-QA/swg-web-client` (with optional
   `.git`).
+- `tools/flywheel-doctor.mjs` verifies the single `origin=no_push` lock and `fork` push target,
+  and `tools/flywheel-summary.mjs` surfaces the live `origin=no_push` status in every report.
 
 ## Verification
 
-Relevant test files in `test/` cover these contracts: `flywheel-eval.test.js`,
-`flywheel-remotes.test.js`, `generate-native-pins.test.js`, `native-app.test.js`,
-`native-archive-ranges.test.js`, `native-boot-race.test.js`, `native-boot-telemetry.test.js`,
-`native-config-matrix.test.js`, `native-haptics.test.js`, `native-haptics-bridge.test.js`,
-`native-launch.test.js`, `native-memory64.test.js`, `native-pins.test.js`,
-`native-route-security.test.js`, `native-screenshots.test.js`, `native-snapshot.test.js`,
-`native-status.test.js`, `native-udp-stats.test.js`, `udp-relay.test.js`, and
-`udp-relay-metrics.test.js`.
+Relevant test files in `test/` cover these contracts: `flywheel-doctor.test.js`,
+`flywheel-eval.test.js`, `flywheel-remotes.test.js`, `flywheel-ship.test.js`,
+`flywheel-summary.test.js`, `flywheel-tools-cli.test.js`, `generate-native-pins.test.js`,
+`native-app.test.js`, `native-archive-ranges.test.js`, `native-bench.test.js`,
+`native-boot-race.test.js`, `native-boot-telemetry.test.js`, `native-config-matrix.test.js`,
+`native-diag.test.js`, `native-haptics.test.js`, `native-haptics-bridge.test.js`,
+`native-haptics-readpads-guard.test.js`, `native-haptics-stress.test.js`, `native-launch.test.js`,
+`native-memory64.test.js`, `native-modules-browser-safe.test.js`, `native-modules-check.test.js`,
+`native-pins.test.js`, `native-render-graph-v3.test.js`, `native-render-graph-v3-route.test.js`,
+`native-route-security.test.js`, `native-screenshots.test.js`, `native-server-isolation.test.js`,
+`native-snapshot.test.js`, `native-status.test.js`, `native-udp-stats.test.js`, `udp-relay.test.js`,
+and `udp-relay-metrics.test.js`.
+
+Run `npm run native:modules` to audit all `public/native/*.mjs` modules, and see
+[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 158-suite command index.
 
 For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as
 documented in [NATIVE.md](NATIVE.md).

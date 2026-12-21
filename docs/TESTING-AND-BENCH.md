@@ -2,7 +2,8 @@
 
 This guide indexes the automated test suites, read-only health and diagnostic CLIs, and loopback
 benchmark figures for the `Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For `/native/`
-route architecture see [NATIVE.md](NATIVE.md); for shipping and pin generation see
+route architecture see [NATIVE.md](NATIVE.md); for the 8-module `public/native/` reference see
+[NATIVE-MODULES.md](NATIVE-MODULES.md); for shipping and pin generation see
 [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md).
 
 All commands target Node.js `>=24` and run strictly CPU-only without game archives or a GPU:
@@ -18,12 +19,13 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 
 | Command | Entrypoint | Mode | Purpose |
 | --- | --- | --- | --- |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 151 repository unit and integration test suites. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 158 repository unit and integration test suites. |
 | `npm run flywheel` | `tools/flywheel-eval.mjs` | Writes scorecard | Run the four-gate CPU-only evaluator and record `latest.json` / `history.jsonl`. |
 | `npm run flywheel:doctor` | `tools/flywheel-doctor.mjs` | Read-only | Run 7 fast health checks (Node, remotes, `/native/` assets, tokens, tracked files, syntax). |
 | `npm run flywheel:summary` | `tools/flywheel-summary.mjs` | Read-only | Print a Markdown summary table of recent flywheel runs and `origin=no_push` status. |
-| `node tools/native-diag.mjs` | `tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` on `127.0.0.1`. |
-| `node tools/native-bench.mjs` | `tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark `/native/` status, UDP stats, and 512 KiB archive range reads. |
+| `npm run native:diag` | `tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` on `127.0.0.1`. |
+| `npm run native:bench` | `tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark `/native/` status, UDP stats, and 512 KiB archive range reads. |
+| `npm run native:modules` | `tools/native-modules-check.mjs --strict` | Read-only | Audit all `public/native/*.mjs` modules, `OWN` routes, ESM imports, and `validateGraphV3()`. |
 
 Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm run flywheel:ship`,
 `npm run pins`) are covered in [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) and the root
@@ -32,7 +34,7 @@ Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm
 ## Test Suites (`npm test`)
 
 Run the full suite from the repository root with `npm test`, or isolate individual files with
-`node --test test/<name>.test.js`. The 151 `test/*.test.js` files use synthetic fixtures and
+`node --test test/<name>.test.js`. The 160 `test/*.test.js` files use synthetic fixtures and
 loopback services. Key suites added for the 64-bit native route, flywheel tooling, and UDP relay:
 
 ### Flywheel Tooling & Remote Safety
@@ -57,18 +59,21 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 - `test/native-boot-errors.test.js`, `test/native-boot-race.test.js`, `test/native-boot-telemetry.test.js` — boot failure paths, race guards, and telemetry allow-listing.
 - `test/native-profile-lifecycle.test.js`, `test/native-memory64.test.js`, `test/native-full-boot-smoke.test.js` — per-edition `SWGUSERFS`/`IDBFS` lifecycle, memory64 metadata, and smoke boot.
 - `test/native-adapter.test.js`, `test/native-historical.test.js`, `test/native-pins.test.js`, `test/generate-native-pins.test.js`, `test/native-pins-to-boot-e2e.test.js` — archive adapter, pin generation (`tools/generate-native-pins.mjs`), and pin-to-boot end-to-end checks.
-- `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` — `public/native/haptics.mjs` rumble contract.
+- `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js`, `test/native-haptics-readpads-guard.test.js`, `test/native-haptics-stress.test.js` — `public/native/haptics.mjs` rumble contract, `readPads` guard, and degenerate-pad stress tests.
 - `test/native-screenshots.test.js` — `public/native/screenshots.mjs` bounded capture ring and download hook.
 - `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` — `public/native/audio-zones.mjs` and its `/native/` route.
 - `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` — `public/native/pbr-profile.mjs` and its `/native/` route.
 - `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` — `public/native/render-graph-slots.mjs` and its `/native/` route.
+- `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` — `public/native/render-graph-v3.mjs` schema `3.0.0` validator and `/native/native-render-graph-v3.mjs` route isolation/parity tests.
 - `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` — `public/native/frustum-hiz-cull.mjs` and its `/native/` route.
+- `test/native-modules-browser-safe.test.js`, `test/native-server-isolation.test.js` — browser-safe ESM contracts across `public/native/*.mjs` and native vs. legacy server isolation.
 - `test/native-viewport.test.js` — viewport helper checks (for live headless layout checks, run `tools/check-native-viewport.mjs`).
 
 ### Diagnostics, Benchmarks & UDP Relay
 
 - `test/native-diag.test.js` — loopback-only URL validation, payload validation, formatting, and exit codes for `tools/native-diag.mjs`.
 - `test/native-bench.test.js` — argument parsing, quantile/throughput math, synthetic `runBench()`, and `--json` CLI output for `tools/native-bench.mjs`.
+- `test/native-modules-check.test.js` — argument parsing, `OWN` map parsing, Node-only import/global scanning, `--strict` invariants, JSON output, and exit codes for `tools/native-modules-check.mjs`.
 - `test/native-udp-stats.test.js` — `GET /native/udp-stats.json` counter schema and read-only behavior.
 - `test/udp-relay.test.js`, `test/udp-relay-metrics.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-strict-ip.test.js` — relay session handling, counters, framing fuzz tests, and strict loopback/RFC 1918 IP filtering.
 
@@ -109,15 +114,15 @@ Flags: `--history <path>` (default `.local/flywheel/history.jsonl`), `--limit <n
 default `10`), `--repo <path>`, `-h` / `--help`. Exit codes: `0` (success), `1` (missing history,
 invalid JSONL, or usage error).
 
-## Loopback Diagnostics (`node tools/native-diag.mjs`)
+## Loopback Diagnostics (`npm run native:diag`)
 
-Zero-dependency, read-only diagnostic CLI that queries `GET /native/status.json` and
-`GET /native/udp-stats.json` in parallel against a running loopback gateway. Raw URL validation
-rejects non-loopback hosts, shorthand IPs, credentials, extra paths, query strings, redirects, and
-non-HTTP schemes.
+Zero-dependency, read-only diagnostic CLI (`tools/native-diag.mjs`) that queries
+`GET /native/status.json` and `GET /native/udp-stats.json` in parallel against a running loopback
+gateway. Raw URL validation rejects non-loopback hosts, shorthand IPs, credentials, extra paths,
+query strings, redirects, and non-HTTP schemes.
 
 ```sh
-node tools/native-diag.mjs --port 8787
+npm run native:diag -- --port 8787
 node tools/native-diag.mjs --url http://127.0.0.1:8787 --json --timeout 3000
 ```
 
@@ -126,16 +131,17 @@ Flags: `--url <origin>` (default `http://127.0.0.1:8787`), `--port <port>` (mutu
 Exit codes: `0` (both endpoints valid), `1` (endpoint unreachable, non-200, or invalid payload),
 `2` (invalid CLI arguments or refused URL).
 
-## Loopback Micro-Benchmark (`node tools/native-bench.mjs`)
+## Loopback Micro-Benchmark (`npm run native:bench`)
 
-Zero-dependency, CPU-only micro-benchmark that starts a temporary `gateway()` instance backed by
-synthetic pinned fixture archives (`sku0_client.toc`, `data_bench_00.tre` sized `4 × archiveBytes`),
-warms a keep-alive loopback `http.Agent`, verifies payloads during warmup, times requests with
-`process.hrtime.bigint()`, and cleans up all temporary files in `finally`.
+Zero-dependency, CPU-only micro-benchmark (`tools/native-bench.mjs`) that starts a temporary
+`gateway()` instance backed by synthetic pinned fixture archives (`sku0_client.toc`,
+`data_bench_00.tre` sized `4 × archiveBytes`), warms a keep-alive loopback `http.Agent`, verifies
+payloads during warmup, times requests with `process.hrtime.bigint()`, and cleans up all temporary
+files in `finally`.
 
 ```sh
-node tools/native-bench.mjs
-node tools/native-bench.mjs --iterations 40 --warmup 5 --archive-bytes 524288 --json
+npm run native:bench
+npm run native:bench -- --iterations 40 --warmup 5 --archive-bytes 524288 --json
 ```
 
 Flags: `--iterations <n>` (`1`–`5000`, default `40`), `--warmup <n>` (`0`–`500`, default `5`),
@@ -159,3 +165,29 @@ The 512 KiB archive range read (`X-SWG-Archive: range-v1`, rotating across 4 chu
 **246 MB/s** (`246.120 MB/s`) over loopback keep-alive with a `1.353 ms` median latency. Numbers
 reflect synthetic local gateway overhead only and do not measure real disk I/O, WebAssembly
 execution, or GPU rendering.
+
+## Native Modules Audit (`npm run native:modules`)
+
+Zero-dependency, strictly read-only CLI (`tools/native-modules-check.mjs`, invoked with `--strict`
+by `npm run native:modules`) that audits all `public/native/*.mjs` helper modules against the `OWN`
+map in `lib/native-app.js`. For each module it verifies `OWN` route registration, strips comments
+while preserving string literals and line numbers, rejects Node-only patterns (`node:*`,
+`require(`, `process.env`, `Buffer`), performs a dynamic ESM import, runs `validateGraphV3()`
+when exported, and reports byte sizes, export counts, SHA-256 hashes, warnings, and errors.
+
+```sh
+npm run native:modules
+node tools/native-modules-check.mjs --json --strict
+node tools/native-modules-check.mjs --root <dir>
+```
+
+Flags: `--json`, `--strict`, `--root <dir>` (also `--root=<dir>`, default parent of `tools/`),
+`-h` / `--help`. With `--strict`, empty `public/native/`, orphan `OWN` routes targeting missing
+`public/native/*.mjs` files, duplicate `OWN` routes for the same target, and non-`text/javascript`
+MIME types fail the audit (`validateGraphV3()` warnings remain non-fatal when `ok === true` and
+`errors` is empty). Exit codes: `0` (all checks pass, or `-h` / `--help`), `1` (audit failure or
+runtime error), `2` (invalid CLI arguments).
+
+On the current 8-module set documented in [NATIVE-MODULES.md](NATIVE-MODULES.md), `npm run
+native:modules` passes `8/8` modules with `1` non-fatal `validateGraphV3` `resource-alias` warning
+on `P06_Clouds_NightSky` unit `0`.

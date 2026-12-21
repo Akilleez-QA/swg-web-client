@@ -18,6 +18,7 @@
     "pins": "node tools/generate-native-pins.mjs",
     "native:diag": "node tools/native-diag.mjs",
     "native:bench": "node tools/native-bench.mjs",
+    "native:modules": "node tools/native-modules-check.mjs --strict",
     "test": "node --test --test-isolation=none test/*.test.js"
   },
   "dependencies": {
