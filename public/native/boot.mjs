@@ -144,12 +144,39 @@ export async function attachUserProfile(Module, config, inputs) {
   };
 }
 
+// The profile namespace selects both persistent filesystems. A missing or
+// mismatched value must never silently mount the shared fallback profile.
+export function checkLaunch(config) {
+  const { edition, profileNamespace, cfgs, args } = config ?? {};
+  const hd = edition === 'hd';
+  const allowed = ['client.cfg', 'login.cfg', 'live.cfg', 'preload.cfg', 'options.cfg', 'user.cfg'];
+  if (hd) allowed.push('custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg');
+  const expected = hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'];
+  if (hd && Array.isArray(cfgs) && cfgs.includes('nextgen.cfg')) expected.push('@nextgen.cfg');
+  if (!config?.ready || (!hd && edition !== 'historical') ||
+      !new RegExp('^swg-v1-' + edition + '-[0-9a-f]{12}$').test(profileNamespace) ||
+      !Array.isArray(cfgs) || cfgs.length !== new Set(cfgs).size || !cfgs.every(n => allowed.includes(n)) ||
+      !Array.isArray(args) || JSON.stringify(args) !== JSON.stringify(expected))
+    throw Error('Invalid native selection. Reload the page.');
+}
+
+export function sameLaunch(a, b) {
+  return !!b?.ready && a.edition === b.edition && a.profileNamespace === b.profileNamespace &&
+    a.entry === b.entry && a.present === b.present && a.udp === b.udp && a.archives === b.archives &&
+    JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(a.cfgs) === JSON.stringify(b.cfgs);
+}
+
 export async function boot(doc = document) {
   const status = doc.getElementById('status');
   const say = (text, error = false) => { status.textContent = text; status.classList.toggle('error', error); };
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated.');
   const config = await getJson(BASE + 'config.json');
   if (!config.ready) throw Error('Choose a game folder in the web client first.');
+  checkLaunch(config);
+  async function confirmSelection() {
+    if (!sameLaunch(config, await getJson(BASE + 'config.json')))
+      throw Error('The game selection changed. Reload the page.');
+  }
   say('Reading the archive catalog…');
   const catalog = config.archives ? await getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1' }) : null;
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
@@ -179,16 +206,18 @@ export async function boot(doc = document) {
   FS.mkdir('/swg');
   const inputs = {};
   for (const name of config.cfgs) {
-    const r = await fetch(BASE + 'cfg/' + name, { mode: 'same-origin', credentials: 'omit', cache: 'no-store' });
+    const r = await fetch(BASE + 'cfg/' + name, { redirect: 'error', mode: 'same-origin', credentials: 'omit', cache: 'no-store' });
     if (!r.ok) throw Error('Cannot read ' + name + ' (' + r.status + ').');
     const data = new Uint8Array(await r.arrayBuffer());
     inputs[name] = data;
     FS.writeFile('/swg/' + name, data);
   }
+  await confirmSelection();
   userProfile = await attachUserProfile(Module, config, inputs);
   globalThis.addEventListener?.('pagehide', save);
   if (catalog && hasArchiveExports(Module)) bindArchives(Module, catalog);
   else console.warn('native client: this build has no archive exports; TRE archives are not bound');
+  await confirmSelection();
   FS.chdir('/swg');
   say('Running (' + config.edition + ').');
   Module.callMain(config.args);
