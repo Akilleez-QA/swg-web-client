@@ -201,8 +201,9 @@ export async function boot(doc = document) {
   const { default: SwgClient } = await import(BASE + config.entry);
   status.hidden = true;
   input.focus({ preventScroll: true });
-  let userProfile;
+  let userProfile, haptics;
   const save = () => userProfile?.flush();
+  const stopHaptics = () => haptics?.stopAll();
   const Module = await SwgClient({
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: '00000409',
@@ -211,8 +212,8 @@ export async function boot(doc = document) {
     locateFile: f => BASE + f,
     print: t => console.log(t),
     printErr: t => console.error(t),
-    onExit: code => { save(); say('The native client exited (' + code + ').'); },
-    onAbort: what => say('The native client stopped: ' + what, 'error'),
+    onExit: code => { stopHaptics(); save(); say('The native client exited (' + code + ').'); },
+    onAbort: what => { stopHaptics(); say('The native client stopped: ' + what, 'error'); },
   });
   const FS = Module.FS;
   FS.mkdir('/swg');
@@ -232,7 +233,12 @@ export async function boot(doc = document) {
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter();
   }
   userProfile = await attachUserProfile(Module, config, inputs, { screenshots });
-  globalThis.addEventListener?.('pagehide', save);
+  const { createHapticsController } = await import(
+    import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
+  );
+  haptics = createHapticsController();
+  haptics.bindModuleHaptics(Module);
+  globalThis.addEventListener?.('pagehide', () => { stopHaptics(); save(); });
   if (catalog && hasArchiveExports(Module)) bindArchives(Module, catalog);
   else console.warn('native client: this build has no archive exports; TRE archives are not bound');
   await confirmSelection();
