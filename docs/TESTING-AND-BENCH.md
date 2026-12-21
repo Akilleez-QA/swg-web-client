@@ -1,0 +1,161 @@
+# Testing and Benchmarking
+
+This guide indexes the automated test suites, read-only health and diagnostic CLIs, and loopback
+benchmark figures for the `Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For `/native/`
+route architecture see [NATIVE.md](NATIVE.md); for shipping and pin generation see
+[WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md).
+
+All commands target Node.js `>=24` and run strictly CPU-only without game archives or a GPU:
+
+```sh
+export CUDA_VISIBLE_DEVICES=""
+export HIP_VISIBLE_DEVICES=""
+export LIBGL_ALWAYS_SOFTWARE=1
+export __GLX_VENDOR_LIBRARY_NAME=mesa
+```
+
+## Command Index
+
+| Command | Entrypoint | Mode | Purpose |
+| --- | --- | --- | --- |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 151 repository unit and integration test suites. |
+| `npm run flywheel` | `tools/flywheel-eval.mjs` | Writes scorecard | Run the four-gate CPU-only evaluator and record `latest.json` / `history.jsonl`. |
+| `npm run flywheel:doctor` | `tools/flywheel-doctor.mjs` | Read-only | Run 7 fast health checks (Node, remotes, `/native/` assets, tokens, tracked files, syntax). |
+| `npm run flywheel:summary` | `tools/flywheel-summary.mjs` | Read-only | Print a Markdown summary table of recent flywheel runs and `origin=no_push` status. |
+| `node tools/native-diag.mjs` | `tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` on `127.0.0.1`. |
+| `node tools/native-bench.mjs` | `tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark `/native/` status, UDP stats, and 512 KiB archive range reads. |
+
+Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm run flywheel:ship`,
+`npm run pins`) are covered in [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) and the root
+[README.md](../README.md).
+
+## Test Suites (`npm test`)
+
+Run the full suite from the repository root with `npm test`, or isolate individual files with
+`node --test test/<name>.test.js`. The 151 `test/*.test.js` files use synthetic fixtures and
+loopback services. Key suites added for the 64-bit native route, flywheel tooling, and UDP relay:
+
+### Flywheel Tooling & Remote Safety
+
+- `test/flywheel-doctor.test.js` — Node version, remote locks, `OWN` assets, forbidden patterns, tracked-file rules, and syntax checks.
+- `test/flywheel-eval.test.js` — evaluator gates and scorecard generation.
+- `test/flywheel-remotes.test.js` — `origin=no_push` and `fork` push URL enforcement (`tools/flywheel-remotes.mjs`).
+- `test/flywheel-ship.test.js` — preflight, rebase, and fast-forward shipping guard logic (`tools/flywheel-ship.mjs`).
+- `test/flywheel-summary.test.js` — history parsing, delta formatting, and Markdown output.
+- `test/flywheel-tools-cli.test.js` — CLI flag and smoke checks across the flywheel tool scripts.
+
+### Native Gateway, Security & Boot Contracts
+
+- `test/native-app.test.js` — route enablement, security headers, allow-listing, cfg/archive ranges, and display contracts.
+- `test/native-route-security.test.js` — loopback peer, `Host`, `Origin`, `Sec-Fetch-Site`, method, and traversal guards.
+- `test/native-archive-ranges.test.js` — `X-SWG-Archive: range-v1`, 206/416/409/404 handling, and 512 KiB ceiling.
+- `test/native-audioworklet-headers.test.js` — COOP/COEP/CORP isolation headers for AudioWorklet support.
+- `test/native-own-assets.test.js` — `OWN` map entries in `lib/native-app.js` backed by regular files in `public/native/`.
+- `test/native-config-matrix.test.js` — `historical` vs. `hd` config matrices and `@nextgen.cfg` auto-arg rules.
+- `test/native-v29-boundary.test.js`, `test/native-v29-preview-cfg.test.js` — v2.9 boundary and preview config checks.
+- `test/native-launch.test.js`, `test/native-status.test.js`, `test/native-snapshot.test.js` — launch contract, read-only status snapshot, and boot pinning.
+- `test/native-boot-errors.test.js`, `test/native-boot-race.test.js`, `test/native-boot-telemetry.test.js` — boot failure paths, race guards, and telemetry allow-listing.
+- `test/native-profile-lifecycle.test.js`, `test/native-memory64.test.js`, `test/native-full-boot-smoke.test.js` — per-edition `SWGUSERFS`/`IDBFS` lifecycle, memory64 metadata, and smoke boot.
+- `test/native-adapter.test.js`, `test/native-historical.test.js`, `test/native-pins.test.js`, `test/generate-native-pins.test.js`, `test/native-pins-to-boot-e2e.test.js` — archive adapter, pin generation (`tools/generate-native-pins.mjs`), and pin-to-boot end-to-end checks.
+- `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` — `public/native/haptics.mjs` rumble contract.
+- `test/native-screenshots.test.js` — `public/native/screenshots.mjs` bounded capture ring and download hook.
+- `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` — `public/native/audio-zones.mjs` and its `/native/` route.
+- `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` — `public/native/pbr-profile.mjs` and its `/native/` route.
+- `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` — `public/native/render-graph-slots.mjs` and its `/native/` route.
+- `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` — `public/native/frustum-hiz-cull.mjs` and its `/native/` route.
+- `test/native-viewport.test.js` — viewport helper checks (for live headless layout checks, run `tools/check-native-viewport.mjs`).
+
+### Diagnostics, Benchmarks & UDP Relay
+
+- `test/native-diag.test.js` — loopback-only URL validation, payload validation, formatting, and exit codes for `tools/native-diag.mjs`.
+- `test/native-bench.test.js` — argument parsing, quantile/throughput math, synthetic `runBench()`, and `--json` CLI output for `tools/native-bench.mjs`.
+- `test/native-udp-stats.test.js` — `GET /native/udp-stats.json` counter schema and read-only behavior.
+- `test/udp-relay.test.js`, `test/udp-relay-metrics.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-strict-ip.test.js` — relay session handling, counters, framing fuzz tests, and strict loopback/RFC 1918 IP filtering.
+
+## Flywheel Evaluator (`npm run flywheel`)
+
+Runs `tools/flywheel-eval.mjs` with CPU-only environment overrides and enforces four gates:
+
+1. `tests` — executes all `test/*.test.js` files with `node --test --test-isolation=none`.
+2. `nativeProbe` — launches a temporary loopback `gateway()` with synthetic HD fixtures (`present: 'draw'`) and checks `/native/`, COOP/COEP headers, `userfs+idbfs` boot support, `#stage { height: 100vh; }`, `/native/config.json` (`edition: 'hd'`, `profileNamespace`, `@nextgen.cfg`), and `/native/archive/manifest` (4 loose entries).
+3. `remotes` — runs `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
+4. `pins` — when `--indices` or `--loose` is provided, validates each sidecar via `parsePins()` / `validateLoose()` from `lib/native-app.js`.
+
+Flags: `--report <file>` (default `.local/flywheel/latest.json`), `--reports <dir>`,
+`--counts <file>`, `--indices <file>`, `--loose <file>`. Each run appends a JSON line to
+`history.jsonl` beside the report and exits `0` on pass or `1` on fail.
+
+## Health Check (`npm run flywheel:doctor`)
+
+Runs `tools/flywheel-doctor.mjs` (read-only) across 7 checks:
+
+- `node` — Node.js major version `>=24`.
+- `origin` — single `origin` push URL locked to `no_push`.
+- `fork` — single `fork` push URL targeting `Akilleez-QA/swg-web-client`.
+- `ownFiles` — every entry in the `OWN` map of `lib/native-app.js` exists as a regular non-symlink file in `public/`.
+- `forbiddenTokens` — verifies forbidden DOM/CSS patterns are absent from `public/native/boot.mjs` and `public/native/native.css`.
+- `trackedFiles` — scans `git ls-files` for tracked archives (`.tre`/`.toc`), keys/certs, `.env`, SSH private keys, and local secret/config files.
+- `syntax` — runs `node --check` on `tools/*.mjs`, `lib/*.js`, and `public/native/*.mjs`.
+
+Flags: `--json`, `--root <dir>`. Exit codes: `0` (all checks pass), `1` (any failure or usage error).
+
+## History Summary (`npm run flywheel:summary`)
+
+Runs `tools/flywheel-summary.mjs` (read-only) and emits a Markdown summary containing the current
+`origin=no_push` guard status, run window, test-count growth delta, latest result, and a per-commit
+table.
+
+Flags: `--history <path>` (default `.local/flywheel/history.jsonl`), `--limit <n>` (`0` = all,
+default `10`), `--repo <path>`, `-h` / `--help`. Exit codes: `0` (success), `1` (missing history,
+invalid JSONL, or usage error).
+
+## Loopback Diagnostics (`node tools/native-diag.mjs`)
+
+Zero-dependency, read-only diagnostic CLI that queries `GET /native/status.json` and
+`GET /native/udp-stats.json` in parallel against a running loopback gateway. Raw URL validation
+rejects non-loopback hosts, shorthand IPs, credentials, extra paths, query strings, redirects, and
+non-HTTP schemes.
+
+```sh
+node tools/native-diag.mjs --port 8787
+node tools/native-diag.mjs --url http://127.0.0.1:8787 --json --timeout 3000
+```
+
+Flags: `--url <origin>` (default `http://127.0.0.1:8787`), `--port <port>` (mutually exclusive with
+`--url`), `--json`, `--timeout <ms>` (`100`–`60000`, default `3000`), `-h` / `--help`.
+Exit codes: `0` (both endpoints valid), `1` (endpoint unreachable, non-200, or invalid payload),
+`2` (invalid CLI arguments or refused URL).
+
+## Loopback Micro-Benchmark (`node tools/native-bench.mjs`)
+
+Zero-dependency, CPU-only micro-benchmark that starts a temporary `gateway()` instance backed by
+synthetic pinned fixture archives (`sku0_client.toc`, `data_bench_00.tre` sized `4 × archiveBytes`),
+warms a keep-alive loopback `http.Agent`, verifies payloads during warmup, times requests with
+`process.hrtime.bigint()`, and cleans up all temporary files in `finally`.
+
+```sh
+node tools/native-bench.mjs
+node tools/native-bench.mjs --iterations 40 --warmup 5 --archive-bytes 524288 --json
+```
+
+Flags: `--iterations <n>` (`1`–`5000`, default `40`), `--warmup <n>` (`0`–`500`, default `5`),
+`--archive-bytes <n>` (`1`–`524288`, default `524288` / 512 KiB), `--format table|json` (default
+`table`), `--json`, `-h` / `--help`. Exit codes: `0` (success), `1` (runtime error), `2` (usage
+error). Reports decimal MB/s (`bytesTotal / 1e6 / seconds`) and nearest-rank `min`/`p50`/`p95`/
+`p99`/`max` latency in milliseconds.
+
+### Verified Loopback Benchmark Figures
+
+Reference CPU-only loopback run (`node tools/native-bench.mjs`, Node `v26.13.1`, `linux/x64`,
+`iterations=40`, `warmup=5`, `archiveRange=524288 B`, `total=220.4 ms`):
+
+| Endpoint | Bytes / Req | Reqs | MB/s | p50 ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `GET /native/status.json` | 262 | 40 | 0.179 | 1.261 | 2.904 | 4.658 |
+| `GET /native/udp-stats.json` | 113 | 40 | 0.386 | 0.270 | 0.386 | 0.707 |
+| `GET /native/archive/<id>` | 524288 | 40 | **246.120** | 1.353 | 4.897 | 13.075 |
+
+The 512 KiB archive range read (`X-SWG-Archive: range-v1`, rotating across 4 chunks) sustains
+**246 MB/s** (`246.120 MB/s`) over loopback keep-alive with a `1.353 ms` median latency. Numbers
+reflect synthetic local gateway overhead only and do not measure real disk I/O, WebAssembly
+execution, or GPU rendering.
