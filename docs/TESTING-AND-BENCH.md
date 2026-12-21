@@ -34,6 +34,8 @@ Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm
 `npm run pins`) are covered in [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) and the root
 [README.md](../README.md).
 
+- `npm run native:summary` (`tools/native-repo-summary.mjs --check`) — zero-dependency, read-only CLI reporting deterministic Markdown or `--json` counts (`public/native/*.mjs`, `test/*.test.js`, `docs/*.md` links, `tools/*.mjs`, `native/platform/`–`native/replacement/` mirror pairs, and `OWN` routes). Flags: `--json`, `--check`, `--root <dir>`, `-h` / `--help`; exits `0` in `--check` mode only when docs are present with `0` broken links and all mirror pairs are valid (`1` on check failure, `2` on invalid args).
+
 ## Test Suites (`npm test`)
 
 Run the full suite from the repository root with `npm test`, or isolate individual files with

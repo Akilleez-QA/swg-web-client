@@ -85,6 +85,11 @@ Both tools are strictly read-only:
   `public/native/render-graph-v4.mjs` (schema `4.0.0`: 23 passes, 16 texture units, 24/24 UBO slots,
   32 VRAM targets) deterministically and exits `0` only when `validateGraphV4()` passes with `0`
   errors and `0` warnings.
+- `npm run native:summary` (`tools/native-repo-summary.mjs --check`) prints a deterministic
+  read-only summary of `public/native/*.mjs`, `test/*.test.js`, `docs/*.md` links, `tools/*.mjs`,
+  `native/platform/`–`native/replacement/` mirror pairs, and `OWN` routes, exiting `0` only when
+  zero doc links are broken and all mirror pairs are valid (flags: `--json`, `--root <dir>`,
+  `--check`).
 
 ### Pin generator (`tools/generate-native-pins.mjs`)
 

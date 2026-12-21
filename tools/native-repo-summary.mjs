@@ -1,0 +1,652 @@
+#!/usr/bin/env node
+// Zero-dependency, strictly read-only CLI summarizing Akilleez-QA/swg-web-client
+// repository counts, doc link integrity, native/platform <-> native/replacement
+// mirror pairs, and lib/native-app.js OWN routes.
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const REPOSITORY_NAME = 'Akilleez-QA/swg-web-client';
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
+
+const INLINE_LINK_RE = /!?\[[^\]\n]*\]\(([^)\n]*)\)/g;
+const IGNORED_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i;
+
+// Single-line doc-comment drift allowed (matches test/native-audio-mirror-parity.test.js):
+// platform:    "// (tests/nextgen_fallback_test.cpp) runs it without ConfigFile."
+// replacement: "// (app/tests/audio_nextgen_fallback_test.cpp) runs it without ConfigFile."
+export const COMMENT_ONLY_MIRROR_PAIRS = Object.freeze([
+  'engine/client/library/clientAudio/src/win32/AudioNextGenFallback.h',
+]);
+const COMMENT_ONLY_SET = new Set(COMMENT_ONLY_MIRROR_PAIRS);
+
+const USAGE = `Usage: node tools/native-repo-summary.mjs [options]
+
+Strictly read-only summary of ${REPOSITORY_NAME} repository counts and parity checks.
+Reports deterministic Markdown (default) or JSON for:
+  - public/native/*.mjs module count
+  - test/*.test.js suite count
+  - docs/*.md count & broken relative link count
+  - tools/*.mjs count
+  - native/platform/ & native/replacement/ mirror pair count & status
+  - lib/native-app.js OWN route count
+
+Options:
+  --json         Print deterministic JSON summary to stdout
+  --root <dir>   Override repository root directory (default: parent of tools/)
+  --check        Exit 0 iff 0 broken doc links and mirror pairs are valid (else 1)
+  -h, --help     Show this help message
+`;
+
+export class UsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UsageError';
+  }
+}
+
+function compareAscii(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isDirectory(dirPath) {
+  try {
+    return existsSync(dirPath) && statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function sha256Hex(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+export function parseArgs(argv) {
+  const out = {
+    json: false,
+    check: false,
+    help: false,
+    root: DEFAULT_ROOT,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const raw = argv[i];
+    if (raw === '-h' || raw === '--help') {
+      out.help = true;
+      continue;
+    }
+    if (raw === '--json') {
+      out.json = true;
+      continue;
+    }
+    if (raw === '--check') {
+      out.check = true;
+      continue;
+    }
+    if (raw === '--root' || raw.startsWith('--root=')) {
+      const value = raw === '--root' ? argv[++i] : raw.slice('--root='.length);
+      if (!value || (raw === '--root' && value.startsWith('-'))) {
+        throw new UsageError('Missing value for --root');
+      }
+      out.root = resolve(value);
+      continue;
+    }
+    if (raw.startsWith('-')) {
+      throw new UsageError(`Unknown option: ${raw}`);
+    }
+    throw new UsageError(`Unexpected argument: ${raw}`);
+  }
+  return out;
+}
+
+function listFilesBySuffix(rootDir, relDir, suffix) {
+  const absDir = join(rootDir, relDir);
+  if (!isDirectory(absDir)) {
+    return { present: false, count: 0, files: [] };
+  }
+  const files = readdirSync(absDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(suffix))
+    .map((entry) => entry.name)
+    .sort(compareAscii);
+  return { present: true, count: files.length, files };
+}
+
+function stripCodePreservingLines(text) {
+  const lines = text.split(/\r?\n/);
+  let fence = null;
+  return lines.map((line) => {
+    const trimmed = line.trimStart();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fence === null) {
+      if (fenceMatch) {
+        fence = fenceMatch[1];
+        return '';
+      }
+      return line.replace(/(`+)[^\n]*?\1/g, '');
+    }
+    if (
+      fenceMatch &&
+      fenceMatch[1][0] === fence[0] &&
+      fenceMatch[1].length >= fence.length &&
+      trimmed.slice(fenceMatch[1].length).trim() === ''
+    ) {
+      fence = null;
+    }
+    return '';
+  });
+}
+
+function parseLinkTarget(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('<')) {
+    const closeIdx = trimmed.indexOf('>');
+    return closeIdx === -1 ? trimmed : trimmed.slice(1, closeIdx).trim();
+  }
+  return trimmed.split(/\s+/, 1)[0];
+}
+
+export function scanDocs(rootDir) {
+  const docsDir = join(rootDir, 'docs');
+  const listing = listFilesBySuffix(rootDir, 'docs', '.md');
+  if (!listing.present) {
+    return {
+      present: false,
+      count: 0,
+      files: [],
+      linksChecked: 0,
+      brokenLinkCount: 0,
+      brokenLinks: [],
+    };
+  }
+
+  let linksChecked = 0;
+  const brokenLinks = [];
+
+  for (const name of listing.files) {
+    const absPath = join(docsDir, name);
+    let text;
+    try {
+      text = UTF8_FATAL.decode(readFileSync(absPath));
+    } catch {
+      brokenLinks.push({
+        file: `docs/${name}`,
+        line: 1,
+        target: '',
+        reason: 'invalid-utf8',
+      });
+      continue;
+    }
+    const lines = stripCodePreservingLines(text);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      INLINE_LINK_RE.lastIndex = 0;
+      let match;
+      while ((match = INLINE_LINK_RE.exec(line)) !== null) {
+        const target = parseLinkTarget(match[1]);
+        if (IGNORED_SCHEME_RE.test(target) || target.startsWith('#')) {
+          continue;
+        }
+        linksChecked += 1;
+        if (!target) {
+          brokenLinks.push({
+            file: `docs/${name}`,
+            line: i + 1,
+            target,
+            reason: 'empty-target',
+          });
+          continue;
+        }
+        const relPath = target.split('#', 1)[0].split('?', 1)[0];
+        let decoded;
+        try {
+          decoded = decodeURIComponent(relPath);
+        } catch {
+          brokenLinks.push({
+            file: `docs/${name}`,
+            line: i + 1,
+            target,
+            reason: 'invalid-uri-encoding',
+          });
+          continue;
+        }
+        const resolved = resolve(docsDir, decoded);
+        const relFromRoot = relative(rootDir, resolved);
+        if (relFromRoot.startsWith('..') || isAbsolute(relFromRoot)) {
+          brokenLinks.push({
+            file: `docs/${name}`,
+            line: i + 1,
+            target,
+            reason: 'escapes-repo-root',
+          });
+          continue;
+        }
+        if (!existsSync(resolved)) {
+          brokenLinks.push({
+            file: `docs/${name}`,
+            line: i + 1,
+            target,
+            reason: 'missing-target',
+          });
+        }
+      }
+    }
+  }
+
+  brokenLinks.sort((a, b) => (
+    compareAscii(a.file, b.file) ||
+    a.line - b.line ||
+    compareAscii(a.target, b.target) ||
+    compareAscii(a.reason, b.reason)
+  ));
+
+  return {
+    present: true,
+    count: listing.count,
+    files: listing.files,
+    linksChecked,
+    brokenLinkCount: brokenLinks.length,
+    brokenLinks,
+  };
+}
+
+function walkFilesRelative(baseDir, curDir = baseDir, out = []) {
+  for (const entry of readdirSync(curDir, { withFileTypes: true })) {
+    const full = join(curDir, entry.name);
+    if (entry.isDirectory()) {
+      walkFilesRelative(baseDir, full, out);
+    } else if (entry.isFile()) {
+      out.push(relative(baseDir, full).split(sep).join('/'));
+    }
+  }
+  return out;
+}
+
+function isCommentOnlyDiff(platBuf, replBuf) {
+  const platLines = platBuf.toString('utf8').split('\n');
+  const replLines = replBuf.toString('utf8').split('\n');
+  if (platLines.length !== replLines.length) return false;
+  for (let i = 0; i < platLines.length; i += 1) {
+    if (platLines[i] === replLines[i]) continue;
+    const bothCommentOnly = /^\s*\/\//.test(platLines[i]) && /^\s*\/\//.test(replLines[i]);
+    if (!bothCommentOnly) return false;
+  }
+  return true;
+}
+
+export function scanMirrorPairs(rootDir) {
+  const platDir = join(rootDir, 'native/platform');
+  const replDir = join(rootDir, 'native/replacement');
+  const platformPresent = isDirectory(platDir);
+  const replacementPresent = isDirectory(replDir);
+
+  if (!platformPresent || !replacementPresent) {
+    return {
+      present: false,
+      platformPresent,
+      replacementPresent,
+      count: 0,
+      identicalCount: 0,
+      commentOnlyCount: 0,
+      driftedCount: 0,
+      missingPlatformCount: 0,
+      valid: false,
+      pairs: [],
+      drifted: [],
+      missingPlatform: [],
+    };
+  }
+
+  const platSet = new Set(walkFilesRelative(platDir));
+  const replFiles = walkFilesRelative(replDir).sort(compareAscii);
+
+  const candidates = [];
+  const missingPlatform = [];
+
+  for (const rel of replFiles) {
+    let normalized = null;
+    if (rel.startsWith('clientAudio/src/')) {
+      normalized = rel.slice('clientAudio/src/'.length);
+    } else if (rel.startsWith('clientGraphics/')) {
+      normalized = `engine/client/library/clientGraphics/${rel.slice('clientGraphics/'.length)}`;
+    }
+    if (!normalized) continue;
+    const replRel = `native/replacement/${rel}`;
+    const platRel = `native/platform/${normalized}`;
+    if (!platSet.has(normalized)) {
+      missingPlatform.push({ normalized, replacement: replRel, expectedPlatform: platRel });
+      continue;
+    }
+    candidates.push({ normalized, platform: platRel, replacement: replRel });
+  }
+
+  candidates.sort((a, b) => compareAscii(a.normalized, b.normalized));
+  missingPlatform.sort((a, b) => compareAscii(a.normalized, b.normalized));
+
+  const pairs = [];
+  const drifted = [];
+  let identicalCount = 0;
+  let commentOnlyCount = 0;
+
+  for (const item of candidates) {
+    const platBuf = readFileSync(join(rootDir, item.platform));
+    const replBuf = readFileSync(join(rootDir, item.replacement));
+    const platSha = sha256Hex(platBuf);
+    const replSha = sha256Hex(replBuf);
+    let status;
+    if (platBuf.equals(replBuf)) {
+      status = 'identical';
+      identicalCount += 1;
+    } else if (COMMENT_ONLY_SET.has(item.normalized) && isCommentOnlyDiff(platBuf, replBuf)) {
+      status = 'comment-only';
+      commentOnlyCount += 1;
+    } else {
+      status = 'drifted';
+      drifted.push({
+        normalized: item.normalized,
+        platform: item.platform,
+        replacement: item.replacement,
+        platformSha256: platSha,
+        replacementSha256: replSha,
+      });
+    }
+    pairs.push({
+      normalized: item.normalized,
+      platform: item.platform,
+      replacement: item.replacement,
+      status,
+      platformBytes: platBuf.length,
+      replacementBytes: replBuf.length,
+      platformSha256: platSha,
+      replacementSha256: replSha,
+    });
+  }
+
+  const valid = pairs.length > 0 && drifted.length === 0 && missingPlatform.length === 0;
+
+  return {
+    present: true,
+    platformPresent: true,
+    replacementPresent: true,
+    count: pairs.length,
+    identicalCount,
+    commentOnlyCount,
+    driftedCount: drifted.length,
+    missingPlatformCount: missingPlatform.length,
+    valid,
+    pairs,
+    drifted,
+    missingPlatform,
+  };
+}
+
+// Strip // and /* */ comments while preserving string literals and newlines.
+export function stripComments(source) {
+  const len = source.length;
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === '/' && next === '/') {
+      out += '  ';
+      i += 2;
+      while (i < len && source[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        out += source[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i < len) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < len) {
+        const sc = source[i];
+        out += sc;
+        i += 1;
+        if (sc === '\\' && i < len) {
+          out += source[i];
+          i += 1;
+          continue;
+        }
+        if (sc === quote) break;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+export function parseOwnRoutes(sourceText) {
+  if (typeof sourceText !== 'string') {
+    throw new Error('OWN map source must be a string');
+  }
+  const blockMatch = /(?:export\s+)?const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[([\s\S]*?)\]\s*\)\s*;/.exec(
+    sourceText,
+  );
+  if (!blockMatch) {
+    return { found: false, entries: [] };
+  }
+  const body = stripComments(blockMatch[1]);
+  const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*\]\s*\]/g;
+  const entries = [];
+  let match;
+  while ((match = entryRe.exec(body)) !== null) {
+    entries.push({
+      route: match[2],
+      target: match[4],
+      mimeType: match[6],
+    });
+  }
+  entries.sort((a, b) => compareAscii(a.route, b.route));
+  return { found: true, entries };
+}
+
+export function scanOwnRoutes(rootDir) {
+  const fileAbs = join(rootDir, 'lib/native-app.js');
+  if (!existsSync(fileAbs)) {
+    return {
+      present: false,
+      count: 0,
+      routes: [],
+      missingTargets: [],
+    };
+  }
+  const text = UTF8_FATAL.decode(readFileSync(fileAbs));
+  const parsed = parseOwnRoutes(text);
+  const routes = parsed.entries.map((entry) => ({
+    ...entry,
+    exists: existsSync(join(rootDir, 'public', entry.target)),
+  }));
+  const missingTargets = routes.filter((entry) => !entry.exists).map((entry) => entry.route);
+  return {
+    present: parsed.found,
+    count: routes.length,
+    routes,
+    missingTargets,
+  };
+}
+
+export function summarizeRepo(rootDir = DEFAULT_ROOT) {
+  const resolvedRoot = resolve(rootDir);
+  if (!isDirectory(resolvedRoot)) {
+    throw new Error(`Repository root directory not found: ${resolvedRoot}`);
+  }
+
+  const publicNativeModules = listFilesBySuffix(resolvedRoot, 'public/native', '.mjs');
+  const tests = listFilesBySuffix(resolvedRoot, 'test', '.test.js');
+  const docs = scanDocs(resolvedRoot);
+  const tools = listFilesBySuffix(resolvedRoot, 'tools', '.mjs');
+  const mirrorPairs = scanMirrorPairs(resolvedRoot);
+  const ownRoutes = scanOwnRoutes(resolvedRoot);
+
+  const checkOk = docs.present && docs.brokenLinkCount === 0 && mirrorPairs.valid;
+
+  return {
+    schemaVersion: 1,
+    repository: REPOSITORY_NAME,
+    checkOk,
+    counts: {
+      publicNativeModules: publicNativeModules.count,
+      testSuites: tests.count,
+      docs: docs.count,
+      brokenDocLinks: docs.brokenLinkCount,
+      tools: tools.count,
+      mirrorPairs: mirrorPairs.count,
+      mirrorPairsIdentical: mirrorPairs.identicalCount,
+      mirrorPairsCommentOnly: mirrorPairs.commentOnlyCount,
+      mirrorPairsDrifted: mirrorPairs.driftedCount,
+      mirrorPairsMissingPlatform: mirrorPairs.missingPlatformCount,
+      ownRoutes: ownRoutes.count,
+    },
+    publicNativeModules,
+    tests: {
+      present: tests.present,
+      count: tests.count,
+    },
+    docs,
+    tools,
+    mirrorPairs,
+    ownRoutes,
+  };
+}
+
+export function formatMarkdownSummary(summary) {
+  const c = summary.counts;
+  const mirrorStatus = summary.mirrorPairs.valid ? 'valid' : 'invalid';
+  const overall = summary.checkOk ? 'PASS' : 'FAIL';
+  const lines = [
+    `# ${summary.repository} Repository Summary`,
+    '',
+    `Status: **${overall}**`,
+    '',
+    '| Metric | Count | Status |',
+    '| --- | ---: | --- |',
+    `| \`public/native/*.mjs\` modules | ${c.publicNativeModules} | ${summary.publicNativeModules.present ? 'ok' : 'missing'} |`,
+    `| \`test/*.test.js\` suites | ${c.testSuites} | ${summary.tests.present ? 'ok' : 'missing'} |`,
+    `| \`docs/*.md\` documents | ${c.docs} | ${summary.docs.present ? 'ok' : 'missing'} |`,
+    `| \`docs/*.md\` broken links | ${c.brokenDocLinks} | ${summary.docs.present && c.brokenDocLinks === 0 ? 'ok' : 'fail'} |`,
+    `| \`tools/*.mjs\` scripts | ${c.tools} | ${summary.tools.present ? 'ok' : 'missing'} |`,
+    `| \`native/platform/\` & \`native/replacement/\` mirror pairs | ${c.mirrorPairs} | ${mirrorStatus} (${c.mirrorPairsIdentical} identical, ${c.mirrorPairsCommentOnly} comment-only, ${c.mirrorPairsDrifted} drifted, ${c.mirrorPairsMissingPlatform} missing) |`,
+    `| \`lib/native-app.js\` \`OWN\` routes | ${c.ownRoutes} | ${summary.ownRoutes.present ? 'ok' : 'missing'} |`,
+  ];
+
+  lines.push('', '## `public/native/*.mjs`');
+  if (summary.publicNativeModules.files.length === 0) {
+    lines.push('- (none)');
+  } else {
+    for (const file of summary.publicNativeModules.files) {
+      lines.push(`- \`${file}\``);
+    }
+  }
+
+  lines.push('', '## `tools/*.mjs`');
+  if (summary.tools.files.length === 0) {
+    lines.push('- (none)');
+  } else {
+    for (const file of summary.tools.files) {
+      lines.push(`- \`${file}\``);
+    }
+  }
+
+  lines.push('', '## `docs/*.md`');
+  if (summary.docs.files.length === 0) {
+    lines.push('- (none)');
+  } else {
+    for (const file of summary.docs.files) {
+      lines.push(`- \`${file}\``);
+    }
+  }
+  if (summary.docs.brokenLinks.length > 0) {
+    lines.push('', '### Broken Doc Links');
+    for (const item of summary.docs.brokenLinks) {
+      lines.push(`- \`${item.file}:${item.line}\` \`${item.target}\` (${item.reason})`);
+    }
+  }
+
+  lines.push('', '## Mirror Pairs');
+  if (summary.mirrorPairs.pairs.length === 0) {
+    lines.push('- (none)');
+  } else {
+    for (const pair of summary.mirrorPairs.pairs) {
+      lines.push(`- \`${pair.normalized}\` (${pair.status})`);
+    }
+  }
+  if (summary.mirrorPairs.missingPlatform.length > 0) {
+    lines.push('', '### Missing Platform Counterparts');
+    for (const item of summary.mirrorPairs.missingPlatform) {
+      lines.push(`- \`${item.normalized}\` (expected \`${item.expectedPlatform}\`)`);
+    }
+  }
+
+  lines.push('', '## `OWN` Routes');
+  if (summary.ownRoutes.routes.length === 0) {
+    lines.push('- (none)');
+  } else {
+    for (const route of summary.ownRoutes.routes) {
+      const missingNote = route.exists ? '' : ' [missing]';
+      lines.push(`- \`${route.route}\` -> \`public/${route.target}\` (\`${route.mimeType}\`)${missingNote}`);
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
+export function main(argv = process.argv.slice(2)) {
+  let opts;
+  try {
+    opts = parseArgs(argv);
+  } catch (err) {
+    if (err instanceof UsageError) {
+      process.stderr.write(`Error: ${err.message}\n\n${USAGE}`);
+      return 2;
+    }
+    process.stderr.write(`Error: ${err.message}\n`);
+    return 1;
+  }
+
+  if (opts.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+
+  let summary;
+  try {
+    summary = summarizeRepo(opts.root);
+  } catch (err) {
+    process.stderr.write(`Error: ${err.message}\n`);
+    return 1;
+  }
+
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+  } else {
+    process.stdout.write(formatMarkdownSummary(summary));
+  }
+
+  if (opts.check) {
+    return summary.checkOk ? 0 : 1;
+  }
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  process.exitCode = main();
+}
