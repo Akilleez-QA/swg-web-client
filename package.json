@@ -12,6 +12,7 @@
     "hd": "node tools/hd-library.mjs",
     "preview": "node server.js --preview-only",
     "flywheel": "node tools/flywheel-eval.mjs",
+    "flywheel:ship": "node tools/flywheel-ship.mjs",
     "pins": "node tools/generate-native-pins.mjs",
     "test": "node --test --test-isolation=none test/*.test.js"
   },

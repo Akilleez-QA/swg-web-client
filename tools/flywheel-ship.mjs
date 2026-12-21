@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+// Rapid CPU-only fork commit/eval/ship helper for Akilleez-QA/swg-web-client.
+// Guarantees origin (Cekis/swg-web-client) stays locked to no_push.
+import { spawnSync } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const CPU_ENV = {
+  ...process.env,
+  CUDA_VISIBLE_DEVICES: '',
+  HIP_VISIBLE_DEVICES: '',
+  LIBGL_ALWAYS_SOFTWARE: '1',
+  __GLX_VENDOR_LIBRARY_NAME: 'mesa',
+};
+
+function run(cmd, args, { allowFail = false } = {}) {
+  const res = spawnSync(cmd, args, { cwd: repoRoot, encoding: 'utf8', env: CPU_ENV });
+  if (res.status !== 0 && !allowFail) {
+    throw Error(`${cmd} ${args.join(' ')} failed (${res.status}):\n${res.stdout || ''}\n${res.stderr || ''}`);
+  }
+  return res;
+}
+
+function parseMsg(argv) {
+  const i = argv.indexOf('--message');
+  if (i !== -1 && argv[i + 1]) return argv[i + 1];
+  const j = argv.indexOf('-m');
+  if (j !== -1 && argv[j + 1]) return argv[j + 1];
+  return null;
+}
+
+function main() {
+  const msg = parseMsg(process.argv.slice(2));
+  const originPush = run('git', ['remote', 'get-url', '--push', 'origin']).stdout.trim();
+  const forkPush = run('git', ['remote', 'get-url', '--push', 'fork']).stdout.trim();
+  if (originPush !== 'no_push') throw Error(`ABORT: origin push URL is ${originPush}, expected no_push`);
+  if (!/^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/.test(forkPush)) {
+    throw Error(`ABORT: fork push URL is ${forkPush}, expected Akilleez-QA/swg-web-client`);
+  }
+
+  // Optional commit if working tree has staged/unstaged changes and -m was passed
+  const dirty = run('git', ['status', '--porcelain']).stdout.trim();
+  if (dirty) {
+    if (!msg) throw Error('Working tree is dirty; pass -m "<message>" to commit or clean first.');
+    run('git', ['add', '-A']);
+    run('git', ['commit', '-m', msg]);
+  }
+
+  // Fetch and rebase cleanly onto fork/main if fork moved
+  run('git', ['fetch', 'fork']);
+  const before = run('git', ['rev-parse', 'HEAD']).stdout.trim();
+  const forkMain = run('git', ['rev-parse', 'fork/main']).stdout.trim();
+  const isAncestor = run('git', ['merge-base', '--is-ancestor', forkMain, before], { allowFail: true }).status === 0;
+  let rebased = false;
+  if (!isAncestor) {
+    const rb = run('git', ['rebase', 'fork/main'], { allowFail: true });
+    if (rb.status !== 0) {
+      run('git', ['rebase', '--abort'], { allowFail: true });
+      throw Error(`Rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}`);
+    }
+    rebased = true;
+  }
+
+  // Run flywheel eval strictly CPU-only
+  const evalRes = run(process.execPath, ['tools/flywheel-eval.mjs'], { allowFail: true });
+  process.stdout.write(evalRes.stdout || '');
+  if (evalRes.stderr) process.stderr.write(evalRes.stderr);
+  if (evalRes.status !== 0) throw Error(`flywheel-eval failed (${evalRes.status}); nothing pushed.`);
+
+  // Fast-forward push to fork/main and fork/hd-remaster-64bit
+  const head = run('git', ['rev-parse', 'HEAD']).stdout.trim();
+  const short = head.slice(0, 7);
+  run('git', ['branch', '-f', 'local/akilleez-flywheel', head]);
+  run('git', ['push', 'fork', `${head}:refs/heads/main`]);
+  run('git', ['push', 'fork', `${head}:refs/heads/hd-remaster-64bit`]);
+  console.log(`flywheel:ship: PUSHED ${short} -> fork/main & fork/hd-remaster-64bit (rebased=${rebased}, origin=no_push)`);
+}
+
+main();
