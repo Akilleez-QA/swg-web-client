@@ -19,13 +19,36 @@ const enhancedTerrain = new Set([
 ].map(k => k.toLowerCase()));
 
 export function stockLines(text) {
-  return text.replace(/^(?:\ufeff|\xef\xbb\xbf)/, '').split(/\r\n?|\n/).map(s => s.trim())
+  return text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '').split(/\r\n?|\n/).map(s => s.trim())
     .filter(s => s && !/^(?:;|#|\/\/)/.test(s));
+}
+
+function hasUnsafePathValue(line) {
+  for (const part of line.split('=').slice(1)) {
+    let i = 0;
+    while (i < part.length) {
+      while (i < part.length && /\s/.test(part[i])) i++;
+      if (i >= part.length || part[i] === '#' || part[i] === ';') break;
+      let value;
+      if (part[i] === '"') {
+        const end = part.indexOf('"', ++i);
+        value = part.slice(i, end < 0 ? part.length : end).trimStart();
+        i = end < 0 ? part.length : end + 1;
+      } else {
+        const start = i;
+        while (i < part.length && !/[\s"#;]/.test(part[i])) i++;
+        value = part.slice(start, i);
+        if (value === '//') continue;
+      }
+      if (/^(?:[a-z]:|[\\/]|\.\.)/i.test(value) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(value)) return true;
+    }
+  }
+  return false;
 }
 
 export function filterStockConfig(name, text, overridden) {
   // Strip UTF-16 BOM or raw UTF-8 BOM bytes decoded as Latin-1 before first-line rules.
-  const body = text.replace(/^(?:\ufeff|\xef\xbb\xbf)/, '');
+  const body = text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '');
   let section, corruptSection = false, changed = false;
   const selected = [];
   for (const rawLine of body.split(/\r\n?|\n/)) {
@@ -40,7 +63,7 @@ export function filterStockConfig(name, text, overridden) {
         section = slashHeader[1].trim();
         corruptSection = false;
         changed = true;
-      } else if (/^\/\/[^\S\r\n]*[[.]/.test(line) || line.includes('=') || line.includes('\0')) {
+      } else if (/^\/\/[^\S\r\n]*[[.]/.test(line) || line.includes('=') || line.includes('\0') || line.includes('\xef\xbb\xbf')) {
         if (/^\/\/[^\S\r\n]*\[/.test(line)) {
           section = '';
           corruptSection = true;
@@ -86,8 +109,7 @@ export function filterStockConfig(name, text, overridden) {
     // Keep existing native preferences. The stock mount table is authoritative.
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
     const sectionKey = section?.toLowerCase();
-    const hasUnsafePath = line.split('=').slice(1)
-      .some(part => /^(?:[a-z]:|[\\/]|\.\.)/i.test(part.trimStart().replace(/^"/, '').trimStart()));
+    const hasUnsafePath = hasUnsafePathValue(line);
     if (/^(?:search(?:Path|Tree|TOC|Absolute|Cache)|maxSearchPriority)/i.test(key) ||
         (sectionKey === 'sharedfile' && /^TOCTreePath$/i.test(key)) ||
         (sectionKey === 'clientgraphics' && /^squarePixelWorldCamera$/i.test(key)) ||
@@ -109,7 +131,7 @@ export function filterStockConfig(name, text, overridden) {
 // Preserve every byte of an unchanged save. Decode Latin-1 directly because
 // browser TextDecoder aliases it to Windows-1252 and remaps bytes 80..9f.
 export function mapStockRestore(path, bytes) {
-  const name = path.toLowerCase();
+  const name = path.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/, '').toLowerCase();
   if (!startup.has(name)) return bytes;
   let text = '';
   for (let i = 0; i < bytes.length; i += 8192)
