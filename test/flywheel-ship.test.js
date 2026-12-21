@@ -382,11 +382,12 @@ test('aborts when working tree is dirty without a commit message', () => {
   assert.equal(readJsonLines(hStaged.evalLog).length, 0);
 });
 
-test('commits dirty tree with -m and --message (--message takes precedence), runs CPU-only eval, and pushes to fork', () => {
+test('commits staged changes with -m and --message (--message takes precedence), runs CPU-only eval, and pushes to fork', () => {
   // Short -m flag with tracked edit + untracked file
   const h1 = createHarness();
   writeFileSync(join(h1.repo, 'README.md'), 'line 1\nline 2 updated\n', 'utf8');
   writeFileSync(join(h1.repo, 'added.txt'), 'new file\n', 'utf8');
+  runRealGit(h1.repo, ['add', '--', 'README.md', 'added.txt']);
   const r1 = h1.runShip(['-m', 'feat: short flag commit']);
   assert.equal(r1.status, 0, `expected success:\n${r1.stdout}\n${r1.stderr}`);
 
@@ -420,6 +421,7 @@ test('commits dirty tree with -m and --message (--message takes precedence), run
   // Long --message flag takes precedence over -m
   const h2 = createHarness();
   writeFileSync(join(h2.repo, 'long.txt'), 'long flag\n', 'utf8');
+  runRealGit(h2.repo, ['add', '--', 'long.txt']);
   const r2 = h2.runShip(['-m', 'ignored short msg', '--message', 'feat: long flag wins']);
   assert.equal(r2.status, 0, `expected success:\n${r2.stdout}\n${r2.stderr}`);
   assert.equal(runRealGit(h2.repo, ['log', '-1', '--format=%s']), 'feat: long flag wins');
@@ -451,6 +453,7 @@ test('rebases cleanly when fork/main moves forward and aborts cleanly on rebase 
   const peerHead = commitInSibling(hOk, 'peer.txt', 'from fork peer\n', 'peer commit');
 
   writeFileSync(join(hOk.repo, 'local.txt'), 'from local\n', 'utf8');
+  runRealGit(hOk.repo, ['add', '--', 'local.txt']);
   const rOk = hOk.runShip(['-m', 'local commit']);
   assert.equal(rOk.status, 0, `expected clean rebase success:\n${rOk.stdout}\n${rOk.stderr}`);
 
@@ -467,6 +470,7 @@ test('rebases cleanly when fork/main moves forward and aborts cleanly on rebase 
   const conflictHead = commitInSibling(hBad, 'README.md', 'PEER CONFLICT\nline 2\n', 'peer conflicting edit');
 
   writeFileSync(join(hBad.repo, 'README.md'), 'LOCAL CONFLICT\nline 2\n', 'utf8');
+  runRealGit(hBad.repo, ['add', '--', 'README.md']);
   const rBad = hBad.runShip(['-m', 'local conflicting edit']);
   assert.notEqual(rBad.status, 0);
   assert.match(rBad.stderr, /Rebase onto fork\/main failed/);
@@ -481,6 +485,7 @@ test('aborts without pushing when flywheel-eval fails and forwards eval output',
   const h = createHarness();
   writeFileSync(h.evalFail, 'always', 'utf8');
   writeFileSync(join(h.repo, 'change.txt'), 'would fail eval\n', 'utf8');
+  runRealGit(h.repo, ['add', '--', 'change.txt']);
 
   const res = h.runShip(['-m', 'commit blocked by eval']);
   assert.notEqual(res.status, 0);
@@ -502,6 +507,7 @@ test('retries non-fast-forward race, stops immediately on non-race error, and ca
   const hRace = createHarness({ withSibling: true });
   writeFileSync(hRace.raceFile, '1', 'utf8');
   writeFileSync(join(hRace.repo, 'work.txt'), 'my change\n', 'utf8');
+  runRealGit(hRace.repo, ['add', '--', 'work.txt']);
 
   const rRace = hRace.runShip(['-m', 'race retry commit']);
   assert.equal(rRace.status, 0, `expected retry success:\n${rRace.stdout}\n${rRace.stderr}`);
@@ -517,6 +523,7 @@ test('retries non-fast-forward race, stops immediately on non-race error, and ca
   const hNonRace = createHarness();
   writeFileSync(hNonRace.nonRaceFailFile, '1', 'utf8');
   writeFileSync(join(hNonRace.repo, 'perm.txt'), 'denied\n', 'utf8');
+  runRealGit(hNonRace.repo, ['add', '--', 'perm.txt']);
 
   const rNonRace = hNonRace.runShip(['-m', 'non-race failure']);
   assert.notEqual(rNonRace.status, 0);
@@ -532,6 +539,7 @@ test('retries non-fast-forward race, stops immediately on non-race error, and ca
   const hCap = createHarness();
   writeFileSync(hCap.permanentFailFile, '1', 'utf8');
   writeFileSync(join(hCap.repo, 'cap.txt'), 'always rejected\n', 'utf8');
+  runRealGit(hCap.repo, ['add', '--', 'cap.txt']);
 
   const rCap = hCap.runShip(['-m', 'retry cap test']);
   assert.notEqual(rCap.status, 0);
@@ -543,4 +551,21 @@ test('retries non-fast-forward race, stops immediately on non-race error, and ca
   );
   assert.equal(getRef(hCap.bareFork, 'refs/heads/main'), hCap.initialHead);
   assert.equal(getRef(hCap.bareFork, 'refs/heads/hd-remaster-64bit'), hCap.initialHead);
+});
+
+test('a message never selects unrelated files or unstaged hunks for publication', () => {
+  for (const file of ['notes.txt', 'README.md']) {
+    const h = createHarness();
+    writeFileSync(join(h.repo, 'README.md'), 'selected\n');
+    runRealGit(h.repo, ['add', '--', 'README.md']);
+    writeFileSync(join(h.repo, file), 'not selected\n');
+    const res = h.runShip(['-m', 'selected edits only']);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /Unstaged or untracked files/);
+    assert.equal(runRealGit(h.repo, ['rev-parse', 'HEAD']), h.initialHead);
+    assert.equal(runRealGit(h.repo, ['show', ':README.md']), 'selected');
+    assert.equal(readFileSync(join(h.repo, file), 'utf8'), 'not selected\n');
+    assert.equal(getRef(h.bareFork, 'refs/heads/main'), h.initialHead);
+    assert.equal(readJsonLines(h.evalLog).length, 0);
+  }
 });

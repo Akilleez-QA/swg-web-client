@@ -39,11 +39,14 @@ function main() {
     throw Error(`ABORT: fork push URL is ${forkPush}, expected Akilleez-QA/swg-web-client`);
   }
 
-  // Optional commit if working tree has staged/unstaged changes and -m was passed
+  // Evaluate precisely the selected revision. Never collect unrelated files.
   const dirty = run('git', ['status', '--porcelain']).stdout.trim();
   if (dirty) {
     if (!msg) throw Error('Working tree is dirty; pass -m "<message>" to commit or clean first.');
-    run('git', ['add', '-A']);
+    const unselected = run('git', ['diff', '--name-only', '-z']).stdout ||
+      run('git', ['ls-files', '--others', '--exclude-standard', '-z']).stdout;
+    if (unselected) throw Error('Unstaged or untracked files remain. Stage the intended changes in a clean checkout.');
+    run('git', ['diff', '--cached', '--check']);
     run('git', ['commit', '-m', msg]);
   }
 
