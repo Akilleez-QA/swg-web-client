@@ -166,14 +166,14 @@ export function createScreenshotExporter(options = {}) {
     if (!userFs || typeof userFs !== 'object') return () => {};
     if (attached.has(userFs)) return attached.get(userFs);
     const desc = Object.getOwnPropertyDescriptor(userFs, 'onFileWritten');
-    if (desc && desc.writable === false && !desc.set) return () => {};
+    if (desc && !desc.set && (desc.writable === false || Boolean(desc.get))) return () => {};
     if (!desc) {
       if (!Object.isExtensible(userFs)) return () => {};
       let proto = Object.getPrototypeOf(userFs);
       while (proto) {
         const pDesc = Object.getOwnPropertyDescriptor(proto, 'onFileWritten');
         if (pDesc) {
-          if (pDesc.writable === false && !pDesc.set) return () => {};
+          if (!pDesc.set && (pDesc.writable === false || Boolean(pDesc.get))) return () => {};
           break;
         }
         proto = Object.getPrototypeOf(proto);
@@ -189,20 +189,24 @@ export function createScreenshotExporter(options = {}) {
     }
     const previous = typeof prevRaw === 'function' ? prevRaw : null;
 
+    let detached = false;
     const wrapped = function onFileWritten(path, data, ...rest) {
       try {
         if (previous) return previous.call(this, path, data, ...rest);
       } finally {
-        try {
-          capture(path, data);
-        } catch {
-          // Never interrupt userfs persistence if screenshot export fails.
+        if (!detached) {
+          try {
+            capture(path, data);
+          } catch {
+            // Never interrupt userfs persistence if screenshot export fails.
+          }
         }
       }
       return undefined;
     };
 
     const detach = () => {
+      detached = true;
       try {
         if (userFs.onFileWritten === wrapped) {
           if (hadOwn) userFs.onFileWritten = prevRaw;

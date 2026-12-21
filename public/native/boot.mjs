@@ -418,7 +418,8 @@ async function readProfileBytes(response, maxBytes, message) {
       if (!step || typeof step !== 'object') throw Error(message);
       const { done, value } = step;
       if (done) { completed = true; break; }
-      if (!(value instanceof Uint8Array) || value.buffer?.detached || value.byteLength > maxBytes - total)
+      if (!(value instanceof Uint8Array) || value.buffer?.detached ||
+          !Number.isSafeInteger(value.byteLength) || value.byteLength < 0 || value.byteLength > maxBytes - total)
         throw Error(message);
       const copy = value.slice();
       total += copy.byteLength;
@@ -485,8 +486,8 @@ async function chooseEnvironment(doc, config, catalog, notice) {
       cleanup();
       resolve(panel.returnValue);
     };
-    panel.addEventListener('close', onClose, { once: true });
     try {
+      panel.addEventListener('close', onClose, { once: true });
       panel.showModal();
     } catch (error) {
       cleanup();
@@ -567,6 +568,16 @@ function installScreenReader(module, epoch = ++screenReaderEpoch) {
   } catch {} // Optional diagnostics cannot prevent a launch.
 }
 
+let activePagehide;
+const safeErrorText = v => {
+  try {
+    const raw = v?.message ?? v;
+    return typeof raw === 'symbol' ? raw.toString() : String(raw);
+  } catch {
+    return 'unknown error';
+  }
+};
+
 export async function boot(doc = document) {
   const screenEpoch = ++screenReaderEpoch;
   installScreenReader(null, screenEpoch);
@@ -621,10 +632,7 @@ export async function boot(doc = document) {
   let userProfile, haptics;
   const save = () => { try { userProfile?.flush(); } catch {} };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch {} };
-  const safeText = v => {
-    try { return typeof v === 'symbol' ? v.toString() : String(v); }
-    catch { return 'unknown error'; }
-  };
+  const safeText = safeErrorText;
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: '00000409',
@@ -691,18 +699,30 @@ export async function boot(doc = document) {
     }));
   }
   await confirmSelection();
-  globalThis.addEventListener?.('pagehide', () => { stopHaptics(); save(); });
-  if (!catalog || !adapter) {
-    notice = catalog ? ' This build has no game archive adapter.' : ' No game archive catalog was supplied.';
-    doc.title = 'SWG native client — game archives unavailable';
-    console.warn('native client:' + notice + ' TRE archives are not bound.');
+  const onPagehide = () => { stopHaptics(); save(); };
+  if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
+  activePagehide = onPagehide;
+  globalThis.addEventListener?.('pagehide', onPagehide);
+  try {
+    if (!catalog || !adapter) {
+      notice = catalog ? ' This build has no game archive adapter.' : ' No game archive catalog was supplied.';
+      doc.title = 'SWG native client — game archives unavailable';
+      console.warn('native client:' + notice + ' TRE archives are not bound.');
+    }
+    FS.chdir('/swg');
+    say('Running (' + config.edition + ').', 'running');
+    publishTelemetry();
+    if (config.present === 'draw') installScreenReader(Module, screenEpoch);
+    Module.callMain(terrain ? [...config.args, '@' + TERRAIN_CFG] : config.args);
+    return Module;
+  } catch (error) {
+    if (activePagehide === onPagehide) {
+      globalThis.removeEventListener?.('pagehide', onPagehide);
+      activePagehide = undefined;
+    }
+    stopHaptics();
+    throw error;
   }
-  FS.chdir('/swg');
-  say('Running (' + config.edition + ').', 'running');
-  publishTelemetry();
-  if (config.present === 'draw') installScreenReader(Module, screenEpoch);
-  Module.callMain(terrain ? [...config.args, '@' + TERRAIN_CFG] : config.args);
-  return Module;
   } finally {
     publishTelemetry();
   }
@@ -711,6 +731,6 @@ export async function boot(doc = document) {
 if (globalThis.document?.getElementById('status')) {
   boot().catch(error => {
     const status = document.getElementById('status');
-    setNativeStatus(status, String(error?.message ?? error), 'error');
+    if (status) setNativeStatus(status, safeErrorText(error), 'error');
   });
 }

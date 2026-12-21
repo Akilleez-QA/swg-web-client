@@ -747,6 +747,7 @@ export function estimateSpherePixelDiameter(camPos, cx, cy, cz, radius, projecti
   if (Number.isNaN(radius)) return Infinity;
   const r = Math.max(0, radius);
   if (r === 0) return 0;
+  if (!Number.isFinite(projection?.viewportHeightPx) || projection.viewportHeightPx <= 0) return Infinity;
 
   if (projection.isOrtho) {
     const orthoH = projection.orthoHeightWorld;

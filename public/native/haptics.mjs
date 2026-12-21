@@ -41,9 +41,11 @@ function hasDualRumble(actuator) {
 }
 
 function swallowPromise(result) {
-  if (result && typeof result.catch === 'function') {
-    result.catch(() => {});
-  }
+  try {
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => {});
+    }
+  } catch {}
 }
 
 function isConnectedPad(pad) {
@@ -102,6 +104,7 @@ export function createHapticsController(options = {}) {
   const now = typeof opts.now === 'function' ? opts.now : () => Date.now();
   /** @type {Map<number, number>} padIndex -> expiry timestamp (ms) */
   const activePads = new Map();
+  let stopEpoch = 0;
 
   function readPads() {
     try {
@@ -220,6 +223,7 @@ export function createHapticsController(options = {}) {
     const strong = clamp(strongMagnitude, 0, 1);
     const weak = clamp(weakMagnitude, 0, 1);
     const duration = Math.round(clamp(durationMs, 0, MAX_HAPTIC_DURATION_MS));
+    const epoch = stopEpoch;
 
     try {
       const result = actuator.playEffect('dual-rumble', {
@@ -231,6 +235,10 @@ export function createHapticsController(options = {}) {
       swallowPromise(result);
     } catch {
       return { ok: false, reason: 'play-error' };
+    }
+
+    if (epoch !== stopEpoch) {
+      return { ok: true, reason: 'ok' };
     }
 
     const trackPad = (idx, expiresAt) => {
@@ -259,6 +267,7 @@ export function createHapticsController(options = {}) {
   }
 
   function stopAll() {
+    stopEpoch++;
     const currentNow = readNow();
     if (currentNow !== null) pruneExpired(currentNow);
     const targets = [...activePads.keys()];
