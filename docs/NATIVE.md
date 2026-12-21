@@ -203,3 +203,20 @@ The test starts one local gateway, loads a tiny Memory64 module, changes
 both asset types, reads the old versions in a second tab and verifies rollback
 and Historical isolation. It exercises byte delivery with generated fixtures.
 It does not render a game scene.
+
+### Prepare a static update folder
+
+Use a separate publisher app directory to stage the assets you intend to
+distribute. Export into an empty directory outside the app, or a previous
+export made by this tool.
+
+```sh
+node tools/export-native-artwork.mjs --app ./publisher-app --to ./public-art
+```
+
+The output consists of `active.json` and content-addressed files under
+`blobs/`. Publish only this directory. Keep existing digest files available
+and publish the index last. The exporter retains old blobs so a client can
+finish a download that began before publication. To withdraw the changes,
+run `clear` on the publisher selection and export again. Removing files from
+the index does not erase old blobs from the web host.
