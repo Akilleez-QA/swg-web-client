@@ -3,7 +3,7 @@
 This guide indexes the automated test suites, read-only health and diagnostic CLIs, and loopback
 benchmark figures for the `Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For `/native/`
 route architecture see [NATIVE.md](NATIVE.md); for the overall 64-bit topology see
-[ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the 9-module `public/native/` reference see
+[ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the 10-module `public/native/` reference see
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for shipping and pin generation see
 [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md); for security and isolation guarantees see
 [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md); for a subsystem index of test suites see
@@ -23,7 +23,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 
 | Command | Entrypoint | Mode | Purpose |
 | --- | --- | --- | --- |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 170 repository unit and integration test suites. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 296 repository unit and integration test suites. |
 | `npm run flywheel` | `tools/flywheel-eval.mjs` | Writes scorecard | Run the four-gate CPU-only evaluator and record `latest.json` / `history.jsonl`. |
 | `npm run flywheel:doctor` | `tools/flywheel-doctor.mjs` | Read-only | Run 7 fast health checks (Node, remotes, `/native/` assets, tokens, tracked files, syntax). |
 | `npm run flywheel:summary` | `tools/flywheel-summary.mjs` | Read-only | Print a Markdown summary table of recent flywheel runs and `origin=no_push` status. |
@@ -41,7 +41,7 @@ Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm
 ## Test Suites (`npm test`)
 
 Run the full suite from the repository root with `npm test`, or isolate individual files with
-`node --test test/<name>.test.js`. The 170 `test/*.test.js` files use synthetic fixtures and
+`node --test test/<name>.test.js`. The 296 `test/*.test.js` files use synthetic fixtures and
 loopback services. Key suites added for the 64-bit native route, flywheel tooling, and UDP relay:
 
 ### Flywheel Tooling & Remote Safety
@@ -197,7 +197,7 @@ MIME types fail the audit (`validateGraphV3()` warnings remain non-fatal when `o
 `errors` is empty). Exit codes: `0` (all checks pass, or `-h` / `--help`), `1` (audit failure or
 runtime error), `2` (invalid CLI arguments).
 
-On the current 9-module set documented in [NATIVE-MODULES.md](NATIVE-MODULES.md), `npm run
+On the current 10-module set documented in [NATIVE-MODULES.md](NATIVE-MODULES.md), `npm run
 native:modules` passes `9/9` modules with `1` non-fatal `validateGraphV3` `resource-alias` warning
 on `P06_Clouds_NightSky` unit `0`.
 

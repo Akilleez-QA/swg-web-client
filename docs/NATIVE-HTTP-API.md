@@ -20,14 +20,14 @@ The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `confi
 
 Every `/native` and `/native/*` request passes the gateway check first, then the native route handler check:
 
-1. **Loopback & Host:** `req.socket.remoteAddress === '127.0.0.1'`, `req.socket.localAddress === '127.0.0.1'`, and `Host === 127.0.0.1:<port>`.
+1. **Loopback, duplicate `Host` & `Host`:** `req.socket.remoteAddress === '127.0.0.1'` (and `req.socket.localAddress === '127.0.0.1'` inside `nativeRoute`), at most one raw `Host` header field per RFC 9110 §7.2 (`hasDuplicateHost(req)` scans `req.rawHeaders` case-insensitively and rejects duplicates with `400 { "error": "invalid" }`), and exact `Host === 127.0.0.1:<port>`.
 2. **Origin:** if present, `Origin === http://127.0.0.1:<port>`.
 3. **Fetch Metadata:** if present, `Sec-Fetch-Site === 'same-origin'`, except `GET /native/` which also permits `Sec-Fetch-Site: none`.
-4. **Method:** `GET` only; other methods return `405 { "error": "method" }`.
+4. **Method:** `GET` only; other methods return `405 { "error": "method" }` with `Allow: GET`.
 
-Failure of checks 1–3 returns `403 { "error": "origin" }` with native security headers attached (even when rejected early in [server.js](../server.js)).
+Failure of loopback, exact `Host`, `Origin`, or `Sec-Fetch-Site` checks returns `403 { "error": "origin" }`; duplicate `Host` returns `400 { "error": "invalid" }`; uncaught errors in [server.js](../server.js) (such as `500 { "error": "internal" }`) also attach `nativeHeaders(port)` for `/native` and `/native/*` when `!res.destroyed`.
 
-All `/native` and `/native/*` responses carry these headers from `nativeHeaders(port)`:
+All `/native` and `/native/*` responses (including outer-guard `400`/`403` and uncaught `500` responses) carry these headers from `nativeHeaders(port)`:
 
 | Header | Value |
 |---|---|
@@ -61,6 +61,8 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/<other>` | `404` | `application/json` | `{ "error": "missing" }` |
 | `WS /udp` | `101`, `400`, `403`, `404` | Binary RFC 6455 frames | Loopback/RFC 1918 UDPv4 datagram relay |
 
+Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }` on duplicate `Host` headers and `500 { "error": "internal" }` on uncaught gateway errors (both with `nativeHeaders(port)`).
+
 ## Built-in Assets (`OWN` Allow-List)
 
 `OWN` in [native-app.js](../lib/native-app.js) maps exact route filenames to `public/native/` sources and takes precedence over `SWG_NATIVE_APP` scanning:
@@ -78,6 +80,8 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `/native/native-screenshots.mjs` | [screenshots.mjs](../public/native/screenshots.mjs) | `text/javascript` |
 | `/native/native.css` | [native.css](../public/native/native.css) | `text/css` |
 
+`/native/` ([index.html](../public/native/index.html)), all `OWN` entries, and legacy static files in [server.js](../server.js) are read via `readConfinedFile(baseDir, relPath)` in [native-app.js](../lib/native-app.js) (`realpath` root + target confinement, `lstat` regular-file check, `O_NOFOLLOW`, and pre-/post-read 5-tuple `stat` identity check); `nativeRoute` returns `404 { "error": "missing" }` if verification fails.
+
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for exported symbols and module APIs.
 
 ## Emscripten App Files (`/native/<app-file>`)
@@ -89,7 +93,7 @@ At startup, `scanApp(appDir)` performs a one-level directory scan:
 - MIME types: `.mjs` and `.js` → `text/javascript`; `.wasm` → `application/wasm`.
 - The configured entry module (default `SwgClient.mjs`) must exist at startup.
 - Sidecars `indices.json` and `loose.json` are excluded from the allow-list.
-- Responses stream with `200` and `Content-Length: info.size` (0-byte files end immediately). Missing or non-regular files at request time return `404 { "error": "missing" }`.
+- Responses stream with `200` and `Content-Length: info.size`: already destroyed/ended responses exit immediately, 0-byte files end with `res.end()` without opening a stream, and non-empty files (such as `SwgClient.wasm`) stream via `createReadStream(..., { flags: O_RDONLY | O_NOFOLLOW, end: info.size - 1 })`, `res.once('close', closeStream)`, and `pipeline(stream, res, ...)` to destroy both stream and socket on error or abort without leaking file descriptors. Missing or non-regular files at request time return `404 { "error": "missing" }`.
 
 ## JSON Endpoints
 
@@ -195,6 +199,7 @@ Serves approved loose config files captured into the launch snapshot (`MAX_CFG =
   - Omitted: calls `startup(chosen)` to ensure a current snapshot exists.
   - Present: checks the already-active `packet`; returns `409 { "error": "selection" }` if no packet exists or `packet.bootId !== id`.
 - **`Range` header (`parseRange`):**
+  - Requires `Number.isSafeInteger(length) && length >= 0`; negative, fractional, `NaN`, or unsafe lengths return `null` (`416`).
   - Omitted: `200` full body, `Accept-Ranges: bytes`.
   - Single range `bytes=a-b`, `bytes=a-`, or `bytes=-n` (each digit field `0..15` digits, not both empty, suffix `n > 0`, resolved `start <= end` and `start < length`): `206` with `Accept-Ranges: bytes` and `Content-Range: bytes <start>-<end>/<length>`.
   - Malformed or unsatisfiable range (including any `Range` header on a 0-byte file): `416`, `text/plain`, empty body, `Content-Range: bytes */<length>`.
@@ -334,7 +339,10 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 
 Contract tests covering these routes and invariants:
 
-- [native-app.test.js](../test/native-app.test.js) — route gating, headers, allow-list, traversal/symlink rejection, cfg/archive Range & `416`, edition switching, and file-change `409`.
+- [native-app.test.js](../test/native-app.test.js) — route gating, headers, allow-list, traversal/symlink rejection, cfg/archive Range (including `parseRange` length guard) & `416`, edition switching, and file-change `409`.
+- [native-error-sanitization.test.js](../test/native-error-sanitization.test.js) — error sanitization and `nativeHeaders()` on uncaught `/native/*` `500` responses.
+- [native-server-static-fuzz.test.js](../test/native-server-static-fuzz.test.js) — `readConfinedFile()` confinement/`O_NOFOLLOW`/identity checks and duplicate `Host` `400` rejection.
+- [native-server-concurrency-stress.test.js](../test/native-server-concurrency-stress.test.js) — aborted app-file stream cleanup via `pipeline()` + `close`.
 - [native-api-schemas.test.js](../test/native-api-schemas.test.js) — exact key sets and value bounds across `config.json`, `status.json`, `udp-stats.json`, and `archive/manifest`.
 - [native-status.test.js](../test/native-status.test.js) — read-only `status.json` guarantees and `bootId` preservation.
 - [native-udp-stats.test.js](../test/native-udp-stats.test.js) — live counter updates and sanitization.

@@ -23,10 +23,10 @@ Companion documents:
 ```mermaid
 flowchart TD
     Req["Incoming HTTP request"] --> Base["server.js baseline headers<br/>(CSP default-src 'self', nosniff, CORP, no-store)"]
-    Base --> Loop["remoteAddress === 127.0.0.1<br/>AND Host === 127.0.0.1:&lt;port&gt;"]
+    Base --> Loop["remoteAddress === 127.0.0.1<br/>no duplicate Host (else 400)<br/>Host === 127.0.0.1:&lt;port&gt;"]
     Loop -- "Fail" --> NatErr{"nativeRoute active AND<br/>/native or /native/*?"}
-    NatErr -- "Yes" --> NatHdrErr["Apply nativeHeaders(port)<br/>403 { error: 'origin' }"]
-    NatErr -- "No" --> BaseErr["403 { error: 'origin' }"]
+    NatErr -- "Yes" --> NatHdrErr["Apply nativeHeaders(port)<br/>403 { error: 'origin' } or 400 { error: 'invalid' }"]
+    NatErr -- "No" --> BaseErr["403 { error: 'origin' } or 400 { error: 'invalid' }"]
     Loop -- "Pass" --> Dispatch{"Path starts with<br/>/native or /native/?"}
 
     Dispatch -- "Yes (and !previewOnly)" --> NH["nativeHeaders(port)<br/>COOP / COEP / CORP / strict CSP"]
@@ -54,7 +54,7 @@ flowchart TD
 ## 1. Cross-Origin Isolation & Security Headers (`nativeHeaders()`)
 
 `nativeHeaders(port)` in `lib/native-app.js` emits the full isolation header set on **every**
-`/native` and `/native/*` response — `200`, `206`, `308`, `403`, `404`, `405`, `409`, `416`, and
+`/native` and `/native/*` response — `200`, `206`, `308`, `400`, `403`, `404`, `405`, `409`, `416`, `500`, and
 `503` — supporting `SharedArrayBuffer`, `WASM_WORKERS`, and `AudioWorklet` without widening CSP.
 
 | Header | `/native` & `/native/*` (`nativeHeaders(port)`) | Legacy routes (`server.js`) |
@@ -84,9 +84,10 @@ Exact `/native` CSP directives from `nativeHeaders(port)`:
 No `'unsafe-eval'`, `'unsafe-inline'`, `unsafe-hashes`, wildcards (`*`), `data:`, or `blob:`
 sources appear anywhere in `nativeHeaders(port)`.
 
-Outer-guard parity: when `server.js` rejects a `/native` or `/native/*` request at its initial
-`remoteAddress` / `Host` gate (before `nativeRoute()` executes), it explicitly copies
-`nativeHeaders(server.address().port)` onto the response before returning `403 { error: 'origin' }`.
+Outer-guard and error-path parity: when `server.js` rejects a `/native` or `/native/*` request at its
+initial `remoteAddress` / duplicate-`Host` (`400`) / `Host` (`403`) gate (before `nativeRoute()`
+executes), or catches an uncaught error (`500 { error: 'internal' }` and other mapped statuses) while
+`!res.destroyed`, it explicitly copies `nativeHeaders(server.address().port)` onto the response.
 Legacy routes never emit COOP or COEP and never carry `'wasm-unsafe-eval'`.
 
 ---
@@ -99,12 +100,13 @@ always takes precedence over `405`).
 | Guard | Where enforced | Allowed | Rejected examples | Response |
 | --- | --- | --- | --- | --- |
 | Socket loopback | `server.js`, `lib/native-app.js`, `lib/udp-relay.js` | `req.socket.remoteAddress === '127.0.0.1'` (and `localAddress === '127.0.0.1'` in `nativeRoute`) | `::1`, `::ffff:127.0.0.1`, `0.0.0.0`, LAN IPv4 | `403 { error: 'origin' }` |
+| Duplicate `Host` (RFC 9110 §7.2) | `server.js`, `lib/native-app.js` (`hasDuplicateHost()`) | At most one `Host` header field in `req.rawHeaders` (case-insensitive) | Two or more `Host` header lines (including mixed case) | `400 { error: 'invalid' }` (with `nativeHeaders(port)` on `/native*`) |
 | DNS-rebinding `Host` | `server.js`, `lib/native-app.js`, `lib/udp-relay.js` | Exact `'127.0.0.1:' + port` | `evil.example:<port>`, `127.0.0.1.evil.example:<port>`, `127.0.0.1:<port>.evil.example`, `localhost:<port>`, `[::1]:<port>`, bare `127.0.0.1`, wrong port, trailing whitespace, missing `Host` | `403 { error: 'origin' }` (missing `Host` may return HTTP `400` from parser or `403`) |
 | `Origin` (`/native*`) | `lib/native-app.js` | Absent, or exact `'http://127.0.0.1:' + port` | `https://127.0.0.1:<port>`, `http://localhost:<port>`, wrong port, suffix spoof, `'null'`, `''`, foreign origin | `403 { error: 'origin' }` |
 | `Origin` (legacy `POST /api/*`) | `server.js` | **Required**; exact `'http://127.0.0.1:' + port` plus `Content-Type: application/json` (media type before `;`) | Missing, foreign, non-JSON content type | `403 { error: 'origin' }` |
 | `Origin` (`/udp` WS upgrade) | `lib/udp-relay.js` | **Required**; exact `'http://127.0.0.1:' + port` | Missing or mismatched origin | `403` and increments `rejectedOrigins` |
 | `Sec-Fetch-Site` (`/native*`) | `lib/native-app.js` | Absent (non-browser CLI probes), `'same-origin'` on any `/native*` route, or `'none'` **solely** on `/native/` HTML page | `'cross-site'`, `'same-site'`, `''`, unknown values, whitespace-padded values (exact untrimmed compare), `'none'` on `/native` or any subresource | `403 { error: 'origin' }` |
-| HTTP method (`405`) | `lib/native-app.js` | `GET` only on `/native` and `/native/*` | `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`, `HEAD` | `405 { error: 'method' }` with `nativeHeaders(port)` (`HEAD` has empty body) |
+| HTTP method (`405`) | `lib/native-app.js` | `GET` only on `/native` and `/native/*` | `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`, `HEAD` | `405 { error: 'method' }` with `nativeHeaders(port)` and `Allow: GET` (`HEAD` has empty body) |
 
 Additional legacy API guards in `server.js` and `lib/destination.js`:
 - Body limits: `2048` bytes default for `POST /api/*`; `12288` bytes for `POST /api/action`.
@@ -168,7 +170,8 @@ const identity = stat => {
 | --- | --- | --- |
 | `readHead(path, stamp, bytes, offset)` | `lib/native-app.js` | Sync admission for `indices.json`, `loose.json`, archive heads, index blocks, and loose files: `lstatSync` == stamp → `openSync(O_RDONLY \| O_NOFOLLOW)` → `fstatSync` == stamp → read loop (`got > 0`) → `fstatSync` == stamp **and** `lstatSync` == stamp → `closeSync` in `finally`. |
 | `readAt({ path, stamp }, offset, bytes)` | `lib/native-app.js` | Async reads for cfgs and `/native/archive/<id>` chunks: `lstat` == stamp → `open(O_RDONLY \| O_NOFOLLOW)` → `file.stat()` == stamp → read loop (`bytesRead > 0`) → `file.stat()` == stamp **and** `lstat` == stamp → `file.close()` in `finally`. |
-| `app.has(name)` streaming | `lib/native-app.js` | `lstat` regular-file check followed by `createReadStream(file, { flags: O_RDONLY \| O_NOFOLLOW, end: Math.max(0, info.size - 1) })`. |
+| `readConfinedFile(baseDir, relPath)` | `lib/native-app.js`, `server.js` | Async static asset loader for `public/` (`/native/`, `OWN`, and legacy static routes) and `node_modules/three/build/`: `realpath(baseDir)` → `resolve()`/`relative()` boundary check → `lstat(..., { bigint: true })` asserting `isFile()` → `realpath(target) === target` inside `base` → `open(O_RDONLY \| O_NOFOLLOW)` → pre-/post-read `file.stat({ bigint: true })` 5-tuple identity check → `file.close()` in `finally` (`nativeRoute` returns `404 { error: 'missing' }` on failure). |
+| `app.has(name)` streaming | `lib/native-app.js` | `lstat` regular-file check, early exit if `res.destroyed \|\| res.writableEnded`, `0`-byte short-circuit via `res.end()` without opening a stream, otherwise `createReadStream(file, { flags: O_RDONLY \| O_NOFOLLOW, end: info.size - 1 })` cleaned up via `res.once('close', closeStream)` and `pipeline(stream, res, ...)` (destroying both stream and `res` on error or client abort). |
 | `realpathSync.native(path) === path` | `lib/native-app.js` | Enforced on `indices.json`, `loose.json`, every pinned archive in `buildCatalog()`, every loose file in `bindLoose()`, and the selected folder inside `readLaunch()`. |
 | `loadPins()` / `loadLoosePins()` | `lib/native-app.js` | Requires regular file, `0 < size <= 524288` (512 KiB), and matching `realpathSync.native`. Rejects live/dangling symlinks, directories, empty files, oversized files, and FIFOs without blocking. Missing `indices.json` disables archives (`503 { error: 'noCatalog' }`); invalid or symlinked `indices.json` throws at startup. Non-`hd` editions ignore `loose.json`. |
 | Post-read selection check | `lib/native-app.js` | `readLaunch()` re-checks `chosen === await selection()` and canonical folder path; `/native/archive/<id>` re-checks `chosen === current` before emitting `206`. |
@@ -223,7 +226,7 @@ strictly validated display overrides, and strips from stock cfgs:
 
 - **Archive protocol header:** `GET /native/archive/manifest` and `GET /native/archive/<id>` require exact untrimmed `X-SWG-Archive: range-v1` (else empty `403 application/octet-stream`).
 - **Archive `Range`:** `/native/archive/manifest` rejects any `Range` with `416`. `/native/archive/<id>` requires one explicit closed range `bytes=a-b` (`/^bytes=(\d{1,10})-(\d{1,10})$/`) with `a <= b < length` and `b - a < MAX_RANGE` (`524288` B / 512 KiB); otherwise returns `416` with `Content-Range: bytes */<length>`.
-- **Config files (`cfg/`):** `MAX_CFG = 1048576` B (1 MiB) — larger files are excluded from `config.json`, `args`, and return `404`. `parseRange()` supports `bytes=a-b`, `bytes=a-`, and `bytes=-n` (clamping end to EOF; rejecting multi-ranges, `bytes=-0`, `bytes=-`, reversed, or >15-digit bounds with `416`).
+- **Config files (`cfg/`):** `MAX_CFG = 1048576` B (1 MiB) — larger files are excluded from `config.json`, `args`, and return `404`. `parseRange(header, length)` requires `Number.isSafeInteger(length) && length >= 0` (returning `null` → `416` for negative, fractional, `NaN`, or unsafe lengths) and supports `bytes=a-b`, `bytes=a-`, and `bytes=-n` (clamping end to EOF; rejecting multi-ranges, `bytes=-0`, `bytes=-`, reversed, or >15-digit bounds with `416`).
 - **Launch snapshot (`X-SWG-Boot`):** Mismatched or stale `X-SWG-Boot` returns `409` on both `/native/cfg/<name>` and `/native/archive/manifest`.
 - **Optional coverage (`lib/native-coverage.js`):** `--native-coverage` accepts `1..512` distinct lowercase virtual keys (no `..`), caps recorded ranges at `65536`, prints aggregate status to `stderr` only on `SIGINT`/`SIGTERM`, and exposes no HTTP endpoint, paths, IDs, or payloads.
 
@@ -307,11 +310,12 @@ secret files:
 
 | Security Area | Verified Test Suite(s) |
 | --- | --- |
-| `nativeHeaders()` & AudioWorklet / `WASM_WORKERS` CSP | `test/native-gateway-headers-matrix.test.js`, `test/native-audioworklet-headers.test.js` |
-| `Sec-Fetch-Site`, DNS-rebinding `Host`, `Origin`, `405` methods | `test/native-route-security.test.js`, `test/native-gateway-headers-matrix.test.js` |
+| `nativeHeaders()` & AudioWorklet / `WASM_WORKERS` CSP (incl. `500` errors) | `test/native-gateway-headers-matrix.test.js`, `test/native-audioworklet-headers.test.js`, `test/native-error-sanitization.test.js` |
+| `Sec-Fetch-Site`, duplicate `Host` (`400`), DNS-rebinding `Host`, `Origin`, `405` methods | `test/native-route-security.test.js`, `test/native-gateway-headers-matrix.test.js`, `test/native-server-static-fuzz.test.js` |
 | `OWN` anti-shadowing & `scanApp` isolation | `test/native-own-assets.test.js`, `test/native-route-security.test.js` |
-| Symlinks, `O_NOFOLLOW`, sidecars & identity-stamp TOCTOU | `test/native-archive-protocol-edge.test.js`, `test/native-route-security.test.js`, `test/native-cfg-and-args-edge.test.js`, `test/native-coverage.test.js` |
-| `parsePins`, `validateLoose`, `buildCatalog` & range bounds | `test/native-pins-security.test.js`, `test/native-archive-ranges.test.js`, `test/native-archive-protocol-edge.test.js`, `test/generate-native-pins.test.js` |
+| Symlinks, `readConfinedFile()`, `O_NOFOLLOW`, sidecars & identity-stamp TOCTOU | `test/native-archive-protocol-edge.test.js`, `test/native-route-security.test.js`, `test/native-cfg-and-args-edge.test.js`, `test/native-coverage.test.js`, `test/native-server-static-fuzz.test.js` |
+| Aborted `/native/*` app stream cleanup (`pipeline` + `close`) | `test/native-server-concurrency-stress.test.js` |
+| `parsePins`, `validateLoose`, `buildCatalog` & range bounds (`parseRange` length guard) | `test/native-pins-security.test.js`, `test/native-archive-ranges.test.js`, `test/native-archive-protocol-edge.test.js`, `test/generate-native-pins.test.js`, `test/native-app.test.js` |
 | Historical config stripping (`historicalFiles()`) | `test/native-historical.test.js` |
 | Legacy boundary & `previewOnly` `/native/` + `/udp` gate | `test/native-server-isolation.test.js`, `test/preview-only.test.js` |
 | RFC 1918 UDP confinement, RFC 6455 fuzzing & stats counters | `test/udp-relay.test.js`, `test/udp-relay-strict-ip.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-metrics.test.js`, `test/native-udp-stats.test.js` |

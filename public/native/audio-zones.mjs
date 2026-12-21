@@ -22,6 +22,14 @@ function clamp(v, lo, hi) {
   return v;
 }
 
+function safeString(value) {
+  try {
+    return String(value ?? '');
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Normalize a texture path to its lowercase basename without extension.
  *
@@ -29,7 +37,7 @@ function clamp(v, lo, hi) {
  * @returns {string}
  */
 export function normalizeTextureBasename(texturePath) {
-  let base = String(texturePath ?? '').toLowerCase().replace(/\\/g, '/');
+  let base = safeString(texturePath).toLowerCase().replace(/\\/g, '/');
   const slash = base.lastIndexOf('/');
   if (slash >= 0) base = base.slice(slash + 1);
   const dot = base.lastIndexOf('.');
@@ -104,7 +112,10 @@ export function createFootstepResolver(footstepMap) {
   const aliases = fm.interior_iff_surface_aliases && typeof fm.interior_iff_surface_aliases === 'object'
     ? fm.interior_iff_surface_aliases
     : {};
-  const prefixEntries = Object.entries(fm.prefix_lookup || {}).sort(
+  const prefixLookup = fm.prefix_lookup && typeof fm.prefix_lookup === 'object' && !Array.isArray(fm.prefix_lookup)
+    ? fm.prefix_lookup
+    : {};
+  const prefixEntries = Object.entries(prefixLookup).sort(
     (a, b) => b[0].length - a[0].length
   );
 
@@ -143,7 +154,7 @@ export function createFootstepResolver(footstepMap) {
   }
 
   function resolveInteriorAlias(alias) {
-    const key = String(alias ?? '').toLowerCase().trim();
+    const key = safeString(alias).toLowerCase().trim();
     if (Object.hasOwn(aliases, key)) return { surface: aliases[key], matchedBy: `alias:${key}` };
     if (Object.hasOwn(classes, key)) return { surface: key, matchedBy: `direct:${key}` };
     return { surface: fallback, matchedBy: 'alias-fallback' };
@@ -155,7 +166,8 @@ export function createFootstepResolver(footstepMap) {
     velocityNorm = 1.0,
     busHeadroom = FOOTSTEP_BUS_HEADROOM
   ) {
-    const cls = Object.hasOwn(classes, surfaceName) ? classes[surfaceName] : classes[fallback];
+    const cls = Object.hasOwn(classes, surfaceName) ? classes[surfaceName]
+      : (Object.hasOwn(classes, fallback) ? classes[fallback] : null);
     if (!cls || !cls.acoustic_material) {
       throw new Error(`Unknown footstep surface class: ${surfaceName}`);
     }
@@ -164,7 +176,9 @@ export function createFootstepResolver(footstepMap) {
     const headroom = isFiniteNum(busHeadroom) ? Math.max(0.0, busHeadroom) : FOOTSTEP_BUS_HEADROOM;
 
     const unitRng = () => {
-      const raw = rng();
+      if (typeof rng !== 'function') return 0.5;
+      let raw;
+      try { raw = rng(); } catch { return 0.5; }
       return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.5;
     };
 

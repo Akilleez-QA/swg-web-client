@@ -29,7 +29,7 @@ flowchart LR
   AppDir["Operator SWG_NATIVE_APP (.mjs/.js/.wasm + pins)"]
   GameDir["Selected GameFiles Folder (cfgs, TRE/TOC, loose HD)"]
   Server["SWG Login / Game Server (loopback or RFC 1918)"]
-  Overlay["Memory64 Port Overlay (native/platform + native/replacement)"]
+  Overlay["Memory64 Port Source & Overlay (native/source + platform + patches + replacement)"]
 
   Browser <-->|HTTP GET /native/* + COOP/COEP/CSP| Gateway
   Browser <-->|WS /udp (6-byte IPv4+port header)| UdpRelay
@@ -41,9 +41,10 @@ flowchart LR
   Overlay -.->|builds SwgClient.wasm| AppDir
 ```
 
-The repository ships code only — no game assets, `.tre`/`.toc` archives, or prebuilt `.wasm`
-binaries are committed. Operators supply both the compiled Emscripten output directory
-(`SWG_NATIVE_APP` / `--native-app`) and the game installation selected via `GameFiles`.
+The repository ships code only — no game assets, `.tre`/`.toc` archives, proprietary third-party
+SDKs, or prebuilt `.wasm` binaries are committed (see [../native/HELD.md](../native/HELD.md)).
+Operators supply both the compiled Emscripten output directory (`SWG_NATIVE_APP` / `--native-app`)
+and the game installation selected via `GameFiles`.
 
 ---
 
@@ -71,7 +72,7 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 | `/native/` | `public/native/index.html` | Serves the native client host page (`#canvas`, hidden `#draw`, `#status`). |
 | `/native/native.css` | `public/native/native.css` | Host layout CSS (`#stage { height: 100vh; }`, `#draw { display: none; }`). |
 | `/native/native-<name>.mjs` | `public/native/<name>.mjs` | `OWN`-registered zero-dependency ESM modules (`text/javascript`); unprefixed paths return `404`. |
-| `/native/config.json` | `lib/native-app.js` | Launch metadata (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`). Commits/mints `bootId` when the launch snapshot changes. |
+| `/native/config.json` | `lib/native-app.js`, `lib/native-width.js` | Launch metadata (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`, plus optional `memory64: true` hint). Commits/mints `bootId` when the launch snapshot changes. |
 | `/native/status.json` | `lib/native-app.js` | Read-only launch snapshot with `archivesConfigured`; never mints or rotates `bootId`. |
 | `/native/udp-stats.json` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only counters (`activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`, `bytesOut`, `droppedPackets`, `rejectedOrigins`). |
 | `/native/cfg/<name>` | `lib/native-app.js`, `lib/native-historical.js` | Loose cfgs from the selected folder (max `1 MiB`), plus synthetic `historical.cfg`. Supports optional `Range` and `X-Swg-Boot`. |
@@ -82,13 +83,36 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 
 ### Per-edition config and profile isolation
 
-- **`historical` edition:** exposes the 6 stock cfgs (`client.cfg`, `login.cfg`, `live.cfg`,
-  `preload.cfg`, `options.cfg`, `user.cfg`), excludes `nextgen.cfg`, builds a filtered
-  `historical.cfg` via `lib/native-historical.js`, and launches with `NATIVE_ARGS_HISTORICAL`
-  (`['--']`, appending `'@historical.cfg'` when present).
+- **`historical` edition (settings isolation):** exposes the 6 stock cfgs (`client.cfg`,
+  `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`), excludes `nextgen.cfg`,
+  and launches with `NATIVE_ARGS_HISTORICAL` (`['--']`, appending `'@historical.cfg'` when
+  present). `lib/native-historical.js` (install cfgs) and `public/native/boot.mjs` (saved
+  profile restores via `mapStockRestore()`) share the same filtering policy from
+  `public/native/stock.mjs` (`stockLines`, `filterStockConfig`, `mapStockRestore`): it strips
+  `NextGen`, `Remaster`, and `ClientGraphics/PostProcessing` sections (keeping original bloom
+  and `PostProcessingEffectsManager`), preserves stock section boundaries to the first `]`,
+  keeps commented allow-listed `client.cfg` `.include` lines (rejecting chained `&`), enforces
+  native `//` slash-line handling so skipped assignments cannot survive, strips HD
+  camera/post/terrain/sky/vegetation keys (`squarePixelWorldCamera`, `sceneGrade`,
+  `sceneContact`, `shadowMapTier`, `cloudHorizon`, and `42` enhanced `ClientTerrain` controls),
+  `SharedFile` mount overrides, `TOCTreePath`, `ClientAudio` `host`/`dll`/`uploadBudget`,
+  absolute/`..` paths, and chained `&` assignments. Synthetic `historical.cfg` contains only
+  active stock catalog mounts and unambiguous validated display overrides, while
+  `mapStockRestore()` preserves unchanged saves byte-for-byte via direct Latin-1 decoding.
 - **`hd` edition:** adds `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list,
   starts with `NATIVE_ARGS` (`['--', '@custom.cfg', '@remaster_gfx.cfg']`), and automatically
   appends `'@nextgen.cfg'` whenever `nextgen.cfg` exists in the selected folder.
+- **Memory64 companion-prefix detection (`lib/native-width.js`):** exports `WIDTH_PREFIX`
+  (`128 KiB`) and `importsSharedMemory64(bytes, length)`. When `entry === 'SwgClient.mjs'` and
+  companion `SwgClient.wasm` exists, `hasMemory64()` in `lib/native-app.js` reads at most the
+  first `128 KiB` via `readHead()` (cached by file identity stamp), checks the WebAssembly
+  import section for `env.memory` with limit flags `7` (`maximum | shared | i64`), and rejects
+  ambiguous defined memory sections (section id `5`). The boolean joins the launch snapshot
+  fingerprint and is emitted as optional `memory64: true` on `GET /native/config.json`
+  (`status.json` is unchanged). It is scoped as a telemetry hint for `public/native/boot.mjs`
+  (where `detectMemory64()` checks `type?.index === 'i64' || type?.address === 'i64'` and
+  `sameLaunch()` compares `memory64`); JS allocation and archive calls keep the pointer type
+  returned by the running module.
 - **Profile namespace:** `lib/native-app.js` derives an opaque namespace
   `swg-v1-<edition>-<sha256(realpath(folder))[0..12]>`. Local filesystem paths never leave the
   gateway. `attachUserProfile()` in `public/native/boot.mjs` mounts `SWGUSERFS` at `/swg` and
@@ -141,18 +165,18 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
 
 ## Browser-safe native modules (`public/native/*.mjs`)
 
-All **9** `.mjs` modules under `public/native/` are zero-dependency, pure ES modules that import
+All **10** `.mjs` modules under `public/native/` are zero-dependency, pure ES modules that import
 cleanly in both modern browsers and Node.js (`>=24`) without DOM, WebGL, or Node-only APIs. Each
-is registered in the `OWN` map of `lib/native-app.js` alongside `native.css` (10 `OWN` entries
+is registered in the `OWN` map of `lib/native-app.js` alongside `native.css` (11 `OWN` entries
 total) and audited by `npm run native:modules`.
 
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 7,616 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 17,908 B | 8 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, allow-listed `globalThis.__swgBootTelemetry` (loaded by `public/native/index.html`). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 24,008 B | 8 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, allow-listed `globalThis.__swgBootTelemetry` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 31,985 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 6,594 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
-| `public/native/stock.mjs` | `/native/native-stock.mjs` | 4,710 B | 3 | Applies the same Historical settings policy to installed and restored configuration files. |
+| `public/native/stock.mjs` | `/native/native-stock.mjs` | 4,710 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 24,586 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 23,219 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 77,994 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
@@ -188,40 +212,49 @@ superseding `3.0.0` in `render-graph-v3.mjs` and `2.0.0` in `render-graph-slots.
 
 ---
 
-## Native overlay and mirror parity (`native/platform/` & `native/replacement/`)
+## Native source, overlay, and mirror parity (`native/`)
 
-The `native/` directory holds the Emscripten Memory64 port overlay that compiles `SwgClient.wasm`
-against an external SWG client source tree (see [../native/README.md](../native/README.md) and
-[../native/HELD.md](../native/HELD.md)).
+The `native/` directory holds the full published open-source Emscripten Memory64 port alongside
+its overlay layers and replacement subsystems (see [../native/README.md](../native/README.md)
+for the SDK replacement table and burn-down list, and [../native/HELD.md](../native/HELD.md) for
+excluded proprietary SDKs and held files).
 
-- **`native/platform/` (`286` files):** Win32 emulation (`wasm/win32`: 34), WebSocket-backed
+- **`native/source/` (`11,921` files):** published open-source wasm64 port tree (`1b79a2d..9a0a48f`):
+  `engine/` (`8,586`: `engine/shared` 3,997, `engine/client/library` 2,775, `engine/client/application` 1,814),
+  `game/` (`1,548`), `nextgen/` (`264`, HD Remaster source), and `external/` (`1,523`: `external/ours`
+  and open-source `external/3rd` libraries).
+- **`native/platform/` (`391` files):** Win32 emulation (`wasm/win32`: 34), WebSocket-backed
   Winsock (`wasm/winsock`: 13), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
   (`wasm/wchar`: 2), IndexedDB-backed user filesystem (`wasm/userfs`: 1), plus engine/external/game
-  platform counterparts (`engine/client`: 86, `engine/shared`: 26, `external/3rd`: 111,
-  `game/client`: 1, `tools`: 1).
-- **`native/replacement/` (`52` files):** replacement subsystems for `clientAudio`
-  (miniaudio/WebAudio in place of Miles: 39 files including `src/`, `heron-tools/`, and `tests/`),
-  `clientGraphics` Bink movie path (FFmpeg: 8 files), `overlay.sh` (1), and top-level movie
-  `tests/` (4).
+  platform counterparts (`engine/client`: 132, `engine/shared`: 77, `external/3rd`: 117,
+  `external/ours`: 2, `game/client`: 1, `tools`: 1).
+- **`native/patches/` (`146` files):** whole-file compile-fix replacements laid over the upstream
+  tree with original notices preserved.
+- **`native/replacement/` (`63` files):** replacement subsystems for `clientAudio`
+  (miniaudio/WebAudio in place of Miles: 44 files including `src/` 10, `heron-tools/` 3, `tests/` 28,
+  and build/diff files 3), `clientGraphics` Bink movie path (FFmpeg: 11 files), top-level movie
+  `tests/` (4), `overlay.sh` (1), and diff files (3).
+- **Held & excluded (`native/HELD.md`):** `42` proprietary third-party SDK directories omitted and
+  `742` files held (assets/binaries, files over `5 MB`, and lab-only QA controls awaiting owner ruling).
 
 ### Mirror normalization and parity contract
 
 Because `native/replacement/` mirrors a subset of files also present under `native/platform/`,
-`test/native-audio-mirror-parity.test.js` enforces strict parity across all **14** normalized pairs:
+`test/native-audio-mirror-parity.test.js` and `tools/native-repo-summary.mjs` enforce parity
+across all **21** normalized pairs (all **21** currently byte-identical):
 
 - `native/replacement/clientAudio/src/<path>` ↔ `native/platform/<path>`
 - `native/replacement/clientGraphics/<path>` ↔ `native/platform/engine/client/library/clientGraphics/<path>`
 
 | Parity tier | Count | Files | Rule |
 | --- | ---: | --- | --- |
-| Functional (`clientAudio/src/win32/`) | 5 | `GameAudio.cpp`, `GameAudio.h`, `GameAudioMilesPan.h`, `GameAudioMilesSpeakers.h`, `GameAudioWebAudio.h` | Must be **byte-identical** between `native/platform/` and `native/replacement/`. |
-| Functional (`clientGraphics/src/Bink/`) | 8 | `MovieAudio.h`, `MovieAudioStream.cpp`, `MovieAudioWaveOut.cpp`, `MovieDecoder.cpp`, `MovieDecoder.h`, `MoviePlayer.cpp`, `MovieVideo.cpp`, `MovieVideo.h` | Must be **byte-identical** between `native/platform/` and `native/replacement/`. |
-| Comment-only (`clientAudio/src/win32/`) | 1 | `AudioNextGenFallback.h` | Identical line count and every non-comment code line matches (single doc-comment path difference). |
+| Functional (`clientAudio/src/shared/`) | 1 | `FirstClientAudio.h` | Must be **byte-identical** between `native/platform/` and `native/replacement/`. |
+| Functional (`clientAudio/src/win32/`) | 8 | `Audio.cpp`, `GameAudio.cpp`, `GameAudio.h`, `GameAudioMilesPan.h`, `GameAudioMilesSpeakers.h`, `GameAudioWebAudio.cpp`, `GameAudioWebAudio.h`, `SoundObject3d.cpp` | Must be **byte-identical** between `native/platform/` and `native/replacement/`. |
+| Functional (`clientGraphics/src/Bink/`) | 10 | `BinkVideo.cpp`, `BinkVideo.h`, `MovieAudio.h`, `MovieAudioStream.cpp`, `MovieAudioWaveOut.cpp`, `MovieDecoder.cpp`, `MovieDecoder.h`, `MoviePlayer.cpp`, `MovieVideo.cpp`, `MovieVideo.h` | Must be **byte-identical** between `native/platform/` and `native/replacement/`. |
+| Functional (`clientGraphics/src/shared/`) | 1 | `VideoList.cpp` | Must be **byte-identical** between `native/platform/` and `native/replacement/`. |
+| Comment-allowlisted (`clientAudio/src/win32/`) | 1 | `AudioNextGenFallback.h` | Currently **byte-identical**; test permits comment-only doc path drift if line count and non-comment code match. |
 
-`native/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32/GameAudioWebAudio.cpp`
-exists only under `native/replacement/` and has no counterpart under `native/platform/`.
-
-When editing any of the 14 mirrored files, update **both** locations in the same change and run:
+When editing any of the 21 mirrored files, update **both** locations in the same change and run:
 
 ```sh
 node --test test/native-audio-mirror-parity.test.js

@@ -189,18 +189,33 @@ export function checkLaunch(config) {
   const expected = hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'];
   if (!hd && Array.isArray(cfgs) && cfgs.includes('historical.cfg')) expected.push('@historical.cfg');
   if (hd && Array.isArray(cfgs) && cfgs.includes('nextgen.cfg')) expected.push('@nextgen.cfg');
+  const denseStrings = (list, ok) => {
+    if (!Array.isArray(list)) return false;
+    for (let i = 0; i < list.length; i++) {
+      if (!Object.hasOwn(list, i) || typeof list[i] !== 'string' || (ok && !ok(list[i]))) return false;
+    }
+    return true;
+  };
   if (!config?.ready || !/^[0-9a-f]{32}$/.test(config.bootId) || (!hd && edition !== 'historical') ||
       !new RegExp('^swg-v1-' + edition + '-[0-9a-f]{12}$').test(profileNamespace) ||
-      !Array.isArray(cfgs) || cfgs.length !== new Set(cfgs).size || !cfgs.every(n => allowed.includes(n)) ||
-      !Array.isArray(args) || JSON.stringify(args) !== JSON.stringify(expected))
+      !denseStrings(cfgs, n => allowed.includes(n)) || cfgs.length !== new Set(cfgs).size ||
+      !denseStrings(args) || JSON.stringify(args) !== JSON.stringify(expected))
     throw Error('Invalid native selection. Reload the page.');
+}
+
+function sameStringList(x, y) {
+  if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
+  for (let i = 0; i < x.length; i++) {
+    if (!Object.hasOwn(x, i) || !Object.hasOwn(y, i) || typeof x[i] !== 'string' || x[i] !== y[i]) return false;
+  }
+  return true;
 }
 
 export function sameLaunch(a, b) {
   return !!a?.ready && !!b?.ready && a.bootId === b.bootId && a.edition === b.edition && a.profileNamespace === b.profileNamespace &&
     a.entry === b.entry && a.present === b.present && a.udp === b.udp && a.archives === b.archives &&
     (a.memory64 === true) === (b.memory64 === true) &&
-    JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(a.cfgs) === JSON.stringify(b.cfgs);
+    sameStringList(a.args, b.args) && sameStringList(a.cfgs, b.cfgs);
 }
 
 const BOOT_STAGE_KEYS = [
@@ -237,7 +252,9 @@ function defaultTelemetryNow() {
 }
 
 function detectMemory64(m) {
-  if (m?.memory64 === true) return true;
+  try {
+    if (m?.memory64 === true) return true;
+  } catch {}
   try {
     const type = m?.wasmMemory?.type?.();
     return type?.index === 'i64' || type?.address === 'i64';

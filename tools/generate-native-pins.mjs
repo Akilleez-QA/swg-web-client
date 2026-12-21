@@ -21,8 +21,8 @@ function parseArgs(argv) {
     const arg = argv[i];
     const key = arg.slice(2);
     const val = argv[i + 1];
-    if (!val || val.startsWith('--')) throw Error(`Missing value for --${key}`);
     if (!arg.startsWith('--') || !options.has(key)) throw Error('Unknown pin option: ' + arg);
+    if (!val || val.startsWith('--')) throw Error(`Missing value for --${key}`);
     if (Object.hasOwn(out, key)) throw Error('Duplicate pin option: ' + arg);
     out[key] = val;
     i++;
@@ -105,7 +105,7 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
     if (!head.subarray(0, 8).equals(MAGIC_TRE5)) throw Error(`Invalid TRE magic in ${name}: ${head.subarray(0, 8).toString('latin1')}`);
     const indexOffset = head.readUInt32LE(12);
     const indexSize = head.readUInt32LE(20) + head.readUInt32LE(28);
-    if (indexSize <= 0 || indexSize > MAX_INDEX || indexOffset + indexSize > bytes) {
+    if (indexOffset < HEAD_BYTES || indexSize <= 0 || indexSize > MAX_INDEX || indexOffset + indexSize > bytes) {
       throw Error(`TRE index out of bounds in ${name}: offset=${indexOffset} size=${indexSize} bytes=${bytes}`);
     }
     const indexBuf = readSlice(full, indexOffset, indexSize);
