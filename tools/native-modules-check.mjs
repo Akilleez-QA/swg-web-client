@@ -2,7 +2,7 @@
 // Zero-dependency, strictly read-only CLI that audits all public/native/*.mjs
 // helper modules against lib/native-app.js OWN route registration, Node-only
 // import/global restrictions, dynamic ESM import health, and optional
-// validateGraphV3() self-verification.
+// validateGraphV3() / validateGraphV4() self-verification.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -17,7 +17,7 @@ const USAGE = `Usage: node tools/native-modules-check.mjs [options]
 Strictly read-only audit of all ${NATIVE_DIR_REL}/*.mjs helper modules.
 Verifies ${OWN_MAP_REL} OWN registration, absence of Node-only imports/globals,
 dynamic ESM import health, export counts, byte sizes, SHA-256 hashes, and
-validateGraphV3() when exported.
+validateGraphV3() / validateGraphV4() when exported.
 
 Options:
   --json         Print structured JSON report to stdout
@@ -273,24 +273,29 @@ export async function auditNativeModules({ root = DEFAULT_ROOT, strict = false }
       const mod = await import(pathToFileURL(fullPath).href);
       imported = true;
       exportsList = Object.keys(mod).sort(compareStrings);
-      if (typeof mod.validateGraphV3 === 'function') {
-        const result = mod.validateGraphV3();
+      for (const name of ['validateGraphV3', 'validateGraphV4']) {
+        if (typeof mod[name] !== 'function') continue;
+        const result = mod[name]();
         const gvErrors = Array.isArray(result?.errors) ? result.errors : [];
         const gvWarnings = Array.isArray(result?.warnings) ? result.warnings : [];
         const gvOk = result?.ok === true && gvErrors.length === 0;
-        graphValidation = {
+        const entry = {
+          validator: name,
           ok: gvOk,
           errors: gvErrors,
           warnings: gvWarnings,
           topologicalOrderCount: Array.isArray(result?.topologicalOrder) ? result.topologicalOrder.length : null,
           stats: result?.stats ?? null,
         };
+        if (graphValidation === null || (!gvOk && graphValidation.ok)) {
+          graphValidation = entry;
+        }
         if (!gvOk) {
-          errors.push(`validateGraphV3() failed (${gvErrors.length} error(s))`);
+          errors.push(`${name}() failed (${gvErrors.length} error(s))`);
         }
         for (const w of gvWarnings) {
           const text = typeof w === 'string' ? w : (w?.message ?? w?.code ?? JSON.stringify(w));
-          warnings.push(`validateGraphV3 warning: ${text}`);
+          warnings.push(`${name} warning: ${text}`);
         }
       }
     } catch (err) {
@@ -350,8 +355,9 @@ export function formatReport(report) {
     );
     if (mod.graphValidation) {
       const gv = mod.graphValidation;
+      const label = gv.validator ?? 'validateGraphV3';
       lines.push(
-        `     validateGraphV3: ok=${gv.ok}, passes=${gv.stats?.passCount ?? gv.topologicalOrderCount ?? '?'}, errors=${gv.errors.length}, warnings=${gv.warnings.length}`,
+        `     ${label}: ok=${gv.ok}, passes=${gv.stats?.passCount ?? gv.topologicalOrderCount ?? '?'}, errors=${gv.errors.length}, warnings=${gv.warnings.length}`,
       );
     }
     for (const err of mod.errors) {

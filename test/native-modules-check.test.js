@@ -165,10 +165,22 @@ test('CLI --json --strict passes cleanly on the repository copy', async () => {
   assert.equal(rg.graphValidation.ok, true);
   assert.deepEqual(rg.graphValidation.errors, []);
 
+  const rg4 = report.modules.find(m => m.file === 'render-graph-v4.mjs');
+  if (rg4) {
+    assert.ok(rg4.graphValidation, 'expected graphValidation on render-graph-v4.mjs');
+    assert.equal(rg4.graphValidation.validator, 'validateGraphV4');
+    assert.equal(rg4.graphValidation.ok, true);
+    assert.deepEqual(rg4.graphValidation.errors, []);
+    assert.deepEqual(rg4.graphValidation.warnings, []);
+  }
+
   const textRes = await runCli([], repoRoot);
   assert.equal(textRes.status, 0);
   assert.match(textRes.stdout, /native-modules-check: PASS/);
   assert.match(textRes.stdout, /validateGraphV3: ok=true/);
+  if (rg4) {
+    assert.match(textRes.stdout, /validateGraphV4: ok=true/);
+  }
 });
 
 test('detects unregistered modules and Node-only imports/globals in synthetic repo', async t => {
@@ -243,4 +255,41 @@ test('detects failing validateGraphV3() and strict orphan OWN routes', async t =
   assert.equal(strict.ok, false);
   assert.equal(strict.errors.length, 1);
   assert.match(strict.errors[0], /native-ghost\.mjs/);
+});
+
+test('detects failing validateGraphV4() alongside validateGraphV3()', async t => {
+  const root = makeSyntheticRepo(t, {
+    ownEntries: [
+      ['native-bad-graph-v4.mjs', 'native/bad-graph-v4.mjs'],
+      ['native-ok-graph-v4.mjs', 'native/ok-graph-v4.mjs'],
+    ],
+    modules: {
+      'bad-graph-v4.mjs': 'export function validateGraphV4() { return { ok: false, errors: ["boom-v4"], warnings: ["note-v4"] }; }\n',
+      'ok-graph-v4.mjs': 'export function validateGraphV4() { return { ok: true, errors: [], warnings: [], topologicalOrder: ["P01"], stats: { passCount: 1 } }; }\n',
+    },
+  });
+
+  const report = await auditNativeModules({ root, strict: true });
+  assert.equal(report.ok, false);
+  assert.equal(report.passedCount, 1);
+  assert.equal(report.failedCount, 1);
+
+  const bad = report.modules.find(m => m.file === 'bad-graph-v4.mjs');
+  assert.equal(bad.ok, false);
+  assert.equal(bad.graphValidation.validator, 'validateGraphV4');
+  assert.equal(bad.graphValidation.ok, false);
+  assert.ok(bad.errors.some(e => /validateGraphV4\(\) failed \(1 error\(s\)\)/.test(e)));
+  assert.ok(bad.warnings.some(w => /validateGraphV4 warning: note-v4/.test(w)));
+
+  const ok = report.modules.find(m => m.file === 'ok-graph-v4.mjs');
+  assert.equal(ok.ok, true);
+  assert.equal(ok.graphValidation.validator, 'validateGraphV4');
+  assert.equal(ok.graphValidation.ok, true);
+  assert.deepEqual(ok.warnings, []);
+
+  const text = formatReport(report);
+  assert.match(text, /FAIL bad-graph-v4\.mjs/);
+  assert.match(text, /validateGraphV4: ok=false, passes=\?, errors=1, warnings=1/);
+  assert.match(text, /PASS ok-graph-v4\.mjs/);
+  assert.match(text, /validateGraphV4: ok=true, passes=1, errors=0, warnings=0/);
 });
