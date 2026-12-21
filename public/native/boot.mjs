@@ -153,7 +153,7 @@ export function checkLaunch(config) {
   if (hd) allowed.push('custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg');
   const expected = hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'];
   if (hd && Array.isArray(cfgs) && cfgs.includes('nextgen.cfg')) expected.push('@nextgen.cfg');
-  if (!config?.ready || (!hd && edition !== 'historical') ||
+  if (!config?.ready || !/^[0-9a-f]{32}$/.test(config.bootId) || (!hd && edition !== 'historical') ||
       !new RegExp('^swg-v1-' + edition + '-[0-9a-f]{12}$').test(profileNamespace) ||
       !Array.isArray(cfgs) || cfgs.length !== new Set(cfgs).size || !cfgs.every(n => allowed.includes(n)) ||
       !Array.isArray(args) || JSON.stringify(args) !== JSON.stringify(expected))
@@ -161,7 +161,7 @@ export function checkLaunch(config) {
 }
 
 export function sameLaunch(a, b) {
-  return !!b?.ready && a.edition === b.edition && a.profileNamespace === b.profileNamespace &&
+  return !!b?.ready && a.bootId === b.bootId && a.edition === b.edition && a.profileNamespace === b.profileNamespace &&
     a.entry === b.entry && a.present === b.present && a.udp === b.udp && a.archives === b.archives &&
     JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(a.cfgs) === JSON.stringify(b.cfgs);
 }
@@ -178,7 +178,7 @@ export async function boot(doc = document) {
       throw Error('The game selection changed. Reload the page.');
   }
   say('Reading the archive catalog…');
-  const catalog = config.archives ? await getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1' }) : null;
+  const catalog = config.archives ? await getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId }) : null;
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
   // #canvas is the HWND: the only visible, focusable element. In present=draw the
@@ -206,7 +206,8 @@ export async function boot(doc = document) {
   FS.mkdir('/swg');
   const inputs = {};
   for (const name of config.cfgs) {
-    const r = await fetch(BASE + 'cfg/' + name, { redirect: 'error', mode: 'same-origin', credentials: 'omit', cache: 'no-store' });
+    const r = await fetch(BASE + 'cfg/' + name, { redirect: 'error', mode: 'same-origin',
+      credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } });
     if (!r.ok) throw Error('Cannot read ' + name + ' (' + r.status + ').');
     const data = new Uint8Array(await r.arrayBuffer());
     inputs[name] = data;

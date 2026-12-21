@@ -128,7 +128,8 @@ test('config names the allowed cfgs, the launcher arguments and the same-origin 
   const config = await (await get('/native/config.json')).json();
   assert.match(config.profileNamespace, /^swg-v1-historical-[0-9a-f]{12}$/);
   assert.equal(config.profileNamespace.includes(f.root), false);
-  assert.deepEqual(config, { ready: true, edition: 'historical', entry: 'SwgClient.mjs', present: 'draw',
+  assert.match(config.bootId, /^[a-f0-9]{32}$/);
+  assert.deepEqual(config, { ready: true, bootId: config.bootId, edition: 'historical', entry: 'SwgClient.mjs', present: 'draw',
     cfgs: ['client.cfg'], args: ['--'],
     profileNamespace: config.profileNamespace,
     udp: `ws://127.0.0.1:${port}/udp`, archives: true });
