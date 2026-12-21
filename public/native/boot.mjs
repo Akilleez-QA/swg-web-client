@@ -190,6 +190,18 @@ export function displayOptions(config, input, draw) {
  */
 const profileDetach = new WeakMap();
 
+function hasRootInput(inputs, name) {
+  if (!inputs || typeof inputs !== 'object') return false;
+  const lower = name.toLowerCase();
+  const entries = inputs instanceof Map ? inputs : Array.isArray(inputs) ? inputs : Object.entries(inputs);
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string' || entry[0].includes('\0') || entry[1] == null) continue;
+    const parts = entry[0].split(/[\\/]/).filter(p => p && p !== '.');
+    if (parts.length === 1 && parts[0].toLowerCase() === lower) return true;
+  }
+  return false;
+}
+
 export async function attachUserProfile(Module, config, inputs, { screenshots } = {}) {
   const ns = config?.profileNamespace;
   const hasUserFs = Boolean(Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && ns);
@@ -210,7 +222,7 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
       // Matching input edits and client-created nextgen.cfg stay writable.
       if (Array.isArray(config.cfgs)) {
         for (const name of ['custom.cfg', 'remaster_gfx.cfg']) {
-          if (!config.cfgs.includes(name)) options.ignoredRootNames.push(name);
+          if (!config.cfgs.includes(name) || !hasRootInput(inputs, name)) options.ignoredRootNames.push(name);
         }
       }
     }
@@ -573,20 +585,39 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
   enhanced.onclick = () => panel.close('terrain');
   materials.onclick = () => panel.close('materials');
   const choice = await new Promise((resolve, reject) => {
+    let settled = false;
     const cleanup = () => {
       current.onclick = enhanced.onclick = materials.onclick = null;
       panel.removeEventListener?.('close', onClose);
+      outerSignal?.removeEventListener?.('abort', onAbort);
     };
     const onClose = () => {
+      if (settled) return;
+      settled = true;
       cleanup();
       resolve(panel.returnValue);
     };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try { panel.close?.(''); } catch {}
+      reject(outerSignal?.reason ?? Error('Native boot was superseded.'));
+    };
+    if (outerSignal?.aborted) {
+      reject(outerSignal.reason ?? Error('Native boot was superseded.'));
+      return;
+    }
     try {
+      outerSignal?.addEventListener?.('abort', onAbort, { once: true });
       panel.addEventListener('close', onClose, { once: true });
       panel.showModal();
     } catch (error) {
-      cleanup();
-      reject(error);
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(error);
+      }
     }
   });
   if (choice === 'terrain') return preset;
@@ -775,7 +806,7 @@ export async function boot(doc = document) {
   assertCurrent();
   status.hidden = true;
   input.focus({ preventScroll: true });
-  let userProfile, haptics;
+  let userProfile, haptics, aborted = false;
   const save = () => { try { userProfile?.flush(); } catch {} };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch {} };
   const safeText = safeErrorText;
@@ -787,8 +818,17 @@ export async function boot(doc = document) {
     locateFile: f => BASE + f,
     print: t => console.log(t),
     printErr: t => console.error(t),
-    onExit: code => { stopHaptics(); save(); say('The native client exited (' + safeText(code) + ').'); },
-    onAbort: what => { stopHaptics(); save(); say('The native client stopped: ' + safeText(what), 'error'); },
+    onExit: code => {
+      stopHaptics();
+      save();
+      if (!aborted) say('The native client exited (' + safeText(code) + ').');
+    },
+    onAbort: what => {
+      aborted = true;
+      stopHaptics();
+      save();
+      say('The native client stopped: ' + safeText(what), 'error');
+    },
   }));
   assertCurrent();
   // With signature conversions the JS allocator may return a Number even
@@ -917,6 +957,7 @@ export async function boot(doc = document) {
       globalThis.removeEventListener?.('pagehide', onPagehide);
       activePagehide = undefined;
     }
+    if (isCurrent()) installScreenReader(null, screenEpoch);
     stopHaptics();
     detachProfile();
     throw error;

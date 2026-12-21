@@ -60,6 +60,73 @@ const stripInvisibleAll = s => s
   .replaceAll('\u200d', '')
   .replaceAll('\u2060', '')
   .replaceAll('\x85', '');
+
+// Linear-time stripper for bidi controls and Unicode format invisibles (UTF-16 and
+// Latin-1-decoded UTF-8). Applied only during security and policy normalization so
+// safe-line edge trimming preserves existing byte-identity contracts.
+function isBidiFormatUnit(c) {
+  return c === 0x00ad || c === 0x034f || c === 0x061c || c === 0x180e ||
+    c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e) ||
+    (c >= 0x2061 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069);
+}
+function stripBidiFormat(s) {
+  let out = null;
+  let last = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    let skip = 0;
+    if (isBidiFormatUnit(c)) {
+      skip = 1;
+    } else if (i + 1 < s.length) {
+      const c1 = s.charCodeAt(i + 1);
+      if ((c === 0xc2 && c1 === 0xad) || (c === 0xcd && c1 === 0x8f) || (c === 0xd8 && c1 === 0x9c)) {
+        skip = 2;
+      } else if (i + 2 < s.length) {
+        const c2 = s.charCodeAt(i + 2);
+        if ((c === 0xe1 && c1 === 0xa0 && c2 === 0x8e) ||
+            (c === 0xe2 && c1 === 0x80 && (c2 === 0x8e || c2 === 0x8f || (c2 >= 0xaa && c2 <= 0xae))) ||
+            (c === 0xe2 && c1 === 0x81 && ((c2 >= 0xa1 && c2 <= 0xa4) || (c2 >= 0xa6 && c2 <= 0xa9)))) {
+          skip = 3;
+        }
+      }
+    }
+    if (skip) {
+      if (out === null) out = s.slice(0, i);
+      else if (i > last) out += s.slice(last, i);
+      i += skip - 1;
+      last = i + 1;
+    }
+  }
+  if (out === null) return s;
+  return last < s.length ? out + s.slice(last) : out;
+}
+function stripFilterLeading(s, keyPunct = false, leadingDot = false) {
+  let start = 0;
+  const len = s.length;
+  while (start < len) {
+    const c = s.charCodeAt(start);
+    if ((keyPunct && (c === 0x22 || c === 0x27)) || (leadingDot && c === 0x2e)) {
+      start++;
+    } else if (c === 0x20 || c === 0x09 || c === 0x0b || c === 0x0c || c === 0x85 || c === 0xa0 ||
+        c === 0xfeff || c === 0x200b || c === 0x200c || c === 0x200d || c === 0x2060) {
+      start++;
+    } else if (start + 1 < len && c === 0xc2 && (s.charCodeAt(start + 1) === 0x85 || s.charCodeAt(start + 1) === 0xa0)) {
+      start += 2;
+    } else if (start + 2 < len && c === 0xef && s.charCodeAt(start + 1) === 0xbb && s.charCodeAt(start + 2) === 0xbf) {
+      start += 3;
+    } else if (start + 2 < len && c === 0xe2 && s.charCodeAt(start + 1) === 0x80 &&
+        s.charCodeAt(start + 2) >= 0x8b && s.charCodeAt(start + 2) <= 0x8d) {
+      start += 3;
+    } else if (start + 2 < len && c === 0xe2 && s.charCodeAt(start + 1) === 0x81 && s.charCodeAt(start + 2) === 0xa0) {
+      start += 3;
+    } else if (c >= 0x1680 && /[^\S\r\n]/.test(s[start])) {
+      start++;
+    } else {
+      break;
+    }
+  }
+  return start === 0 ? s : s.slice(start);
+}
 const unsafePathValue = /^(?:[a-z]:|[\\/]|\.\.)/i;
 const parentSegment = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
 const isUnsafePath = value => unsafePathValue.test(value) || parentSegment.test(value);
@@ -82,7 +149,8 @@ function isForbiddenKey(sectionKey, candidate) {
 }
 
 function hasUnsafePathValue(line) {
-  for (const part of line.split('=').slice(1)) {
+  for (const rawPart of line.split('=').slice(1)) {
+    const part = stripBidiFormat(rawPart);
     let i = 0;
     while (i < part.length) {
       while (i < part.length && /\s/.test(part[i])) i++;
@@ -105,7 +173,7 @@ function hasUnsafePathValue(line) {
         if (sawEscapedQuote) {
           for (const piece of raw.split('\\"')) {
             const cleaned = stripInvisibleAll(piece)
-              .replace(leadingFilterInvisible, '').replace(/^[#;]+/, '')
+              .replace(leadingFilterInvisible, '').replace(/^[#;']+/, '')
               .replace(leadingFilterInvisible, '');
             if (isUnsafePath(cleaned)) return true;
           }
@@ -116,7 +184,7 @@ function hasUnsafePathValue(line) {
         value = part.slice(start, i);
         if (value === '//') continue;
       }
-      const normalized = stripInvisibleAll(value).replace(leadingFilterInvisible, '');
+      const normalized = stripInvisibleAll(value).replace(leadingFilterInvisible, '').replace(/^'+/, '').replace(leadingFilterInvisible, '');
       if (isUnsafePath(normalized)) return true;
     }
   }
@@ -135,19 +203,20 @@ export function filterStockConfig(name, text, overridden) {
   for (const rawLine of body.split(/\r\n?|\n/)) {
     const trimmed = rawLine.trim();
     const line = stripFilterEdges(rawLine);
+    const policyLine = stripBidiFormat(line);
     if (line !== trimmed) changed = true;
-    if (!line || /^[;#]/.test(line)) continue;
+    if (!policyLine || /^[;#]/.test(policyLine)) continue;
     // Unlike '#' and ';', a leading '//' does not suppress directives, headers,
     // or assignments in the native parser. Track slash-prefixed headers and
     // trigger filtering on dangerous slash lines without breaking plain notes.
-    if (/^\/\//.test(line)) {
-      const rest = line.slice(2).replace(leadingFilterInvisible, '');
+    if (/^\/\//.test(policyLine)) {
+      const rest = policyLine.slice(2).replace(leadingFilterInvisible, '');
       const slashHeader = /^\[([^\]\0]*)\]/.exec(rest);
       if (slashHeader) {
         section = stripInvisibleAll(trimBomEdge(slashHeader[1])).trim();
         corruptSection = false;
         changed = true;
-      } else if (/^[[.]/.test(rest) || line.includes('=') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf') || rawUtf8Invisible.test(line)) {
+      } else if (/^[[.]/.test(rest) || policyLine !== line || line.includes('=') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf') || rawUtf8Invisible.test(line)) {
         if (/^\[/.test(rest)) {
           section = '';
           corruptSection = true;
@@ -165,13 +234,13 @@ export function filterStockConfig(name, text, overridden) {
       continue;
     }
     // The native parser stops at the first ']', including in a mixed login file.
-    const header = /^\[([^\]\0]*)\]/.exec(line);
+    const header = /^\[([^\]\0]*)\]/.exec(policyLine);
     if (header) {
       const rawSection = header[1].trim();
       section = stripInvisibleAll(trimBomEdge(header[1])).trim();
-      if (section !== rawSection) changed = true;
+      if (section !== rawSection || policyLine !== line) changed = true;
       corruptSection = false;
-    } else if (line.startsWith('[')) {
+    } else if (policyLine.startsWith('[')) {
       // Never leave the previous section active after a malformed or unclosed header.
       section = '';
       corruptSection = true;
@@ -194,18 +263,21 @@ export function filterStockConfig(name, text, overridden) {
     const chained = line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*|\/\/[^=&]*)?$/i.test(line);
     // Keep existing native preferences. The stock mount table is authoritative.
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
-    const suspectMatch = !key ? /^([^=]+)=/.exec(line)?.[1] : undefined;
+    const suspectMatch = !key ? /^([^=]+)=/.exec(policyLine)?.[1] : undefined;
     const suspectKey = suspectMatch
-      ? stripFilterTrailing(suspectMatch.replace(leadingFilterInvisible, '').replace(/^["']+/, ''), true, true)
+      ? stripFilterTrailing(stripFilterLeading(suspectMatch, true), true, true)
       : undefined;
     const normalizedSuspect = suspectKey ? stripInvisibleAll(suspectKey).trim() : undefined;
     const matchKey = key ?? (normalizedSuspect && /^[a-z0-9_]+$/i.test(normalizedSuspect) ? normalizedSuspect : undefined);
+    const altSuspect = !matchKey && suspectKey ? stripInvisibleAll(stripFilterLeading(suspectKey, true, true)).trim() : undefined;
+    const altKey = altSuspect && /^[a-z0-9_]+$/i.test(altSuspect) ? altSuspect : undefined;
     const sectionKey = section?.toLowerCase();
     const hasUnsafePath = hasUnsafePathValue(line);
     if (isForbiddenKey(sectionKey, matchKey) ||
+        (altKey && isForbiddenKey(sectionKey, altKey)) ||
         hasUnsafePath ||
         overridden?.(section, matchKey) ||
-        line.startsWith('.') ||
+        policyLine.startsWith('.') ||
         chained || line.includes('\0')) {
       changed = true;
       continue;
@@ -221,7 +293,7 @@ export function mapStockRestore(path, bytes) {
   const parts = [];
   let escaped = false;
   for (const rawSeg of path.replaceAll('\\', '/').split('/')) {
-    let seg = stripFilterEdges(rawSeg);
+    let seg = stripFilterEdges(stripBidiFormat(rawSeg));
     if (seg && seg !== '.' && seg !== '..' && /[^.]/.test(seg)) seg = stripFilterTrailing(seg, true, false, true);
     if (!seg || seg === '.') continue;
     if (seg === '..') {
