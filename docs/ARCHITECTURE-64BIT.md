@@ -317,7 +317,7 @@ Additional standalone utilities in `tools/`:
 
 Open `/native/#graphics` in a fresh tab or reload that link. The chooser runs before
 the native client takes focus. Select **Installed settings** or press Escape to
-keep the normal launch. **Remastered terrain** applies to one launch. Going
+keep the normal launch. Either HD profile applies to one launch. Going
 directly to `/native/` skips the chooser and the optional probe entirely.
 
 The gateway checks the selected HD catalog for a mounted HD archive and the
@@ -330,6 +330,15 @@ passes `@hd_environment.cfg` last. The profile sets terrain blending, normals,
 material filtering, sky fill, fog and a 16× anisotropy request. Actual filtering
 depends on the device. Native saved preferences may override individual controls.
 
-Historical Preservation never requests the preset. Neither mode restores a
+**HD materials & lighting** extends the same terrain settings with 23 optional
+switches for surface response, foliage, masonry, windows and lamps. A compatible
+build must contain the setting names and the matching material shader. The
+launcher requests `/native/materials.cfg` only when that profile is selected.
+It checks the terrain prefix and the full switch list before startup. Changed
+or incomplete settings stop the launch. Reload to check the build again.
+Values outside the preset, including a custom `farAnisotropicLighting`, carry
+through. Presence of shader code alone cannot verify the result on screen.
+
+Historical Preservation never requests either preset. Neither mode restores a
 saved file over the reserved name. The launch leaves `nextgen.cfg`, camera,
 bloom, post-processing and display resolution untouched.

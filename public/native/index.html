@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SWG native client</title>
 <link rel="stylesheet" href="/native/native.css">
 <script type="module" src="/native/native-boot.mjs"></script>
@@ -11,7 +12,7 @@
 <p id="status" role="status">Loading the native client…</p>
 <dialog id="graphics" aria-labelledby="graphics-title" aria-describedby="graphics-note">
   <p class="eyebrow">SWG Source &nbsp; / &nbsp; Native client</p>
-  <h1 id="graphics-title">Terrain detail</h1>
+  <h1 id="graphics-title">Scene detail</h1>
   <p id="graphics-note">Choose a profile for this launch. Your saved settings stay in place.</p>
   <button type="button" id="terrain-current" autofocus>
     <strong>Installed settings</strong>
@@ -19,6 +20,10 @@
   </button>
   <button type="button" id="terrain-hd" disabled>
     <strong>Remastered terrain</strong>
-    <span>Blend terrain layers, tune outdoor lighting and request 16× texture filtering. May lower frame rate.</span>
+    <span>Blend ground textures, adjust outdoor lighting and request 16× filtering.</span>
+  </button>
+  <button type="button" id="materials-hd" disabled>
+    <strong>HD materials &amp; lighting</strong>
+    <span>Include remastered terrain and add light through leaves, stone relief and window highlights. May lower frame rate.</span>
   </button>
 </dialog>

@@ -387,36 +387,63 @@ const TERRAIN_CFG = 'hd_environment.cfg';
 
 // Only the explicit graphics page pauses startup. No query string, saved
 // preference, or game-folder cfg can silently enable this launch override.
-async function chooseTerrain(doc, config, catalog, notice) {
+async function chooseEnvironment(doc, config, catalog, notice) {
   if (doc.location?.hash !== '#graphics') return null;
   const panel = doc.getElementById('graphics');
   const current = doc.getElementById('terrain-current');
   const enhanced = doc.getElementById('terrain-hd');
   const note = doc.getElementById('graphics-note');
-  let preset = null;
+  const materials = doc.getElementById('materials-hd');
+  let preset = null, supported = false;
+  const request = name => fetch(BASE + name, { mode: 'same-origin', credentials: 'omit',
+    cache: 'no-store', redirect: 'error', headers: { 'X-SWG-Boot': config.bootId } });
   if (config.edition === 'hd' && config.memory64 === true && catalog?.edition === 'hd') {
-    const r = await fetch(BASE + 'terrain.cfg', { mode: 'same-origin', credentials: 'omit',
-      cache: 'no-store', redirect: 'error', headers: { 'X-SWG-Boot': config.bootId } });
+    const r = await request('terrain.cfg');
     if (r.ok) {
       preset = new Uint8Array(await r.arrayBuffer());
       if (!preset.length || preset.length > 1024) throw Error('Invalid native terrain profile.');
+      supported = r.headers.get('X-SWG-Materials') === '1';
     } else if (r.status !== 404) throw Error('Cannot confirm the current terrain profile. Reload the page.');
   }
   enhanced.disabled = !preset;
+  materials.disabled = !supported;
+  if (preset && !supported) note.textContent = 'This HD build supports remastered terrain only. Your saved settings stay in place.';
   if (!preset) note.textContent = config.edition === 'historical'
-    ? 'Historical Preservation uses original terrain settings. Select HD Remaster to change terrain detail.'
+    ? 'Historical Preservation keeps the original graphics. Switch to HD Remaster to use enhanced profiles.'
     : 'Enhanced terrain needs a compatible 64-bit client and mounted HD archives.';
   if (notice) note.textContent = (note.textContent ?? '') + notice;
   panel.returnValue = '';
   current.onclick = () => panel.close('installed');
   enhanced.onclick = () => panel.close('terrain');
-  return new Promise(resolve => {
+  materials.onclick = () => panel.close('materials');
+  const choice = await new Promise(resolve => {
     panel.addEventListener('close', () => {
-      current.onclick = enhanced.onclick = null;
-      resolve(panel.returnValue === 'terrain' ? preset : null);
+      current.onclick = enhanced.onclick = materials.onclick = null;
+      resolve(panel.returnValue);
     }, { once: true });
     panel.showModal();
   });
+  if (choice === 'terrain') return preset;
+  if (choice !== 'materials' || !supported) return null;
+
+  // Only retrieve the extended profile on explicit selection. Verify it
+  // extends the same terrain bytes and contains only the approved switches.
+  const r = await request('materials.cfg');
+  if (!r.ok || r.headers.get('X-SWG-Materials') !== '1')
+    throw Error('Cannot confirm the current HD materials profile. Reload the page.');
+  const full = new Uint8Array(await r.arrayBuffer());
+  const suffix = new TextEncoder().encode([
+    'remasterBump', 'remasterBrdf', 'remasterLighting', 'sceneRadiance',
+    'farProgramLighting', 'leafTransmission', 'leafContinuity', 'surfaceResponse',
+    'canopyLighting', 'leafProjectedLobe', 'stockMaterialFeatures', 'mipRoughness',
+    'surfaceMaskFiltering', 'masonryIrradiance', 'masonryFilter', 'masonryInteriors',
+    'windowIrradiance', 'signedMasonrySky', 'masonryRelief', 'masonryLedgeGuard',
+    'masonryDistrictTrim', 'masonryDistricts', 'lampEmissionShoulder',
+  ].map(key => key + '=1\n').join(''));
+  if (full.length > 1024 || full.length !== preset.length + suffix.length ||
+      preset.some((b, i) => b !== full[i]) || suffix.some((b, i) => b !== full[preset.length + i]))
+    throw Error('Invalid native materials profile. Reload the page.');
+  return full;
 }
 
 export async function boot(doc = document) {
@@ -454,7 +481,7 @@ export async function boot(doc = document) {
     : null;
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
-  const terrain = await chooseTerrain(doc, config, catalog, notice);
+  const terrain = await chooseEnvironment(doc, config, catalog, notice);
   if (terrain) await confirmSelection();
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
   // #canvas is the HWND: the only visible, focusable element. In present=draw the

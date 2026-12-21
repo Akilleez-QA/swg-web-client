@@ -9,7 +9,8 @@ body { display: flex; flex-direction: column; }
 #status.error { color: #f88; }
 
 #graphics {
-  box-sizing: border-box; width: min(29rem, 94vw); padding: clamp(1rem, 4vw, 2rem);
+  box-sizing: border-box; width: min(33rem, 94vw); padding: clamp(1rem, 4vw, 2rem);
+  max-height: 94vh; max-height: 94dvh; overflow: auto; overscroll-behavior: contain;
   color: #f5f5ef; background: #101c27; border: 1px solid #475765;
   border-radius: 1rem; box-shadow: 0 1rem 4rem #0008; color-scheme: dark;
 }
@@ -25,4 +26,10 @@ body { display: flex; flex-direction: column; }
 #graphics button strong { display: block; margin-bottom: .35rem; font-size: 1.06rem; }
 #graphics button:enabled:hover { background: #253643; border-color: #f6c678; }
 #graphics button:focus-visible { outline: 2px solid #f6c678; outline-offset: 2px; }
-#graphics button:disabled { opacity: .62; cursor: default; }
+#graphics button:disabled { opacity: .65; cursor: default; }
+@media (max-height: 580px) {
+  #graphics { padding: 1rem; }
+  #graphics .eyebrow { margin-bottom: .5rem; }
+  #graphics h1 { font-size: 1.35rem; }
+  #graphics button { padding: .7rem; margin-top: .6rem; }
+}

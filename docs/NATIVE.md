@@ -103,9 +103,11 @@ into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed arc
 HD starts with `-- @custom.cfg @remaster_gfx.cfg` and appends `@nextgen.cfg` when present.
 For anisotropic filtering, the last `[NextGen/Renderer]` setting wins. For example,
 `anisotropyLevel=4` in `nextgen.cfg` overrides `anisotropyLevel=16` in `remaster_gfx.cfg`.
-To request 16× filtering for one launch, open `/native/#graphics` and select **Remastered terrain**
-on a supported HD build. This also applies [terrain and lighting settings](ARCHITECTURE-64BIT.md#optional-native-terrain-profile).
-Choose **Installed settings** to keep your existing preferences. Actual filtering depends on the device.
+Open `/native/#graphics` for [one-launch graphics profiles](ARCHITECTURE-64BIT.md#optional-native-terrain-profile).
+**Remastered terrain** requests 16× filtering, ground blending and outdoor lighting.
+**HD materials & lighting** adds foliage, building surfaces, window and lamp lighting on compatible builds.
+Actual filtering and frame rate depend on the device. Choose **Installed settings** or press Escape to
+keep your existing preferences. Historical Preservation skips both enhanced profiles.
 
 Historical starts with `--` and appends `@historical.cfg` when the gateway supplies the stock mount list.
 A build without the archive
