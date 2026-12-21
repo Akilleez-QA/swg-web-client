@@ -88,8 +88,13 @@ const files = new Map([
 async function readBody(req, limit) {
   const declared = req.headers['content-length'];
   if (declared !== undefined) {
+    if (typeof declared !== 'string' || !/^\d+$/.test(declared)) {
+      const err = new LoginError('invalid');
+      err.closeConnection = true;
+      throw err;
+    }
     const declaredLen = Number(declared);
-    if (!Number.isSafeInteger(declaredLen) || declaredLen < 0 || declaredLen > limit) {
+    if (!Number.isSafeInteger(declaredLen) || declaredLen > limit) {
       const err = new LoginError('invalid');
       err.closeConnection = true;
       throw err;
@@ -126,7 +131,8 @@ function streamWorld(res, ticket, target, release, assets) {
   function emit(event) {
     if (res.destroyed || res.writableEnded) return;
     if (res.writableLength > 1024 * 1024) return res.destroy();
-    res.write(JSON.stringify(event) + '\n');
+    try { res.write(JSON.stringify(event) + '\n'); }
+    catch { res.destroy(); }
   }
   const world = new World(ticket, emit, reason => {
     clearInterval(heartbeat);
@@ -134,11 +140,17 @@ function streamWorld(res, ticket, target, release, assets) {
     emit({ type: 'end', reason });
     if (!res.destroyed && !res.writableEnded) res.end();
   }, assets);
-  res.writeHead(200, {
-    'Content-Type': 'application/x-ndjson; charset=utf-8',
-    'X-World-Session': key,
-    'X-Accel-Buffering': 'no',
-  });
+  try {
+    res.writeHead(200, {
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'X-World-Session': key,
+      'X-Accel-Buffering': 'no',
+    });
+  } catch {
+    ticket.token.fill(0);
+    release();
+    return;
+  }
   res.on('close', () => world.close());
   heartbeat = setInterval(() => emit({ type: 'heartbeat' }), 10000);
   heartbeat.unref?.();
@@ -201,7 +213,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         for (const [k, v] of Object.entries(nativeHeaders(address.port))) res.setHeader(k, v);
       }
     };
-    if (req.socket.remoteAddress !== '127.0.0.1') {
+    if (req.socket?.remoteAddress !== '127.0.0.1') {
       applyNativeHeaders();
       return json(403, { error: 'origin' });
     }
@@ -240,7 +252,8 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       if (hasDuplicateContentType(req)) return json(400, { error: 'invalid' });
       if (req.headers.origin !== 'http://' + local ||
           (site !== undefined && site !== 'same-origin') ||
-          req.headers['content-type']?.split(';')[0] !== 'application/json') {
+          typeof req.headers['content-type'] !== 'string' ||
+          req.headers['content-type'].split(';')[0] !== 'application/json') {
         return json(403, { error: 'origin' });
       }
       const data = await readBody(req, req.url === '/api/action' ? 12288 : 2048);

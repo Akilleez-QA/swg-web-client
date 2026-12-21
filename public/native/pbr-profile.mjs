@@ -551,7 +551,9 @@ export function createPbrProfileResolver(sidecar) {
       .sort((a, b) => {
         const pa = ownProp(a, 'priority');
         const pb = ownProp(b, 'priority');
-        return (isFiniteNum(pa) ? pa : 999) - (isFiniteNum(pb) ? pb : 999);
+        const aP = isFiniteNum(pa) ? pa : 999;
+        const bP = isFiniteNum(pb) ? pb : 999;
+        return aP < bP ? -1 : aP > bP ? 1 : 0;
       });
 
     for (const rule of sorted) {
@@ -673,7 +675,9 @@ export function createPbrProfileResolver(sidecar) {
     const rawShaderTags = ownProp(opts, 'shaderTags');
     if (Array.isArray(rawShaderTags)) {
       const seenTags = new Set();
-      for (const rawTag of rawShaderTags) {
+      for (let ti = 0; ti < rawShaderTags.length; ti += 1) {
+        if (!Object.hasOwn(rawShaderTags, ti)) continue;
+        const rawTag = rawShaderTags[ti];
         const tag = safeStr(rawTag).toUpperCase().trim();
         if (!tag || seenTags.has(tag) || !Object.hasOwn(tagHints, tag)) continue;
         seenTags.add(tag);
@@ -749,9 +753,10 @@ export function createPbrProfileResolver(sidecar) {
         }
         const rAlpha = ownProp(rule, 'alphaCutout');
         const rBlend = ownProp(rule, 'blendModeHint');
-        if (!blendApplied && (rAlpha === true || typeof rBlend === 'string')) {
+        const hasValidBlend = typeof rBlend === 'string' && VALID_BLEND_MODES.includes(rBlend);
+        if (!blendApplied && (rAlpha === true || hasValidBlend)) {
           if (rAlpha === true) profile.alphaCutout = true;
-          if (typeof rBlend === 'string' && VALID_BLEND_MODES.includes(rBlend)) {
+          if (hasValidBlend) {
             profile.blendModeHint = rBlend;
           }
           blendApplied = true;

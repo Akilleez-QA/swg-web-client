@@ -173,7 +173,7 @@ export function createFootstepResolver(footstepMap) {
   const rawPrefixLookup = ownProp(fm, 'prefix_lookup');
   const prefixLookup = isPlainObject(rawPrefixLookup) ? rawPrefixLookup : {};
   const prefixEntries = Object.entries(prefixLookup)
-    .filter(([pfx]) => pfx.length > 0)
+    .filter(([pfx, clsName]) => pfx.length > 0 && typeof clsName === 'string' && clsName.length > 0)
     .sort((a, b) => b[0].length - a[0].length);
 
   function resolveTexture(texturePath) {
@@ -186,7 +186,7 @@ export function createFootstepResolver(footstepMap) {
       const cls = classes[clsName];
       if (!isPlainObject(cls)) continue;
       const excludes = Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
-      if (excludes.some((ex) => typeof ex === 'string' && base.includes(ex))) continue;
+      if (excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex))) continue;
       const prefixes = Array.isArray(ownProp(cls, 'texture_prefixes')) ? cls.texture_prefixes : [];
       for (const pfx of prefixes) {
         if (typeof pfx === 'string' && base.startsWith(pfx)) return { surface: clsName, matchedBy: `prefix:${pfx}` };
@@ -202,7 +202,7 @@ export function createFootstepResolver(footstepMap) {
       if (base.startsWith(pfx)) {
         const cls = typeof clsName === 'string' && Object.hasOwn(classes, clsName) ? classes[clsName] : null;
         const excludes = cls && Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
-        const excluded = excludes.some((ex) => typeof ex === 'string' && base.includes(ex));
+        const excluded = excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex));
         if (!excluded) return { surface: clsName, matchedBy: `prefix-fallback:${pfx}` };
       }
     }
@@ -239,10 +239,12 @@ export function createFootstepResolver(footstepMap) {
       return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.5;
     };
 
-    const pitchJitter = readFinite(mat, 'pitch_jitter', 0.0);
+    const pitchJitter = Math.max(0.0, readFinite(mat, 'pitch_jitter', 0.0));
     const impactGain = readFinite(mat, 'impact_gain', 1.0);
-    const lowpassHz = readFinite(mat, 'lowpass_hz', 20000.0);
-    const pitch = 1.0 + (unitRng() * 2.0 - 1.0) * pitchJitter;
+    const rawLowpass = readFinite(mat, 'lowpass_hz', 20000.0);
+    const lowpassHz = rawLowpass > 0.0 ? rawLowpass : 20000.0;
+    const rawPitch = 1.0 + (unitRng() * 2.0 - 1.0) * pitchJitter;
+    const pitch = Number.isFinite(rawPitch) ? Math.max(0.01, rawPitch) : 1.0;
     const volJitter = 0.9 + unitRng() * 0.2;
     const rawVolume = impactGain * v * volJitter;
     const scaledVolume = headroom === 0.0 ? 0.0 : rawVolume * headroom;

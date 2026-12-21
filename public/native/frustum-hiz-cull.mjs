@@ -135,7 +135,17 @@ export function mat4LookAtRH(out, eye, target, up) {
   let xz = up[0] * zy - up[1] * zx;
   len = Math.hypot(xx, xy, xz);
   if (!Number.isFinite(len) || len === 0) {
-    xx = 0; xy = 0; xz = 0;
+    // Fallback up axis orthogonal to view direction when `up` is zero, non-finite, or colinear.
+    const fx = Math.abs(zy) < 0.9 ? 0 : 1;
+    const fy = Math.abs(zy) < 0.9 ? 1 : 0;
+    const fz = 0;
+    xx = fy * zz - fz * zy;
+    xy = fz * zx - fx * zz;
+    xz = fx * zy - fy * zx;
+    len = Math.hypot(xx, xy, xz);
+  }
+  if (!Number.isFinite(len) || len === 0) {
+    xx = 1; xy = 0; xz = 0;
   } else {
     xx /= len; xy /= len; xz /= len;
   }
@@ -177,22 +187,34 @@ export function mat4Invert(out, m) {
   if (!Number.isFinite(det) || Math.abs(det) < 1e-18) return null;
   det = 1.0 / det;
 
-  out[0]  = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-  out[1]  = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-  out[2]  = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-  out[3]  = (a22 * b04 - a21 * b05 - a23 * b03) * det;
-  out[4]  = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-  out[5]  = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-  out[6]  = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-  out[7]  = (a20 * b05 - a22 * b02 + a23 * b01) * det;
-  out[8]  = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-  out[9]  = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
-  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
-  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
-  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
-  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  const r0  = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  const r1  = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  const r2  = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  const r3  = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  const r4  = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  const r5  = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  const r6  = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  const r7  = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  const r8  = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  const r9  = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  const r10 = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  const r11 = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  const r12 = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  const r13 = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  const r14 = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  const r15 = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  if (
+    !Number.isFinite(r0)  || !Number.isFinite(r1)  || !Number.isFinite(r2)  || !Number.isFinite(r3)  ||
+    !Number.isFinite(r4)  || !Number.isFinite(r5)  || !Number.isFinite(r6)  || !Number.isFinite(r7)  ||
+    !Number.isFinite(r8)  || !Number.isFinite(r9)  || !Number.isFinite(r10) || !Number.isFinite(r11) ||
+    !Number.isFinite(r12) || !Number.isFinite(r13) || !Number.isFinite(r14) || !Number.isFinite(r15)
+  ) {
+    return null;
+  }
+  out[0]  = r0;  out[1]  = r1;  out[2]  = r2;  out[3]  = r3;
+  out[4]  = r4;  out[5]  = r5;  out[6]  = r6;  out[7]  = r7;
+  out[8]  = r8;  out[9]  = r9;  out[10] = r10; out[11] = r11;
+  out[12] = r12; out[13] = r13; out[14] = r14; out[15] = r15;
   return out;
 }
 
@@ -431,7 +453,7 @@ export class HiZPyramid {
    * @param {number} [options.maxLevels=16]
    */
   constructor(width, height, baseDepth = null, options = {}) {
-    if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
+    if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0 || !Number.isSafeInteger(width * height)) {
       throw new RangeError(`Invalid Hi-Z dimensions: ${width}x${height}`);
     }
     const opts = options ?? {};
@@ -571,19 +593,21 @@ export class HiZPyramid {
     const y1 = Math.min(h - 1, level >= 31 ? 0 : mip0Y1 >> shift);
 
     const rev = this.reversedZ;
-    let acc = data[y0 * w + x0];
+    let acc = NaN;
     let samples = 0;
     for (let y = y0; y <= y1; y++) {
       const rowOffset = y * w;
       for (let x = x0; x <= x1; x++) {
         const v = data[rowOffset + x];
-        if (rev ? v < acc : v > acc) {
+        samples++;
+        if (!Number.isFinite(v)) continue;
+        if (Number.isNaN(acc) || (rev ? v < acc : v > acc)) {
           acc = v;
         }
-        samples++;
       }
     }
-    return { depth: acc, level, samples, x0, x1, y0, y1 };
+    const depth = Number.isNaN(acc) ? (rev ? 0.0 : 1.0) : acc;
+    return { depth, level, samples, x0, x1, y0, y1 };
   }
 }
 
@@ -627,6 +651,12 @@ export function projectAabbToScreenRect(
         const ndcX = tmp[0] * invW;
         const ndcY = tmp[1] * invW;
         const ndcZ = tmp[2] * invW;
+        if (
+          !Number.isFinite(invW) ||
+          (Number.isFinite(w) && (!Number.isFinite(ndcX) || !Number.isFinite(ndcY) || !Number.isFinite(ndcZ)))
+        ) {
+          return { valid: false, behindNear: true, offscreen: false };
+        }
 
         if (ndcZ < -1.0) {
           // Straddles WebGL2 near clip plane (NDC z < -1).
@@ -679,6 +709,7 @@ export function testAabbHiZ(
   options = {},
 ) {
   const { depthBias = DEFAULT_HIZ_DEPTH_BIAS, nearWEps = DEFAULT_NEAR_W_EPS } = options ?? {};
+  const bias = Number.isFinite(depthBias) ? Math.max(0.0, depthBias) : DEFAULT_HIZ_DEPTH_BIAS;
   const rev = hizPyramid.reversedZ;
   const rect = projectAabbToScreenRect(
     viewProj, minX, minY, minZ, maxX, maxY, maxZ,
@@ -694,8 +725,8 @@ export function testAabbHiZ(
 
   const query = hizPyramid.queryMaxDepth(rect.minU, rect.minV, rect.maxU, rect.maxV);
   const occluded = rev
-    ? rect.nearestDepth < query.depth - depthBias
-    : rect.nearestDepth > query.depth + depthBias;
+    ? rect.nearestDepth < query.depth - bias
+    : rect.nearestDepth > query.depth + bias;
 
   return {
     occluded,
@@ -747,11 +778,12 @@ export function estimateSpherePixelDiameter(camPos, cx, cy, cz, radius, projecti
   if (Number.isNaN(radius)) return Infinity;
   const r = Math.max(0, radius);
   if (r === 0) return 0;
+  if (!Number.isFinite(r)) return Infinity;
   if (!Number.isFinite(projection?.viewportHeightPx) || projection.viewportHeightPx <= 0) return Infinity;
 
   if (projection.isOrtho) {
     const orthoH = projection.orthoHeightWorld;
-    if (!(orthoH > 0)) return Infinity;
+    if (!Number.isFinite(orthoH) || !(orthoH > 0)) return Infinity;
     return (2.0 * r / orthoH) * projection.viewportHeightPx;
   }
 
@@ -760,13 +792,15 @@ export function estimateSpherePixelDiameter(camPos, cx, cy, cz, radius, projecti
   const dz = cz - camPos[2];
   const distSq = dx * dx + dy * dy + dz * dz;
   const rSq = r * r;
-  if (!Number.isFinite(distSq) || !Number.isFinite(rSq)) {
+  const margin = Number.isFinite(projection.offAxisMargin) && projection.offAxisMargin >= 1.0
+    ? projection.offAxisMargin
+    : 1.0;
+  if (!Number.isFinite(distSq) || !Number.isFinite(rSq) || (distSq === 0 && (dx !== 0 || dy !== 0 || dz !== 0))) {
     const dist = Math.hypot(dx, dy, dz);
     if (!Number.isFinite(dist) || dist <= r) return Infinity;
     const tanHalfFovY = Math.tan(projection.fovYRadians * 0.5);
     if (!(tanHalfFovY > 0) || !Number.isFinite(tanHalfFovY)) return Infinity;
     const focalPx = (0.5 * projection.viewportHeightPx) / tanHalfFovY;
-    const margin = projection.offAxisMargin ?? 1.0;
     const ratio = r / dist;
     return 2.0 * focalPx * (ratio / Math.sqrt(Math.max(0, 1.0 - ratio * ratio))) * margin;
   }
@@ -780,7 +814,6 @@ export function estimateSpherePixelDiameter(camPos, cx, cy, cz, radius, projecti
   }
   const focalPx = (0.5 * projection.viewportHeightPx) / tanHalfFovY;
   // Optional conservative corner multiplier (>= 1.0) to protect wide-FOV screen edges.
-  const margin = projection.offAxisMargin ?? 1.0;
   return 2.0 * focalPx * (r / Math.sqrt(distSq - rSq)) * margin;
 }
 
@@ -802,8 +835,17 @@ export function quantizeDepth24(distance, near, far, invert = false) {
     const q = distance === Infinity ? 0xFFFFFF : 0;
     return invert ? (0xFFFFFF - q) : q;
   }
-  const span = Math.max(1e-6, far - near);
-  const raw = (distance - near) / span;
+  if (!Number.isFinite(near) || !Number.isFinite(far)) {
+    return invert ? 0xFFFFFF : 0;
+  }
+  let span = Math.max(1e-6, far - near);
+  let raw;
+  if (!Number.isFinite(span)) {
+    const halfSpan = Math.max(1e-6, far * 0.5 - near * 0.5);
+    raw = (distance * 0.5 - near * 0.5) / halfSpan;
+  } else {
+    raw = (distance - near) / span;
+  }
   const t = Number.isNaN(raw) ? 0.0 : Math.max(0.0, Math.min(1.0, raw));
   const q = Math.round(t * 0xFFFFFF);
   return invert ? (0xFFFFFF - q) : q;
@@ -953,7 +995,7 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
 
   for (let i = 0; i < objects.length; i++) {
     const obj = objects[i];
-    const maxDist = obj.maxDistance ?? defaultMaxDistance;
+    const maxDist = Object.hasOwn(obj, 'maxDistance') && obj.maxDistance !== undefined ? obj.maxDistance : defaultMaxDistance;
 
     // 1. Distance cull
     const distRes = testDistanceCull(camera.pos, obj.cx, obj.cy, obj.cz, obj.radius, maxDist);
@@ -984,9 +1026,12 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
     }
 
     const hasAabb =
-      obj.minX !== undefined && obj.maxX !== undefined &&
-      obj.minY !== undefined && obj.maxY !== undefined &&
-      obj.minZ !== undefined && obj.maxZ !== undefined;
+      Object.hasOwn(obj, 'minX') && typeof obj.minX === 'number' &&
+      Object.hasOwn(obj, 'maxX') && typeof obj.maxX === 'number' &&
+      Object.hasOwn(obj, 'minY') && typeof obj.minY === 'number' &&
+      Object.hasOwn(obj, 'maxY') && typeof obj.maxY === 'number' &&
+      Object.hasOwn(obj, 'minZ') && typeof obj.minZ === 'number' &&
+      Object.hasOwn(obj, 'maxZ') && typeof obj.maxZ === 'number';
 
     if (hasAabb && sphereRes !== CULL_INSIDE) {
       const aabbRes = testAabbFrustum(
@@ -1024,16 +1069,16 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
     }
 
     // 5. Build 64-bit sort key
-    const renderPass = obj.renderPass ?? RENDER_PASS.OPAQUE;
-    const blendMode = obj.blendMode ?? BLEND_MODE.OPAQUE;
+    const renderPass = Object.hasOwn(obj, 'renderPass') && obj.renderPass !== undefined ? obj.renderPass : RENDER_PASS.OPAQUE;
+    const blendMode = Object.hasOwn(obj, 'blendMode') && obj.blendMode !== undefined ? obj.blendMode : BLEND_MODE.OPAQUE;
     const transparent = isTransparentKey(renderPass, blendMode);
     const depth24 = quantizeDepth24(distRes.distCenter, camera.near, camera.far, transparent);
     const sortKey = makeSortKey({
       renderPass,
       blendMode,
-      shaderId: obj.shaderId ?? 0,
-      materialId: obj.materialId ?? 0,
-      lodLevel: obj.lodLevel ?? 0,
+      shaderId: Object.hasOwn(obj, 'shaderId') && obj.shaderId !== undefined ? obj.shaderId : 0,
+      materialId: Object.hasOwn(obj, 'materialId') && obj.materialId !== undefined ? obj.materialId : 0,
+      lodLevel: Object.hasOwn(obj, 'lodLevel') && obj.lodLevel !== undefined ? obj.lodLevel : 0,
       depth24,
     });
 

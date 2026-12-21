@@ -666,7 +666,16 @@ export function validateGraphV4(
       } else {
         seenResources.add(slot.canonicalResource);
       }
-      if (!Array.isArray(slot.samplerTypes) || slot.samplerTypes.length === 0 || slot.samplerTypes.some((t) => typeof t !== 'string' || !t.trim())) {
+      let validSamplerTypes = Array.isArray(slot.samplerTypes) && slot.samplerTypes.length > 0;
+      if (validSamplerTypes) {
+        for (let si = 0; si < slot.samplerTypes.length; si++) {
+          if (!Object.hasOwn(slot.samplerTypes, si) || typeof slot.samplerTypes[si] !== 'string' || !slot.samplerTypes[si].trim()) {
+            validSamplerTypes = false;
+            break;
+          }
+        }
+      }
+      if (!validSamplerTypes) {
         errors.push({
           code: 'texture-unit-invalid-sampler-types',
           unit: slot.unit,
@@ -840,7 +849,8 @@ export function validateGraphV4(
         continue;
       }
       const seenDeps = new Set();
-      for (const dep of deps) {
+      for (let di = 0; di < deps.length; di++) {
+        const dep = Object.hasOwn(deps, di) ? deps[di] : undefined;
         if (typeof dep !== 'string' || !passById.has(dep)) {
           errors.push({
             code: 'missing-dependency',
@@ -1015,7 +1025,7 @@ export function validateGraphV4(
           const binding = isPlainObject(rawEntry) ? ownProp(rawEntry, 'binding') : rawEntry;
           const blockName = isPlainObject(rawEntry)
             ? (pickField(rawEntry, 'blockName', 'block_name') ?? null)
-            : (Array.isArray(uboBlocks) && typeof uboBlocks[idx] === 'string' ? uboBlocks[idx] : null);
+            : (Array.isArray(uboBlocks) && Object.hasOwn(uboBlocks, idx) && typeof uboBlocks[idx] === 'string' ? uboBlocks[idx] : null);
 
           if (!Number.isInteger(binding) || binding < 0 || binding >= maxUboBindings) {
             errors.push({
@@ -1088,7 +1098,7 @@ export function validateGraphV4(
       if (deg === 0) queue.push(id);
     }
     const orderNum = (p) => {
-      const o = p?.order;
+      const o = p && Object.hasOwn(p, 'order') ? p.order : undefined;
       return typeof o === 'number' && Number.isFinite(o) ? o : 0;
     };
     const sortQueue = () => queue.sort((a, b) => {
@@ -1101,12 +1111,16 @@ export function validateGraphV4(
     while (queue.length > 0) {
       const current = queue.shift();
       topologicalOrder.push(current);
+      let pushed = false;
       for (const next of dependents.get(current)) {
         const nd = indegree.get(next) - 1;
         indegree.set(next, nd);
-        if (nd === 0) queue.push(next);
+        if (nd === 0) {
+          queue.push(next);
+          pushed = true;
+        }
       }
-      sortQueue();
+      if (pushed) sortQueue();
     }
 
     if (topologicalOrder.length !== passById.size) {
@@ -1157,7 +1171,8 @@ export function validateGraphV4(
           }
           return next;
         };
-        for (const t of budget.targets) {
+        for (let ti = 0; ti < budget.targets.length; ti++) {
+          const t = Object.hasOwn(budget.targets, ti) ? budget.targets[ti] : undefined;
           const tBytes = isPlainObject(t) ? ownProp(t, 'bytes') : undefined;
           if (!isPlainObject(t) || !Number.isSafeInteger(tBytes) || tBytes < 0) {
             errors.push({
