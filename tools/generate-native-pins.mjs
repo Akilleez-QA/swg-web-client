@@ -109,11 +109,11 @@ function readSlice(path, offset, length) {
 function pinFiles(dir, rows, inputs) {
   const root = realpathSync.native(resolve(dir));
   const scratch = Buffer.allocUnsafe(1024 * 1024);
-  const stamp = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
+  const stamp = s => [s.dev, s.ino, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':');
   for (const row of rows) {
     const file = join(root, row.name);
     const before = lstatSync(file, { bigint: true });
-    if (!before.isFile() || Number(before.size) !== row.bytes || realpathSync.native(file) !== file)
+    if (!before.isFile() || before.nlink !== 1n || before.size !== BigInt(row.bytes) || realpathSync.native(file) !== file)
       throw Error('Invalid archive for whole-file pin: ' + row.name);
     inputs.add(file);
     inputs.add(`${before.dev}:${before.ino}`);
@@ -122,13 +122,13 @@ function pinFiles(dir, rows, inputs) {
       const changed = () => Error('Archive changed during whole-file pinning: ' + row.name);
       if (stamp(fstatSync(fd, { bigint: true })) !== stamp(before)) throw changed();
       const whole = createHash('sha256'), head = createHash('sha256');
-      const index = row.indexHash ? createHash('sha256') : null;
+      const index = Object.hasOwn(row, 'indexHash') && row.indexHash ? createHash('sha256') : null;
       let start, end;
       for (let pos = 0; pos < row.bytes;) {
         const n = Math.min(scratch.length, row.bytes - pos);
         for (let used = 0; used < n;) {
           const got = readSync(fd, scratch, used, n - used, pos + used);
-          if (!got) throw changed();
+          if (got <= 0) throw changed();
           used += got;
         }
         const chunk = scratch.subarray(0, n);
@@ -150,7 +150,7 @@ function pinFiles(dir, rows, inputs) {
           stamp(lstatSync(file, { bigint: true })) !== stamp(before) || realpathSync.native(file) !== file) throw changed();
       const digest = whole.digest('hex');
       if (head.digest('hex') !== row.sha256 || (index && index.digest('hex') !== row.indexHash) ||
-          (row.fileSha256 !== undefined && row.fileSha256 !== digest))
+          (Object.hasOwn(row, 'fileSha256') && row.fileSha256 !== undefined && row.fileSha256 !== digest))
         throw Error('Archive differs from existing pin: ' + row.name);
       row.fileSha256 = digest;
     } finally {
@@ -267,7 +267,23 @@ function main() {
     const existingNames = new Set();
     const mounts = args['mount-cfg'] && mountMap(args['mount-cfg']);
     if (args['base-indices']) {
-      const base = parsePins(readRegularText(args['base-indices'], MAX_PIN_FILE, 'Base indices'));
+      const baseText = readRegularText(args['base-indices'], MAX_PIN_FILE, 'Base indices');
+      let rawBase;
+      try {
+        rawBase = parseUniqueJson(baseText);
+      } catch (err) {
+        if (err instanceof SyntaxError) throw err;
+        throw Error('Base indices contains duplicate JSON keys');
+      }
+      if (Array.isArray(rawBase)) {
+        for (const row of rawBase) {
+          if (row && typeof row === 'object' && !Array.isArray(row) &&
+              ['__proto__', 'constructor', 'prototype'].some(key => Object.hasOwn(row, key))) {
+            throw Error('invalid archive pin');
+          }
+        }
+      }
+      const base = parsePins(baseText);
       // The old 26th texture and the first PBR map can both be at 85.
       // Use published archive names first, legacy custom slots otherwise.
       // Refreshing one group must retain the other and its original pins.
