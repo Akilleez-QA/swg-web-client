@@ -121,7 +121,13 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
   const ns = config?.profileNamespace;
   const hasUserFs = Boolean(Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && ns);
   if (hasUserFs) {
-    await Module.SWGUSERFS.attach({ mountpoint: '/swg', namespace: ns, inputs });
+    const options = { mountpoint: '/swg', namespace: ns, inputs };
+    // Reserved names may be staged this launch, but never replace those
+    // inputs with a prior save from the profile. Keep HD options writable.
+    if (config.edition === 'historical')
+      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'];
+    if (config.edition === 'hd') options.ignoredRootNames = ['historical.cfg'];
+    await Module.SWGUSERFS.attach(options);
     if (typeof screenshots?.attachToUserFs === 'function') {
       screenshots.attachToUserFs(Module.SWGUSERFS);
     }
