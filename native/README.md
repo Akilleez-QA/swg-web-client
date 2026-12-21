@@ -119,6 +119,12 @@ freeze, and holds SOE-derived files (regenerating `HELD.md`). Commit messages sa
 sync unless they are made in the lab as well; the files listed as fork-owned in the sync script (this README,
 `.gitignore`, `localize-paths.sh`, `third_party/fetch-third-party.sh`, `stlport/MODIFIED.txt`) are never overwritten.
 
+## Credits
+
+The miniaudio/WebAudio replacement for Miles (`replacement/clientAudio`, including `GameAudio.cpp`/`GameAudio.h` and
+`heron-tools/`) and the FFmpeg Bink movie path build on Heron's work in SWG-Source/client-tools
+(`feature/win32-audio`). Those files keep Heron's original headers and attribution.
+
 ## Licences
 
 `stlport/` keeps its licence (in `stlport/README`, "LEGALESE") and the original notices in every file. The third-party
