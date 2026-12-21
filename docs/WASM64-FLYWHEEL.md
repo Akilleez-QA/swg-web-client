@@ -1,0 +1,161 @@
+# 64-bit HD Remaster fork workflow
+
+This guide covers the local verification, shipping, pin-generation, and runtime contracts for the
+`Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For the general `/native/` route design and
+display modes, see [NATIVE.md](NATIVE.md).
+
+## Quick commands
+
+All scripts are defined in `package.json` and target Node `>=24`:
+
+| Command | Script | Purpose |
+|---|---|---|
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Run the repository unit and integration test suite. |
+| `npm run flywheel` | `node tools/flywheel-eval.mjs` | Run the CPU-only flywheel gate suite (tests, live `/native/` probe, remote safety check, optional pin validation) and write a scorecard report. |
+| `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Verify `origin=no_push`, optionally commit dirty changes (`-m "<message>"`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `fork/main` and `fork/hd-remaster-64bit`. |
+| `npm run pins` | `node tools/generate-native-pins.mjs` | Generate and validate `indices.json` and `loose.json` pin sidecars for the `SWG_NATIVE_APP` directory. |
+
+### Flywheel evaluator (`tools/flywheel-eval.mjs`)
+
+The evaluator forces CPU-only execution (`CUDA_VISIBLE_DEVICES=""`, `HIP_VISIBLE_DEVICES=""`,
+`LIBGL_ALWAYS_SOFTWARE=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa`) and executes four gates:
+
+1. `tests` — runs `test/*.test.js` with `node --test --test-isolation=none`.
+2. `nativeProbe` — starts `gateway()` on loopback with synthetic HD fixtures (`present: 'draw'`)
+   and verifies `/native/` (`200`, COOP/COEP headers), `/native/native-boot.mjs` (`userfs+idbfs`),
+   `/native/native.css` (`#stage` uses `height: 100vh`), `/native/config.json` (`edition: 'hd'`,
+   per-edition `profileNamespace`, `@nextgen.cfg` auto-arg), and `/native/archive/manifest`
+   (`200`, 4 loose root entries).
+3. `remotes` — runs `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
+4. `pins` — when `--indices` or `--loose` is supplied, validates each file with `parsePins()` or
+   `validateLoose()` from `lib/native-app.js`.
+
+Optional flags: `--report <file>` (defaults to gitignored `.local/flywheel/latest.json`),
+`--reports <dir>`, `--counts <file>`, `--indices <file>`, and `--loose <file>`. Each run also
+appends a summary line to `history.jsonl` beside the report.
+
+### Shipping helper (`tools/flywheel-ship.mjs`)
+
+```sh
+npm run flywheel:ship -- -m "Describe the change"
+```
+
+Pass `-m` or `--message` when the working tree has uncommitted changes; otherwise the helper expects
+a clean tree. It fetches `fork`, rebases onto `fork/main` if needed (aborting cleanly on conflict),
+runs `tools/flywheel-eval.mjs`, updates local branch `local/akilleez-flywheel`, and pushes both
+`fork/main` and `fork/hd-remaster-64bit`. If a concurrent push causes a non-fast-forward rejection,
+it retries up to 3 times by fetching, rebasing onto `fork/main`, and re-running the evaluator before
+pushing again.
+
+### Pin generator (`tools/generate-native-pins.mjs`)
+
+Generates sidecar manifests strictly validated against `parsePins()` and `validateLoose()` in
+`lib/native-app.js`:
+
+```sh
+npm run pins -- --base-indices <file> --hd-dir <dir> --pbr-dir <dir> --out-indices <file>
+npm run pins -- --loose-dir <dir> --out-loose <file>
+```
+
+Supported flags: `--base-indices`, `--hd-dir`, `--pbr-dir`, `--mount-cfg`, `--out-indices`,
+`--loose-dir`, and `--out-loose`.
+
+- Validates regular files (opening TRE reads with `O_NOFOLLOW` and checking `lstat` on loose root
+  files), `EERT5000` magic, 36-byte header SHA-256, and index block SHA-256.
+- Validates the 4 fixed-size HD root loose files: `defaultLights.iff` (24 bytes),
+  `footstep_surface_map.json` (22926 bytes), `pbr_materials.json` (27316 bytes), and
+  `reverb_zones.json` (2733894 bytes).
+- When `lib/native-app.js` loads `indices.json` and `loose.json` from `SWG_NATIVE_APP`, it rejects
+  symlinks, empty files, and sidecars larger than 512 KiB; neither file is exposed in the public
+  app allow-list.
+
+## Native endpoints
+
+Routes are enabled only when `SWG_NATIVE_APP` (or `--native-app`) is set and `--preview-only` is
+off (`server.js` wires `createNativeApp()` with `udpStats: () => relay?.stats() ?? null`).
+Every `/native/` response enforces loopback GET-only access (`127.0.0.1`), exact `Host`, `Origin`,
+and `Sec-Fetch-Site` validation, COOP `same-origin`, COEP `require-corp`, CORP `same-origin`,
+`nosniff`, `no-referrer`, `private, no-store`, and a strict CSP allowing `'wasm-unsafe-eval'` and
+same-origin WebSocket relay connections.
+
+| Endpoint | Source | Behavior |
+|---|---|---|
+| `/native/` | `public/native/index.html` | Serves the native client page (`#canvas` HWND and hidden `#draw` for `SWG_NATIVE_PRESENT=draw`). Bare `/native` returns `308` to `/native/`. |
+| `/native/config.json` | `lib/native-app.js` | Returns launch metadata and commits/mints `bootId` for the current game selection (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`). Returns `{ ready: false, edition: null, profileNamespace: null }` when no folder is ready. |
+| `/native/status.json` | `lib/native-app.js` | Read-only launch snapshot with the same core fields (using `archivesConfigured` instead of `archives`) without minting or advancing `bootId`. |
+| `/native/udp-stats.json` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only loopback UDP relay counters: `activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`, `bytesOut`, `droppedPackets`, `rejectedOrigins`. |
+| `/native/native-haptics.mjs` | `public/native/haptics.mjs` | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()`. Accepts options object or positional `(index, weakMagnitude, strongMagnitude, durationMs)`, caps duration at `5000` ms, and calls `stopAll()` on exit, abort, and `pagehide`. |
+| `/native/native-screenshots.mjs` | `public/native/screenshots.mjs` | Attaches to `Module.SWGUSERFS.onFileWritten` for `/swg/screenshots/<safe>.{tga,bmp,jpg,jpeg}`, copies bytes out of heap/`SharedArrayBuffer` views, records a bounded metadata ring (default `32`), and triggers a detached `<a download>` without overlaying `#canvas`. |
+| `/native/archive/*` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` (`403` otherwise). `/native/archive/manifest` returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs and optional `X-Swg-Boot` check. `/native/archive/<id>` requires a single explicit `Range: bytes=a-b` (`b - a < 524288`, max 512 KiB), returns `206` with `Content-Range`, `416` on invalid range, `404` on unknown ID, and `409` if file identity (`dev`/`ino`/`size`/`mtimeNs`/`ctimeNs`) or game selection changed. |
+
+Also served under `/native/`: `/native/native-boot.mjs` (`public/native/boot.mjs`),
+`/native/native.css` (`public/native/native.css`), `/native/cfg/<name>` (allow-listed loose cfgs up
+to 1 MiB, optional `Range` and `X-Swg-Boot`), and allow-listed `*.mjs`/`*.js`/`*.wasm` files from
+`SWG_NATIVE_APP`.
+
+## Per-edition profile layout and `@nextgen.cfg`
+
+- **Namespace derivation:** `lib/native-app.js` derives an opaque per-edition namespace as
+  `swg-v1-<edition>-<sha256(realpath(folder))[0..12]>`. Local filesystem paths never leave the
+  gateway, and `historical` and `hd` installs (or separate game folders) stay isolated.
+- **`SWGUSERFS` at `/swg`:** When `Module.SWGUSERFS.attach` and `profileNamespace` are present,
+  `attachUserProfile()` in `public/native/boot.mjs` attaches `SWGUSERFS`
+  (`native/platform/wasm/userfs/library_swg_userfs.js`) at `/swg` with `namespace: profileNamespace`
+  and the fetched cfg `inputs`. `SWGUSERFS` persists client writes to IndexedDB, preserves
+  case-insensitive NTFS-style lookups, bumps `swg_userfs_generation` for `OsFile`, and hosts the
+  `native-screenshots.mjs` `onFileWritten` hook.
+- **`IDBFS` at `/profile-<ns>`:** When `Module.IDBFS` and `FS.symlink` are available with a
+  `profileNamespace`, `attachUserProfile()` creates `/profile-<profileNamespace>`, mounts `IDBFS`
+  there, and symlinks `/profile` to `/profile-<profileNamespace>` so registry data persists per
+  edition without sharing a global `/profile` store. Without `FS.symlink` or a namespace, it falls
+  back to mounting `IDBFS` directly at `/profile`. Both stores sync in before `callMain()` and flush
+  on exit and `pagehide`.
+- **Boot telemetry:** `public/native/boot.mjs` records stage timings, `profileMode`
+  (`userfs+idbfs`, `userfs`, or `idbfs`), `edition`, `present`, `memory64`, `archiveCount`, and
+  `cfgCount` on `globalThis.__swgBootTelemetry` with allow-listed fields only.
+- **`@nextgen.cfg` HD auto-arg:** `historical` launches pass `['--']` and expose only the 6 stock
+  cfgs (`client.cfg`, `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`). `hd`
+  launches add `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list, start with
+  `['--', '@custom.cfg', '@remaster_gfx.cfg']`, and automatically append `'@nextgen.cfg'` whenever
+  `nextgen.cfg` exists in the selected folder. `checkLaunch()` and `sameLaunch()` enforce this
+  contract before `callMain()`, and `X-Swg-Boot` pins manifest and cfg fetches to the same `bootId`.
+
+## Upstream safety contract (`origin=no_push`)
+
+The fork must never push to upstream `Cekis/swg-web-client`:
+
+```text
+origin  https://github.com/Cekis/swg-web-client.git (fetch)
+origin  no_push (push)
+fork    https://github.com/Akilleez-QA/swg-web-client.git (fetch)
+fork    https://github.com/Akilleez-QA/swg-web-client.git (push)
+```
+
+To verify or restore the push lock locally:
+
+```sh
+git remote set-url --push origin no_push
+```
+
+Both automation checks enforce this contract:
+
+- `tools/flywheel-remotes.mjs` inspects every effective push URL across all remotes (including
+  secondary `pushurl` entries) and passes only when at least one remote targets
+  `Akilleez-QA/swg-web-client` and every other remote push URL is `no_push`.
+- `tools/flywheel-ship.mjs` refuses to run unless `git remote get-url --push origin` is exactly
+  `no_push` and `fork` pushes to `https://github.com/Akilleez-QA/swg-web-client` (with optional
+  `.git`).
+
+## Verification
+
+Relevant test files in `test/` cover these contracts: `flywheel-eval.test.js`,
+`flywheel-remotes.test.js`, `generate-native-pins.test.js`, `native-app.test.js`,
+`native-archive-ranges.test.js`, `native-boot-race.test.js`, `native-boot-telemetry.test.js`,
+`native-config-matrix.test.js`, `native-haptics.test.js`, `native-haptics-bridge.test.js`,
+`native-launch.test.js`, `native-memory64.test.js`, `native-pins.test.js`,
+`native-route-security.test.js`, `native-screenshots.test.js`, `native-snapshot.test.js`,
+`native-status.test.js`, `native-udp-stats.test.js`, `udp-relay.test.js`, and
+`udp-relay-metrics.test.js`.
+
+For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as
+documented in [NATIVE.md](NATIVE.md).
