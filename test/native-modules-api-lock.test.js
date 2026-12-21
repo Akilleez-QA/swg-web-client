@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const NATIVE_DIR = fileURLToPath(new URL('../public/native/', import.meta.url));
 const BOOT_PATH = join(NATIVE_DIR, 'boot.mjs');
 
-// Locked public-API snapshot for all 9 helper modules in public/native/*.mjs.
+// Locked public-API snapshot for all 10 helper modules in public/native/*.mjs.
 // Keys are strictly sorted (Object.keys(mod).sort()); values record exact JS
 // typeof ('function' vs constant 'number' | 'object' | 'string').
 const EXPECTED_HELPER_APIS = Object.freeze({
@@ -65,6 +65,10 @@ const EXPECTED_HELPER_APIS = Object.freeze({
     testSphereFrustum: 'function',
     testSphereHiZ: 'function',
     transformPoint4: 'function',
+  }),
+  'opfs-import': Object.freeze({
+    attachArchiveCache: 'function',
+    importArchives: 'function',
   }),
   haptics: Object.freeze({
     MAX_HAPTIC_DURATION_MS: 'number',
@@ -177,6 +181,7 @@ const ALLOWED_BOOT_DYNAMIC_IMPORTS = Object.freeze([
   'BASE + config.entry',
   "BASE + 'native-screenshots.mjs'",
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'",
+  "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-opfs-import.mjs' : './opfs-import.mjs'",
 ]);
 
 // Strip JS comments while preserving strings and template literals.
@@ -251,7 +256,7 @@ function snapshotExports(mod) {
   return out;
 }
 
-test('public/native helper module set matches the 9 locked modules plus boot.mjs', () => {
+test('public/native helper module set matches the 10 locked modules plus boot.mjs', () => {
   const files = readdirSync(NATIVE_DIR, { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith('.mjs'))
     .map(entry => entry.name)

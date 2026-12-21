@@ -870,6 +870,31 @@ export async function boot(doc = document) {
         telemetry.setMemory64(memory64 || info.memory64);
         telemetry.setArchiveCount(info.archiveCount);
       }));
+      const mode = new URLSearchParams(globalThis.location?.search ?? '').get('opfs');
+      if ((mode === '1' || mode === 'import') && globalThis.navigator?.storage?.getDirectory &&
+          typeof Module._swg_archive_opfs_pin === 'function' && typeof Module._swg_archive_opfs_enable === 'function' &&
+          catalog.files.some(row => row.sha256)) {
+        assertCurrent();
+        try {
+          const { attachArchiveCache } = await import(
+            import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-opfs-import.mjs' : './opfs-import.mjs'
+          );
+          assertCurrent();
+          await attachArchiveCache(Module, catalog.files, {
+            mode, signal: bootSignal, beforeEnable: confirmSelection,
+            consent: bytes => globalThis.confirm?.(
+              `Cache up to ${(bytes / 1073741824).toFixed(2)} GiB of game archives in this browser? ` +
+              'Cancel to play from the installed files.'
+            ),
+            progress: ({ phase, number, total, at, size }) => say(
+              `${phase === 'copy' ? 'Copying' : 'Checking'} archive ${number} of ${total} · ${Math.floor(at * 100 / size)}%`
+            ),
+          });
+        } catch {
+          assertCurrent();
+          notice += ' Browser archive cache unavailable. Using installed files.';
+        }
+      }
     }
     await confirmSelection();
     onPagehide = () => { stopHaptics(); save(); };

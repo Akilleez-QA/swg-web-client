@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateway } from '../server.js';
+import { attachArchiveCache, importArchives } from '../public/native/opfs-import.mjs';
 import { MAX_RANGE, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 import { bindArchives, hasArchiveExports } from '../public/native/boot.mjs';
 
@@ -555,4 +556,259 @@ test('whole-file pins cross chunk boundaries and expose only the selected editio
   writeFileSync(file, large.buf.subarray(1));
   assert.match(hash().stderr, /Invalid archive for whole-file pin/);
   assert.equal(readFileSync(f.indicesPath, 'utf8'), text);
+});
+
+// Sync access handles can complete fewer bytes than requested. The test store
+// forces this on every large request and refuses to publish an open file.
+function browserStore({ available = 1e9, step = 32771, stuck = '' } = {}) {
+  const files = new Map();
+  const active = new Set();
+  const published = [];
+  const dir = {
+    async getFileHandle(name, { create = false } = {}) {
+      assert.match(name, /^v1-[0-9a-f]{64}(\.part)?$/);
+      if (!files.has(name) && !create) throw Object.assign(Error('missing'), { name: 'NotFoundError' });
+      if (!files.has(name)) files.set(name, Buffer.alloc(0));
+      return {
+        async createSyncAccessHandle({ mode } = {}) {
+          assert.equal(active.has(name), false);
+          active.add(name);
+          const writable = () => {
+            assert.notEqual(mode, 'read-only');
+            assert.match(name, /\.part$/);
+            assert.ok(active.has(name));
+          };
+          return {
+            read(out, { at }) {
+              assert.ok(active.has(name));
+              if (stuck === 'read') return 0;
+              return files.get(name).copy(out, 0, at, at + Math.min(step, out.length));
+            },
+            write(data, { at }) {
+              writable();
+              if (stuck === 'write') return 0;
+              const bytes = data.subarray(0, step);
+              assert.equal(at, files.get(name).length);
+              files.set(name, Buffer.concat([files.get(name), bytes]));
+              return bytes.length;
+            },
+            getSize: () => files.get(name).length,
+            truncate(n) { writable(); files.set(name, files.get(name).subarray(0, n)); },
+            flush() { writable(); if (stuck === 'flush') throw Error('flush'); },
+            close() { assert.ok(active.delete(name)); },
+          };
+        },
+        async move(key) {
+          assert.ok(!active.has(name));
+          assert.equal(name, key + '.part');
+          if (stuck === 'move') throw Error('move');
+          published.push(key);
+          files.set(key, files.get(name));
+          files.delete(name);
+        },
+      };
+    },
+  };
+  const storage = {
+    getDirectory: async () => ({
+      async getDirectoryHandle(name, opts) {
+        assert.equal(name, 'swg-archives');
+        assert.deepEqual(opts, { create: true });
+        return dir;
+      },
+    }),
+    estimate: async () => ({ quota: available, usage: 0 }),
+  };
+  return { storage, files, active, published };
+}
+
+test('the dedicated worker reads validated slices from the real gateway and skips loose and duplicate files', async t => {
+  const f = makePipelineFixture(t);
+  const large = makeTre5('texture/room.dds', { payloadBytes: MAX_RANGE + 701 });
+  for (const dir of [f.hdDir, f.gameDir]) writeFileSync(join(dir, f.hdName), large.buf);
+  runPinGenerator(f);
+  const rows = parsePins(readFileSync(f.indicesPath, 'utf8'));
+  for (const row of rows) row.fileSha256 = sha256(readFileSync(join(f.gameDir, row.name)));
+  writeFileSync(f.indicesPath, JSON.stringify(rows));
+  const gw = await startGateway(t, f);
+  const script = await gw.get('/native/native-opfs-import.mjs');
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get('content-type'), /text\/javascript/);
+  assert.match(await script.text(), /async function importArchives/);
+  const res = await gw.get('/native/archive/manifest', { 'X-SWG-Archive': 'range-v1' });
+  const { files } = await res.json();
+  const store = browserStore();
+  const slices = [];
+  const request = async (path, init) => {
+    assert.match(path, /^\/native\/archive\/[0-9a-f]{32}$/);
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.mode, 'same-origin');
+    assert.equal(init.cache, 'no-store');
+    slices.push(init.headers.Range);
+    return gw.get(path, init.headers);
+  };
+  const loose = { name: 'defaultLights.iff', bytes: 24, id: 'a'.repeat(32) };
+  await assert.rejects(importArchives([...files, loose], store.storage, request), /Bad archive record/);
+  const records = [...files, { ...files[0], name: 'copy.toc', id: 'b'.repeat(32) }];
+  assert.equal(await importArchives(records, store.storage, request), 3);
+  assert.equal(slices.length, 4);
+  assert.ok(slices.includes(`bytes=${MAX_RANGE}-${large.bytes - 1}`));
+  assert.equal(store.active.size, 0);
+  for (const row of files)
+    assert.deepEqual(store.files.get('v1-' + row.sha256), readFileSync(join(f.gameDir, row.name)));
+  assert.equal(await importArchives(records, store.storage, assert.fail), 3);
+  assert.equal(store.published.length, 3);
+  assert.equal(store.active.size, 0);
+});
+
+function archiveSource(bytes) {
+  const sha = sha256(bytes);
+  const row = { name: 'room.tre', bytes: bytes.length, id: 'a'.repeat(32), sha256: sha };
+  const key = 'v1-' + sha;
+  const request = async (_, { headers: { Range } }) => {
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(Range);
+    return new Response(bytes.subarray(+from, +to + 1), {
+      status: 206, headers: {
+        'Content-Length': String(to - from + 1),
+        'Content-Range': `bytes ${from}-${to}/${bytes.length}`,
+      },
+    });
+  };
+  return { row, key, request };
+}
+
+test('resuming charges only remaining bytes and checks both the prefix and persisted suffix before rename', async () => {
+  const source = Buffer.alloc(MAX_RANGE + 37, 24);
+  const { row, key, request } = archiveSource(source);
+  const part = key + '.part';
+  const store = browserStore({ available: 37 });
+  store.files.set(part, source.subarray(0, MAX_RANGE));
+  const resume = async (path, init) => {
+    assert.equal(init.headers.Range, `bytes=${MAX_RANGE}-${MAX_RANGE + 36}`);
+    return request(path, init);
+  };
+  await assert.rejects(importArchives([row], store.storage, async () => { throw Error('interrupted'); }), /interrupted/);
+  assert.equal(store.active.size, 0);
+  assert.equal(store.files.get(part).length, MAX_RANGE);
+  await importArchives([row], store.storage, resume);
+  assert.deepEqual(store.files.get(key), source);
+  const other = archiveSource(Buffer.alloc(source.length, 33));
+  store.files.set(other.key + '.part', source.subarray(0, MAX_RANGE));
+  await assert.rejects(importArchives([other.row], store.storage, other.request), /did not match/);
+  assert.equal(store.files.get(other.key + '.part').length, 0);
+  assert.equal(store.files.get(key).length, source.length);
+  await assert.rejects(importArchives([other.row], store.storage, assert.fail), /Insufficient/);
+  assert.deepEqual(store.published, [key]);
+  assert.equal(store.active.size, 0);
+});
+
+test('archive copy rejects incomplete responses, stalled handles and unverified same-size data', async () => {
+  const data = Buffer.from(Array.from({ length: 127 }, (_, i) => i));
+  const { row, key, request } = archiveSource(data);
+  for (const bad of [
+    { ...row, id: '../file' }, { ...row, name: '../file.tre' }, { ...row, name: 'custom.cfg' },
+    { ...row, sha256: 'f'.repeat(63) }, { ...row, sha256: null }, { ...row, bytes: -1 },
+  ]) await assert.rejects(importArchives([bad], null, assert.fail), /Bad archive/);
+  const missing = { ...row, sha256: undefined };
+  assert.equal(await importArchives([missing], null, assert.fail), 0);
+  for (const stuck of ['read', 'write', 'move', 'flush']) {
+    const s = browserStore({ stuck });
+    await assert.rejects(importArchives([row], s.storage, request), /stalled|flush|move/);
+    assert.equal(s.active.size, 0);
+    assert.equal(s.files.has(key), false);
+  }
+  const headers = { 'Content-Range': 'bytes 0-126/127', 'Content-Length': '127' };
+  for (const [status, changes, body] of [
+    [200, {}, data], [409, {}, data], [206, { 'Content-Length': '128' }, data],
+    [206, { 'Content-Range': 'bytes 0-126/128' }, data], [206, { 'Content-Encoding': 'gzip' }, data],
+    [206, {}, data.subarray(0, 126)], [206, {}, Buffer.alloc(127)],
+  ]) {
+    const s = browserStore();
+    const bad = async () => new Response(body, { status, headers: { ...headers, ...changes } });
+    await assert.rejects(importArchives([row], s.storage, bad), /slice|did not match/);
+    assert.equal(s.active.size, 0);
+    assert.equal(s.files.has(key), false);
+  }
+  for (const size of [36, 55, 56, 63, 64, 65, 120, 127, 128, 129, 257]) {
+    const s = browserStore({ step: 11 });
+    const payload = Buffer.alloc(size, size & 255);
+    const asset = archiveSource(payload);
+    s.files.set(asset.key, Buffer.alloc(size));
+    s.files.set(asset.key + '.part', Buffer.alloc(size + 1));
+    await importArchives([asset.row], s.storage, asset.request);
+    assert.deepEqual(s.files.get(asset.key), payload);
+    assert.equal(s.active.size, 0);
+  }
+});
+
+test('Memory64 cache pins preserve catalog indices across heap growth, cancellation and refused pin calls', async () => {
+  const pointer = 0x100000011n;
+  const records = [0, 1, 2].map(i => ({
+    id: String(i).repeat(32), name: `a${i}.tre`, priority: 2 - i, bytes: 80,
+    ...(i === 1 ? {} : { sha256: String(i).repeat(64) }),
+  }));
+  let epoch = 0, freed = 0, starts = 0, rejectAt = -1;
+  const writes = [], pins = [];
+  const m = {
+    _malloc(size) { assert.equal(size, 65); return pointer; },
+    _free(p) { assert.equal(p, pointer); freed++; },
+    get HEAPU8() {
+      const before = epoch;
+      return { byteLength: Number(pointer) + 65, set(bytes, at) {
+        assert.equal(epoch, before);
+        assert.equal(at, Number(pointer));
+        writes.push(new TextDecoder().decode(bytes));
+      } };
+    },
+    _swg_archive_opfs_pin(i, p) {
+      assert.equal(p, pointer);
+      assert.equal(writes.at(-1), records[i].sha256 + '\0');
+      pins.push(i);
+      epoch++;
+      return rejectAt === i ? 0 : 1;
+    },
+    _swg_archive_opfs_enable() { starts++; return 1; },
+  };
+  for (const mode of [undefined, '0', 'true', 'other'])
+    assert.equal(await attachArchiveCache(m, records, { mode }), false);
+  assert.equal(await attachArchiveCache({ ...m, _swg_archive_opfs_pin: undefined }, records, { mode: '1' }), false);
+  assert.equal(await attachArchiveCache(m, [records[1]], { mode: '1' }), false);
+  assert.equal(await attachArchiveCache(m, records, { mode: 'import', consent: () => false }), false);
+  assert.deepEqual(pins, []);
+  assert.equal(await attachArchiveCache(m, records, { mode: '1' }), true);
+  assert.deepEqual(pins, [0, 2]);
+  assert.equal(freed, 1);
+  rejectAt = 2;
+  assert.equal(await attachArchiveCache(m, records, { mode: '1' }), false);
+  assert.equal(freed, 2);
+  assert.equal(starts, 1);
+  rejectAt = -1;
+  for (const stop of ['ready', 'abort', 'error', 'post', 'decode', 'changed']) {
+    const ctl = new AbortController();
+    let ended = 0;
+    class WorkerTest {
+      constructor(url, opts) {
+        assert.match(url, /opfs-import\.mjs$/);
+        assert.deepEqual(opts, { type: 'module', name: 'native-archive-import' });
+      }
+      postMessage(rows) {
+        assert.deepEqual(rows.map(r => r.index), [0, 2]);
+        if (stop === 'post') throw Error('no worker');
+        if (stop === 'abort') return ctl.abort();
+        if (stop === 'decode') return this.onmessageerror();
+        this.onmessage({ data: { type: stop === 'error' ? 'error' : 'ready' } });
+      }
+      terminate() { ended++; }
+    }
+    const opt = { mode: 'import', WorkerClass: WorkerTest, signal: ctl.signal,
+      consent: bytes => bytes === 160, beforeEnable: () => { if (stop === 'changed') ctl.abort(); } };
+    const result = attachArchiveCache(m, records, opt);
+    if (['ready', 'changed'].includes(stop)) assert.equal(await result, stop === 'ready');
+    else await assert.rejects(result, /interrupted/);
+    assert.equal(ended, 1);
+  }
+  assert.equal(starts, 2);
+  assert.equal(freed, 3);
+  assert.equal(writes.length, 6);
 });

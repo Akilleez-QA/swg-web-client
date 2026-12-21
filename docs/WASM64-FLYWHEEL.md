@@ -105,7 +105,7 @@ Both tools are strictly read-only:
 - `npm run native:bench` (`tools/native-bench.mjs`) runs a temporary synthetic `gateway()`
   micro-benchmark over loopback keep-alive (reference 512 KiB range read: `246.120 MB/s`,
   `1.353 ms` p50).
-- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 10
+- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 11
   `public/native/*.mjs` modules for `OWN` registration, browser-safe ESM compliance, dynamic
   import health, and `validateGraphV3()` / `validateGraphV4()` verification. See
   [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for all flags and exit codes.
@@ -157,6 +157,7 @@ same-origin WebSocket relay connections.
 | `/native/status.json` | `lib/native-app.js` | Read-only launch snapshot with the same core fields (using `archivesConfigured` instead of `archives`) without minting or advancing `bootId`. |
 | `/native/udp-stats.json` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only loopback UDP relay counters: `activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`, `bytesOut`, `droppedPackets`, `rejectedOrigins`. |
 | `/native/native-haptics.mjs` | `public/native/haptics.mjs` | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()`. Accepts options object or positional `(index, weakMagnitude, strongMagnitude, durationMs)`, caps duration at `5000` ms, and calls `stopAll()` on exit, abort, and `pagehide`. |
+| `/native/native-opfs-import.mjs` | `public/native/opfs-import.mjs` | Opt-in local archive copies with digest validation. |
 | `/native/native-screenshots.mjs` | `public/native/screenshots.mjs` | Attaches to `Module.SWGUSERFS.onFileWritten` for `/swg/screenshots/<safe>.{tga,bmp,jpg,jpeg}`, copies bytes out of heap/`SharedArrayBuffer` views, records a bounded metadata ring (default `32`), and triggers a detached `<a download>` without overlaying `#canvas`. |
 | `/native/native-render-graph-v3.mjs` | `public/native/render-graph-v3.mjs` | Frozen WebGL2 Render Graph v3 registry (schema `3.0.0`, 23-pass acyclic DAG, 16 texture units, 36 `std140` UBO entries, 29-target VRAM budgets for `1080p`/`1440p`/`4k`) and `validateGraphV3()`. Audited automatically by `npm run native:modules`. |
 | `/native/native-render-graph-v4.mjs` | `public/native/render-graph-v4.mjs` | Frozen WebGL2 Render Graph v4 registry (schema `4.0.0`, 23-pass acyclic DAG, 16 texture units, 36 active `std140` UBO blocks across 24/24 slots / `8,016 B`, 32-target VRAM budgets for `1080p`/`1440p`/`4k`) and `validateGraphV4()` (`0` warnings). Checked by `npm run native:graph`. |

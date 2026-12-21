@@ -1,0 +1,263 @@
+// The page and the dedicated import worker use the same validated record
+// format. No imports, handles or storage lookups run at page startup.
+const RANGE = 524288;
+const WORKER = 'native-archive-import';
+const HEX = /^[0-9a-f]{64}$/;
+
+function eligible(files) {
+  if (!Array.isArray(files) || files.length > 512) throw Error('Bad archive list');
+  const rows = [], sizes = new Map(), ids = new Set(), names = new Set();
+  for (const [index, file] of files.entries()) {
+    const { id, name, bytes, sha256 } = file ?? {};
+    if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id) ||
+        typeof name !== 'string' || !/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre|toc)$/.test(name) || name.includes('..') ||
+        !Number.isInteger(bytes) || bytes < 36 || bytes > 2147483647 || ids.has(id) || names.has(name))
+      throw Error('Bad archive record');
+    names.add(name);
+    ids.add(id);
+    if (sha256 === undefined) continue;
+    if (typeof sha256 !== 'string' || !HEX.test(sha256) || (sizes.has(sha256) && sizes.get(sha256) !== bytes))
+      throw Error('Bad archive digest');
+    sizes.set(sha256, bytes);
+    rows.push({ index, name, id, bytes, sha256 });
+  }
+  return rows;
+}
+// Incremental SHA-256 (FIPS 180-4).
+const K = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+class Sha256 {
+  constructor() { this.h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]); this.buf = new Uint8Array(64); this.n = 0; this.len = 0; this.w = new Uint32Array(64); }
+  block(b, o) {
+    const w = this.w, h = this.h;
+    for (let i = 0; i < 16; ++i) w[i] = (b[o + 4 * i] << 24) | (b[o + 4 * i + 1] << 16) | (b[o + 4 * i + 2] << 8) | b[o + 4 * i + 3];
+    for (let i = 16; i < 64; ++i) {
+      const x = w[i - 15], y = w[i - 2];
+      w[i] = (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) + w[i - 7] + (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10)) + w[i - 16];
+    }
+    let a = h[0], b2 = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+    for (let i = 0; i < 64; ++i) {
+      const t1 = (k + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+      const t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b2) ^ (a & c) ^ (b2 & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b2; b2 = a; a = (t1 + t2) | 0;
+    }
+    h[0] += a; h[1] += b2; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
+  }
+  update(data) {
+    let o = 0; this.len += data.length;
+    if (this.n) { const t = Math.min(64 - this.n, data.length); this.buf.set(data.subarray(0, t), this.n); this.n += t; o = t; if (this.n === 64) { this.block(this.buf, 0); this.n = 0; } }
+    for (; o + 64 <= data.length; o += 64) this.block(data, o);
+    if (o < data.length) { this.buf.set(data.subarray(o), 0); this.n = data.length - o; }
+    return this;
+  }
+  hex() {
+    const bits = this.len * 8, pad = new Uint8Array(((this.n < 56) ? 56 : 120) - this.n + 8); pad[0] = 0x80;
+    const dv = new DataView(pad.buffer); dv.setUint32(pad.length - 8, Math.floor(bits / 2 ** 32)); dv.setUint32(pad.length - 4, bits >>> 0);
+    this.update(pad);
+    return [...this.h].map(x => x.toString(16).padStart(8, '0')).join('');
+  }
+}
+
+
+async function fetchChunk(request, row, start, end) {
+  const res = await request('/native/archive/' + row.id, {
+    method: 'GET', mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error',
+    headers: { 'X-SWG-Archive': 'range-v1', Range: `bytes=${start}-${end - 1}` },
+  });
+  if (res.status !== 206 || res.headers.get('Content-Range') !== `bytes ${start}-${end - 1}/${row.bytes}` ||
+      res.headers.get('Content-Length') !== String(end - start) || res.headers.has('Content-Encoding')) {
+    try { await res.body?.cancel(); } catch {}
+    throw Error('Archive slice unavailable');
+  }
+  const chunk = new Uint8Array(await res.arrayBuffer());
+  if (chunk.length !== end - start) throw Error('Short archive slice');
+  return chunk;
+}
+
+function checkCount(n, length) {
+  if (!Number.isInteger(n) || n < 1 || n > length) throw Error('Archive copy stalled');
+  return n;
+}
+
+// Verify the persisted bytes, including any prefix from an interrupted import.
+// No two-gigabyte ArrayBuffer, and no trust in a write completing in one call.
+function verify(handle, row, report) {
+  if (handle.getSize() !== row.bytes) return false;
+  const digest = new Sha256();
+  const scratch = new Uint8Array(Math.min(RANGE, row.bytes));
+  for (let at = 0; at < row.bytes;) {
+    const bytes = scratch.subarray(0, row.bytes - at);
+    const n = checkCount(handle.read(bytes, { at }), bytes.length);
+    digest.update(bytes.subarray(0, n));
+    at += n;
+    report('verify', at);
+  }
+  return handle.getSize() === row.bytes && digest.hex() === row.sha256;
+}
+
+async function copyOne(dir, storage, request, row, report) {
+  const key = 'v1-' + row.sha256;
+  let existing;
+  try { existing = await dir.getFileHandle(key); }
+  catch (error) { if (error?.name !== 'NotFoundError') throw error; }
+  if (existing) {
+    const reader = await existing.createSyncAccessHandle({ mode: 'read-only' });
+    try {
+      if (verify(reader, row, report)) return;
+    } finally { reader.close(); }
+  }
+
+  const part = await dir.getFileHandle(key + '.part', { create: true });
+  if (typeof part.move !== 'function') throw Error('Atomic archive rename unavailable');
+  const writer = await part.createSyncAccessHandle();
+  try {
+    let at = writer.getSize();
+    if (!Number.isSafeInteger(at) || at < 0) throw Error('Invalid partial archive length');
+    if (at > row.bytes) {
+      writer.truncate(0);
+      at = 0;
+    }
+    if (at < row.bytes && storage.estimate) {
+      const { quota, usage } = await storage.estimate();
+      if (Number.isFinite(quota) && Number.isFinite(usage) && quota - usage < row.bytes - at)
+        throw Error('Insufficient browser storage');
+    }
+    while (at < row.bytes) {
+      const chunk = await fetchChunk(request, row, at, Math.min(at + RANGE, row.bytes));
+      for (let used = 0; used < chunk.length;) {
+        const n = checkCount(writer.write(chunk.subarray(used), { at }), chunk.length - used);
+        at += n;
+        used += n;
+      }
+      report('copy', at);
+    }
+    writer.flush();
+    if (!verify(writer, row, report)) {
+      writer.truncate(0);
+      throw Error('Archive copy did not match the catalog');
+    }
+  } finally {
+    writer.close();
+  }
+  await part.move(key);
+}
+
+// The gateway serves only the current selection. Abort on its first failure.
+// Already published digests can be reused on the next boot.
+export async function importArchives(files, storage, request, progress = () => {}) {
+  const rows = eligible(files);
+  if (!rows.length) return 0;
+  const root = await storage.getDirectory();
+  const dir = await root.getDirectoryHandle('swg-archives', { create: true });
+  const seen = new Set();
+  const unique = rows.filter(r => !seen.has(r.sha256) && seen.add(r.sha256));
+  for (const [i, row] of unique.entries()) {
+    await copyOne(dir, storage, request, row, (phase, at) =>
+      progress({ phase, number: i + 1, total: unique.length, at, size: row.bytes }));
+  }
+  return unique.length;
+}
+
+if (typeof DedicatedWorkerGlobalScope === 'function' && globalThis instanceof DedicatedWorkerGlobalScope &&
+    globalThis.name === WORKER) {
+  globalThis.addEventListener('message', async ({ data }) => {
+    let last = -Infinity;
+    const progress = info => {
+      const now = performance.now();
+      if (now - last < 250 && info.at !== info.size) return;
+      last = now;
+      globalThis.postMessage({ type: 'progress', ...info });
+    };
+    try {
+      const copy = () => importArchives(data, navigator.storage, globalThis.fetch.bind(globalThis), progress);
+      // Keep a second tab from reopening a closed part before publication.
+      await navigator.locks.request('native-archive-import-v1', { ifAvailable: true }, async lock => {
+        if (!lock) throw Error('Archive import busy');
+        await copy();
+      });
+      globalThis.postMessage({ type: 'ready' });
+    } catch {
+      globalThis.postMessage({ type: 'error' });
+    }
+  }, { once: true });
+}
+
+function importInWorker(rows, signal, progress, WorkerClass) {
+  return new Promise((resolve, reject) => {
+    const worker = new WorkerClass(import.meta.url, { type: 'module', name: WORKER });
+    let timer, settled = false;
+    const finish = ok => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', fail);
+      worker.terminate();
+      if (ok) resolve();
+      else reject(Error('Archive copy interrupted'));
+    };
+    const fail = () => finish(false);
+    const watch = () => {
+      clearTimeout(timer);
+      timer = setTimeout(fail, 60000);
+    };
+    try {
+      worker.onerror = worker.onmessageerror = fail;
+      worker.onmessage = ({ data }) => {
+        if (settled) return;
+        if (data?.type === 'ready') return finish(true);
+        if (data?.type !== 'progress' || !['copy', 'verify'].includes(data.phase) ||
+            ![data.number, data.total, data.at, data.size].every(Number.isSafeInteger) ||
+            data.number < 1 || data.number > data.total || data.total > rows.length ||
+            data.at < 1 || data.at > data.size || data.size > 2147483647) return fail();
+        watch();
+        try { progress?.(data); } catch { fail(); }
+      };
+      signal?.addEventListener('abort', fail, { once: true });
+      if (signal?.aborted) return fail();
+      watch();
+      worker.postMessage(rows);
+    } catch { fail(); }
+  });
+}
+
+// Called after _swg_archive_seal. The engine copies the hex strings in
+// catalog order, skipping unpinned rows. Never remap a mount by priority.
+function enableReader(m, rows) {
+  const encoder = new TextEncoder();
+  const p = m._malloc(65);
+  if (!p) return false;
+  try {
+    if (typeof p !== 'number' && typeof p !== 'bigint') return false;
+    const base = Number(p);
+    if (base < 1 || !Number.isSafeInteger(base + 65)) return false;
+    for (const row of rows) {
+      const heap = m.HEAPU8;
+      if (!(heap?.byteLength >= base + 65)) return false;
+      heap.set(encoder.encode(row.sha256 + '\0'), base);
+      if (m._swg_archive_opfs_pin(row.index, p) !== 1) return false;
+    }
+  } finally {
+    m._free(p);
+  }
+  return m._swg_archive_opfs_enable() === 1;
+}
+
+// A true result means the reader was started. Individual missing or evicted
+// copies still fall back to the existing local Range adapter inside the VFS.
+export async function attachArchiveCache(m, files, {
+  mode, signal, progress, beforeEnable, consent, WorkerClass = globalThis.Worker,
+} = {}) {
+  if ((mode !== '1' && mode !== 'import') || signal?.aborted ||
+      typeof m?._swg_archive_opfs_pin !== 'function' || typeof m?._swg_archive_opfs_enable !== 'function')
+    return false;
+  const rows = eligible(files);
+  if (!rows.length) return false;
+  if (mode === 'import') {
+    const sizes = new Map(rows.map(r => [r.sha256, r.bytes]));
+    const bytes = [...sizes.values()].reduce((sum, n) => sum + n, 0);
+    if (!WorkerClass || consent?.(bytes) !== true) return false;
+    await importInWorker(rows, signal, progress, WorkerClass);
+  }
+  if (signal?.aborted) return false;
+  await beforeEnable?.();
+  return !signal?.aborted && enableReader(m, rows);
+}

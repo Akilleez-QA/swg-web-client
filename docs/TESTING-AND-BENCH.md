@@ -198,7 +198,7 @@ MIME types fail the audit (`validateGraphV3()` warnings remain non-fatal when `o
 runtime error), `2` (invalid CLI arguments).
 
 On the current 10-module set documented in [NATIVE-MODULES.md](NATIVE-MODULES.md), `npm run
-native:modules` passes `10/10` modules with `1` non-fatal `validateGraphV3` `resource-alias` warning
+native:modules` passes `11/11` modules with `1` non-fatal `validateGraphV3` `resource-alias` warning
 on `P06_Clouds_NightSky` unit `0`.
 
 ## Render Graph v4 Summary (`npm run native:graph`)

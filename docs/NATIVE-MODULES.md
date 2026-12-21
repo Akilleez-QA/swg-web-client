@@ -12,6 +12,7 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 |---|---|---|---|---|
 | `public/native/boot.mjs` | `/native/native-boot.mjs` | Page boot, config/launch checks, profile mount, archive binding, boot telemetry | Loaded by `public/native/index.html` | `test/native-app.test.js`, `test/native-boot-telemetry.test.js`, `test/native-launch.test.js` |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | Web Gamepad dual-rumble bridge (`Module.SWGHAPTICS`) | Imported by `boot.mjs` before `callMain()` | `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` |
+| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | Resumable local archive copies | Opt-in after archive seal | `test/native-pins-to-boot-e2e.test.js` |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` | Imported by `boot.mjs` when `SWGUSERFS.attach` exists | `test/native-screenshots.test.js` |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) | Imported by `lib/native-historical.js` and `public/native/boot.mjs` (when `mapRestoredFile` exists) | `test/native-profile-reserved.test.js`, `test/native-stock-mjs-contract.test.js` |
@@ -49,6 +50,22 @@ Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` (`{ rumble,
   - Constants: `MAX_HAPTIC_DURATION_MS` (`5000`)
   - Functions: `createHapticsController`
 - **Tests:** `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js`, `test/native-audioworklet-headers.test.js`, `test/flywheel-doctor.test.js`
+
+### `public/native/opfs-import.mjs` — `/native/native-opfs-import.mjs`
+
+The default continues to read from the selected local installation through the Range adapter.
+A build with the pinned OPFS reader and a catalog with [whole-file digests](ARCHITECTURE-64BIT.md#route-map)
+can opt in to a second copy in browser storage. Open `/native/?opfs=import` and confirm the
+storage estimate to copy the selected edition. Each file resumes from its partial length.
+The worker reads back the entire copy and checks its digest before publishing it under
+`swg-archives/v1-<digest>`. Cancel or reload to play without starting a new import.
+Use `/native/?opfs=1` to open previously verified copies without copying or rescanning.
+Missing and evicted files still use local Range reads. A new digest requires a new import.
+Origin storage can retain older copies until cleared. Clearing site data also removes saved
+browser preferences. This feature never writes into the installed game directory.
+
+- **Exports** include `attachArchiveCache` and `importArchives`.
+- **Tests** run in `test/native-pins-to-boot-e2e.test.js`.
 
 ### `public/native/screenshots.mjs` — `/native/native-screenshots.mjs`
 

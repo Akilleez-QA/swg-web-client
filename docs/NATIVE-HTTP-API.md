@@ -74,6 +74,7 @@ Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }`
 | `/native/native-audio-zones.mjs` | [audio-zones.mjs](../public/native/audio-zones.mjs) | `text/javascript` |
 | `/native/native-boot.mjs` | [boot.mjs](../public/native/boot.mjs) | `text/javascript` |
 | `/native/native-frustum-hiz-cull.mjs` | [frustum-hiz-cull.mjs](../public/native/frustum-hiz-cull.mjs) | `text/javascript` |
+| `/native/native-opfs-import.mjs` | [opfs-import.mjs](../public/native/opfs-import.mjs) | `text/javascript` |
 | `/native/native-haptics.mjs` | [haptics.mjs](../public/native/haptics.mjs) | `text/javascript` |
 | `/native/native-pbr-profile.mjs` | [pbr-profile.mjs](../public/native/pbr-profile.mjs) | `text/javascript` |
 | `/native/native-render-graph-slots.mjs` | [render-graph-slots.mjs](../public/native/render-graph-slots.mjs) | `text/javascript` |

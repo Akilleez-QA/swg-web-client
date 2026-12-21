@@ -132,6 +132,7 @@ The `OWN` map reserves 11 routes served exclusively from `public/native/`:
 | `/native/native-audio-zones.mjs` | `public/native/audio-zones.mjs` | `text/javascript` |
 | `/native/native-boot.mjs` | `public/native/boot.mjs` | `text/javascript` |
 | `/native/native-frustum-hiz-cull.mjs` | `public/native/frustum-hiz-cull.mjs` | `text/javascript` |
+| `/native/native-opfs-import.mjs` | `public/native/opfs-import.mjs` | `text/javascript` |
 | `/native/native-haptics.mjs` | `public/native/haptics.mjs` | `text/javascript` |
 | `/native/native-pbr-profile.mjs` | `public/native/pbr-profile.mjs` | `text/javascript` |
 | `/native/native-render-graph-slots.mjs` | `public/native/render-graph-slots.mjs` | `text/javascript` |
