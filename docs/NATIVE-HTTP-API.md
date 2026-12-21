@@ -214,6 +214,16 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
 ```
 
 - `loose` is omitted when empty (and never emitted for `historical`).
+- A matching `X-SWG-Boot` on an HD Memory64 launch also checks optional
+  [artwork updates](NATIVE.md#pick-up-a-published-change-by-refreshing-the-game-tab).
+  New uploads appear in `loose` with ordinary opaque IDs. Existing IDs stay
+  readable for tabs using the same base folder and edition. The gateway
+  returns `409` with `{"error":"artwork"}` if the active selection is invalid.
+- Two optional success headers report the selection. `X-SWG-Artwork` is
+  `local` for a staged selection, `current` for a verified feed, or `offline`
+  when the feed could not be refreshed. `X-SWG-Artwork-Count` is the number
+  of selected update paths (0 to 1024). Zero means installed files only.
+  Neither header appears on Historical launches.
 - **Schema & bounds:**
 
 | Field / Sidecar | Constraints |

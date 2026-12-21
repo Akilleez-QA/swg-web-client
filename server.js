@@ -333,7 +333,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // Native WebAssembly client: --native-app <dir> or SWG_NATIVE_APP. Unset leaves /native off.
   const flag = process.argv.indexOf('--native-app');
   const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP;
-  const native = nativeApp ? { appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || 'canvas' } : undefined;
+  const native = nativeApp ? {
+    appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || 'canvas',
+    artworkUrl: process.env.SWG_NATIVE_ARTWORK_URL,
+  } : undefined;
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {
     if (!native || previewOnly || watch !== process.argv.lastIndexOf('--native-coverage'))

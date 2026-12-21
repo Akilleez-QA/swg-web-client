@@ -220,3 +220,35 @@ and publish the index last. The exporter retains old blobs so a client can
 finish a download that began before publication. To withdraw the changes,
 run `clear` on the publisher selection and export again. Removing files from
 the index does not erase old blobs from the web host.
+
+### Pick up a published change by refreshing the game tab
+
+An operator can point the local gateway at one trusted HTTPS directory.
+The directory must serve the exported `active.json` and `blobs/<sha256>`
+directly with identity encoding. Use a static host that serves these
+paths without login pages or redirects. No game account details are sent.
+
+```sh
+SWG_NATIVE_APP=./native-app SWG_NATIVE_ARTWORK_URL=https://updates.example.org/art/ node server.js
+```
+
+At a **fresh 64-bit HD launch**, the gateway checks the index, downloads
+only missing digests (up to four at a time) and verifies each file before
+switching the selection. A refresh restarts that tab and ends its current
+session. Nothing changes mid-session. Historical Preservation and the
+standard offline preview never request updates. Leave the variable unset
+to use the local staging command.
+
+Each address gets a separate cache in `.swg-feeds` under the native app.
+A feed takes precedence over the local selection. If the host is
+unreachable or the next release fails verification, the gateway uses the
+last verified selection for that address. On the first launch it uses the
+installed files. A damaged active cache stops that launch. Close all tabs
+and the gateway before moving a damaged cache aside. A publisher can
+withdraw an update by publishing a valid empty index.
+
+Only enable this for a publisher you trust to supply native game assets.
+The hashes check the transfer against the publisher’s index. A valid hash
+does not establish that a mesh is compatible with your shaders. Install the
+required base game and HD dependencies first. This path is for small
+changes under 32 MiB. Install complete TRE archives with the HD library tool.

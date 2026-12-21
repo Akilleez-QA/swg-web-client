@@ -105,10 +105,11 @@ export function bindArchives(m, catalog, onTelemetry) {
 export const hasArchiveExports = m => Boolean(m) && ['_swg_archive_add', '_swg_archive_seal', '_swg_archive_count', '_malloc', '_free']
   .every(k => typeof m[k] === 'function');
 
-async function getJson(url, headers = {}) {
+async function getJson(url, headers = {}, inspect) {
   const r = await fetch(url, { mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', headers });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw Error(body.error || String(r.status));
+  inspect?.(r.headers);
   return body;
 }
 
@@ -349,11 +350,27 @@ function setNativeStatus(status, text, state) {
   status.hidden = state === 'running';
 }
 
+// Keep update messages out of the canvas. The headers carry no asset paths,
+// publisher URLs, raw errors or game-provided text.
+export function artworkNotice(config, headers) {
+  if (config.edition !== 'hd' || config.memory64 !== true) return '';
+  const source = headers?.get?.('X-SWG-Artwork');
+  const count = headers?.get?.('X-SWG-Artwork-Count');
+  if (typeof count !== 'string' || !/^(0|[1-9][0-9]{0,3})$/.test(count) || Number(count) > 1024) return '';
+  if (source === 'offline') return count === '0'
+    ? ' Artwork update unavailable. Using installed files.'
+    : ' Artwork update unavailable. Using the last verified selection.';
+  if (source !== 'current' && source !== 'local') return '';
+  if (count === '0') return ' Using installed artwork.';
+  const label = source === 'local' ? 'local' : 'verified';
+  return ' Selected ' + count + ' ' + label + ' artwork file' + (count === '1' ? '' : 's') + '.';
+}
+
 const TERRAIN_CFG = 'hd_environment.cfg';
 
 // Only the explicit graphics page pauses startup. No query string, saved
 // preference, or game-folder cfg can silently enable this launch override.
-async function chooseTerrain(doc, config, catalog) {
+async function chooseTerrain(doc, config, catalog, notice) {
   if (doc.location?.hash !== '#graphics') return null;
   const panel = doc.getElementById('graphics');
   const current = doc.getElementById('terrain-current');
@@ -372,6 +389,7 @@ async function chooseTerrain(doc, config, catalog) {
   if (!preset) note.textContent = config.edition === 'historical'
     ? 'Historical Preservation uses original terrain settings. Select HD Remaster to change terrain detail.'
     : 'Enhanced terrain needs a compatible 64-bit client and mounted HD archives.';
+  if (notice) note.textContent = (note.textContent ?? '') + notice;
   panel.returnValue = '';
   current.onclick = () => panel.close('installed');
   enhanced.onclick = () => panel.close('terrain');
@@ -408,11 +426,18 @@ export async function boot(doc = document) {
   say('Reading the archive catalog…');
   const catalog = config.archives
     ? await telemetry.measure('manifestMs', () =>
-        getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId }))
+        getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId },
+          headers => {
+            notice = artworkNotice(config, headers);
+            if (notice && headers.get('X-SWG-Artwork') === 'offline') {
+              doc.title = 'SWG native client — artwork update unavailable';
+              console.warn('native client:' + notice);
+            }
+          }))
     : null;
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
-  const terrain = await chooseTerrain(doc, config, catalog);
+  const terrain = await chooseTerrain(doc, config, catalog, notice);
   if (terrain) await confirmSelection();
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
   // #canvas is the HWND: the only visible, focusable element. In present=draw the

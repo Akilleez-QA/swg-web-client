@@ -25,7 +25,7 @@ function model() {
   return data;
 }
 function index(files) { return JSON.stringify({ version: 1, files }); }
-function fixture(t, flags = 7) {
+function fixture(t, flags = 7, options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'artwork-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const appDir = join(root, 'app'), folder = join(root, 'game');
@@ -48,13 +48,16 @@ function fixture(t, flags = 7) {
   const state = { edition: 'hd', ready: true, folder };
   const pins = JSON.stringify([{ name: 'stock.tre', role: 'stock', priority: 0, bytes: file.length,
     head: file.length, sha256: digest(file) }]);
-  const route = createNativeApp({ appDir, pins, game: { status: async () => state } });
+  const route = createNativeApp({ ...options, appDir, pins, game: { status: async () => state } });
   async function get(path, boot, range) {
     const headers = { host: '127.0.0.1:41121', 'x-swg-archive': 'range-v1', 'x-swg-boot': boot, range };
     const req = { method: 'GET', url: '/native/' + path, headers,
       socket: { localPort: 41121, remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' } };
     const response = {};
-    await route(req, { writeHead(status) { response.status = status; }, end(data) { response.data = data; } });
+    await route(req, { writeHead(status, headers) {
+      response.status = status;
+      if (headers['X-SWG-Artwork']) response.artwork = [headers['X-SWG-Artwork'], headers['X-SWG-Artwork-Count']];
+    }, end(data) { response.data = data; } });
     return response;
   }
   const launch = async () => {
@@ -153,4 +156,106 @@ test('a launch without a shared Memory64 build ignores the artwork channel', asy
   const original = await launch();
   publish([row(image, texture(55))]);
   assert.deepEqual(await launch(), original);
+});
+
+test('a configured feed downloads the delta once on refresh and retains the last verified selection', async t => {
+  const artworkUrl = 'https://art.example.test/path';
+  const requests = [], bodies = new Map();
+  const set = (...files) => bodies.set('active.json', Buffer.from(index(files)));
+  function add(name, bytes) {
+    const sha256 = digest(bytes);
+    bodies.set('blobs/' + sha256, bytes);
+    return { name, bytes: bytes.length, sha256 };
+  }
+  const artworkFetch = async (url, options) => {
+    requests.push(url.href);
+    assert.equal(url.origin, 'https://art.example.test');
+    assert.ok(url.pathname.startsWith('/path/'));
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    assert.deepEqual(options.headers, { 'Accept-Encoding': 'identity' });
+    const body = bodies.get(url.pathname.slice(6));
+    return body ? new Response(body) : new Response(null, { status: 404 });
+  };
+  const { launch, get, read, state } = fixture(t, 7, { artworkUrl, artworkFetch });
+  await get('status.json');
+  await get('config.json');
+  await get('archive/manifest');
+  assert.equal(requests.length, 0);
+  const one = add(image, texture(71)), modelRow = add(mesh, model());
+  set(modelRow, one);
+  const first = await launch();
+  assert.deepEqual(first.artwork, ['current', '2']);
+  const entries = JSON.parse(first.data).loose;
+  assert.deepEqual((await read(entries[1])).data, texture(71));
+  assert.equal(requests.length, 3);
+  assert.deepEqual(await launch(), first);
+  assert.equal(requests.length, 4);
+  const two = add(image, texture(72));
+  set(modelRow, two);
+  const second = await launch();
+  assert.equal(requests.length, 6);
+  const next = JSON.parse(second.data).loose;
+  assert.deepEqual(next[0], entries[0]);
+  assert.deepEqual((await read(next[1])).data, texture(72));
+  assert.deepEqual((await read(entries[1])).data, texture(71));
+  const bad = add(image, texture(73));
+  set(modelRow, bad);
+  bodies.set('blobs/' + bad.sha256, texture(70));
+  for (const failure of [
+    () => {}, () => bodies.delete('blobs/' + bad.sha256),
+    () => set({ ...bad, name: 'texture/../other.dds' }),
+    () => bodies.delete('active.json'),
+  ]) {
+    failure();
+    const cached = await launch();
+    assert.deepEqual(cached.artwork, ['offline', '2']);
+    assert.deepEqual(cached.data, second.data);
+  }
+  const before = requests.length;
+  set(modelRow, one);
+  assert.deepEqual(await launch(), first);
+  assert.equal(requests.length, before + 1, 'rollback reused immutable cache');
+  set();
+  const cleared = await launch();
+  assert.deepEqual(cleared.artwork, ['current', '0']);
+  assert.deepEqual((await read(JSON.parse(cleared.data).loose[0])).data, texture(1));
+  state.edition = 'historical';
+  const count = requests.length;
+  const historical = await launch();
+  assert.equal(historical.artwork, undefined);
+  assert.equal(JSON.parse(historical.data).loose, undefined);
+  assert.equal(requests.length, count);
+  assert.equal(requests.some(url => !url.startsWith(artworkUrl + '/')), false);
+});
+
+test('feed URLs come from local configuration, and a short, large or redirected index is discarded', async t => {
+  for (const artworkUrl of ['file:///wrong', 'http://art.example.test', 'https://a:b@art.example.test',
+    'https://art.example.test?x', 'https://art.example.test#x', '/relative']) {
+    assert.throws(() => fixture(t, 7, { artworkUrl }), /HTTPS artwork/);
+  }
+  const artworkUrl = 'https://art.example.test/';
+  const asset = texture(13);
+  const entry = { name: image, bytes: asset.length, sha256: digest(asset) };
+  const user = index([entry]);
+  const negative = [
+    () => new Response(user, { headers: { 'Content-Length': String(user.length + 1) } }),
+    () => new Response(user, { headers: { 'Content-Length': '1048576' } }),
+    () => new Response(user + ' '.repeat(524288)),
+    () => Response.redirect('https://elsewhere.example.test'),
+    () => new Response(user, { status: 206 }),
+    () => new Response(index([{ ...entry, url: 'https://elsewhere.example.test' }])),
+  ];
+  for (const reply of negative) {
+    const calls = [];
+    const { launch, read } = fixture(t, 7, { artworkUrl, artworkFetch(url) {
+      calls.push(url.href);
+      return reply();
+    } });
+    const response = await launch();
+    assert.deepEqual(response.artwork, ['offline', '0']);
+    assert.deepEqual(calls, [artworkUrl + 'active.json']);
+    assert.deepEqual((await read(JSON.parse(response.data).loose[0])).data, texture(1));
+  }
 });
