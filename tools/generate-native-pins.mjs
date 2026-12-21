@@ -56,11 +56,33 @@ function nativePriority(name) {
     if (n >= 1 && n <= count) return start + n - 1;
     throw Error('Unknown native shard number: ' + name);
   }
-  if (name.startsWith('akilleez_hd_web_')) throw Error('No native mount priority for ' + name);
+  if (name.startsWith('akilleez_hd_web_')) throw Error('No native mount priority for ' + name + '. Supply --mount-cfg.');
   return null;
 }
 
-function scanTreDir(dir, pbr, skipNames) {
+// Optional flat HD overlay only. TreeFile reads the actual [SharedFile] keys,
+// so a pin cannot invent a missing mount. Do not follow includes or paths here.
+function mountMap(file) {
+  const trees = new Map();
+  let shared = false, max;
+  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const line = raw.replace(/[#;].*$/, '').trim();
+    if (!line) continue;
+    if (line.startsWith('.')) throw Error('Expected a flat mount configuration');
+    if (/^\[[^\]]+\]$/.test(line)) { shared = line === '[SharedFile]'; continue; }
+    if (!shared) continue;
+    const limit = /^maxSearchPriority\s*=\s*(\d{1,2})$/.exec(line);
+    if (limit && max === undefined) { max = Number(limit[1]); continue; }
+    const entry = /^searchTree_00_(0|[1-9]\d?)\s*=\s*([a-z0-9_.-]+\.tre)$/.exec(line);
+    if (!entry || trees.has(entry[2]) || entry[2].includes('..')) throw Error('Expected unique, flat HD searchTree mounts');
+    trees.set(entry[2], Number(entry[1]));
+  }
+  if (!trees.size || max === undefined || [...trees.values()].some(p => p > max))
+    throw Error('Missing or unreachable HD mounts in [SharedFile]');
+  return trees;
+}
+
+function scanTreDir(dir, pbr, skipNames, mounts) {
   const abs = realpathSync.native(resolve(dir));
   const files = readdirSync(abs, { withFileTypes: true })
     .filter(e => e.name.endsWith('.tre') && (e.isFile() || e.isSymbolicLink()))
@@ -95,6 +117,7 @@ function scanTreDir(dir, pbr, skipNames) {
     });
   }
   if (!rows.length) throw Error('No new TRE archives found in the selected directory');
+  if (mounts) return rows;
   const regular = rows.filter(row => !row.name.includes('compat_source'));
   if (pbr && regular.length > 10) throw Error(`Priority overflow in ${dir}: 95 > 94`);
   if (!pbr) regular.sort((a, b) => a.name.localeCompare(b.name));
@@ -112,12 +135,14 @@ function scanTreDir(dir, pbr, skipNames) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args['out-indices'] && !args['out-loose']) {
-    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--out-indices <file>] [--loose-dir <dir>] [--out-loose <file>]');
+    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--out-indices <file>] [--loose-dir <dir>] [--out-loose <file>]');
   }
 
+  if (args['mount-cfg'] && !args['out-indices']) throw Error('--mount-cfg requires --out-indices');
   let indexRows = [];
   if (args['out-indices']) {
     const existingNames = new Set();
+    const mounts = args['mount-cfg'] && mountMap(args['mount-cfg']);
     if (args['base-indices']) {
       const base = parsePins(readFileSync(args['base-indices'], 'utf8'));
       // The old 26th texture and the first PBR map can both be at 85.
@@ -133,12 +158,20 @@ function main() {
     }
     for (const key of ['hd-dir', 'pbr-dir']) {
       if (!args[key]) continue;
-      for (const row of scanTreDir(args[key], key === 'pbr-dir', existingNames)) {
+      for (const row of scanTreDir(args[key], key === 'pbr-dir', existingNames, mounts)) {
         indexRows.push(row);
         existingNames.add(row.name);
       }
     }
-    if (args['hd-dir'] || args['pbr-dir']) {
+    if (mounts) {
+      const reserved = new Set(indexRows.filter(row => row.role !== 'hd').map(row => row.priority));
+      if ([...mounts.values()].some(value => reserved.has(value))) throw Error('Mount conflicts with retained archive');
+      const hd = indexRows.filter(row => row.role === 'hd');
+      if (hd.length !== mounts.size || hd.some(row => !mounts.has(row.name)))
+        throw Error('HD pins and configured searchTree names differ');
+      for (const row of hd) row.priority = mounts.get(row.name);
+    }
+    if (mounts || args['hd-dir'] || args['pbr-dir']) {
       const priorities = indexRows.filter(row => row.role === 'hd' && row.priority !== null).map(row => row.priority);
       if (new Set(priorities).size !== priorities.length) throw Error('Conflicting HD mount priorities');
     }

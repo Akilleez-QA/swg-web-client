@@ -40,6 +40,7 @@ function fixture(t) {
       const file = tree(key);
       for (const d of [folder, 'game']) writeFileSync(join(root, d, name), file);
     },
+    config(text) { writeFileSync(join(root, 'overlay.cfg'), text); },
     setRows(rows) { writeFileSync(output, JSON.stringify(rows)); },
     generate(...args) {
       const cmd = [tool, '--base-indices', output, '--out-indices', output, ...args];
@@ -163,4 +164,37 @@ test('only native numbered shards extend the compact layout and compatibility ha
   g.add('hd', 'a_compat_source.tre');
   g.add('hd', 'b_compat_source.tre');
   assert.match(g.generate('--hd-dir', 'hd').stderr, /Conflicting HD/);
+});
+
+test('a flat explicit HD overlay supplies all priorities, including the optional web roster', async t => {
+  const { release } = await import('../lib/hd-release.js');
+  const f = fixture(t);
+  const roster = [...release.core, ...release.materials].map(row => row.name);
+  // Deliberately unlike either native layout. This verifies literal mapping only.
+  const assigned = roster.map((name, i) => [name, 97 - 2 * i]);
+  for (const name of roster) f.add('hd', name);
+  f.config(['[SharedFile]', 'maxSearchPriority=99', ...assigned.map(([name, p]) =>
+    'searchTree_00_' + p + '=' + name), '[Other]', 'sample=1'].join('\r\n'));
+  const run = f.generate('--hd-dir', 'hd', '--pbr-dir', 'hd', '--mount-cfg', 'overlay.cfg');
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(f.mounts('hd'), [...source, ...assigned.reverse()]);
+  assert.deepEqual(f.mounts('historical'), stock);
+});
+
+test('ambiguous, incomplete and unreachable mount lists leave prior pins untouched', t => {
+  const f = fixture(t);
+  f.add('hd', hd);
+  f.add('hd', compat);
+  assert.equal(f.generate('--hd-dir', 'hd').status, 0);
+  const before = f.rows();
+  const header = '[SharedFile]\nmaxSearchPriority=98\nsearchTree_00_60=' + hd + '\n';
+  const row = 'searchTree_00_98=' + compat;
+  for (const extra of ['', 'searchTree_00_60=' + compat, 'searchTree_00_99=' + compat,
+    'searchTree_00_98=other.tre', 'searchTree_00_1=' + compat, 'SearchTree_00_98=' + compat,
+    row + '\n' + row, row + '\n.include other.cfg',
+    row + '\nsearchTree_00_71=other.tre']) {
+    f.config(header + extra);
+    assert.notEqual(f.generate('--hd-dir', 'hd', '--mount-cfg', 'overlay.cfg').status, 0);
+    assert.deepEqual(f.rows(), before);
+  }
 });
