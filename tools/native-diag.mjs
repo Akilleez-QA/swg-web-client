@@ -1,0 +1,401 @@
+#!/usr/bin/env node
+// Zero-dependency, strictly read-only loopback diagnostic CLI for the SWG gateway.
+// Queries GET /native/status.json and GET /native/udp-stats.json on http://127.0.0.1:<port>
+// and prints either a concise text summary or structured JSON.
+import { request } from 'node:http';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const DEFAULT_ORIGIN = 'http://127.0.0.1:8787';
+export const DEFAULT_TIMEOUT_MS = 3000;
+export const STATUS_PATH = '/native/status.json';
+export const UDP_STATS_PATH = '/native/udp-stats.json';
+
+const MIN_TIMEOUT_MS = 100;
+const MAX_TIMEOUT_MS = 60000;
+const MAX_RESPONSE_BYTES = 64 * 1024;
+const ALLOWED_PATHS = new Set([STATUS_PATH, UDP_STATS_PATH]);
+const LOOPBACK_ORIGIN_RE = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/?$/;
+const SAFE_ERROR_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const SAFE_TOKEN_RE = /^[A-Za-z0-9_./:@=-]{1,128}$/;
+
+const UDP_STAT_KEYS = [
+  'activeSessions',
+  'packetsIn',
+  'packetsOut',
+  'bytesIn',
+  'bytesOut',
+  'droppedPackets',
+  'rejectedOrigins',
+];
+
+const USAGE = `Usage: node tools/native-diag.mjs [options]
+
+Strictly read-only diagnostic CLI for a loopback SWG gateway.
+Queries GET ${STATUS_PATH} and GET ${UDP_STATS_PATH} on http://127.0.0.1:<port>.
+
+Options:
+  --url <origin>    Loopback gateway origin (default: ${DEFAULT_ORIGIN})
+  --port <port>     Loopback gateway port on 127.0.0.1 (mutually exclusive with --url)
+  --json            Print structured JSON instead of text summary
+  --timeout <ms>    Per-request timeout in ms (${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}, default: ${DEFAULT_TIMEOUT_MS})
+  -h, --help        Show this help message
+`;
+
+class UsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UsageError';
+  }
+}
+
+export function parseLoopbackOrigin(input) {
+  if (typeof input !== 'string' || input.length === 0) {
+    throw new UsageError('Gateway URL must be a non-empty http://127.0.0.1:<port> origin.');
+  }
+  // Check the raw string before URL parsing so shorthand forms like http://127.1:<port>,
+  // decimal/hex IPs, credentials, extra paths, query strings, and non-http schemes are rejected.
+  const match = LOOPBACK_ORIGIN_RE.exec(input);
+  if (!match) {
+    throw new UsageError(`Refusing non-loopback or invalid gateway URL: ${input} (expected http://127.0.0.1:<port>).`);
+  }
+  const port = Number(match[1]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new UsageError(`Invalid loopback gateway port: ${match[1]} (expected 1-65535).`);
+  }
+  const canonical = `http://127.0.0.1:${port}`;
+  const parsed = new URL(canonical);
+  if (
+    parsed.protocol !== 'http:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.hostname !== '127.0.0.1' ||
+    parsed.port !== String(port) ||
+    parsed.host !== `127.0.0.1:${port}` ||
+    parsed.origin !== canonical ||
+    parsed.pathname !== '/' ||
+    parsed.search !== '' ||
+    parsed.hash !== ''
+  ) {
+    throw new UsageError(`Refusing non-loopback gateway URL: ${input}`);
+  }
+  return { origin: canonical, port };
+}
+
+export function parseArgs(argv) {
+  const out = {
+    url: null,
+    port: null,
+    json: false,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const raw = argv[i];
+    if (raw === '-h' || raw === '--help') {
+      out.help = true;
+      continue;
+    }
+    if (raw === '--json') {
+      out.json = true;
+      continue;
+    }
+    if (!raw.startsWith('--')) {
+      throw new UsageError(`Unexpected argument: ${raw}`);
+    }
+    const eq = raw.indexOf('=');
+    const key = eq === -1 ? raw.slice(2) : raw.slice(2, eq);
+    if (key !== 'url' && key !== 'port' && key !== 'timeout') {
+      throw new UsageError(`Unknown option: --${key}`);
+    }
+    const hasInline = eq !== -1;
+    let value;
+    if (hasInline) {
+      value = raw.slice(eq + 1);
+    } else {
+      value = argv[i + 1];
+      i++;
+    }
+    if (value === undefined || value === '' || (!hasInline && value.startsWith('--'))) {
+      throw new UsageError(`Missing value for --${key}`);
+    }
+    if (key === 'url') {
+      if (out.port !== null) throw new UsageError('Options --url and --port are mutually exclusive.');
+      out.url = value;
+    } else if (key === 'port') {
+      if (out.url !== null) throw new UsageError('Options --url and --port are mutually exclusive.');
+      if (!/^[1-9][0-9]{0,4}$/.test(value)) {
+        throw new UsageError(`Invalid --port value: ${value} (expected 1-65535).`);
+      }
+      const port = Number(value);
+      if (port < 1 || port > 65535) {
+        throw new UsageError(`Invalid --port value: ${value} (expected 1-65535).`);
+      }
+      out.port = port;
+    } else if (key === 'timeout') {
+      if (!/^[1-9][0-9]{0,5}$/.test(value)) {
+        throw new UsageError(`Invalid --timeout value: ${value} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
+      }
+      const ms = Number(value);
+      if (ms < MIN_TIMEOUT_MS || ms > MAX_TIMEOUT_MS) {
+        throw new UsageError(`Invalid --timeout value: ${value} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
+      }
+      out.timeoutMs = ms;
+    }
+  }
+  const target = out.url !== null ? out.url : out.port !== null ? `http://127.0.0.1:${out.port}` : DEFAULT_ORIGIN;
+  const { origin, port } = parseLoopbackOrigin(target);
+  return { origin, port, json: out.json, timeoutMs: out.timeoutMs, help: out.help };
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function safeErrorCode(text) {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (isPlainObject(parsed) && typeof parsed.error === 'string' && SAFE_ERROR_RE.test(parsed.error)) {
+      return parsed.error;
+    }
+  } catch {
+    // Ignore non-JSON error bodies.
+  }
+  return null;
+}
+
+function isSafeStringList(value) {
+  return Array.isArray(value) && value.length <= 64 && value.every(item => typeof item === 'string' && SAFE_TOKEN_RE.test(item));
+}
+
+function validateStatus(payload) {
+  if (!isPlainObject(payload)) return { ok: false, error: 'invalid status payload' };
+  if (typeof payload.ready !== 'boolean') return { ok: false, error: 'invalid status.ready' };
+  if (payload.edition !== null && typeof payload.edition !== 'string') return { ok: false, error: 'invalid status.edition' };
+  if (payload.entry !== null && typeof payload.entry !== 'string') return { ok: false, error: 'invalid status.entry' };
+  if (payload.present !== null && typeof payload.present !== 'string') return { ok: false, error: 'invalid status.present' };
+  if (!isSafeStringList(payload.cfgs)) return { ok: false, error: 'invalid status.cfgs' };
+  if (!isSafeStringList(payload.args)) return { ok: false, error: 'invalid status.args' };
+  if (payload.profileNamespace !== null && typeof payload.profileNamespace !== 'string') {
+    return { ok: false, error: 'invalid status.profileNamespace' };
+  }
+  if (typeof payload.archivesConfigured !== 'boolean') return { ok: false, error: 'invalid status.archivesConfigured' };
+  if (payload.udp !== null && typeof payload.udp !== 'string') return { ok: false, error: 'invalid status.udp' };
+  const safeToken = v => (v === null ? null : SAFE_TOKEN_RE.test(v) ? v : null);
+  return {
+    ok: true,
+    data: {
+      ready: payload.ready,
+      edition: safeToken(payload.edition),
+      entry: safeToken(payload.entry),
+      present: safeToken(payload.present),
+      cfgs: [...payload.cfgs],
+      args: [...payload.args],
+      profileNamespace: safeToken(payload.profileNamespace),
+      archivesConfigured: payload.archivesConfigured,
+      udp: safeToken(payload.udp),
+    },
+  };
+}
+
+function validateUdpStats(payload) {
+  if (!isPlainObject(payload)) return { ok: false, error: 'invalid udp-stats payload' };
+  const data = {};
+  for (const key of UDP_STAT_KEYS) {
+    const value = payload[key];
+    if (!Number.isSafeInteger(value) || value < 0) {
+      return { ok: false, error: `invalid udpStats.${key}` };
+    }
+    data[key] = value;
+  }
+  return { ok: true, data };
+}
+
+export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const { origin, port } = parseLoopbackOrigin(originInput);
+  if (!ALLOWED_PATHS.has(path)) {
+    return Promise.reject(new UsageError(`Refusing unexpected diagnostic path: ${path}`));
+  }
+  const hostHeader = `127.0.0.1:${port}`;
+  return new Promise(resolveResult => {
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      resolveResult(result);
+    };
+    const req = request(
+      {
+        protocol: 'http:',
+        hostname: '127.0.0.1',
+        port,
+        family: 4,
+        path,
+        method: 'GET',
+        agent: false,
+        headers: {
+          Host: hostHeader,
+          Origin: origin,
+          'Sec-Fetch-Site': 'same-origin',
+          Accept: 'application/json',
+        },
+      },
+      res => {
+        const httpStatus = res.statusCode ?? null;
+        if (httpStatus !== null && httpStatus >= 300 && httpStatus < 400) {
+          res.resume();
+          finish({ ok: false, httpStatus, error: 'redirect' });
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        let overflow = false;
+        res.on('data', chunk => {
+          if (overflow) return;
+          total += chunk.length;
+          if (total > MAX_RESPONSE_BYTES) {
+            overflow = true;
+            req.destroy();
+            finish({ ok: false, httpStatus, error: 'response too large' });
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          if (overflow) return;
+          const text = Buffer.concat(chunks).toString('utf8');
+          if (httpStatus !== 200) {
+            const code = safeErrorCode(text);
+            finish({ ok: false, httpStatus, error: code ?? `http ${httpStatus}` });
+            return;
+          }
+          const contentType = String(res.headers['content-type'] ?? '').toLowerCase();
+          if (!contentType.startsWith('application/json')) {
+            finish({ ok: false, httpStatus, error: 'unexpected content-type' });
+            return;
+          }
+          try {
+            const data = JSON.parse(text);
+            finish({ ok: true, httpStatus, data });
+          } catch {
+            finish({ ok: false, httpStatus, error: 'invalid json' });
+          }
+        });
+        res.on('error', err => {
+          finish({ ok: false, httpStatus, error: err?.code ?? 'response error' });
+        });
+      },
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      finish({ ok: false, httpStatus: null, error: 'timeout' });
+    });
+    req.on('error', err => {
+      finish({ ok: false, httpStatus: null, error: err?.code ?? err?.message ?? 'request error' });
+    });
+    req.end();
+  });
+}
+
+export async function collectDiagnostics(originInput = DEFAULT_ORIGIN, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const { origin } = parseLoopbackOrigin(originInput);
+  const [rawStatus, rawUdp] = await Promise.all([
+    fetchLoopbackJson(origin, STATUS_PATH, { timeoutMs }),
+    fetchLoopbackJson(origin, UDP_STATS_PATH, { timeoutMs }),
+  ]);
+
+  let status;
+  if (!rawStatus.ok) {
+    status = rawStatus;
+  } else {
+    const checked = validateStatus(rawStatus.data);
+    status = checked.ok
+      ? { ok: true, httpStatus: rawStatus.httpStatus, data: checked.data }
+      : { ok: false, httpStatus: rawStatus.httpStatus, error: checked.error };
+  }
+
+  let udpStats;
+  if (!rawUdp.ok) {
+    udpStats = rawUdp;
+  } else {
+    const checked = validateUdpStats(rawUdp.data);
+    udpStats = checked.ok
+      ? { ok: true, httpStatus: rawUdp.httpStatus, data: checked.data }
+      : { ok: false, httpStatus: rawUdp.httpStatus, error: checked.error };
+  }
+
+  return {
+    ok: status.ok && udpStats.ok,
+    origin,
+    status,
+    udpStats,
+  };
+}
+
+function formatEndpointError(label, entry) {
+  const prefix = entry.httpStatus !== null ? `http=${entry.httpStatus}` : 'unreachable';
+  return `${label}: ERROR ${prefix} ${entry.error}`;
+}
+
+export function formatSummary(report) {
+  const lines = [`native-diag ${report.origin}`];
+  if (report.status.ok) {
+    const s = report.status.data;
+    lines.push(
+      `status: ready=${s.ready} edition=${s.edition ?? 'none'} present=${s.present ?? 'none'} ` +
+        `entry=${s.entry ?? 'none'} archives=${s.archivesConfigured}`,
+    );
+    lines.push(
+      `  cfgs=${s.cfgs.length ? s.cfgs.join(',') : '(none)'} args=${s.args.length ? s.args.join(',') : '(none)'}`,
+    );
+    lines.push(`  profile=${s.profileNamespace ?? 'none'} udp=${s.udp ?? 'none'}`);
+  } else {
+    lines.push(formatEndpointError('status', report.status));
+  }
+
+  if (report.udpStats.ok) {
+    const u = report.udpStats.data;
+    lines.push(
+      `udp-stats: sessions=${u.activeSessions} in=${u.packetsIn}pkts/${u.bytesIn}B ` +
+        `out=${u.packetsOut}pkts/${u.bytesOut}B dropped=${u.droppedPackets} rejectedOrigins=${u.rejectedOrigins}`,
+    );
+  } else {
+    lines.push(formatEndpointError('udp-stats', report.udpStats));
+  }
+
+  lines.push(`result: ${report.ok ? 'ok' : 'failed'}`);
+  return lines.join('\n') + '\n';
+}
+
+export async function main(argv = process.argv.slice(2), io = { stdout: process.stdout, stderr: process.stderr }) {
+  let opts;
+  try {
+    opts = parseArgs(argv);
+  } catch (err) {
+    io.stderr.write(`${err.message}\n`);
+    return err instanceof UsageError ? 2 : 1;
+  }
+  if (opts.help) {
+    io.stdout.write(USAGE);
+    return 0;
+  }
+  let report;
+  try {
+    report = await collectDiagnostics(opts.origin, { timeoutMs: opts.timeoutMs });
+  } catch (err) {
+    io.stderr.write(`${err.message}\n`);
+    return err instanceof UsageError ? 2 : 1;
+  }
+  if (opts.json) {
+    io.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  } else {
+    io.stdout.write(formatSummary(report));
+  }
+  return report.ok ? 0 : 1;
+}
+
+const isEntrypoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntrypoint) {
+  process.exitCode = await main();
+}
