@@ -97,7 +97,7 @@ All three JSON status/config endpoints enforce exact key sets (zero extra fields
 
 ### `GET /native/config.json`
 
-Commits the current launch snapshot and mints a new 128-bit hex `bootId` whenever the snapshot fingerprint changes (`sha256(JSON.stringify([profileNamespace, args, cfgs.map(k => [k, sha256(bytes)])]))`).
+Commits the current launch snapshot and mints a new 128-bit hex `bootId` whenever the snapshot fingerprint changes (`sha256(JSON.stringify([profileNamespace, args, memory64, cfgs.map(k => [k, sha256(bytes)])]))`).
 
 **Pre-boot (`ready: false`) — exact 3 keys (`200`):**
 
@@ -109,7 +109,7 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 }
 ```
 
-**Ready (`ready: true`) — exact 10 keys (`200`):**
+**Ready responses contain 10 required keys and one optional memory hint.**
 
 | Key | Type / Bounds | Notes |
 |---|---|---|
@@ -123,6 +123,9 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 | `udp` | `string` | Exact `"ws://127.0.0.1:<port>/udp"` |
 | `archives` | `boolean` | `true` if `indices.json` (or `pins` option) is loaded |
 | `bootId` | `string` | 32 lowercase hex chars (`randomBytes(16)`) |
+| `memory64` | optional `true` | The default launcher’s companion binary imports shared 64-bit memory. |
+
+The gateway inspects at most 128 KiB of `SwgClient.wasm` and caches the result by file identity. It omits the hint for custom launchers, missing files and unrecognized layouts. The hint describes the guest for telemetry. JavaScript allocation and archive calls keep the pointer type the running module returned. The read-only status response is unchanged.
 
 **Errors:** `409 { "error": "selection" }` if reading the selected folder or building the snapshot fails (e.g., folder disappeared, symlinked/unreadable cfg, or invalid stock mount table in [native-historical.js](../lib/native-historical.js)).
 
