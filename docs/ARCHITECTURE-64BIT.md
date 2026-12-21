@@ -75,6 +75,8 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 | `/native/config.json` | `lib/native-app.js`, `lib/native-width.js` | Launch metadata (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`, plus optional `memory64: true` hint). Commits/mints `bootId` when the launch snapshot changes. |
 | `/native/status.json` | `lib/native-app.js` | Read-only launch snapshot with `archivesConfigured`; never mints or rotates `bootId`. |
 | `/native/udp-stats.json` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only counters (`activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`, `bytesOut`, `droppedPackets`, `rejectedOrigins`). |
+| `/native/terrain.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain profile (≤ 1 KiB); requires `X-SWG-Boot`, HD catalog, Memory64 build, and matching terrain shader. Adds `X-SWG-Materials: 1` when material settings match. |
+| `/native/materials.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain + 23 materials/lighting switches (≤ 1 KiB); requires matching `X-SWG-Boot` and material shader program. |
 | `/native/cfg/<name>` | `lib/native-app.js`, `lib/native-historical.js` | Loose cfgs from the selected folder (max `1 MiB`), plus synthetic `historical.cfg`. Supports optional `Range` and `X-Swg-Boot`. |
 | `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs; rejects `Range` with `416`. |
 | `/native/archive/<id>` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` and a single explicit `Range: bytes=a-b` (`b - a < 524288`, max `512 KiB`). Returns `206`, `416`, `409`, or `404`. |
@@ -173,7 +175,7 @@ total) and audited by `npm run native:modules`.
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 8,906 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 27,373 B | 9 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, allow-listed `globalThis.__swgBootTelemetry` (loaded by `public/native/index.html`). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 27,373 B | 9 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 32,563 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 6,989 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 6,855 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
@@ -219,23 +221,23 @@ its overlay layers and replacement subsystems (see [../native/README.md](../nati
 for the SDK replacement table and burn-down list, and [../native/HELD.md](../native/HELD.md) for
 excluded proprietary SDKs and held files).
 
-- **`native/source/` (`11,921` files):** published open-source wasm64 port tree (`1b79a2d..9a0a48f`):
-  `engine/` (`8,586`: `engine/shared` 3,997, `engine/client/library` 2,775, `engine/client/application` 1,814),
+- **`native/source/` (`11,922` files):** published open-source wasm64 port tree (`1b79a2d..9a0a48f`):
+  `engine/` (`8,587`: `engine/shared` 3,998, `engine/client/library` 2,775, `engine/client/application` 1,814),
   `game/` (`1,548`), `nextgen/` (`264`, HD Remaster source), and `external/` (`1,523`: `external/ours`
   and open-source `external/3rd` libraries).
-- **`native/platform/` (`391` files):** Win32 emulation (`wasm/win32`: 34), WebSocket-backed
+- **`native/platform/` (`384` files):** Win32 emulation (`wasm/win32`: 35), WebSocket-backed
   Winsock (`wasm/winsock`: 13), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
-  (`wasm/wchar`: 2), IndexedDB-backed user filesystem (`wasm/userfs`: 1), plus engine/external/game
-  platform counterparts (`engine/client`: 132, `engine/shared`: 77, `external/3rd`: 117,
-  `external/ours`: 2, `game/client`: 1, `tools`: 1).
-- **`native/patches/` (`146` files):** whole-file compile-fix replacements laid over the upstream
+  (`wasm/wchar`: 2), IndexedDB-backed user filesystem (`wasm/userfs`: 1), plus engine/external/game/SDK
+  platform counterparts (`engine/client`: 132, `engine/shared`: 78, `external/3rd`: 98,
+  `external/ours`: 2, `sdk-replacements`: 10, `game/client`: 1, `tools`: 1).
+- **`native/patches/` (`150` files):** whole-file compile-fix replacements laid over the upstream
   tree with original notices preserved.
-- **`native/replacement/` (`63` files):** replacement subsystems for `clientAudio`
-  (miniaudio/WebAudio in place of Miles: 44 files including `src/` 10, `heron-tools/` 3, `tests/` 28,
+- **`native/replacement/` (`67` files):** replacement subsystems for `clientAudio`
+  (miniaudio/WebAudio in place of Miles: 48 files including `src/` 10, `heron-tools/` 3, `tests/` 32,
   and build/diff files 3), `clientGraphics` Bink movie path (FFmpeg: 11 files), top-level movie
   `tests/` (4), `overlay.sh` (1), and diff files (3).
-- **Held & excluded (`native/HELD.md`):** `42` proprietary third-party SDK directories omitted and
-  `742` files held (assets/binaries, files over `5 MB`, and lab-only QA controls awaiting owner ruling).
+- **Held & excluded (`native/HELD.md`):** `41` proprietary third-party SDK directories omitted and
+  `739` files held (assets/binaries, files over `5 MB`, and lab-only QA controls awaiting owner ruling).
 
 ### Mirror normalization and parity contract
 
@@ -281,16 +283,17 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
 | `npm run preview` | `node server.js --preview-only` | Offline server | Run the offline preview UI with `/native/` and `/udp` disabled. |
 | `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `302` unit and integration test suites. |
-| `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `304` unit and integration test suites. |
+| `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests` via `--test-concurrency=8`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Publish helper | Verify remotes, commit staged changes (`-m`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `Akilleez-QA/swg-web-client`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only | Run 7 health checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`, `trackedFiles`, `syntax`). |
 | `npm run flywheel:summary` | `node tools/flywheel-summary.mjs` | Read-only | Print a Markdown table of recent flywheel runs, test-count delta, and `origin=no_push` status. |
 | `npm run pins` | `node tools/generate-native-pins.mjs` | Writes sidecars | Generate and validate `indices.json` and `loose.json` matching `parsePins()` / `validateLoose()`. |
 | `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` with strict loopback URL checks. |
 | `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark status, UDP stats, and `512 KiB` archive range reads (reference baseline: `246.120 MB/s`, `1.353 ms` p50). |
-| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `9` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()`. |
+| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `10` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()`. |
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
+| `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only | Report counts across `public/native/*.mjs`, `test/*.test.js`, `docs/*.md`, `tools/*.mjs`, mirror pairs, and `OWN` routes. |
 
 Additional standalone utilities in `tools/`:
 

@@ -14,7 +14,7 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | Web Gamepad dual-rumble bridge (`Module.SWGHAPTICS`) | Imported by `boot.mjs` before `callMain()` | `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` | Imported by `boot.mjs` when `SWGUSERFS.attach` exists | `test/native-screenshots.test.js` |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
-| `public/native/stock.mjs` | `/native/native-stock.mjs` | Filters saved Historical preferences before native startup | Imported for Historical when the profile adapter is available | `test/native-profile-reserved.test.js` |
+| `public/native/stock.mjs` | `/native/native-stock.mjs` | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) | Imported by `lib/native-historical.js` and `public/native/boot.mjs` (when `mapRestoredFile` exists) | `test/native-profile-reserved.test.js`, `test/native-stock-mjs-contract.test.js` |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | `pbr_materials.json` validator and material profile resolver | Standalone helper | `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | WebGL2 render-graph texture-unit, UBO, and pass-DAG registry/validator (schema `2.0.0`) | Standalone helper | `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | WebGL2 render-graph v3 registry, VRAM budget tables, and DAG validator (schema `3.0.0`) | Standalone helper | `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` |
@@ -36,9 +36,9 @@ Companion static assets in `public/native/`:
 
 Orchestrates the native WebAssembly client startup sequence: verifies `crossOriginIsolated`, validates `/native/config.json` and `/native/archive/manifest`, instantiates the Emscripten module for the active display contract (`canvas` or `draw`), writes loose cfgs into `/swg`, attaches persistent profile storage (`SWGUSERFS` and/or `IDBFS`), wires haptics and screenshot export, binds and seals the archive catalog (supporting both 32-bit and `bigint` Memory64 pointers), records stage timings on `globalThis.__swgBootTelemetry`, and invokes `callMain()`.
 
-- **Exports (8):**
-  - Functions: `attachUserProfile`, `bindArchives`, `boot`, `checkLaunch`, `createBootTelemetry`, `displayOptions`, `hasArchiveExports`, `sameLaunch`
-- **Notes:** Auto-runs `boot()` when loaded in a document containing `#status`; safe to import in Node tests without a DOM. `bindArchives()` validates archive names, opaque 32-hex IDs, byte bounds, optional loose HD resources, and seals the catalog once per module. `createBootTelemetry()` records only allow-listed enum values, booleans, counts, and millisecond stage durations.
+- **Exports (9):**
+  - Functions: `artworkNotice`, `attachUserProfile`, `bindArchives`, `boot`, `checkLaunch`, `createBootTelemetry`, `displayOptions`, `hasArchiveExports`, `sameLaunch`
+- **Notes:** Auto-runs `boot()` when loaded in a document containing `#status`; safe to import in Node tests without a DOM. `bindArchives()` validates archive names, opaque 32-hex IDs, byte bounds, optional loose HD resources, and seals the catalog once per module. `artworkNotice()` formats allow-listed `X-SWG-Artwork` / `X-SWG-Artwork-Count` status strings without reflecting untrusted header values. `readProfileBytes()` (internal) enforces a streaming `1024`-byte ceiling on `/native/terrain.cfg` and `/native/materials.cfg` responses (`Content-Length` and streamed chunks). `createBootTelemetry()` records only allow-listed enum values, booleans, counts, and millisecond stage durations.
 - **Tests:** `test/native-app.test.js`, `test/native-adapter.test.js`, `test/native-audioworklet-headers.test.js`, `test/native-boot-errors.test.js`, `test/native-boot-race.test.js`, `test/native-boot-telemetry.test.js`, `test/native-full-boot-smoke.test.js`, `test/native-haptics.test.js`, `test/native-historical.test.js`, `test/native-launch.test.js`, `test/native-memory64.test.js`, `test/native-pins.test.js`, `test/native-pins-to-boot-e2e.test.js`, `test/native-profile-lifecycle.test.js`, `test/native-route-security.test.js`, `test/native-v29-boundary.test.js`, `test/native-v29-preview-cfg.test.js`, `test/native-viewport.test.js`, `test/flywheel-doctor.test.js`, `test/flywheel-tools-cli.test.js`
 
 ### `public/native/haptics.mjs` — `/native/native-haptics.mjs`
@@ -72,7 +72,10 @@ Maps OpenAL EFX reverb preset fields to WebAudio `ConvolverNode` wet/early/dry/l
 
 Historical applies the same configuration filter to its initial files and saved preferences. The browser supplies `mapStockRestore` to adapters that support `mapRestoredFile`. Compatible adapters filter the launch copy in memory and preserve the saved bytes. HD continues to restore its own settings. A client built with an older adapter must be relinked for saved-file filtering.
 
-The module exports `stockLines`, `filterStockConfig` and `mapStockRestore`. See `test/native-profile-reserved.test.js` and `test/native-historical-edge.test.js`.
+- **Exports (3):**
+  - Functions: `filterStockConfig`, `mapStockRestore`, `stockLines`
+- **Notes:** Strips repeated leading UTF-16/UTF-8 BOM sequences, rejects unsafe absolute/`..` path tokens across multi-value and quoted assignments (including BOM bytes on `//` slash lines), and normalizes backslashes and leading `./` or `/` prefixes in `mapStockRestore()`.
+- **Tests:** `test/native-profile-reserved.test.js`, `test/native-historical-edge.test.js`, `test/native-stock-mjs-contract.test.js`
 
 ### `public/native/pbr-profile.mjs` — `/native/native-pbr-profile.mjs`
 

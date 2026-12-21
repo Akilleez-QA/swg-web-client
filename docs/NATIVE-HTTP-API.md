@@ -55,6 +55,8 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/status.json` | `200`, `403`, `405`, `409` | `application/json` | Read-only launch metadata (never rotates `bootId`) |
 | `GET /native/udp-stats.json` | `200`, `403`, `405` | `application/json` | Sanitized live UDP relay counters |
 | `GET /native/<app-file>` | `200`, `403`, `404`, `405` | `text/javascript` or `application/wasm` | Startup-scanned Emscripten files from `SWG_NATIVE_APP` |
+| `GET /native/terrain.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain profile (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1` if compatible) |
+| `GET /native/materials.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain + 23 material/lighting switches (≤ 1 KiB, requires `X-SWG-Boot`) |
 | `GET /native/cfg/<name>` | `200`, `206`, `403`, `404`, `405`, `409`, `416` | `text/plain; charset=utf-8` | Snapshot config file (≤ 1 MiB, single `Range`) |
 | `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot `409`) | Pinned archive catalog with random 32-hex IDs |
 | `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
@@ -78,6 +80,7 @@ Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }`
 | `/native/native-render-graph-v3.mjs` | [render-graph-v3.mjs](../public/native/render-graph-v3.mjs) | `text/javascript` |
 | `/native/native-render-graph-v4.mjs` | [render-graph-v4.mjs](../public/native/render-graph-v4.mjs) | `text/javascript` |
 | `/native/native-screenshots.mjs` | [screenshots.mjs](../public/native/screenshots.mjs) | `text/javascript` |
+| `/native/native-stock.mjs` | [stock.mjs](../public/native/stock.mjs) | `text/javascript` |
 | `/native/native.css` | [native.css](../public/native/native.css) | `text/css` |
 
 `/native/` ([index.html](../public/native/index.html)), all `OWN` entries, and legacy static files in [server.js](../server.js) are read via `readConfinedFile(baseDir, relPath)` in [native-app.js](../lib/native-app.js) (`realpath` root + target confinement, `lstat` regular-file check, `O_NOFOLLOW`, and pre-/post-read 5-tuple `stat` identity check); `nativeRoute` returns `404 { "error": "missing" }` if verification fails.
@@ -178,9 +181,17 @@ The terrain response advertises `X-SWG-Materials: 1` when the gateway
 finds all 23 additional material settings and a matching shader. In that
 case the materials endpoint returns the complete terrain profile plus
 lighting, foliage and building settings. Each response fits in 1 KiB.
-The gateway checks the final 4 MiB of the module once per launch. These
-checks identify candidates for testing. They cannot prove which programs
-the GPU will use.
+The gateway checks the final 4 MiB of the module once per launch. Rejected
+reads clear the cached promise so a subsequent request can retry, and the
+post-read check re-verifies the active selection, launch packet, and HD
+catalog before responding. In [native-environment.js](../lib/native-environment.js),
+`environmentPreset()` and `environmentProfiles()` scan across all matching
+null-terminated shader strings rather than stopping at the first occurrence.
+On the client, [boot.mjs](../public/native/boot.mjs) enforces a streaming
+`1024`-byte ceiling (`readProfileBytes()`) for both responses (rejecting
+oversized `Content-Length` headers and streamed chunks). These checks
+identify candidates for testing. They cannot prove which programs the GPU
+will use.
 
 A stale or missing boot ID yields 409. A launch without the required
 features, including Historical Preservation, receives 404.
