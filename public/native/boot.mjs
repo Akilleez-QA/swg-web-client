@@ -58,7 +58,8 @@ export function bindArchives(m, catalog, onTelemetry) {
       !catalog.files.length || catalog.files.length > 512 || m._swg_archive_count() !== 0)
     throw Error('invalid native archive catalog');
   const paths = new Set(), ids = new Set(), mounts = [];
-  for (const { name, id, bytes, priority } of catalog.files) {
+  for (const row of catalog.files) {
+    const { name, id, bytes, priority } = row ?? {};
     if (typeof name !== 'string' || !/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre|toc)$/.test(name) || name.includes('..') ||
         typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id) || !Number.isInteger(bytes) || bytes < 36 || bytes > 2147483647 ||
         paths.has(name) || ids.has(id)) throw Error('invalid native archive record');
@@ -101,7 +102,7 @@ export function bindArchives(m, catalog, onTelemetry) {
   return mounts.sort((a, b) => a.priority - b.priority);
 }
 
-export const hasArchiveExports = m => ['_swg_archive_add', '_swg_archive_seal', '_swg_archive_count', '_malloc', '_free']
+export const hasArchiveExports = m => Boolean(m) && ['_swg_archive_add', '_swg_archive_seal', '_swg_archive_count', '_malloc', '_free']
   .every(k => typeof m[k] === 'function');
 
 async function getJson(url, headers = {}) {
@@ -195,7 +196,7 @@ export function checkLaunch(config) {
 }
 
 export function sameLaunch(a, b) {
-  return !!b?.ready && a.bootId === b.bootId && a.edition === b.edition && a.profileNamespace === b.profileNamespace &&
+  return !!a?.ready && !!b?.ready && a.bootId === b.bootId && a.edition === b.edition && a.profileNamespace === b.profileNamespace &&
     a.entry === b.entry && a.present === b.present && a.udp === b.udp && a.archives === b.archives &&
     (a.memory64 === true) === (b.memory64 === true) &&
     JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(a.cfgs) === JSON.stringify(b.cfgs);
@@ -214,12 +215,17 @@ const SAFE_EDITIONS = new Set(['historical', 'source', 'hd']);
 const SAFE_PRESENT = new Set(['canvas', 'draw']);
 const SAFE_PROFILE_MODES = new Set(['userfs+idbfs', 'userfs', 'idbfs']);
 
+const MAX_SAFE_TELEMETRY_MS = Number.MAX_VALUE / 1000;
+
 function roundTelemetryMs(value) {
-  return Number.isFinite(value) && value >= 0 ? Math.round(value * 1000) / 1000 : 0;
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (value > MAX_SAFE_TELEMETRY_MS) return value;
+  const rounded = Math.round(value * 1000) / 1000;
+  return rounded === 0 ? 0 : rounded;
 }
 
 function safeTelemetryCount(value) {
-  return Number.isInteger(value) && value >= 0 ? value : 0;
+  return Number.isInteger(value) && value > 0 ? value : 0;
 }
 
 function defaultTelemetryNow() {
@@ -243,7 +249,15 @@ function detectMemory64(m) {
 // booleans, counts, and millisecond timings are stored—never paths or tokens.
 export function createBootTelemetry(now = defaultTelemetryNow) {
   const clock = typeof now === 'function' ? now : defaultTelemetryNow;
-  const startedAt = Number(clock());
+  function readClock() {
+    try {
+      const value = Number(clock());
+      return Number.isFinite(value) ? value : 0;
+    } catch {
+      return 0;
+    }
+  }
+  const startedAt = readClock();
   const stageSet = new Set(BOOT_STAGE_KEYS);
   const stages = {
     configMs: null,
@@ -281,11 +295,11 @@ export function createBootTelemetry(now = defaultTelemetryNow) {
   }
 
   async function measure(stage, fn) {
-    const t0 = Number(clock());
+    const t0 = readClock();
     try {
       return await fn();
     } finally {
-      record(stage, Number(clock()) - t0);
+      record(stage, readClock() - t0);
     }
   }
 
@@ -312,7 +326,7 @@ export function createBootTelemetry(now = defaultTelemetryNow) {
   }
 
   function finalize() {
-    stages.totalMs = roundTelemetryMs(Number(clock()) - startedAt);
+    stages.totalMs = roundTelemetryMs(readClock() - startedAt);
     return snapshot();
   }
 

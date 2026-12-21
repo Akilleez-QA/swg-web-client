@@ -958,18 +958,13 @@ test('single-bit/single-field mutations across ALL 32 VRAM targets x 3 presets (
 });
 
 test('hardware limit boundary mutations', () => {
-  // Non-object hardwareLimits fail; note: null falls back to built-in HARDWARE_LIMITS_V4 via ??
-  for (const badHw of [[], 'bad', 42]) {
+  // Non-object hardwareLimits (including null; F5-277 B14) fail invalid-hardware-limits
+  for (const badHw of [null, [], 'bad', 42]) {
     const g = cloneGraph();
     g.hardwareLimits = badHw;
     const res = validateGraphV4(g, VALID_OPTS);
     assert.equal(res.ok, false);
     assert.ok(hasError(res, (e) => e.code === 'invalid-hardware-limits'));
-  }
-  {
-    const gNullHw = cloneGraph();
-    gNullHw.hardwareLimits = null;
-    assert.equal(validateGraphV4(gNullHw, VALID_OPTS).ok, true, 'null hardwareLimits coalesces via ??');
   }
 
   for (const badTexLimit of [0, -1, 17, 16.5, '16', NaN, null]) {

@@ -61,6 +61,15 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
     }
   }
 
+  function readNow() {
+    try {
+      const value = Number(now());
+      return Number.isFinite(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
   function pruneExpired(currentNow) {
     for (const [idx, expiresAt] of activePads) {
       if (expiresAt <= currentNow) activePads.delete(idx);
@@ -153,10 +162,16 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
       return { ok: false, reason: 'play-error' };
     }
 
-    const currentNow = now();
-    pruneExpired(currentNow);
-    if (duration > 0 && (strong > 0 || weak > 0)) {
-      activePads.set(padIndex, currentNow + duration);
+    const currentNow = readNow();
+    if (currentNow !== null) {
+      pruneExpired(currentNow);
+      if (duration > 0 && (strong > 0 || weak > 0)) {
+        activePads.set(padIndex, currentNow + duration);
+      } else {
+        activePads.delete(padIndex);
+      }
+    } else if (duration > 0 && (strong > 0 || weak > 0)) {
+      activePads.set(padIndex, Infinity);
     } else {
       activePads.delete(padIndex);
     }
@@ -165,8 +180,8 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
   }
 
   function stopAll() {
-    const currentNow = now();
-    pruneExpired(currentNow);
+    const currentNow = readNow();
+    if (currentNow !== null) pruneExpired(currentNow);
     const targets = [...activePads.keys()];
     activePads.clear();
 

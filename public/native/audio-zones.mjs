@@ -116,13 +116,16 @@ export function createFootstepResolver(footstepMap) {
     for (const clsName of priority) {
       if (!Object.hasOwn(classes, clsName)) continue;
       const cls = classes[clsName];
-      if (!cls) continue;
-      if ((cls.exclude_substrings || []).some((ex) => base.includes(ex))) continue;
-      for (const pfx of cls.texture_prefixes || []) {
-        if (base.startsWith(pfx)) return { surface: clsName, matchedBy: `prefix:${pfx}` };
+      if (!cls || typeof cls !== 'object') continue;
+      const excludes = Array.isArray(cls.exclude_substrings) ? cls.exclude_substrings : [];
+      if (excludes.some((ex) => typeof ex === 'string' && base.includes(ex))) continue;
+      const prefixes = Array.isArray(cls.texture_prefixes) ? cls.texture_prefixes : [];
+      for (const pfx of prefixes) {
+        if (typeof pfx === 'string' && base.startsWith(pfx)) return { surface: clsName, matchedBy: `prefix:${pfx}` };
       }
-      for (const tok of cls.token_patterns || []) {
-        if (base.includes(tok)) return { surface: clsName, matchedBy: `token:${tok}` };
+      const tokens = Array.isArray(cls.token_patterns) ? cls.token_patterns : [];
+      for (const tok of tokens) {
+        if (typeof tok === 'string' && base.includes(tok)) return { surface: clsName, matchedBy: `token:${tok}` };
       }
     }
 
@@ -130,7 +133,8 @@ export function createFootstepResolver(footstepMap) {
     for (const [pfx, clsName] of prefixEntries) {
       if (base.startsWith(pfx)) {
         const cls = Object.hasOwn(classes, clsName) ? classes[clsName] : null;
-        const excluded = (cls?.exclude_substrings || []).some((ex) => base.includes(ex));
+        const excludes = cls && Array.isArray(cls.exclude_substrings) ? cls.exclude_substrings : [];
+        const excluded = excludes.some((ex) => typeof ex === 'string' && base.includes(ex));
         if (!excluded) return { surface: clsName, matchedBy: `prefix-fallback:${pfx}` };
       }
     }
@@ -164,11 +168,16 @@ export function createFootstepResolver(footstepMap) {
       return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.5;
     };
 
-    const pitch = 1.0 + (unitRng() * 2.0 - 1.0) * mat.pitch_jitter;
+    const pitchJitter = isFiniteNum(mat.pitch_jitter) ? mat.pitch_jitter : 0.0;
+    const impactGain = isFiniteNum(mat.impact_gain) ? mat.impact_gain : 1.0;
+    const lowpassHz = isFiniteNum(mat.lowpass_hz) ? mat.lowpass_hz : 20000.0;
+    const pitch = 1.0 + (unitRng() * 2.0 - 1.0) * pitchJitter;
     const volJitter = 0.9 + unitRng() * 0.2;
-    const rawVolume = mat.impact_gain * v * volJitter;
+    const rawVolume = impactGain * v * volJitter;
     const volume = clamp(rawVolume * headroom, 0.0, 1.0);
-    const wavCount = Math.max(1, cls.swg_sample_wav_count | 0);
+    const rawWavCount = cls.swg_sample_wav_count;
+    const wavCountNum = typeof rawWavCount === 'number' && Number.isFinite(rawWavCount) ? rawWavCount : 1;
+    const wavCount = Math.max(1, wavCountNum | 0);
     const variantIndex = 1 + Math.min(Math.max(0, Math.floor(unitRng() * wavCount)), wavCount - 1);
 
     return {
@@ -179,7 +188,7 @@ export function createFootstepResolver(footstepMap) {
       pitch,
       volume,
       rawVolume,
-      lowpassHz: mat.lowpass_hz,
+      lowpassHz,
       unscaledWouldClip: rawVolume > 1.0,
       clipped: rawVolume * headroom > 1.0,
     };

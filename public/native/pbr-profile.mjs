@@ -114,7 +114,14 @@ function isPlainObject(v) {
  * @returns {string}
  */
 export function normalizeTextureStem(input) {
-  let stem = String(input ?? '').toLowerCase().replace(/\\/g, '/').trim();
+  if (typeof input === 'symbol') return '';
+  let raw = '';
+  try {
+    raw = String(input ?? '');
+  } catch {
+    return '';
+  }
+  let stem = raw.toLowerCase().replace(/\\/g, '/').trim();
   const slash = stem.lastIndexOf('/');
   if (slash >= 0) stem = stem.slice(slash + 1);
   const dot = stem.lastIndexOf('.');
@@ -368,7 +375,7 @@ export function validateSidecar(sidecar) {
       continue;
     }
     const base = families[famKey];
-    if (ovr.alphaCutout === true && !Object.hasOwn(ovr, 'blendModeHint') && base.blendModeHint === 'opaque') {
+    if (ovr.alphaCutout === true && !Object.hasOwn(ovr, 'blendModeHint') && isPlainObject(base) && base.blendModeHint === 'opaque') {
       warnings.push(`override "${ovrKey}" sets alphaCutout=true but inherits blendModeHint="opaque" from "${famKey}"`);
     }
     for (const field of NUMERIC_PROFILE_FIELDS) {

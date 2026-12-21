@@ -198,6 +198,7 @@ test('zero HD cfg leakage: excluded filenames, remaster keys, directives, paths,
       'safeUrl=http://example.com',
       'nulKey=ok\0evil',
       'quotedNote="A&B" // comment',
+      'quotedSlashAssign="A&B" // evil=1',
       'quotedExtra="A"&other=1',
       '[ClientAudio]',
       'providerHost=evil',
@@ -224,6 +225,7 @@ test('zero HD cfg leakage: excluded filenames, remaster keys, directives, paths,
     [
       '[ClientGraphics]',
       'safeUrl=http://example.com',
+      'quotedNote="A&B" // comment',
       '[ClientAudio]',
       'soundProvider=Miles',
       '[ClientGame]',
@@ -234,7 +236,7 @@ test('zero HD cfg leakage: excluded filenames, remaster keys, directives, paths,
   const all = [...out.values()].map(b => b.toString('latin1')).join('\n');
   assert.doesNotMatch(
     all,
-    /Remaster|NextGen|toneMap|hemi|sceneGrade|sceneContact|shadowMapTier|cloudHorizon|swg\\mod|passwd|share\\mod|\.\.\\mods|nulKey|quotedNote|quotedExtra|providerHost|PROVIDERDLL|streamUploadBudget|custom\.cfg|remaster_gfx\.cfg|nextgen\.cfg|evil\.cfg|escape|upper/i
+    /Remaster|NextGen|toneMap|hemi|sceneGrade|sceneContact|shadowMapTier|cloudHorizon|swg\\mod|passwd|share\\mod|\.\.\\mods|nulKey|quotedSlashAssign|quotedExtra|providerHost|PROVIDERDLL|streamUploadBudget|custom\.cfg|remaster_gfx\.cfg|nextgen\.cfg|evil\.cfg|escape|upper/i
   );
   assert.match(out.get('historical.cfg').toString('latin1'), /screenWidth=1280\nscreenHeight=720\n/);
 });

@@ -19,17 +19,36 @@ const enhancedTerrain = new Set([
 ].map(k => k.toLowerCase()));
 
 export function stockLines(text) {
-  return text.split(/\r\n?|\n/).map(s => s.trim())
+  return text.replace(/^(?:\ufeff|\xef\xbb\xbf)/, '').split(/\r\n?|\n/).map(s => s.trim())
     .filter(s => s && !/^(?:;|#|\/\/)/.test(s));
 }
 
 export function filterStockConfig(name, text, overridden) {
-  const lines = stockLines(text);
-  // Unlike '#' and ';', a leading '//' does not suppress assignments in
-  // the native parser. A skipped line must not survive via the fast path.
-  let section, changed = /^[^\S\r\n]*\/\/[^\r\n]*=/m.test(text);
+  // Strip UTF-16 BOM or raw UTF-8 BOM bytes decoded as Latin-1 before first-line rules.
+  const body = text.replace(/^(?:\ufeff|\xef\xbb\xbf)/, '');
+  let section, corruptSection = false, changed = false;
   const selected = [];
-  for (const line of lines) {
+  for (const rawLine of body.split(/\r\n?|\n/)) {
+    const line = rawLine.trim();
+    if (!line || /^[;#]/.test(line)) continue;
+    // Unlike '#' and ';', a leading '//' does not suppress directives, headers,
+    // or assignments in the native parser. Track slash-prefixed headers and
+    // trigger filtering on dangerous slash lines without breaking plain notes.
+    if (/^\/\//.test(line)) {
+      const slashHeader = /^\/\/[^\S\r\n]*\[([^\]\0]*)\]/.exec(line);
+      if (slashHeader) {
+        section = slashHeader[1].trim();
+        corruptSection = false;
+        changed = true;
+      } else if (/^\/\/[^\S\r\n]*[[.]/.test(line) || line.includes('=') || line.includes('\0')) {
+        if (/^\/\/[^\S\r\n]*\[/.test(line)) {
+          section = '';
+          corruptSection = true;
+        }
+        changed = true;
+      }
+      continue;
+    }
     const include = name === 'client.cfg' &&
       /^(\.include "(?:login|live|options|preload|user)\.cfg")(?:\s*(?:[#;]|\/\/).*)?$/.exec(line);
     if (include) {
@@ -40,10 +59,19 @@ export function filterStockConfig(name, text, overridden) {
     }
     // The native parser stops at the first ']', including in a mixed login file.
     const header = /^\[([^\]\0]*)\]/.exec(line);
-    if (header) section = header[1].trim();
+    if (header) {
+      section = header[1].trim();
+      corruptSection = false;
+    } else if (line.startsWith('[') && line.includes('\0')) {
+      // Never leave the previous section active after a NUL-corrupted header.
+      section = '';
+      corruptSection = true;
+      changed = true;
+      continue;
+    }
     // Keep the original bloom and PostProcessingEffectsManager sections.
     // This separate group configures the enhanced tone mapper and camera.
-    if (/^(?:NextGen|Remaster|ClientGraphics\/PostProcessing$)/i.test(section)) {
+    if (corruptSection || (section && /^(?:NextGen|Remaster|ClientGraphics\s*\/\s*PostProcessing(?:\s*$|[\s/;#&]))/i.test(section))) {
       changed = true;
       continue;
     }
@@ -53,17 +81,21 @@ export function filterStockConfig(name, text, overridden) {
       continue;
     }
     // A quoted value can contain an ampersand without assigning another key.
-    const chained = line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*)?$/i.test(line);
+    // Trailing '//' comments are only allowed when they carry no '=' or '&'.
+    const chained = line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*|\/\/[^=&]*)?$/i.test(line);
     // Keep existing native preferences. The stock mount table is authoritative.
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
+    const sectionKey = section?.toLowerCase();
+    const hasUnsafePath = line.split('=').slice(1)
+      .some(part => /^(?:[a-z]:|[\\/]|\.\.)/i.test(part.trimStart().replace(/^"/, '').trimStart()));
     if (/^(?:search(?:Path|Tree|TOC|Absolute|Cache)|maxSearchPriority)/i.test(key) ||
-        (section === 'SharedFile' && /^TOCTreePath$/i.test(key)) ||
-        (section === 'ClientGraphics' && /^squarePixelWorldCamera$/i.test(key)) ||
-        /^(?:[a-z]:|[\\/]|\.\.)/i.test((line.split(/=\s*/)[1] ?? '').replace(/^"/, '')) ||
+        (sectionKey === 'sharedfile' && /^TOCTreePath$/i.test(key)) ||
+        (sectionKey === 'clientgraphics' && /^squarePixelWorldCamera$/i.test(key)) ||
+        hasUnsafePath ||
         /^(?:sceneGrade|sceneContact|shadowMapTier|cloudHorizon)$/i.test(key) ||
-        (section?.toLowerCase() === 'clientterrain' && enhancedTerrain.has(key?.toLowerCase())) ||
+        (sectionKey === 'clientterrain' && enhancedTerrain.has(key?.toLowerCase())) ||
         overridden?.(section, key) ||
-        (section === 'ClientAudio' && /(?:host|dll|uploadBudget)$/i.test(key)) ||
+        (sectionKey === 'clientaudio' && /(?:host|dll|uploadBudget)$/i.test(key)) ||
         line.startsWith('.') ||
         chained || line.includes('\0')) {
       changed = true;

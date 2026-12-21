@@ -174,7 +174,7 @@ export function mat4Invert(out, m) {
   const b11 = a22 * a33 - a23 * a32;
 
   let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-  if (Math.abs(det) < 1e-18) return null;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-18) return null;
   det = 1.0 / det;
 
   out[0]  = (a11 * b11 - a12 * b10 + a13 * b09) * det;
@@ -265,18 +265,26 @@ export function extractFrustumPlanes(viewProj, options = {}) {
     const o = idx * 4;
     const len = Math.hypot(a, b, c);
     const inv = len > 0 ? 1.0 / len : Infinity;
-    if (inv > 0 && Number.isFinite(inv)) {
-      out[o] = a * inv;
-      out[o + 1] = b * inv;
-      out[o + 2] = c * inv;
-      out[o + 3] = d * inv;
+    const nx = a * inv;
+    const ny = b * inv;
+    const nz = c * inv;
+    const nd = d * inv;
+    if (
+      inv > 0 && Number.isFinite(inv) &&
+      Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz) &&
+      Number.isFinite(nd)
+    ) {
+      out[o] = nx;
+      out[o + 1] = ny;
+      out[o + 2] = nz;
+      out[o + 3] = nd;
     } else {
-      // Degenerate plane (e.g., infinite far plane or subnormal 1/len overflow):
+      // Degenerate plane (e.g., infinite far plane, subnormal 1/len, or d*inv overflow):
       // keep distance sign safely inside.
       out[o] = 0;
       out[o + 1] = 0;
       out[o + 2] = 0;
-      out[o + 3] = d >= 0 ? 1e30 : -1e30;
+      out[o + 3] = d < 0 ? -1e30 : 1e30;
     }
   };
 
@@ -509,12 +517,13 @@ export class HiZPyramid {
    * using the selected mip level (sampling all texels touched by the rect for NPOT safety).
    */
   queryMaxDepth(minU, minV, maxU, maxV, levelOverride = -1) {
-    const cMinU = Math.max(0.0, Math.min(1.0, minU));
-    const cMaxU = Math.max(0.0, Math.min(1.0, maxU));
-    const cMinV = Math.max(0.0, Math.min(1.0, minV));
-    const cMaxV = Math.max(0.0, Math.min(1.0, maxV));
+    const clampUnit = (v, fallback) => (Number.isNaN(v) ? fallback : Math.max(0.0, Math.min(1.0, v)));
+    const cMinU = clampUnit(minU, 0.0);
+    const cMaxU = clampUnit(maxU, 1.0);
+    const cMinV = clampUnit(minV, 0.0);
+    const cMaxV = clampUnit(maxV, 1.0);
 
-    let level = levelOverride;
+    let level = Number.isFinite(levelOverride) ? Math.trunc(levelOverride) : -1;
     if (level < 0) {
       const spanPx = Math.max(
         (cMaxU - cMinU) * this.width,

@@ -108,6 +108,19 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function safeStr(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'symbol') return value.toString();
+  if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
 function parseSamplerTypes(raw) {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== 'string') return [];
@@ -136,7 +149,8 @@ function sameTypeSet(a, b) {
  * @param {boolean} [options.strictReservedUbos=false] Treat free slots 19..23 as errors instead of warnings.
  * @returns {{ ok: boolean, passId: string | null, errors: object[], warnings: object[] }}
  */
-export function validatePassBindings(passDef, { strictReservedUbos = false } = {}) {
+export function validatePassBindings(passDef, options = {}) {
+  const { strictReservedUbos = false } = options ?? {};
   const errors = [];
   const warnings = [];
 
@@ -163,7 +177,7 @@ export function validatePassBindings(passDef, { strictReservedUbos = false } = {
         unit,
         source,
         name,
-        message: `Texture unit ${String(unit)} is outside WebGL2 guaranteed range [0, ${MAX_TEXTURE_UNITS - 1}]`,
+        message: `Texture unit ${safeStr(unit)} is outside WebGL2 guaranteed range [0, ${MAX_TEXTURE_UNITS - 1}]`,
       });
       return;
     }
@@ -180,7 +194,7 @@ export function validatePassBindings(passDef, { strictReservedUbos = false } = {
           allowedTypes: slot.samplerTypes,
           source,
           name,
-          message: `Texture unit ${unit} (${slot.canonicalResource}) received invalid sampler type ${String(rawSamplerType)}`,
+          message: `Texture unit ${unit} (${slot.canonicalResource}) received invalid sampler type ${safeStr(rawSamplerType)}`,
         });
       } else {
         const invalid = samplerTypes.filter((t) => !slot.samplerTypes.includes(t));
@@ -351,7 +365,7 @@ export function validatePassBindings(passDef, { strictReservedUbos = false } = {
             binding,
             blockName,
             source,
-            message: `UBO binding ${String(binding)} is outside WebGL2 guaranteed range [0, ${MAX_UBO_BINDINGS - 1}]`,
+            message: `UBO binding ${safeStr(binding)} is outside WebGL2 guaranteed range [0, ${MAX_UBO_BINDINGS - 1}]`,
           });
           continue;
         }

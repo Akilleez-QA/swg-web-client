@@ -403,6 +403,24 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function safeStr(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'symbol') return value.toString();
+  if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+function pickField(obj, primary, fallback) {
+  if (obj[primary] !== undefined) return obj[primary];
+  return obj[fallback];
+}
+
 function parseSamplerTypes(raw) {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== 'string') return [];
@@ -479,11 +497,11 @@ function normalizeGraphInput(graph) {
     };
   }
   if (!isPlainObject(graph)) return null;
-  const rawHw = graph.hardwareLimits ?? graph.hardware_limits;
-  const rawTex = graph.textureUnits ?? graph.texture_unit_map_0_15;
-  const rawUbo = graph.uboBindings ?? graph.ubo_binding_map_0_23;
-  const rawPasses = graph.passes ?? graph.render_graph_dag;
-  const rawVram = graph.vramBudgets ?? graph.vram_budgets;
+  const rawHw = pickField(graph, 'hardwareLimits', 'hardware_limits');
+  const rawTex = pickField(graph, 'textureUnits', 'texture_unit_map_0_15');
+  const rawUbo = pickField(graph, 'uboBindings', 'ubo_binding_map_0_23');
+  const rawPasses = pickField(graph, 'passes', 'render_graph_dag');
+  const rawVram = pickField(graph, 'vramBudgets', 'vram_budgets');
 
   const hardwareLimits = rawHw === undefined ? HARDWARE_LIMITS_V4 : (
     isPlainObject(rawHw) ? {
@@ -499,7 +517,7 @@ function normalizeGraphInput(graph) {
 
   let vramBudgets = rawVram === undefined ? VRAM_BUDGETS_V4 : rawVram;
   if (isPlainObject(rawVram) && rawVram !== VRAM_BUDGETS_V4) {
-    vramBudgets = {};
+    vramBudgets = Object.create(null);
     for (const [k, v] of Object.entries(rawVram)) {
       vramBudgets[k] = normalizeVramBudgetEntry(v);
     }
@@ -528,8 +546,9 @@ function normalizeGraphInput(graph) {
  */
 export function validateGraphV4(
   graph = RENDER_GRAPH_V4,
-  { checkOrder = true, strictReservedUbos = false, validateVram = true } = {},
+  options = {},
 ) {
+  const { checkOrder = true, strictReservedUbos = false, validateVram = true } = options ?? {};
   const errors = [];
   const warnings = [];
   const normalized = normalizeGraphInput(graph);
@@ -567,7 +586,7 @@ export function validateGraphV4(
         field: 'maxTextureImageUnitsGuaranteed',
         value: maxTexUnits,
         limit: MAX_TEXTURE_UNITS,
-        message: `maxTextureImageUnitsGuaranteed must be an integer in [1, ${MAX_TEXTURE_UNITS}], got ${String(maxTexUnits)}`,
+        message: `maxTextureImageUnitsGuaranteed must be an integer in [1, ${MAX_TEXTURE_UNITS}], got ${safeStr(maxTexUnits)}`,
       });
       maxTexUnits = MAX_TEXTURE_UNITS;
     }
@@ -577,7 +596,7 @@ export function validateGraphV4(
         field: 'maxUboBindingsWebgl2Min',
         value: maxUboBindings,
         limit: MAX_UBO_BINDINGS,
-        message: `maxUboBindingsWebgl2Min must be an integer in [1, ${MAX_UBO_BINDINGS}], got ${String(maxUboBindings)}`,
+        message: `maxUboBindingsWebgl2Min must be an integer in [1, ${MAX_UBO_BINDINGS}], got ${safeStr(maxUboBindings)}`,
       });
       maxUboBindings = MAX_UBO_BINDINGS;
     }
@@ -673,7 +692,7 @@ export function validateGraphV4(
           code: 'ubo-binding-out-of-range',
           binding,
           blockName: blockName ?? null,
-          message: `UBO binding ${String(binding)} is outside [0, ${maxUboBindings - 1}]`,
+          message: `UBO binding ${safeStr(binding)} is outside [0, ${maxUboBindings - 1}]`,
         });
         continue;
       }
@@ -696,7 +715,7 @@ export function validateGraphV4(
           binding,
           blockName,
           layout,
-          message: `UBO block "${blockName}" must use std140 layout, got ${String(layout)}`,
+          message: `UBO block "${blockName}" must use std140 layout, got ${safeStr(layout)}`,
         });
       }
       if (!Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes % 16 !== 0) {
@@ -705,7 +724,7 @@ export function validateGraphV4(
           binding,
           blockName,
           sizeBytes,
-          message: `UBO block "${blockName}" sizeBytes must be a positive multiple of 16, got ${String(sizeBytes)}`,
+          message: `UBO block "${blockName}" sizeBytes must be a positive multiple of 16, got ${safeStr(sizeBytes)}`,
         });
       } else if (Number.isInteger(vec4Slots) && vec4Slots * 16 !== sizeBytes) {
         errors.push({
@@ -788,6 +807,14 @@ export function validateGraphV4(
     }
 
     for (const [id, pass] of passById.entries()) {
+      if (pass.order !== undefined && !Number.isInteger(pass.order)) {
+        errors.push({
+          code: 'invalid-pass-order',
+          passId: id,
+          order: pass.order,
+          message: `Pass "${id}" order must be an integer, got ${safeStr(pass.order)}`,
+        });
+      }
       const deps = pass.dependsOn ?? [];
       if (!Array.isArray(deps)) {
         errors.push({
@@ -804,7 +831,7 @@ export function validateGraphV4(
             code: 'missing-dependency',
             passId: id,
             dependency: dep,
-            message: `Pass "${id}" depends on missing pass "${String(dep)}"`,
+            message: `Pass "${id}" depends on missing pass "${safeStr(dep)}"`,
           });
           continue;
         }
@@ -856,7 +883,7 @@ export function validateGraphV4(
             passId: id,
             unit,
             source,
-            message: `Pass "${id}" ${source} unit ${String(unit)} is outside [0, ${maxTexUnits - 1}]`,
+            message: `Pass "${id}" ${source} unit ${safeStr(unit)} is outside [0, ${maxTexUnits - 1}]`,
           });
           return;
         }
@@ -872,7 +899,7 @@ export function validateGraphV4(
               samplerType: rawSamplerType,
               allowedTypes: slotDef.samplerTypes,
               source,
-              message: `Pass "${id}" unit ${unit} expects ${slotDef.samplerTypes.join('|')}, got ${String(rawSamplerType)}`,
+              message: `Pass "${id}" unit ${unit} expects ${slotDef.samplerTypes.join('|')}, got ${safeStr(rawSamplerType)}`,
             });
           }
         }
@@ -924,18 +951,28 @@ export function validateGraphV4(
         }
       }
 
-      if (Array.isArray(pass.textures)) {
-        pass.textures.forEach((t, idx) => {
-          if (!isPlainObject(t)) checkTex(t, `textures[${idx}]`, null, undefined);
-          else checkTex(t.unit, `textures[${idx}]`, t.resource, t.samplerType ?? t.glsl_type);
-        });
+      if (pass.textures !== undefined) {
+        if (!Array.isArray(pass.textures)) {
+          errors.push({ code: 'invalid-field', passId: id, field: 'textures', message: `Pass "${id}" textures must be an array` });
+        } else {
+          for (let idx = 0; idx < pass.textures.length; idx++) {
+            const t = pass.textures[idx];
+            if (!isPlainObject(t)) checkTex(t, `textures[${idx}]`, null, undefined);
+            else checkTex(t.unit, `textures[${idx}]`, t.resource, t.samplerType ?? t.glsl_type);
+          }
+        }
       }
 
-      if (Array.isArray(pass.samplers)) {
-        pass.samplers.forEach((s, idx) => {
-          if (!isPlainObject(s)) checkTex(s, `samplers[${idx}]`, null, undefined);
-          else checkTex(s.unit ?? s.composite_unit, `samplers[${idx}]`, s.resource ?? s.shared_resource, s.samplerType ?? s.glsl_type);
-        });
+      if (pass.samplers !== undefined) {
+        if (!Array.isArray(pass.samplers)) {
+          errors.push({ code: 'invalid-field', passId: id, field: 'samplers', message: `Pass "${id}" samplers must be an array` });
+        } else {
+          for (let idx = 0; idx < pass.samplers.length; idx++) {
+            const s = pass.samplers[idx];
+            if (!isPlainObject(s)) checkTex(s, `samplers[${idx}]`, null, undefined);
+            else checkTex(s.unit ?? s.composite_unit, `samplers[${idx}]`, s.resource ?? s.shared_resource, s.samplerType ?? s.glsl_type);
+          }
+        }
       }
 
       const ubos = pass.ubos ?? [];
@@ -968,7 +1005,7 @@ export function validateGraphV4(
               passId: id,
               binding,
               blockName,
-              message: `Pass "${id}" UBO binding ${String(binding)} is outside [0, ${maxUboBindings - 1}]`,
+              message: `Pass "${id}" UBO binding ${safeStr(binding)} is outside [0, ${maxUboBindings - 1}]`,
             });
             continue;
           }
@@ -1006,7 +1043,7 @@ export function validateGraphV4(
                 binding,
                 blockName,
                 allowedBlockNames: slotEntries.map((e) => e.blockName),
-                message: `Pass "${id}" UBO slot ${binding} does not allow block "${blockName}"`,
+                message: `Pass "${id}" UBO slot ${binding} does not allow block "${safeStr(blockName)}"`,
               });
             } else if (
               match.aliasingMode === 'stage_disjoint' &&
@@ -1032,9 +1069,13 @@ export function validateGraphV4(
     for (const [id, deg] of indegree.entries()) {
       if (deg === 0) queue.push(id);
     }
+    const orderNum = (p) => {
+      const o = p?.order;
+      return typeof o === 'number' && Number.isFinite(o) ? o : 0;
+    };
     const sortQueue = () => queue.sort((a, b) => {
-      const oa = passById.get(a)?.order ?? 0;
-      const ob = passById.get(b)?.order ?? 0;
+      const oa = orderNum(passById.get(a));
+      const ob = orderNum(passById.get(b));
       return oa !== ob ? oa - ob : a.localeCompare(b);
     });
     sortQueue();

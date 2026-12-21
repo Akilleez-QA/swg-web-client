@@ -48,9 +48,16 @@ export function sanitizeDownloadName(path) {
 }
 
 function toBytes(data) {
-  if (data instanceof Uint8Array) return data;
+  if (data instanceof Uint8Array) {
+    return data.buffer?.detached ? null : data;
+  }
   if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    if (data.buffer?.detached) return null;
+    try {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    } catch {
+      return null;
+    }
   }
   if (data instanceof ArrayBuffer) {
     if (data.detached) return null;

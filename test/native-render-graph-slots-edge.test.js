@@ -433,8 +433,8 @@ test('malformed passDef primitives, passId fallback, options handling, and non-p
   assert.equal(validatePassBindings({ id: null, name: 456 }).passId, null);
   assert.equal(validatePassBindings({ id: '', name: 'ShouldNotWin' }).passId, '');
 
-  // Locked quirk: passing null as options throws TypeError during destructuring
-  assert.throws(() => validatePassBindings({}, null), TypeError);
+  // Fixed quirk (F5-277 B5): passing null as options defaults cleanly to {}
+  assert.equal(validatePassBindings({}, null).ok, true);
   assert.equal(validatePassBindings({}, undefined).ok, true);
 
   // Locked quirk: isPlainObject accepts built-in non-array objects (Date, Map, Set, RegExp)
