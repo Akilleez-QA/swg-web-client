@@ -68,15 +68,22 @@ export function bindArchives(m, catalog) {
     ids.add(id);
   }
   const nameBytes = loose.length ? 260 : 96;
-  const encoder = new TextEncoder(), p = m._malloc(nameBytes + 36);
+  const stagingBytes = nameBytes + 36;
+  const encoder = new TextEncoder(), p = m._malloc(stagingBytes);
   if (!p) throw Error('cannot stage native archive catalog');
-  const is64 = typeof p === 'bigint';
-  const base = Number(p);
-  const idPtr = is64 ? p + BigInt(nameBytes) : p + nameBytes;
   try {
+    // Native calls retain their pointer type. Only the typed array needs a
+    // Number offset, which must represent the entire allocation exactly.
+    const base = Number(p);
+    const end = base + stagingBytes;
+    if (base < 1 || !Number.isSafeInteger(end)) throw Error('invalid native archive staging range');
+    const idPtr = typeof p === 'bigint' ? p + BigInt(nameBytes) : p + nameBytes;
     for (const { name, id, bytes } of [...catalog.files, ...loose]) {
-      m.HEAPU8.set(encoder.encode(name + '\0'), base);
-      m.HEAPU8.set(encoder.encode(id + '\0'), base + nameBytes);
+      // A registration may grow memory and replace the exported heap view.
+      const heap = m.HEAPU8;
+      if (!(heap?.byteLength >= end)) throw Error('native archive staging exceeds the current heap');
+      heap.set(encoder.encode(name + '\0'), base);
+      heap.set(encoder.encode(id + '\0'), base + nameBytes);
       if (m._swg_archive_add(p, idPtr, bytes) !== 1) throw Error('cannot register archive');
     }
     if (m._swg_archive_seal() !== paths.size) throw Error('cannot seal archive catalog');
