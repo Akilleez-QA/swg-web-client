@@ -236,6 +236,21 @@ Keep the last working index until the command succeeds. Generate the
 candidate separately and check the tag and selected paths before publishing.
 A Starter receipt can only select Starter files.
 
+On your HTTPS update host, publish the successful candidate as
+`active.json`. This version 2 index replaces the entire update selection.
+The gateway reads only the specified ranges from the pinned GitHub release,
+accepts GitHub's release CDN redirects, checks exact offsets and lengths and
+verifies the decoded SHA-256 for every member. A server that ignores ranges
+cannot trigger a full TRE download. No second copy of the artwork needs
+hosting. The small index still needs an HTTPS host you control.
+
+Use an empty `files` array with the same version and tag to withdraw the
+update. Each refresh fetches the index again. An unchanged model or texture
+does not need another download, even if its archive name has changed.
+This also works when switching between the two index formats at one address.
+The release tag must be supported by the installed gateway. Changing an
+executable, a shader or the release catalog still needs a client update.
+
 ### Prepare a static update folder
 
 Use a separate publisher app directory to stage the assets you intend to
@@ -256,9 +271,11 @@ the index does not erase old blobs from the web host.
 ### Pick up a published change by refreshing the game tab
 
 An operator can point the local gateway at one trusted HTTPS directory.
-The directory must serve the exported `active.json` and `blobs/<sha256>`
-directly with identity encoding. Use a static host that serves these
-paths without login pages or redirects. No game account details are sent.
+Serve `active.json` directly with identity encoding. A version 1 export
+also requires `blobs/<sha256>` on that host. A version 2 release index
+uses GitHub for the archived bytes. Neither format accepts arbitrary source
+URLs from the index. Use a static host that serves your files without login
+pages or redirects. No game account details are sent.
 
 ```sh
 SWG_NATIVE_APP=./native-app SWG_NATIVE_ARTWORK_URL=https://updates.example.org/art/ node server.js
