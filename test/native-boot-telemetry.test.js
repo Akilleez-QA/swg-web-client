@@ -113,7 +113,7 @@ test('createBootTelemetry allow-lists values and records zero host paths or toke
     cfgs: 'not-an-array',
     bootId: secretToken,
     profileNamespace: 'swg-v1-hd-' + secretToken.slice(0, 12),
-    folder: '/mnt/linux-steam/swg',
+    folder: '/games/swg',
     udp: 'ws://127.0.0.1:41002/udp?token=' + secretToken,
   });
   telemetry.setProfileMode('/tmp/profile-' + secretToken);

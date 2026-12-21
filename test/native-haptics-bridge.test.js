@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 import { createHapticsController, MAX_HAPTIC_DURATION_MS } from '../public/native/haptics.mjs';
 
-const DEFAULT_E507_LIB_PATH =
-  '/home/akilleez/Games/SWGClassic/remaster/staging/nextgen_reports/wasm64_parity/wave5/engine_07_xinput_haptics_cpp/library_swg_haptics.js';
+const DEFAULT_E507_LIB_PATH = fileURLToPath(new URL('./fixtures/library_swg_haptics.js', import.meta.url));
 
 function loadE507Library(Module, libPath = process.env.SWG_HAPTICS_LIB_PATH || DEFAULT_E507_LIB_PATH) {
   const source = readFileSync(libPath, 'utf8');
