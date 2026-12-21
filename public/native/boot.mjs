@@ -166,9 +166,16 @@ export function sameLaunch(a, b) {
     JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(a.cfgs) === JSON.stringify(b.cfgs);
 }
 
+// The status row must leave the layout before the client measures its window.
+function setNativeStatus(status, text, state) {
+  status.textContent = text;
+  status.classList.toggle('error', state === 'error');
+  status.hidden = state === 'running';
+}
+
 export async function boot(doc = document) {
   const status = doc.getElementById('status');
-  const say = (text, error = false) => { status.textContent = text; status.classList.toggle('error', error); };
+  const say = (text, state) => setNativeStatus(status, text, state);
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated.');
   const config = await getJson(BASE + 'config.json');
   if (!config.ready) throw Error('Choose a game folder in the web client first.');
@@ -186,9 +193,10 @@ export async function boot(doc = document) {
   // pthread by the build (-sOFFSCREENCANVASES_TO_PTHREAD=#draw). The page never
   // creates a context on either canvas or transfers one itself.
   draw.hidden = true;
-  input.focus();
   say('Starting the native client…');
   const { default: SwgClient } = await import(BASE + config.entry);
+  status.hidden = true;
+  input.focus({ preventScroll: true });
   let userProfile;
   const save = () => userProfile?.flush();
   const Module = await SwgClient({
@@ -200,7 +208,7 @@ export async function boot(doc = document) {
     print: t => console.log(t),
     printErr: t => console.error(t),
     onExit: code => { save(); say('The native client exited (' + code + ').'); },
-    onAbort: what => say('The native client stopped: ' + what, true),
+    onAbort: what => say('The native client stopped: ' + what, 'error'),
   });
   const FS = Module.FS;
   FS.mkdir('/swg');
@@ -220,7 +228,7 @@ export async function boot(doc = document) {
   else console.warn('native client: this build has no archive exports; TRE archives are not bound');
   await confirmSelection();
   FS.chdir('/swg');
-  say('Running (' + config.edition + ').');
+  say('Running (' + config.edition + ').', 'running');
   Module.callMain(config.args);
   return Module;
 }
@@ -228,7 +236,6 @@ export async function boot(doc = document) {
 if (globalThis.document?.getElementById('status')) {
   boot().catch(error => {
     const status = document.getElementById('status');
-    status.textContent = String(error.message || error);
-    status.classList.add('error');
+    setNativeStatus(status, String(error.message || error), 'error');
   });
 }
