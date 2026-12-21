@@ -64,6 +64,14 @@ async function check(present, dpr) {
   await evaluate('window.startTest()');
   await until('window.started');
   assert.equal(await evaluate('window.bound'), present);
+  const read = () => evaluate('window.__swgScreenSnapshot()');
+  assert.equal(await read(), null);
+  await evaluate('window.attachScreen()');
+  if (present === 'draw') {
+    assert.deepEqual(await read(), { id: 2, shown: 8, failed: 0, active: true, width: 3840, height: 2160, displayMs: 14 });
+    await evaluate('window.nextFrame()');
+    assert.equal((await read()).shown, 9);
+  } else assert.equal(await read(), null);
   await verify(true);
   await call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 40, y: 40, deltaX: 0, deltaY: 600 });
   for (const type of ['rawKeyDown', 'keyUp'])
@@ -100,7 +108,14 @@ try {
     export default async options => {
       window.bound = options.canvas.id;
       window.finish = options.onExit;
-      return { FS: { mkdir() {}, chdir() {} }, callMain() { window.started = true; } };
+      const instance = { FS: { mkdir() {}, chdir() {} }, callMain() { window.started = true; } };
+      // Simulate late attachment and an update. Keep this fixture live until the tab closes.
+      window.attachScreen = () => {
+        instance.swgScreen = { id: 2, shown: 8, failed: 0, active: true, width: 3840, height: 2160,
+          displayMs: 13.6, error: 'private test detail', detach() {} };
+      };
+      window.nextFrame = () => { instance.swgScreen.shown++; };
+      return instance;
     };
   `);
   server.listen(0, '127.0.0.1');

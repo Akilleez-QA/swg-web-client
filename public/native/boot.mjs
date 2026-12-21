@@ -498,7 +498,38 @@ async function chooseEnvironment(doc, config, catalog, notice) {
   return full;
 }
 
+// The boot timings end before the renderer attaches. Read presentation
+// counters only on demand, without keeping the game alive, reading pixels,
+// scheduling a timer or entering the worker debugger.
+export function screenSnapshot(module) {
+  try {
+    const own = (obj, key) => Object.getOwnPropertyDescriptor(obj, key)?.value;
+    const state = own(module, 'swgScreen');
+    if (!state) return null;
+    const active = own(state, 'active');
+    const displayMs = own(state, 'displayMs');
+    if (typeof active !== 'boolean' || !Number.isFinite(displayMs) || displayMs < 0) return null;
+    const stats = { active, displayMs: Math.round(displayMs) };
+    for (const key of ['id', 'shown', 'failed', 'width', 'height']) {
+      const value = own(state, key);
+      if (!Number.isSafeInteger(value) || value < 0) return null;
+      stats[key] = value;
+    }
+    return Object.freeze(stats);
+  } catch { return null; }
+}
+
+function installScreenReader(module) {
+  try {
+    const ref = module && new WeakRef(module);
+    Object.defineProperty(globalThis, '__swgScreenSnapshot', {
+      configurable: true, value: () => ref ? screenSnapshot(ref.deref()) : null,
+    });
+  } catch {} // Optional diagnostics cannot prevent a launch.
+}
+
 export async function boot(doc = document) {
+  installScreenReader(null);
   const telemetry = createBootTelemetry();
   let published = false;
   const publishTelemetry = () => {
@@ -620,6 +651,7 @@ export async function boot(doc = document) {
   FS.chdir('/swg');
   say('Running (' + config.edition + ').', 'running');
   publishTelemetry();
+  if (config.present === 'draw') installScreenReader(Module);
   Module.callMain(terrain ? [...config.args, '@' + TERRAIN_CFG] : config.args);
   return Module;
   } finally {

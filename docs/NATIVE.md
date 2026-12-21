@@ -24,10 +24,23 @@ offers it. `SWG_NATIVE_PRESENT` selects the display contract:
   `canvas: #draw, SWG_CANVAS: '#canvas'`. There is no `mainScriptUrlOrBlob`, because assertion builds reject it.
   `#draw` stays hidden and is never shown.
 
-In both modes `#canvas` is the HWND: it is the only visible, focusable element and receives input and display. In
-`draw` mode the renderer puts frames into it through a bitmaprenderer context it creates. The page never calls
-`getContext`, runs a flush loop, transfers a canvas or layers anything over `#canvas`. Its box size comes from the
-`#stage` CSS.
+In both modes `#canvas` is the only visible, focusable element. It receives input and displays frames.
+In `draw` mode the renderer owns the display context. A shared-buffer build may use a 2D canvas
+and `putImageData`. The boot code never acquires a context, runs a flush loop, transfers a canvas
+or draws over `#canvas`. Its box size comes from the `#stage` CSS.
+
+### Diagnose a screen that stops updating
+
+Call `globalThis.__swgScreenSnapshot?.()` twice in the page, a few seconds apart.
+Before the display bridge attaches, on a direct canvas, or in a build without counters,
+the result is null or unavailable. Each available sample is a frozen copy of the bridge
+generation (`id`), `active`, `shown`, `failed`, `width`, `height` and cumulative `displayMs`.
+No polling, frame capture, worker pause, network request or game-state export is involved.
+
+Compare samples only within the same generation. If `shown` advances, the window received
+frames even if the image looks unchanged. An increase in `failed` indicates display errors.
+A flat count alone cannot distinguish a paused producer, a graphics error, a busy transfer
+or context loss. The counters do not measure GPU frame time or loading completion.
 
 ## Refresh local HD resources
 
