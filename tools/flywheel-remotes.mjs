@@ -6,11 +6,27 @@ import { join, resolve } from 'node:path';
 // clone of the fork is valid whether its remote is called origin or fork.
 // Only return classifications. Remote URLs may contain local or private data.
 const destination = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)Akilleez-QA\/swg-web-client(?:\.git)?\/?$/i;
+const GIT_REDIRECT_VARS = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+];
+const MAX_GIT_BUFFER = 16 * 1024 * 1024;
+
+function cleanGitEnv() {
+  const env = { ...process.env };
+  for (const key of GIT_REDIRECT_VARS) delete env[key];
+  return env;
+}
 
 export function runGateRemotes(repoRoot) {
+  const env = cleanGitEnv();
   const git = (...args) => {
-    const res = spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' });
-    return res.status === 0 ? res.stdout.replace(/\n$/, '') : null;
+    const res = spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', env, maxBuffer: MAX_GIT_BUFFER });
+    return res.status === 0 && !res.error && !res.signal ? res.stdout.replace(/\n$/, '') : null;
   };
   const head = git('rev-parse', '--short', 'HEAD');
   const branch = git('branch', '--show-current');
@@ -31,9 +47,13 @@ export function runGateRemotes(repoRoot) {
     // Reject remote.pushDefault and current branch remote/pushRemote if any
     // configured value does not resolve to an approved configured remote.
     const checkConfiguredRef = key => {
-      const res = spawnSync('git', ['-C', repoRoot, 'config', '--get-all', '-z', '--', key], { encoding: 'utf8' });
-      if (res.status === 1) return;
-      if (res.status !== 0) {
+      const res = spawnSync('git', ['-C', repoRoot, 'config', '--get-all', '-z', '--', key], {
+        encoding: 'utf8',
+        env,
+        maxBuffer: MAX_GIT_BUFFER,
+      });
+      if (res.status === 1 && !res.error && !res.signal) return;
+      if (res.status !== 0 || res.error || res.signal) {
         targets.push('invalid');
         return;
       }
@@ -48,13 +68,15 @@ export function runGateRemotes(repoRoot) {
       checkConfiguredRef(`branch.${branch}.remote`);
     }
 
-    // Reject legacy .git/remotes/* files, which git resolves without listing in `git remote`.
-    try {
-      if (readdirSync(join(resolve(repoRoot, gitCommonDir), 'remotes')).length > 0) {
-        targets.push('invalid');
+    // Reject legacy .git/remotes/* and .git/branches/* files, which git resolves without listing in `git remote`.
+    for (const legacyDir of ['remotes', 'branches']) {
+      try {
+        if (readdirSync(join(resolve(repoRoot, gitCommonDir), legacyDir)).length > 0) {
+          targets.push('invalid');
+        }
+      } catch (err) {
+        if (err?.code !== 'ENOENT') targets.push('invalid');
       }
-    } catch (err) {
-      if (err?.code !== 'ENOENT') targets.push('invalid');
     }
   }
 

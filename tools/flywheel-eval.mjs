@@ -2,7 +2,7 @@
 // Rapid local CPU-only flywheel evaluator for the 64-bit HD Remaster web client fork.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -61,10 +61,30 @@ function countFilesRecursive(dir) {
   return { files, patches, scripts, reports };
 }
 
+function readRegularFileUtf8(path, label) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch (err) {
+    if (err?.code === 'ENOENT') throw Error(`Missing ${label} file`);
+    throw err;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (st.isDirectory()) {
+      throw Object.assign(Error(`EISDIR: illegal operation on a directory, read '${path}'`), { code: 'EISDIR' });
+    }
+    if (!st.isFile()) throw Error(`${label} path is not a regular file`);
+    return readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function writeFileAtomic(path, content) {
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    writeFileSync(tmp, content, 'utf8');
+    writeFileSync(tmp, content, { encoding: 'utf8', flag: 'wx' });
     renameSync(tmp, path);
   } catch (err) {
     rmSync(tmp, { force: true });
@@ -73,6 +93,7 @@ function writeFileAtomic(path, content) {
 }
 
 const TEST_CONCURRENCY = 8;
+const MAX_TEST_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 function runTestSuite(repoRoot, files, env) {
   const concurrency = Math.min(TEST_CONCURRENCY, Math.max(1, files.length));
@@ -84,11 +105,39 @@ function runTestSuite(repoRoot, files, env) {
     });
     const outChunks = [];
     const errChunks = [];
+    let outBytes = 0;
+    let errBytes = 0;
     let spawnErr = null;
-    child.stdout.on('data', (c) => outChunks.push(c));
-    child.stderr.on('data', (c) => errChunks.push(c));
+    let overflowed = false;
+    const onSignal = (sig) => {
+      if (child.exitCode === null && child.signalCode === null) child.kill(sig);
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+    const onOverflow = () => {
+      if (overflowed) return;
+      overflowed = true;
+      spawnErr = Object.assign(Error('Test output exceeded maxBuffer'), { code: 'ENOBUFS' });
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    };
+    child.stdout.on('data', (c) => {
+      if (overflowed) return;
+      outBytes += c.length;
+      if (outBytes > MAX_TEST_OUTPUT_BYTES) { onOverflow(); return; }
+      outChunks.push(c);
+    });
+    child.stderr.on('data', (c) => {
+      if (overflowed) return;
+      errBytes += c.length;
+      if (errBytes > MAX_TEST_OUTPUT_BYTES) { onOverflow(); return; }
+      errChunks.push(c);
+    });
     child.on('error', (e) => { spawnErr = e; });
     child.on('close', (status, signal) => {
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
       resolveRun({
         status,
         signal,
@@ -104,7 +153,11 @@ async function runGateTests(repoRoot) {
   const t0 = Date.now();
   const env = { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa' };
   delete env.NODE_TEST_CONTEXT;
-  const allFiles = readdirSync(join(repoRoot, 'test')).filter(f => f.endsWith('.test.js')).sort().map(f => join('test', f));
+  const allFiles = readdirSync(join(repoRoot, 'test'), { withFileTypes: true })
+    .filter(e => e.isFile() && e.name.endsWith('.test.js'))
+    .map(e => e.name)
+    .sort()
+    .map(f => join('test', f));
   if (allFiles.length === 0) {
     return { ok: false, durationMs: Date.now() - t0, exitCode: 1, tests: 0, pass: 0, fail: 0, skipped: 0 };
   }
@@ -113,7 +166,10 @@ async function runGateTests(repoRoot) {
     const re = new RegExp(`^(?:ℹ|#)\\s+${key}\\s+(\\d+)\\s*$`, 'gm');
     let last = null;
     let m;
-    while ((m = re.exec(text)) !== null) last = Number(m[1]);
+    while ((m = re.exec(text)) !== null) {
+      const n = Number(m[1]);
+      last = Number.isSafeInteger(n) && n >= 0 ? n : null;
+    }
     return last;
   };
   const pick = key => {
@@ -124,7 +180,8 @@ async function runGateTests(repoRoot) {
   const pass = pick('pass');
   const fail = pick('fail');
   const skipped = pick('skipped');
-  const allSeen = tests !== null && pass !== null && fail !== null && skipped !== null;
+  const allSeen = tests !== null && pass !== null && fail !== null && skipped !== null &&
+    pass + fail + skipped <= tests;
   const signal = run.signal || null;
   const exitCode = signal ? null : (run.status ?? 1);
   const error = run.error || null;
@@ -132,10 +189,13 @@ async function runGateTests(repoRoot) {
   if (!ok) {
     const failLines = [];
     for (const line of `${run.stdout}\n${run.stderr}`.split(/\r?\n/)) {
-      if (/^(?:✖\s|not ok\b)|AssertionError|Error:/.test(line.trim())) failLines.push(line);
+      if (/^(?:✖\s|not ok\b)|AssertionError|Error:/.test(line.trim())) {
+        failLines.push(line);
+        if (failLines.length >= 30) break;
+      }
     }
     if (failLines.length > 0) {
-      console.error(`flywheel-eval: test failure excerpt:\n${failLines.slice(0, 30).join('\n')}`);
+      console.error(`flywheel-eval: test failure excerpt:\n${failLines.join('\n')}`);
     }
   }
   const result = { ok, durationMs: Date.now() - t0, exitCode, tests: allSeen ? tests : null, pass: allSeen ? pass : null, fail: allSeen ? fail : null, skipped: allSeen ? skipped : null };
@@ -253,13 +313,11 @@ async function runGateNativeProbe() {
 function runGatePins(indicesPath, loosePath) {
   const result = { ok: true, indices: null, loose: null };
   if (indicesPath) {
-    if (!existsSync(indicesPath)) throw Error('Missing --indices file');
-    const rows = parsePins(readFileSync(indicesPath, 'utf8'));
+    const rows = parsePins(readRegularFileUtf8(indicesPath, '--indices'));
     result.indices = { path: indicesPath, count: rows.length, hdCount: rows.filter(r => r.role === 'hd').length };
   }
   if (loosePath) {
-    if (!existsSync(loosePath)) throw Error('Missing --loose file');
-    const rows = validateLoose(JSON.parse(readFileSync(loosePath, 'utf8')), 'hd');
+    const rows = validateLoose(JSON.parse(readRegularFileUtf8(loosePath, '--loose')), 'hd');
     result.loose = { path: loosePath, count: rows.length };
   }
   return result;
@@ -272,13 +330,21 @@ async function main() {
   const countsPath = args.counts && resolve(args.counts);
   const indicesPath = args.indices || null;
   const loosePath = args.loose || null;
+  const historyPath = join(dirname(reportPath), 'history.jsonl');
 
   // Reject a bad request before running the suite or touching the last report.
   if (existsSync(reportPath) && statSync(reportPath).isDirectory()) {
     throw Error(`--report path is a directory: ${reportPath}`);
   }
+  try {
+    if (!lstatSync(historyPath).isFile()) {
+      throw Error(`history.jsonl path is not a regular file: ${historyPath}`);
+    }
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
   const pins = runGatePins(indicesPath, loosePath);
-  const parity = countsPath ? JSON.parse(readFileSync(countsPath, 'utf8')) : null;
+  const parity = countsPath ? JSON.parse(readRegularFileUtf8(countsPath, '--counts')) : null;
   const gates = {
     tests: await runGateTests(repoRoot),
     nativeProbe: await runGateNativeProbe(),

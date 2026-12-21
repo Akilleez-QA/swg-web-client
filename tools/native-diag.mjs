@@ -152,6 +152,12 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function validateTimeoutMs(timeoutMs) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < MIN_TIMEOUT_MS || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new UsageError(`Invalid timeoutMs value: ${timeoutMs} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
+  }
+}
+
 function safeErrorCode(text) {
   if (!text) return null;
   try {
@@ -217,6 +223,7 @@ function validateUdpStats(payload) {
 
 export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const { origin, port } = parseLoopbackOrigin(originInput);
+  validateTimeoutMs(timeoutMs);
   if (!ALLOWED_PATHS.has(path)) {
     return Promise.reject(new UsageError(`Refusing unexpected diagnostic path: ${path}`));
   }
@@ -278,7 +285,13 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
         });
         res.on('end', () => {
           if (overflow) return;
-          const text = Buffer.concat(chunks).toString('utf8');
+          let text;
+          try {
+            text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+          } catch {
+            finish({ ok: false, httpStatus, error: httpStatus === 200 ? 'invalid json' : `http ${httpStatus}` });
+            return;
+          }
           if (httpStatus !== 200) {
             const code = safeErrorCode(text);
             finish({ ok: false, httpStatus, error: code ?? `http ${httpStatus}` });
@@ -310,7 +323,7 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
     deadlineTimer.unref?.();
     req.setTimeout(timeoutMs, onTimeout);
     req.on('error', err => {
-      finish({ ok: false, httpStatus: null, error: err?.code ?? err?.message ?? 'request error' });
+      finish({ ok: false, httpStatus: responseStatus, error: err?.code ?? err?.message ?? 'request error' });
     });
     req.end();
   });
@@ -318,6 +331,7 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
 
 export async function collectDiagnostics(originInput = DEFAULT_ORIGIN, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const { origin } = parseLoopbackOrigin(originInput);
+  validateTimeoutMs(timeoutMs);
   const [rawStatus, rawUdp] = await Promise.all([
     fetchLoopbackJson(origin, STATUS_PATH, { timeoutMs }),
     fetchLoopbackJson(origin, UDP_STATS_PATH, { timeoutMs }),

@@ -107,7 +107,7 @@ export function parseArgs(argv) {
 // Nearest-rank percentile over a pre-sorted non-empty numeric array.
 export function percentile(sorted, p) {
   if (!sorted.length) throw Error('Cannot compute percentile of empty sample array');
-  if (Number.isNaN(p)) throw Error('Invalid percentile value: NaN');
+  if (!Number.isFinite(p)) throw Error(`Invalid percentile value: ${p}`);
   if (p <= 0) return sorted[0];
   if (p >= 100) return sorted[sorted.length - 1];
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
@@ -116,6 +116,17 @@ export function percentile(sorted, p) {
 
 export function summarizeSamples(samplesMs, bytesTotal, totalDurationMs) {
   if (!samplesMs.length) throw Error('No latency samples recorded');
+  for (const v of samplesMs) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+      throw Error(`Invalid latency sample: ${v}`);
+    }
+  }
+  if (typeof bytesTotal !== 'number' || !Number.isFinite(bytesTotal) || bytesTotal < 0) {
+    throw Error(`Invalid bytesTotal: ${bytesTotal}`);
+  }
+  if (typeof totalDurationMs !== 'number' || !Number.isFinite(totalDurationMs)) {
+    throw Error(`Invalid totalDurationMs: ${totalDurationMs}`);
+  }
   const sorted = [...samplesMs].sort((a, b) => a - b);
   const effectiveMs = totalDurationMs > 0 ? totalDurationMs : Math.max(sorted.reduce((s, v) => s + v, 0), 0.001);
   const seconds = effectiveMs / 1000;

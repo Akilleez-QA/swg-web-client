@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fast CPU-only read-only health check for the Akilleez-QA/swg-web-client fork.
 import { execFile, spawnSync } from 'node:child_process';
-import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGateRemotes } from './flywheel-remotes.mjs';
@@ -17,6 +17,9 @@ const CPU_ENV = {
   LIBGL_ALWAYS_SOFTWARE: '1',
   __GLX_VENDOR_LIBRARY_NAME: 'mesa',
 };
+for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+  delete CPU_ENV[key];
+}
 
 export const FORBIDDEN_BOOT_PATTERNS = [
   { name: 'hidden = false', re: /hidden\s*=\s*false/ },
@@ -50,14 +53,17 @@ const TRACKED_FORBIDDEN_RULES = [
 ];
 
 function gitRun(repoRoot, args) {
-  return spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', env: CPU_ENV });
+  return spawnSync('git', ['-C', repoRoot, ...args], {
+    encoding: 'utf8',
+    env: CPU_ENV,
+    maxBuffer: 16 * 1024 * 1024,
+  });
 }
 
 function getPushUrls(repoRoot, remoteName) {
   const res = gitRun(repoRoot, ['remote', 'get-url', '--push', '--all', '--', remoteName]);
-  if (res.status !== 0) return null;
-  const lines = (res.stdout || '').split(/\r?\n/).filter(Boolean);
-  return lines.length ? lines : null;
+  if (res.status !== 0 || res.error || res.signal || !res.stdout) return null;
+  return res.stdout.replace(/\n$/, '').split('\n');
 }
 
 export function checkNodeVersion(versionString = process.versions.node) {
@@ -80,7 +86,10 @@ export function checkOriginRemote(repoRoot) {
     // A clone created with -o fork has no upstream to disable. Treat it as
     // such only when every effective push target is approved.
     const list = gitRun(repoRoot, ['remote']);
-    if (list.status === 0 && !list.stdout.split(/\r?\n/).includes('origin') &&
+    const names = list.status === 0 && !list.error && !list.signal && list.stdout
+      ? list.stdout.replace(/\n$/, '').split('\n')
+      : [];
+    if (list.status === 0 && !list.error && !list.signal && !names.includes('origin') &&
         checkForkRemote(repoRoot).ok && runGateRemotes(repoRoot).ok)
       return { ok: true, state: 'absent', detail: 'absent (fork checkout)' };
     return { ok: false, state: 'missing', detail: 'origin remote not configured' };
@@ -221,11 +230,19 @@ export function checkForbiddenTokens(repoRoot) {
   const missing = [];
   for (const { file, patterns } of targets) {
     let text;
+    let fd;
     try {
-      text = readFileSync(join(repoRoot, file), 'utf8');
+      fd = openSync(join(repoRoot, file), constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+      if (!fstatSync(fd).isFile()) {
+        missing.push(file);
+        continue;
+      }
+      text = readFileSync(fd, 'utf8');
     } catch {
       missing.push(file);
       continue;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
     for (const token of scanPatterns(text, patterns)) {
       violations.push({ file, token });
@@ -260,7 +277,7 @@ export function findTrackedViolations(trackedPaths) {
 
 export function checkTrackedSecretsAndTres(repoRoot) {
   const res = gitRun(repoRoot, ['ls-files', '-z']);
-  if (res.status !== 0) {
+  if (res.status !== 0 || res.error || res.signal) {
     return { ok: false, trackedCount: 0, violations: [], detail: 'git ls-files failed' };
   }
   const tracked = (res.stdout || '').split('\0').filter(Boolean);
@@ -313,7 +330,8 @@ export async function checkSyntax(repoRoot, { targets = SYNTAX_TARGETS, concurre
 
   const failures = [];
   let cursor = 0;
-  const workerCount = Math.max(1, Math.min(concurrency, files.length || 1));
+  const safeConcurrency = Number.isFinite(concurrency) ? Math.trunc(concurrency) : 8;
+  const workerCount = Math.max(1, Math.min(safeConcurrency, files.length || 1));
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
       while (cursor < files.length) {

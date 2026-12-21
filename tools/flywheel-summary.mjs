@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Strictly read-only Markdown summary of recent flywheel history runs and origin=no_push guard status.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGateRemotes } from './flywheel-remotes.mjs';
@@ -126,18 +126,37 @@ function finiteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+const GIT_REDIRECT_VARS = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+];
+const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
+
+function cleanGitEnv() {
+  const env = { ...process.env };
+  for (const key of GIT_REDIRECT_VARS) delete env[key];
+  return env;
+}
+
 export function checkOriginGuard(repoDir) {
+  const env = cleanGitEnv();
   const res = spawnSync(
     'git',
     ['-C', repoDir, 'remote', 'get-url', '--push', '--all', '--', 'origin'],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 },
   );
   const remotes = runGateRemotes(repoDir);
-  if (res.status !== 0) {
+  if (res.status !== 0 || res.error || res.signal) {
     // Match flywheel:ship on -o fork checkouts. A failed lookup is only
     // acceptable if origin really is absent and the fork is verified.
-    const list = spawnSync('git', ['-C', repoDir, 'remote'], { encoding: 'utf8' });
-    const names = list.status === 0 ? list.stdout.split(/\r?\n/) : [];
+    const list = spawnSync('git', ['-C', repoDir, 'remote'], { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 });
+    const names = list.status === 0 && !list.error && !list.signal && list.stdout
+      ? list.stdout.replace(/\n$/, '').split('\n')
+      : [];
     const direct = Boolean(remotes.ok && names.includes('fork') && !names.includes('origin'));
     return {
       status: direct ? 'absent' : 'missing',
@@ -148,7 +167,7 @@ export function checkOriginGuard(repoDir) {
       branch: remotes.branch ?? null,
     };
   }
-  const urls = res.stdout.split(/\r?\n/).filter(Boolean);
+  const urls = res.stdout ? res.stdout.replace(/\n$/, '').split('\n') : [];
   const originNoPush = urls.length === 1 && urls[0] === 'no_push';
   return {
     status: originNoPush ? 'no_push' : 'exposed',
@@ -274,10 +293,38 @@ function main(argv = process.argv.slice(2)) {
   }
   const repoDir = args.repo ? resolve(args.repo) : defaultRepoRoot;
   const historyPath = args.history ? resolve(args.history) : join(repoDir, defaultHistoryRel);
-  if (!existsSync(historyPath)) {
-    throw Error(`History file not found: ${historyPath}`);
+  let fd;
+  try {
+    fd = openSync(historyPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch (err) {
+    if (err?.code === 'ENOENT') throw Error(`History file not found: ${historyPath}`);
+    throw err;
   }
-  const entries = parseHistory(readFileSync(historyPath, 'utf8'));
+  let text;
+  try {
+    const st = fstatSync(fd);
+    if (st.isDirectory()) {
+      throw Object.assign(Error(`EISDIR: illegal operation on a directory, read '${historyPath}'`), { code: 'EISDIR' });
+    }
+    if (!st.isFile()) throw Error(`History path is not a regular file: ${historyPath}`);
+    if (st.size > MAX_HISTORY_BYTES) throw Error(`History file exceeds ${MAX_HISTORY_BYTES} bytes`);
+    const raw = readFileSync(fd);
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+    } catch {
+      const lines = raw.toString('latin1').split('\n');
+      let badLine = 1;
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      for (let i = 0; i < lines.length; i++) {
+        try { decoder.decode(Buffer.from(lines[i], 'latin1')); }
+        catch { badLine = i + 1; break; }
+      }
+      throw Error(`Invalid JSON on line ${badLine}: invalid UTF-8`);
+    }
+  } finally {
+    closeSync(fd);
+  }
+  const entries = parseHistory(text);
   const guard = checkOriginGuard(repoDir);
   process.stdout.write(formatMarkdownSummary(entries, { limit: args.limit, guard }));
 }

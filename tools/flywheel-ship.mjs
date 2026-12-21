@@ -14,6 +14,9 @@ const CPU_ENV = {
   LIBGL_ALWAYS_SOFTWARE: '1',
   __GLX_VENDOR_LIBRARY_NAME: 'mesa',
 };
+for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+  delete CPU_ENV[key];
+}
 
 function formatStatus(res) {
   if (res.error) return res.error.code || res.error.message;
@@ -66,9 +69,12 @@ function parseMsg(argv) {
 }
 
 function checkDestinations() {
-  const names = run('git', ['remote']).stdout.trimEnd().split(/\r?\n/);
-  const urls = name => run('git', ['remote', 'get-url', '--push', '--all', '--', name])
-    .stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+  const remoteOut = run('git', ['remote']).stdout.replace(/\n$/, '');
+  const names = remoteOut ? remoteOut.split('\n') : [];
+  const urls = name => {
+    const out = run('git', ['remote', 'get-url', '--push', '--all', '--', name]).stdout;
+    return out.replace(/\n$/, '').split('\n');
+  };
   // A fresh git clone -o fork has no upstream remote. When present it
   // must stay disabled, even if somebody has configured several pushurls.
   const origin = names.includes('origin') ? urls('origin') : null;
@@ -143,10 +149,15 @@ function main() {
     checkDestinations();
     const pushMain = run('git', ['push', 'fork', `${head}:refs/heads/main`], { allowFail: true });
     if (pushMain.status === 0 && !pushMain.error && !pushMain.signal) {
-      updateLocalFlywheelBranch(head);
+      checkDestinations();
       const pushHd = run('git', ['push', 'fork', `${head}:refs/heads/hd-remaster-64bit`], { allowFail: true });
       if (pushHd.status !== 0 || pushHd.error || pushHd.signal) {
         throw Error(`Partial push: fork/main was already pushed to ${short}, but git push fork ${head}:refs/heads/hd-remaster-64bit failed (${formatStatus(pushHd)}):\n${pushHd.stdout || ''}\n${pushHd.stderr || ''}`);
+      }
+      try {
+        updateLocalFlywheelBranch(head);
+      } catch (err) {
+        throw Error(`Remote push complete (${short} -> fork/main & fork/hd-remaster-64bit), but updating local/akilleez-flywheel failed: ${err.message}`);
       }
       console.log(`flywheel:ship: PUSHED ${short} -> fork/main & fork/hd-remaster-64bit (rebased=${rebased}, attempts=${attempts}, origin=${originState})`);
       break;
