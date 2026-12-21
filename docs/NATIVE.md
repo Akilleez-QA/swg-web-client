@@ -100,7 +100,13 @@ manifest. Then it instantiates the module with the display options above and
 `/native/`. It writes the cfgs
 into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed archive catalog (`_swg_archive_add` /
 `_seal`), changes directory to `/swg` and calls `callMain` with the validated arguments for the same boot.
-HD starts with `-- @custom.cfg @remaster_gfx.cfg` and appends `@nextgen.cfg` when selected.
+HD starts with `-- @custom.cfg @remaster_gfx.cfg` and appends `@nextgen.cfg` when present.
+For anisotropic filtering, the last `[NextGen/Renderer]` setting wins. For example,
+`anisotropyLevel=4` in `nextgen.cfg` overrides `anisotropyLevel=16` in `remaster_gfx.cfg`.
+To request 16× filtering for one launch, open `/native/#graphics` and select **Remastered terrain**
+on a supported HD build. This also applies [terrain and lighting settings](ARCHITECTURE-64BIT.md#optional-native-terrain-profile).
+Choose **Installed settings** to keep your existing preferences. Actual filtering depends on the device.
+
 Historical starts with `--` and appends `@historical.cfg` when the gateway supplies the stock mount list.
 A build without the archive
 exports can still boot. With no adapter or no catalog, the browser tab indicates that game archives are unavailable
