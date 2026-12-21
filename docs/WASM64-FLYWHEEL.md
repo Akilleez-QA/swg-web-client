@@ -11,6 +11,24 @@ guarantees see [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md); for a subsystem i
 suites see [TEST-COVERAGE-MAP.md](TEST-COVERAGE-MAP.md); for full CLI flags, exit codes, and
 mutation guarantees across `tools/*.mjs` see [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md).
 
+## Measure development activity
+
+Run `node tools/flywheel-activity.mjs` in a full checkout to get a local JSON report from the HD
+baseline through HEAD. Add `--from 34e5aba --to b299291` to reproduce the original 227-commit window.
+Choose an earlier base and a descendant tip by commit ID to inspect another interval. The base is excluded.
+The tool neither fetches nor publishes data. The JSON omits filenames, authors and commit subjects.
+
+Time comes from Git author timestamps. The report groups non-merge commits into equal time intervals,
+including empty intervals. The first and last can be partial. `start`, `first` and `last` are Unix
+seconds. `authorRate` is commits per elapsed hour from first to last and is null for a zero-length span.
+A commit can land on a branch well after it was written. Use push receipts to measure actual delivery.
+
+Line volume adds insertions and deletions across the commits. Repeated edits count again. A rename counts
+as removal and addition. Binary file changes count separately. Commits with at least 100,000 line changes
+count toward `bulkLines` only in the breakdown. The rest split into `test/`, documentation (`docs/`,
+Markdown, MDX or reStructuredText) and all other files. The totals measure repository activity.
+They cannot establish hours worked, visual quality or a performance gain.
+
 ## Quick commands
 
 All scripts are defined in `package.json` and target Node `>=24`:
