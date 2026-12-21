@@ -2380,6 +2380,9 @@ namespace
 	STICKYKEYS s_stickyKeys = { sizeof(STICKYKEYS), 0x00000002 /*SKF_AVAILABLE*/ };
 	TOGGLEKEYS s_toggleKeys = { sizeof(TOGGLEKEYS), 0x00000002 /*TKF_AVAILABLE*/ };
 	FILTERKEYS s_filterKeys = { sizeof(FILTERKEYS), 0x00000002 /*FKF_AVAILABLE*/, 0, 0, 0, 0 };
+	// SPI_GETMOUSE: { MouseThreshold1, MouseThreshold2, MouseSpeed }, the Windows defaults (HKCU\Control Panel\Mouse
+	// 6, 10, 1: "enhance pointer precision" on). A page cannot read the OS setting; SetupClientObject reads this.
+	int s_mouseParams[3] = { 6, 10, 1 };
 }
 
 extern "C" BOOL SystemParametersInfoA(UINT action, UINT param, PVOID data, UINT)
@@ -2440,6 +2443,14 @@ extern "C" BOOL SystemParametersInfoA(UINT action, UINT param, PVOID data, UINT)
 			return TRUE;
 		case SPI_GETKEYBOARDSPEED:
 			if (data) *static_cast<DWORD *>(data) = 31;
+			return TRUE;
+		case SPI_GETMOUSE:
+			if (!data) return FALSE;
+			memcpy(data, s_mouseParams, sizeof(s_mouseParams));
+			return TRUE;
+		case SPI_SETMOUSE:
+			if (!data) return FALSE;
+			memcpy(s_mouseParams, data, sizeof(s_mouseParams));
 			return TRUE;
 		case SPI_GETMOUSESPEED:
 			if (data) *static_cast<int *>(data) = 10;
