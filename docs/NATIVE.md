@@ -147,3 +147,43 @@ no game files or browser automation package and does not verify in-game renderin
 
 An end-to-end run needs a browser. The parent runs it under the GPU guard and the chromium-automation wrapper:
 start the gateway as above, then open `http://127.0.0.1:<port>/native/`.
+
+## Publish a local art change for the next refresh
+
+In HD Remaster on a standard Memory64 build, the gateway can pick up an
+updated model or texture without restarting the gateway. Reload **the game
+tab** to launch a new client. This ends that tab’s session. Another open tab
+can finish its session using its earlier files. Historical Preservation skips
+these changes. Runtime texture reload commands are unnecessary.
+
+Use a dedicated input folder with only the changed assets, in the same
+lowercase relative paths as the originals. This example updates a texture
+named `texture/panel.dds` and a mesh named `appearance/parts/panel.msh`.
+The app directory is the trusted local folder containing `SwgClient.mjs`,
+`SwgClient.wasm` and `indices.json`. Keep it separate from the game install.
+
+```sh
+node tools/native-artwork.mjs stage --app ./native-app --from ./changed-art
+node tools/native-artwork.mjs status --app ./native-app
+```
+
+Each stage replaces the **whole** active artwork selection. The local tool
+verifies the files, stores them by digest under `.swg-artwork/blobs` and
+atomically switches `.swg-artwork/active.json`. The gateway reads the new
+index at manifest time, verifies new payloads and sends only ordinary opaque
+file IDs. Reusing an existing loose name replaces that entry in the new
+launch. The original installation and archive pins stay unchanged.
+
+To restore the installed assets, run the command below and refresh again.
+
+```sh
+node tools/native-artwork.mjs clear --app ./native-app
+```
+
+Use trusted assets and a local filesystem supporting hard links and atomic
+renames. Only regular DDS textures and MESH files are accepted. The maximum
+per update file is 4 MiB. The merged loose catalog must fit 1,024 files and
+32 MiB, including existing HD sidecars. The gateway retains up to 8,192 new
+file handles per selection. Restart the gateway after closing active clients
+if you exhaust that limit. Keep the previous blobs while tabs may still
+request them. A failed stage leaves the previous selection active.
