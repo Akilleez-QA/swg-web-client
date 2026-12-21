@@ -321,3 +321,42 @@ test('rejects loose root file size mismatch, missing file, and missing --loose-d
   assert.notEqual(noDirRes.status, 0);
   assert.match(noDirRes.stderr, /--out-loose requires --loose-dir/);
 });
+
+test('HD refresh retains approved loose names, rehashes content and admits exact post programs', t => {
+  const root = tempRoot(t);
+  const base = join(root, 'loose.json'), shader = 'shaders_nextgen/gl07_parity/';
+  const roots = writeLooseFixture(root);
+  mkdirSync(join(root, 'texture'));
+  mkdirSync(join(root, shader), { recursive: true });
+  const original = Buffer.alloc(64, 1), current = Buffer.alloc(96, 5);
+  writeFileSync(base, JSON.stringify([...roots, { name: 'texture/tile.dds', bytes: 64, sha256: sha(original) }]));
+  writeFileSync(join(root, 'texture/tile.dds'), current);
+  writeFileSync(join(root, 'texture/unchecked.dds'), current);
+  writeFileSync(join(root, shader, 'unlisted.cso'), current);
+  const rows = [];
+  for (const [file, size, stage] of [
+    ['aces_colorgrade_ps30.cso', 8992, 0xffff0300],
+    ['fullscreen_quad_vs30.cso', 344, 0xfffe0300],
+    ['ssao_fast_ps30.cso', 8540, 0xffff0300],
+  ]) {
+    const bytes = Buffer.alloc(size);
+    bytes.writeUInt32LE(stage, 0);
+    bytes.writeUInt32LE(0xffff, size - 4);
+    writeFileSync(join(root, shader, file), bytes);
+    rows.push({ name: shader + file, bytes: size, sha256: sha(bytes) });
+  }
+  const args = ['--loose-dir', root, '--base-loose', base, '--out-loose', base];
+  const run = runTool(args);
+  assert.equal(run.status, 0, run.stderr);
+  const updated = readFileSync(base, 'utf8');
+  assert.deepEqual(JSON.parse(updated), [...roots, ...rows, { name: 'texture/tile.dds', bytes: 96, sha256: sha(current) }]);
+
+  // Wrong shader stage and missing previously selected files must preserve the old pins.
+  writeFileSync(join(root, rows[0].name), Buffer.alloc(rows[0].bytes));
+  assert.equal(runTool(args).status, 1);
+  assert.equal(readFileSync(base, 'utf8'), updated);
+  rmSync(join(root, rows[0].name));
+  assert.equal(runTool(args).status, 1);
+  assert.equal(readFileSync(base, 'utf8'), updated);
+  assert.equal(runTool(['--base-loose', base, '--out-indices', join(root, 'bad.json')]).status, 1);
+});

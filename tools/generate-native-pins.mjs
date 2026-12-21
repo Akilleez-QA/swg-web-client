@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
+import { checkLooseProgram, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 
 const INT_MAX = 2147483647;
 const MAX_INDEX = 8 * 1024 * 1024;
@@ -135,10 +135,11 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args['out-indices'] && !args['out-loose']) {
-    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--out-indices <file>] [--loose-dir <dir>] [--out-loose <file>]');
+    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--out-indices <file>] [--loose-dir <dir>] [--base-loose <file>] [--out-loose <file>]');
   }
 
   if (args['mount-cfg'] && !args['out-indices']) throw Error('--mount-cfg requires --out-indices');
+  if (args['base-loose'] && !args['out-loose']) throw Error('--base-loose requires --out-loose');
   let indexRows = [];
   if (args['out-indices']) {
     const existingNames = new Set();
@@ -184,14 +185,27 @@ function main() {
   if (args['out-loose']) {
     if (!args['loose-dir']) throw Error('--out-loose requires --loose-dir');
     const baseDir = realpathSync.native(resolve(args['loose-dir']));
+    // Start from reviewed names, never a recursive walk of the install.
+    const sizes = new Map(looseRootSizes);
+    if (args['base-loose']) {
+      const rows = validateLoose(JSON.parse(readFileSync(args['base-loose'], 'utf8')), 'hd');
+      for (const { name } of rows) {
+        if (!sizes.has(name)) sizes.set(name, looseProgramSizes.get(name));
+      }
+    }
+    for (const [name, size] of looseProgramSizes) {
+      if (lstatSync(join(baseDir, name), { throwIfNoEntry: false })) sizes.set(name, size);
+    }
     const looseRows = [];
-    for (const [name, expectedBytes] of [...looseRootSizes.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+    for (const [name, expectedBytes] of [...sizes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const full = join(baseDir, name);
       const stat = lstatSync(full, { bigint: true });
-      if (!stat.isFile()) throw Error(`Loose root file is not a regular file: ${full}`);
+      if (!stat.isFile() || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${full}`);
       const bytes = Number(stat.size);
-      if (bytes !== expectedBytes) throw Error(`Loose root file size mismatch for ${name}: got ${bytes}, expected ${expectedBytes}`);
-      const data = readFileSync(full);
+      if (expectedBytes !== undefined && bytes !== expectedBytes) throw Error(`Loose root file size mismatch for ${name}: got ${bytes}, expected ${expectedBytes}`);
+      validateLoose([{ name, bytes }], 'hd');
+      const data = readSlice(full, 0, bytes);
+      checkLooseProgram(name, data);
       looseRows.push({ name, bytes, sha256: sha256(data) });
     }
     validateLoose(looseRows, 'hd');
