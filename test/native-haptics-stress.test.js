@@ -649,14 +649,13 @@ test('array-like GamepadList and degenerate getGamepads return values behave saf
     });
   }
 
-  // Note: strings have numeric .length, so readPads() passes them through and
-  // character elements fail safely as 'no-actuator' instead of throwing.
+  // Strings are non-object array-likes; readPads() rejects them with [] -> 'no-gamepad'.
   current = 'pads';
   assert.equal(haptics.isSupported(), false);
-  assert.deepEqual(haptics.rumble(0, 0.5, 0.5, 100), { ok: false, reason: 'no-actuator' });
+  assert.deepEqual(haptics.rumble(0, 0.5, 0.5, 100), { ok: false, reason: 'no-gamepad' });
   assert.deepEqual(haptics.rumble({ weakMagnitude: 0.5, durationMs: 100 }), {
     ok: false,
-    reason: 'no-actuator',
+    reason: 'no-gamepad',
   });
 
   // Restore valid GamepadList while p1 is still unexpired -> stopAll cleans it up.

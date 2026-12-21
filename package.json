@@ -16,6 +16,8 @@
     "flywheel:doctor": "node tools/flywheel-doctor.mjs",
     "flywheel:summary": "node tools/flywheel-summary.mjs",
     "pins": "node tools/generate-native-pins.mjs",
+    "native:diag": "node tools/native-diag.mjs",
+    "native:bench": "node tools/native-bench.mjs",
     "test": "node --test --test-isolation=none test/*.test.js"
   },
   "dependencies": {

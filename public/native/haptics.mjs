@@ -54,7 +54,7 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
   function readPads() {
     try {
       const pads = getGamepads();
-      if (!pads || typeof pads.length !== 'number') return [];
+      if (!pads || typeof pads !== 'object' || typeof pads.length !== 'number') return [];
       return pads;
     } catch {
       return [];
