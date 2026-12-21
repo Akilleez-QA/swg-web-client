@@ -873,9 +873,8 @@ test('HTTP 500 error responses sanitize arbitrary throws across gateway() non-/n
     { extraSecrets: f.secrets },
   );
 
-  // /native/* uncaught throw paths (selection() at lib/native-app.js:416,437,444) sanitized by gateway().
-  // Known header gap at HEAD: server.js:285-291 emits gateway baseline headers rather than nativeHeaders()
-  // on uncaught /native/* 500 responses (recorded in MANIFEST.json and summary.md).
+  // /native/* uncaught throw paths (selection() at lib/native-app.js:416,437,444) sanitized by gateway()
+  // with full nativeHeaders(port) (COOP/COEP/CORP/strict CSP).
   statusImpl = async () => { throw makePoisonedError('native-selection-boom'); };
   for (const [path, headers] of [
     ['/native/cfg/client.cfg', {}],
@@ -884,6 +883,7 @@ test('HTTP 500 error responses sanitize arbitrary throws across gateway() non-/n
   ]) {
     const res = await rawHttp(port, path, { headers });
     assertJsonError(res, 500, 'internal', `gateway 500 uncaught ${path}`, {
+      nativePort: port,
       extraSecrets: f.secrets,
     });
   }

@@ -287,7 +287,13 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       const status = { gameFiles: 409, noScene: 400, invalid: 400, invalidServer: 400, invalidMessage: 400, recipient: 400, letter: 400, notReady: 409,
         target: 409, invalidResponse: 400, range: 409, expired: 409, cooldown: 409, direction: 400, clock: 409, noFloor: 409, busy: 409, character: 403, rejected: 401,
         offline: 504, incomplete: 504, internal: 500 }[code] ?? 502;
-      if (!res.destroyed) json(status, { error: code });
+      if (!res.destroyed) {
+        const reqPath = (req.url ?? '').split('?')[0];
+        if (nativeRoute && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
+          for (const [k, v] of Object.entries(nativeHeaders(server.address().port))) res.setHeader(k, v);
+        }
+        json(status, { error: code });
+      }
     }
   });
   server.requestTimeout = 15000;
