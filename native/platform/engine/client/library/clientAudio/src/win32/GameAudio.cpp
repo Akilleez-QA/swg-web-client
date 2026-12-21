@@ -746,11 +746,7 @@ struct GameMovieStream
         if (paused) return;
         for (unsigned i = 0; i < frames; ++i)
         {
-            if (queued < 2*channels)
-            {
-                if (phase >= 1) phase = 0;
-                return;
-            }
+            if (queued < 2*channels) return;
             float const t = float(phase);
             for (int c = 0; c < 2; ++c)
             {
@@ -765,7 +761,6 @@ struct GameMovieStream
                 queued -= channels;
                 phase -= 1;
             }
-            if (phase >= 1) phase = 0;
         }
     }
 };
@@ -1114,10 +1109,11 @@ namespace GameAudio
         web = nullptr;
     }
 
-    // Release buffers owned by WebOut on failed opens. Under Emscripten pthreads, w->stack
-    // hosts the pthread struct and worklet stack (system/lib/wasm_worker/audio_worklet.c),
-    // so only free w->stack when the worklet thread is known not to have started (pre-webStart
-    // failure or webThreadReady(false)).
+    // Release buffers owned by WebOut on failed opens. Under Emscripten pthreads,
+    // emscripten_start_wasm_audio_worklet_thread_async() synchronously calls
+    // _emscripten_init_pthread() (system/lib/wasm_worker/library_wasm_worker.c), which
+    // links w->stack into musl's global thread list before addModule() runs, with no unlink
+    // path on failure. So only free w->stack on pre-webStart failures.
     static void webReleaseResources(WebOut *w, bool freeStack)
     {
         if (w->scratch) { free(w->scratch); w->scratch = nullptr; w->scratchFrames = 0; }
@@ -1187,8 +1183,9 @@ namespace GameAudio
         {
             web = w;
             webStop();   // clears active, drains busy, closes context on main; late callbacks bail on !w->context
-            int const res = w->result.load();
-            webReleaseResources(w, res == -2);
+            // Keep w->stack leaked even when result == -2: _emscripten_init_pthread()
+            // already linked it into musl's global thread list before addModule() ran.
+            webReleaseResources(w, false);
             sem_destroy(&w->done);
             return false;
         }

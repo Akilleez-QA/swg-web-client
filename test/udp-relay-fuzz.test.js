@@ -419,7 +419,14 @@ test('FrameReader deterministic PRNG fuzz round-trip with arbitrary chunk splits
       else if (bucket < 0.8) len = 126 + Math.floor(rng() * 1400);
       else { len = Math.floor(rng() * 512); forceLen = 64; }
     }
-    const payload = patternBuffer(len, i * 13);
+    let payload = patternBuffer(len, i * 13);
+    if (opcode === 8) {
+      if (payload.length === 1) payload = Buffer.alloc(0);
+      else if (payload.length >= 2) {
+        const validCodes = [1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999];
+        payload.writeUInt16BE(validCodes[i % validCodes.length], 0);
+      }
+    }
     expected.push({ opcode, data: payload });
     chunks.push(makeClientFrame(payload, { opcode, mask, forceLen }));
   }

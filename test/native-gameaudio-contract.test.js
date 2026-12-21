@@ -9,7 +9,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Companion to test/native-audio-mirror-parity.test.js:
 //   - native-audio-mirror-parity.test.js checks that the two mirrors match EACH OTHER.
 //   - This file checks that NEITHER mirror was rolled back to a stale freeze by sync-fork.sh
-//     (losing E5-89 or E5-102 fixes in lockstep across both copies).
+//     (losing E5-89, E5-102, P2-ca41c3b2, or E5-304 fixes in lockstep across both copies).
 const GAMEAUDIO_CPP_MIRRORS = [
   'native/platform/engine/client/library/clientAudio/src/win32/GameAudio.cpp',
   'native/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32/GameAudio.cpp',
@@ -231,7 +231,7 @@ function checkGameAudioCpp(source, relPath) {
         'E5-89',
         'webthreadready-distinct-failure',
         relPath,
-        'webThreadReady must report `webFinish(w, -2)` when !success so webOpen only frees w->stack when thread start failed',
+        'webThreadReady must report `webFinish(w, -2)` when !success to distinguish worklet thread-start failure from timeout/other failures',
       ),
     );
   }
@@ -307,25 +307,56 @@ function checkGameAudioCpp(source, relPath) {
       );
     }
     const startFailBlock = extractBlock(webOpenBody, /if\s*\(\s*w->result\.load\s*\(\s*\)\s*!=\s*1\s*\)\s*\{/);
+    const startFailReleaseMatch = startFailBlock
+      ? /\bwebReleaseResources\s*\(\s*w\s*,\s*([^)]+)\)\s*;/.exec(startFailBlock)
+      : null;
     if (
       !startFailBlock ||
       !/\bwebStop\s*\(\s*\)\s*;/.test(startFailBlock) ||
-      !/int\s+const\s+res\s*=\s*w->result\.load\s*\(\s*\)\s*;/.test(startFailBlock) ||
-      !/webReleaseResources\s*\(\s*w\s*,\s*res\s*==\s*-2\s*\)\s*;/.test(startFailBlock) ||
-      !/sem_destroy\s*\(\s*&w->done\s*\)\s*;/.test(startFailBlock)
+      !startFailReleaseMatch ||
+      !/\bsem_destroy\s*\(\s*&w->done\s*\)\s*;/.test(startFailBlock)
     ) {
       failures.push(
         makeFailure(
           'E5-89',
           'webopen-start-fail-cleanup',
           relPath,
-          'webOpen post-webStart failure path must call webStop(), webReleaseResources(w, res == -2), and sem_destroy(&w->done)',
+          'webOpen post-webStart failure path must call webStop(), webReleaseResources(w, false), and sem_destroy(&w->done)',
+        ),
+      );
+    }
+
+    // ---- E5-304: never free w->stack after webStart() (musl global thread-list heap UAF) ----
+    // _emscripten_init_pthread() synchronously links w->stack into musl's global thread list
+    // before addModule() runs, with no unlink path on failure.
+    const directStackFreeRe = /\bfree\s*\(\s*w->stack\s*\)/;
+    const isUnsafeStackFreeAfterStart = (text) => {
+      const releaseCalls = [...text.matchAll(/\bwebReleaseResources\s*\(\s*w\s*,\s*([^)]+)\)\s*;/g)];
+      return (
+        releaseCalls.some((m) => m[1].trim() !== 'false') ||
+        directStackFreeRe.test(text)
+      );
+    };
+    const webStartIdx = webOpenBody.search(/\bonMain\s*\(\s*webStart\s*,\s*w\s*\)\s*;/);
+    const startFailBadRelease =
+      startFailBlock &&
+      (!startFailReleaseMatch || isUnsafeStackFreeAfterStart(startFailBlock));
+    const postStartBadRelease =
+      webStartIdx !== -1 && isUnsafeStackFreeAfterStart(webOpenBody.slice(webStartIdx));
+    if (startFailBadRelease || postStartBadRelease) {
+      failures.push(
+        makeFailure(
+          'E5-304',
+          'webopen-no-post-webstart-stack-free',
+          relPath,
+          'webOpen must call webReleaseResources(w, false) after webStart() and must NOT pass `res == -2`, `true`, or call `free(w->stack)` ' +
+            '(_emscripten_init_pthread links w->stack into musl\'s global thread list before addModule() runs with no unlink path)',
         ),
       );
     }
   }
 
-  // ---- E5-102: unconditional <atomic>, GameMovieStream underrun phase reset, atomic latency, zero-byte memcpy guard ----
+  // ---- E5-102 (aligned with P2 ca41c3b2): unconditional <atomic>, no GameMovieStream phase reset, atomic latency, zero-byte memcpy guard ----
   if (findUnconditionalIncludeIndex(code, 'atomic') === -1) {
     failures.push(
       makeFailure(
@@ -351,30 +382,21 @@ function checkGameAudioCpp(source, relPath) {
       ),
     );
   } else {
-    const earlyGuardBlock = extractBlock(movieRenderBody, /if\s*\(\s*queued\s*<\s*2\s*\*\s*channels\s*\)\s*\{/);
-    if (!earlyGuardBlock || !/if\s*\(\s*phase\s*>=\s*1\s*\)\s*phase\s*=\s*0\s*;\s*return\s*;/.test(earlyGuardBlock)) {
-      failures.push(
-        makeFailure(
-          'E5-102',
-          'gamemoviestream-entry-phase-reset',
-          relPath,
-          'GameMovieStream::render early underrun return must reset `if (phase >= 1) phase = 0;` before returning',
-        ),
-      );
-    }
-    const whileRe = /while\s*\(\s*phase\s*>=\s*1\s*&&\s*queued\s*>=\s*2\s*\*\s*channels\s*\)\s*\{/;
-    const whileMatch = whileRe.exec(movieRenderBody);
-    const postWhileResetRe = /\}\s*if\s*\(\s*phase\s*>=\s*1\s*\)\s*phase\s*=\s*0\s*;/;
-    const afterWhile = whileMatch ? movieRenderBody.slice(whileMatch.index) : '';
-    if (!whileMatch || !postWhileResetRe.test(afterWhile)) {
-      failures.push(
-        makeFailure(
-          'E5-102',
-          'gamemoviestream-postloop-phase-reset',
-          relPath,
-          'GameMovieStream::render must reset `if (phase >= 1) phase = 0;` immediately after the phase drain while-loop',
-        ),
-      );
+    // P2 audio ca41c3b2 explicitly dropped the GameMovieStream underrun `if (phase >= 1) phase = 0;`
+    // reset: underrun returns before phase advances, and resetting replays an already-passed frame
+    // (up to 1 frame drift per underrun).
+    const phaseResetRe = /\bif\s*\(\s*phase\s*>=\s*1(?:\.0f?)?\s*\)\s*(?:\{\s*)?phase\s*=\s*0(?:\.0f?)?\s*;/;
+    if (phaseResetRe.test(movieRenderBody)) {
+      const reason =
+        'GameMovieStream::render must NOT reset `if (phase >= 1) phase = 0;` ' +
+        '(replays an already-passed input frame on underrun; dropped in P2 ca41c3b2)';
+      failures.push({
+        patchId: 'P2-ca41c3b2',
+        contractId: 'gamemoviestream-no-phase-reset',
+        relPath,
+        reason,
+        message: `[P2-ca41c3b2] gamemoviestream-no-phase-reset FAILED in ${relPath}: ${reason}`,
+      });
     }
   }
 
@@ -489,16 +511,12 @@ function buildSyntheticGameAudioCpp() {
     '    short *ring = nullptr;',
     '    void render(float *out, int stride, unsigned frames) {',
     '        for (unsigned i = 0; i < frames; ++i) {',
-    '            if (queued < 2*channels) {',
-    '                if (phase >= 1) phase = 0;',
-    '                return;',
-    '            }',
+    '            if (queued < 2*channels) return;',
     '            while (phase >= 1 && queued >= 2*channels) {',
     '                readAt = (readAt + channels) % capacity;',
     '                queued -= channels;',
     '                phase -= 1;',
     '            }',
-    '            if (phase >= 1) phase = 0;',
     '        }',
     '    }',
     '};',
@@ -552,11 +570,11 @@ function buildSyntheticGameAudioCpp() {
     '        }',
     '        mixer->latency.store(w->latencyMs, std::memory_order_release);',
     '        w->active.store(1);',
+    '        onMain(webStart, w);',
     '        if (w->result.load() != 1) {',
     '            web = w;',
     '            webStop();',
-    '            int const res = w->result.load();',
-    '            webReleaseResources(w, res == -2);',
+    '            webReleaseResources(w, false);',
     '            sem_destroy(&w->done);',
     '            return false;',
     '        }',
@@ -591,7 +609,7 @@ for (const relPath of GAMEAUDIO_WEBAUDIO_H_MIRRORS) {
 }
 
 for (const relPath of GAMEAUDIO_CPP_MIRRORS) {
-  test(`GameAudio.cpp retains E5-89 and E5-102 contracts in ${relPath}`, () => {
+  test(`GameAudio.cpp retains E5-89, E5-102, P2-ca41c3b2, and E5-304 contracts in ${relPath}`, () => {
     const absPath = join(ROOT, relPath);
     assert.ok(existsSync(absPath), `Missing mirror file: ${relPath}`);
     const failures = checkGameAudioCpp(readFileSync(absPath, 'utf8'), relPath);
@@ -705,8 +723,8 @@ test('synthetic negative checks catch every E5-89 GameAudio.cpp regression', () 
       expectedContract: 'webopen-alloc-cleanup',
     },
     {
-      name: 'webopen-start-fail-cleanup (frees stack unconditionally)',
-      mutate: (s) => s.replace('webReleaseResources(w, res == -2);', 'webReleaseResources(w, true);'),
+      name: 'webopen-start-fail-cleanup (missing webReleaseResources)',
+      mutate: (s) => s.replace('            webReleaseResources(w, false);\n', ''),
       expectedPatch: 'E5-89',
       expectedContract: 'webopen-start-fail-cleanup',
     },
@@ -744,20 +762,34 @@ test('synthetic negative checks catch every E5-102 GameAudio.cpp regression', ()
       expectedContract: 'unconditional-atomic-include',
     },
     {
-      name: 'gamemoviestream-entry-phase-reset',
+      name: 'gamemoviestream-no-phase-reset (underrun branch re-added)',
       mutate: (s) =>
         s.replace(
-          'if (queued < 2*channels) {\n                if (phase >= 1) phase = 0;\n                return;\n            }',
           'if (queued < 2*channels) return;',
+          'if (queued < 2*channels) {\n                if (phase >= 1) phase = 0;\n                return;\n            }',
         ),
-      expectedPatch: 'E5-102',
-      expectedContract: 'gamemoviestream-entry-phase-reset',
+      expectedPatch: 'P2-ca41c3b2',
+      expectedContract: 'gamemoviestream-no-phase-reset',
     },
     {
-      name: 'gamemoviestream-postloop-phase-reset',
-      mutate: (s) => s.replace('            }\n            if (phase >= 1) phase = 0;', '            }'),
-      expectedPatch: 'E5-102',
-      expectedContract: 'gamemoviestream-postloop-phase-reset',
+      name: 'gamemoviestream-no-phase-reset (post-loop re-added)',
+      mutate: (s) =>
+        s.replace(
+          '                phase -= 1;\n            }\n',
+          '                phase -= 1;\n            }\n            if (phase >= 1) phase = 0;\n',
+        ),
+      expectedPatch: 'P2-ca41c3b2',
+      expectedContract: 'gamemoviestream-no-phase-reset',
+    },
+    {
+      name: 'gamemoviestream-no-phase-reset (braced float form re-added)',
+      mutate: (s) =>
+        s.replace(
+          '                phase -= 1;\n            }\n',
+          '                phase -= 1;\n            }\n            if (phase >= 1.0) { phase = 0.0; }\n',
+        ),
+      expectedPatch: 'P2-ca41c3b2',
+      expectedContract: 'gamemoviestream-no-phase-reset',
     },
     {
       name: 'gamemixer-atomic-latency',
@@ -825,6 +857,73 @@ test('synthetic negative checks catch every E5-102 GameAudio.cpp regression', ()
       `Expected ${c.expectedPatch}/${c.expectedContract} for ${c.name}; got: ${failures.map((f) => `${f.patchId}/${f.contractId}`).join(', ')}`,
     );
     assert.match(hit.message, new RegExp(c.expectedPatch));
+    assert.match(hit.message, new RegExp(mirror.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+});
+
+test('synthetic negative checks catch every E5-304 GameAudio.cpp thread-list UAF regression', () => {
+  const mirror = 'synthetic/mirror/GameAudio.cpp';
+  const base = buildSyntheticGameAudioCpp();
+
+  const cases = [
+    {
+      name: 'webopen-no-post-webstart-stack-free (res == -2 regression)',
+      mutate: (s) =>
+        s.replace(
+          '            webReleaseResources(w, false);',
+          '            int const res = w->result.load();\n            webReleaseResources(w, res == -2);',
+        ),
+      expectedPatch: 'E5-304',
+      expectedContract: 'webopen-no-post-webstart-stack-free',
+    },
+    {
+      name: 'webopen-no-post-webstart-stack-free (unconditional true)',
+      mutate: (s) => s.replace('webReleaseResources(w, false);', 'webReleaseResources(w, true);'),
+      expectedPatch: 'E5-304',
+      expectedContract: 'webopen-no-post-webstart-stack-free',
+    },
+    {
+      name: 'webopen-no-post-webstart-stack-free (direct free(w->stack) in startFailBlock)',
+      mutate: (s) =>
+        s.replace(
+          '            webReleaseResources(w, false);',
+          '            webReleaseResources(w, false);\n            free(w->stack);',
+        ),
+      expectedPatch: 'E5-304',
+      expectedContract: 'webopen-no-post-webstart-stack-free',
+    },
+    {
+      name: 'webopen-no-post-webstart-stack-free (comment spoof removes call)',
+      mutate: (s) =>
+        s.replace(
+          '            webReleaseResources(w, false);',
+          '            // webReleaseResources(w, false);',
+        ),
+      expectedPatch: 'E5-304',
+      expectedContract: 'webopen-no-post-webstart-stack-free',
+    },
+    {
+      name: 'webopen-no-post-webstart-stack-free (post-webStart stack free outside startFailBlock)',
+      mutate: (s) =>
+        s.replace(
+          '        onMain(webStart, w);',
+          '        onMain(webStart, w);\n        webReleaseResources(w, true);',
+        ),
+      expectedPatch: 'E5-304',
+      expectedContract: 'webopen-no-post-webstart-stack-free',
+    },
+  ];
+
+  for (const c of cases) {
+    const mutated = c.mutate(base);
+    assert.notEqual(mutated, base, `Test case ${c.name} failed to mutate fixture`);
+    const failures = checkGameAudioCpp(mutated, mirror);
+    const hit = failures.find((f) => f.patchId === c.expectedPatch && f.contractId === c.expectedContract);
+    assert.ok(
+      hit,
+      `Expected ${c.expectedPatch}/${c.expectedContract} for ${c.name}; got: ${failures.map((f) => `${f.patchId}/${f.contractId}`).join(', ')}`,
+    );
+    assert.match(hit.message, /\[E5-304\]/);
     assert.match(hit.message, new RegExp(mirror.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
 });
