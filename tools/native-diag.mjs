@@ -169,32 +169,35 @@ function isSafeStringList(value) {
   return Array.isArray(value) && value.length <= 64 && value.every(item => typeof item === 'string' && SAFE_TOKEN_RE.test(item));
 }
 
+function isSafeNullableToken(value) {
+  return value === null || (typeof value === 'string' && SAFE_TOKEN_RE.test(value));
+}
+
 function validateStatus(payload) {
   if (!isPlainObject(payload)) return { ok: false, error: 'invalid status payload' };
   if (typeof payload.ready !== 'boolean') return { ok: false, error: 'invalid status.ready' };
-  if (payload.edition !== null && typeof payload.edition !== 'string') return { ok: false, error: 'invalid status.edition' };
-  if (payload.entry !== null && typeof payload.entry !== 'string') return { ok: false, error: 'invalid status.entry' };
-  if (payload.present !== null && typeof payload.present !== 'string') return { ok: false, error: 'invalid status.present' };
+  if (!isSafeNullableToken(payload.edition)) return { ok: false, error: 'invalid status.edition' };
+  if (!isSafeNullableToken(payload.entry)) return { ok: false, error: 'invalid status.entry' };
+  if (!isSafeNullableToken(payload.present)) return { ok: false, error: 'invalid status.present' };
   if (!isSafeStringList(payload.cfgs)) return { ok: false, error: 'invalid status.cfgs' };
   if (!isSafeStringList(payload.args)) return { ok: false, error: 'invalid status.args' };
-  if (payload.profileNamespace !== null && typeof payload.profileNamespace !== 'string') {
+  if (!isSafeNullableToken(payload.profileNamespace)) {
     return { ok: false, error: 'invalid status.profileNamespace' };
   }
   if (typeof payload.archivesConfigured !== 'boolean') return { ok: false, error: 'invalid status.archivesConfigured' };
-  if (payload.udp !== null && typeof payload.udp !== 'string') return { ok: false, error: 'invalid status.udp' };
-  const safeToken = v => (v === null ? null : SAFE_TOKEN_RE.test(v) ? v : null);
+  if (!isSafeNullableToken(payload.udp)) return { ok: false, error: 'invalid status.udp' };
   return {
     ok: true,
     data: {
       ready: payload.ready,
-      edition: safeToken(payload.edition),
-      entry: safeToken(payload.entry),
-      present: safeToken(payload.present),
+      edition: payload.edition,
+      entry: payload.entry,
+      present: payload.present,
       cfgs: [...payload.cfgs],
       args: [...payload.args],
-      profileNamespace: safeToken(payload.profileNamespace),
+      profileNamespace: payload.profileNamespace,
       archivesConfigured: payload.archivesConfigured,
-      udp: safeToken(payload.udp),
+      udp: payload.udp,
     },
   };
 }
@@ -204,7 +207,7 @@ function validateUdpStats(payload) {
   const data = {};
   for (const key of UDP_STAT_KEYS) {
     const value = payload[key];
-    if (!Number.isSafeInteger(value) || value < 0) {
+    if (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) {
       return { ok: false, error: `invalid udpStats.${key}` };
     }
     data[key] = value;
@@ -220,9 +223,18 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
   const hostHeader = `127.0.0.1:${port}`;
   return new Promise(resolveResult => {
     let settled = false;
+    let responseStatus = null;
+    let deadlineTimer = null;
+    const clearDeadline = () => {
+      if (deadlineTimer !== null) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+    };
     const finish = result => {
       if (settled) return;
       settled = true;
+      clearDeadline();
       resolveResult(result);
     };
     const req = request(
@@ -243,6 +255,8 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
       },
       res => {
         const httpStatus = res.statusCode ?? null;
+        responseStatus = httpStatus;
+        res.on('close', clearDeadline);
         if (httpStatus !== null && httpStatus >= 300 && httpStatus < 400) {
           res.resume();
           finish({ ok: false, httpStatus, error: 'redirect' });
@@ -271,7 +285,8 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
             return;
           }
           const contentType = String(res.headers['content-type'] ?? '').toLowerCase();
-          if (!contentType.startsWith('application/json')) {
+          const mediaType = contentType.split(';', 1)[0].trim();
+          if (mediaType !== 'application/json') {
             finish({ ok: false, httpStatus, error: 'unexpected content-type' });
             return;
           }
@@ -287,10 +302,13 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
         });
       },
     );
-    req.setTimeout(timeoutMs, () => {
+    const onTimeout = () => {
+      finish({ ok: false, httpStatus: responseStatus, error: 'timeout' });
       req.destroy();
-      finish({ ok: false, httpStatus: null, error: 'timeout' });
-    });
+    };
+    deadlineTimer = setTimeout(onTimeout, timeoutMs);
+    deadlineTimer.unref?.();
+    req.setTimeout(timeoutMs, onTimeout);
     req.on('error', err => {
       finish({ ok: false, httpStatus: null, error: err?.code ?? err?.message ?? 'request error' });
     });

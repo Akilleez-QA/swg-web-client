@@ -127,6 +127,16 @@ function streamWorld(res, ticket, target, release, assets) {
   return { key, world };
 }
 
+function hasDuplicateContentType(req) {
+  const raw = req.rawHeaders;
+  if (!Array.isArray(raw)) return false;
+  let seen = 0;
+  for (let i = 0; i < raw.length; i += 2) {
+    if (typeof raw[i] === 'string' && raw[i].toLowerCase() === 'content-type' && ++seen > 1) return true;
+  }
+  return false;
+}
+
 export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native } = {}) {
   const surveyEditions=previewOnly?['historical','hd'].filter(e=>studyFor(survey,e)):[];
   const fixtureEditions=surveyEditions.filter(e=>fixturesFor(fixtures,e,studyFor(survey,e)));
@@ -141,7 +151,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   let pending;
   let choosing = false;
   let active;
-  const server = createServer(async (req, res) => {
+  const requestTimeout = 15000;
+  const server = createServer({
+    requestTimeout,
+    connectionsCheckingInterval: Math.min(requestTimeout, 5000),
+  }, async (req, res) => {
     const local = '127.0.0.1:' + server.address().port;
     res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -192,7 +206,10 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       if (req.method !== 'POST' || !['/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action', '/api/visual', '/api/preview'].includes(req.url)) {
         return json(404, { error: 'missing' });
       }
+      const site = req.headers['sec-fetch-site'];
+      if (hasDuplicateContentType(req)) return json(400, { error: 'invalid' });
       if (req.headers.origin !== 'http://' + local ||
+          (site !== undefined && site !== 'same-origin') ||
           req.headers['content-type']?.split(';')[0] !== 'application/json') {
         return json(403, { error: 'origin' });
       }
@@ -312,7 +329,6 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
     }
   });
-  server.requestTimeout = 15000;
   relay = previewOnly ? null : attachUdpRelay(server);
   server.on('close', () => game.close?.());
   return server;

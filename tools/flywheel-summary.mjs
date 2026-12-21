@@ -103,7 +103,7 @@ export function formatTimestamp(ts) {
   if (typeof ts !== 'string' || !ts.trim()) return '—';
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toISOString().slice(0, 19).replace('T', ' ');
+  return d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, '');
 }
 
 export function formatDelta(delta) {
@@ -114,7 +114,12 @@ export function formatDelta(delta) {
 
 function escapeCell(value) {
   if (value === null || value === undefined || value === '') return '—';
-  return String(value).replace(/\r?\n|\r/g, ' ').replace(/\|/g, '\\|').trim() || '—';
+  return String(value)
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/\r?\n|\r|\u2028|\u2029/g, ' ')
+    .replace(/\|/g, '\\|')
+    .replace(/`/g, '\\`')
+    .trim() || '—';
 }
 
 function finiteNumber(value) {

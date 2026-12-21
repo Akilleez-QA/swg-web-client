@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Fast CPU-only read-only health check for the Akilleez-QA/swg-web-client fork.
 import { execFile, spawnSync } from 'node:child_process';
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGateRemotes } from './flywheel-remotes.mjs';
 
@@ -138,19 +138,54 @@ export function checkOwnFiles(repoRoot) {
   const missing = [];
   const invalid = [];
   let present = 0;
+  let publicBase = null;
+  try {
+    publicBase = realpathSync(join(repoRoot, 'public'));
+  } catch {
+    publicBase = null;
+  }
   for (const { route, file } of entries) {
     if (!isSafeRelativeFile(file)) {
       invalid.push({ route, file, reason: 'unsafe path' });
       continue;
     }
-    const full = join(repoRoot, 'public', file);
+    if (!publicBase) {
+      missing.push(file);
+      continue;
+    }
     try {
-      const st = lstatSync(full);
+      const target = resolve(publicBase, file);
+      const relTarget = relative(publicBase, target);
+      if (!relTarget || relTarget.startsWith('..') || isAbsolute(relTarget)) {
+        invalid.push({ route, file, reason: 'unsafe path' });
+        continue;
+      }
+      const parts = relTarget.split(sep);
+      let cursor = publicBase;
+      let symlinkParent = false;
+      for (let i = 0; i < parts.length - 1; i++) {
+        cursor = join(cursor, parts[i]);
+        if (lstatSync(cursor).isSymbolicLink()) {
+          symlinkParent = true;
+          break;
+        }
+      }
+      if (symlinkParent) {
+        invalid.push({ route, file, reason: 'symlink' });
+        continue;
+      }
+      const st = lstatSync(target);
       if (st.isSymbolicLink() || !st.isFile()) {
         invalid.push({ route, file, reason: st.isSymbolicLink() ? 'symlink' : 'not a regular file' });
-      } else {
-        present++;
+        continue;
       }
+      const real = realpathSync(target);
+      const relReal = relative(publicBase, real);
+      if (!relReal || relReal.startsWith('..') || isAbsolute(relReal) || real !== target) {
+        invalid.push({ route, file, reason: 'symlink' });
+        continue;
+      }
+      present++;
     } catch {
       missing.push(file);
     }
