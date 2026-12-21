@@ -48,29 +48,36 @@ export function sanitizeDownloadName(path) {
 }
 
 function toBytes(data) {
-  if (data instanceof Uint8Array) {
-    return data.buffer?.detached ? null : data;
-  }
-  if (ArrayBuffer.isView(data)) {
-    if (data.buffer?.detached) return null;
-    try {
+  try {
+    if (data instanceof Uint8Array) {
+      return data.buffer?.detached ? null : data;
+    }
+    if (ArrayBuffer.isView(data)) {
+      if (data.buffer?.detached) return null;
       return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    } catch {
-      return null;
     }
-  }
-  if (data instanceof ArrayBuffer) {
-    if (data.detached) return null;
-    try {
+    if (data instanceof ArrayBuffer) {
+      if (data.detached) return null;
       return new Uint8Array(data);
-    } catch {
-      return null;
     }
-  }
-  if (typeof SharedArrayBuffer === 'function' && data instanceof SharedArrayBuffer) {
-    return new Uint8Array(data);
+    if (typeof SharedArrayBuffer === 'function' && data instanceof SharedArrayBuffer) {
+      return new Uint8Array(data);
+    }
+  } catch {
+    return null;
   }
   return null;
+}
+
+function sanitizeRevokeDelayMs(value) {
+  let n;
+  try {
+    n = Number(value);
+  } catch {
+    return 0;
+  }
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(n, 0x7fffffff);
 }
 
 function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, revokeDelayMs }) {
@@ -83,6 +90,7 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
   try {
     url = urlApi.createObjectURL(blob);
     const anchor = doc.createElement('a');
+    if (!anchor || typeof anchor.click !== 'function') return false;
     anchor.href = url;
     anchor.download = filename;
     anchor.rel = 'noopener noreferrer';
@@ -93,24 +101,26 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
     return true;
   } finally {
     if (url && typeof urlApi.revokeObjectURL === 'function') {
+      const safeDelay = sanitizeRevokeDelayMs(revokeDelayMs);
       const timer = setTimeout(() => {
         try { urlApi.revokeObjectURL(url); } catch {}
-      }, revokeDelayMs);
+      }, safeDelay);
       timer?.unref?.();
     }
   }
 }
 
-export function createScreenshotExporter({
-  maxHistory = 32,
-  onCapture,
-  autoDownload = true,
-  document: doc = globalThis.document,
-  url: urlApi = globalThis.URL,
-  Blob: BlobCtor = globalThis.Blob,
-  now = Date.now,
-  revokeDelayMs = 0,
-} = {}) {
+export function createScreenshotExporter(options = {}) {
+  const {
+    maxHistory = 32,
+    onCapture,
+    autoDownload = true,
+    document: doc = globalThis.document,
+    url: urlApi = globalThis.URL,
+    Blob: BlobCtor = globalThis.Blob,
+    now = Date.now,
+    revokeDelayMs = 0,
+  } = options ?? {};
   if (!Number.isInteger(maxHistory) || maxHistory < 0) {
     throw new RangeError('maxHistory must be a non-negative integer');
   }
@@ -157,9 +167,26 @@ export function createScreenshotExporter({
     if (attached.has(userFs)) return attached.get(userFs);
     const desc = Object.getOwnPropertyDescriptor(userFs, 'onFileWritten');
     if (desc && desc.writable === false && !desc.set) return () => {};
+    if (!desc) {
+      if (!Object.isExtensible(userFs)) return () => {};
+      let proto = Object.getPrototypeOf(userFs);
+      while (proto) {
+        const pDesc = Object.getOwnPropertyDescriptor(proto, 'onFileWritten');
+        if (pDesc) {
+          if (pDesc.writable === false && !pDesc.set) return () => {};
+          break;
+        }
+        proto = Object.getPrototypeOf(proto);
+      }
+    }
 
     const hadOwn = Object.hasOwn(userFs, 'onFileWritten');
-    const prevRaw = userFs.onFileWritten;
+    let prevRaw;
+    try {
+      prevRaw = userFs.onFileWritten;
+    } catch {
+      return () => {};
+    }
     const previous = typeof prevRaw === 'function' ? prevRaw : null;
 
     const wrapped = function onFileWritten(path, data, ...rest) {
@@ -176,14 +203,22 @@ export function createScreenshotExporter({
     };
 
     const detach = () => {
-      if (userFs.onFileWritten === wrapped) {
-        if (hadOwn) userFs.onFileWritten = prevRaw;
-        else delete userFs.onFileWritten;
+      try {
+        if (userFs.onFileWritten === wrapped) {
+          if (hadOwn) userFs.onFileWritten = prevRaw;
+          else delete userFs.onFileWritten;
+        }
+      } catch {
+        // Best-effort detach if descriptor became locked or accessor threw.
       }
       attached.delete(userFs);
     };
 
-    userFs.onFileWritten = wrapped;
+    try {
+      userFs.onFileWritten = wrapped;
+    } catch {
+      return () => {};
+    }
     attached.set(userFs, detach);
     return detach;
   }

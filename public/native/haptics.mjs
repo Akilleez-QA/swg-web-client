@@ -3,9 +3,15 @@
 // Safe to import in Node tests and browsers without Gamepad API support.
 
 export const MAX_HAPTIC_DURATION_MS = 5000;
+const MAX_GAMEPADS = 64;
 
 function clamp(value, min, max) {
-  const n = Number(value);
+  let n;
+  try {
+    n = Number(value);
+  } catch {
+    return min;
+  }
   if (Number.isNaN(n)) return min;
   if (n <= min) return min;
   if (n >= max) return max;
@@ -22,12 +28,16 @@ function defaultGetGamepads() {
 }
 
 function hasDualRumble(actuator) {
-  if (!actuator || typeof actuator.playEffect !== 'function') return false;
-  // Modern spec exposes actuator.effects[]; legacy Chrome exposes actuator.type.
-  const fx = Array.isArray(actuator.effects)
-    ? actuator.effects
-    : (typeof actuator.type === 'string' && actuator.type ? [actuator.type] : []);
-  return fx.includes('dual-rumble');
+  try {
+    if (!actuator || typeof actuator.playEffect !== 'function') return false;
+    // Modern spec exposes actuator.effects[]; legacy Chrome exposes actuator.type.
+    const fx = Array.isArray(actuator.effects)
+      ? actuator.effects
+      : (typeof actuator.type === 'string' && actuator.type ? [actuator.type] : []);
+    return fx.includes('dual-rumble');
+  } catch {
+    return false;
+  }
 }
 
 function swallowPromise(result) {
@@ -37,7 +47,46 @@ function swallowPromise(result) {
 }
 
 function isConnectedPad(pad) {
-  return Boolean(pad && pad.connected !== false);
+  try {
+    return Boolean(pad && pad.connected !== false);
+  } catch {
+    return false;
+  }
+}
+
+function readPad(pads, index) {
+  try {
+    return pads[index];
+  } catch {
+    return undefined;
+  }
+}
+
+function readActuator(pad) {
+  try {
+    return pad ? pad.vibrationActuator : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readPadsLength(pads) {
+  try {
+    const len = pads.length;
+    if (!Number.isFinite(len) || len <= 0) return 0;
+    return Math.min(Math.floor(len), MAX_GAMEPADS);
+  } catch {
+    return 0;
+  }
+}
+
+function readProp(obj, key, fallback) {
+  try {
+    const val = obj[key];
+    return val === undefined ? fallback : val;
+  } catch {
+    return fallback;
+  }
 }
 
 /**
@@ -47,7 +96,10 @@ function isConnectedPad(pad) {
  * @param {() => ArrayLike<Gamepad | null | undefined>} [options.getGamepads]
  * @param {() => number} [options.now]
  */
-export function createHapticsController({ getGamepads = defaultGetGamepads, now = () => Date.now() } = {}) {
+export function createHapticsController(options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const getGamepads = typeof opts.getGamepads === 'function' ? opts.getGamepads : defaultGetGamepads;
+  const now = typeof opts.now === 'function' ? opts.now : () => Date.now();
   /** @type {Map<number, number>} padIndex -> expiry timestamp (ms) */
   const activePads = new Map();
 
@@ -80,12 +132,13 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
     const pads = readPads();
     if (index !== undefined && index !== null) {
       if (!Number.isInteger(index) || index < 0) return false;
-      const pad = pads[index];
-      return isConnectedPad(pad) && hasDualRumble(pad.vibrationActuator);
+      const pad = readPad(pads, index);
+      return isConnectedPad(pad) && hasDualRumble(readActuator(pad));
     }
-    for (let i = 0; i < pads.length; i++) {
-      const pad = pads[i];
-      if (isConnectedPad(pad) && hasDualRumble(pad.vibrationActuator)) return true;
+    const len = readPadsLength(pads);
+    for (let i = 0; i < len; i++) {
+      const pad = readPad(pads, i);
+      if (isConnectedPad(pad) && hasDualRumble(readActuator(pad))) return true;
     }
     return false;
   }
@@ -97,7 +150,10 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
     let index;
 
     if (indexOrOptions !== null && typeof indexOrOptions === 'object' && !Array.isArray(indexOrOptions)) {
-      ({ weakMagnitude = 0, strongMagnitude = 0, durationMs = 0, index } = indexOrOptions);
+      weakMagnitude = readProp(indexOrOptions, 'weakMagnitude', 0);
+      strongMagnitude = readProp(indexOrOptions, 'strongMagnitude', 0);
+      durationMs = readProp(indexOrOptions, 'durationMs', 0);
+      index = readProp(indexOrOptions, 'index', undefined);
     } else if (arguments.length > 1 || (indexOrOptions !== undefined && indexOrOptions !== null)) {
       // Positional form (E5-07 library_swg_haptics.js): rumble(index, weakMagnitude, strongMagnitude, durationMs)
       index = indexOrOptions;
@@ -108,32 +164,48 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
 
     const pads = readPads();
     let padIndex = index;
+    let actuator;
 
     if (padIndex !== undefined && padIndex !== null) {
       if (!Number.isInteger(padIndex) || padIndex < 0) {
         return { ok: false, reason: 'invalid-index' };
       }
-      const pad = pads[padIndex];
+      const pad = readPad(pads, padIndex);
       if (!isConnectedPad(pad)) return { ok: false, reason: 'no-gamepad' };
-      if (!pad.vibrationActuator || typeof pad.vibrationActuator.playEffect !== 'function') {
+      actuator = readActuator(pad);
+      let hasPlay = false;
+      try {
+        hasPlay = Boolean(actuator && typeof actuator.playEffect === 'function');
+      } catch {
+        hasPlay = false;
+      }
+      if (!hasPlay) {
         return { ok: false, reason: 'no-actuator' };
       }
-      if (!hasDualRumble(pad.vibrationActuator)) {
+      if (!hasDualRumble(actuator)) {
         return { ok: false, reason: 'unsupported' };
       }
     } else {
       let hasConnected = false;
       let hasActuator = false;
       padIndex = -1;
-      for (let i = 0; i < pads.length; i++) {
-        const pad = pads[i];
+      const len = readPadsLength(pads);
+      for (let i = 0; i < len; i++) {
+        const pad = readPad(pads, i);
         if (!isConnectedPad(pad)) continue;
         hasConnected = true;
-        const act = pad.vibrationActuator;
-        if (act && typeof act.playEffect === 'function') {
+        const act = readActuator(pad);
+        let hasPlay = false;
+        try {
+          hasPlay = Boolean(act && typeof act.playEffect === 'function');
+        } catch {
+          hasPlay = false;
+        }
+        if (hasPlay) {
           hasActuator = true;
           if (hasDualRumble(act)) {
             padIndex = i;
+            actuator = act;
             break;
           }
         }
@@ -148,7 +220,6 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
     const strong = clamp(strongMagnitude, 0, 1);
     const weak = clamp(weakMagnitude, 0, 1);
     const duration = Math.round(clamp(durationMs, 0, MAX_HAPTIC_DURATION_MS));
-    const actuator = pads[padIndex].vibrationActuator;
 
     try {
       const result = actuator.playEffect('dual-rumble', {
@@ -162,16 +233,24 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
       return { ok: false, reason: 'play-error' };
     }
 
+    const trackPad = (idx, expiresAt) => {
+      if (!activePads.has(idx) && activePads.size >= MAX_GAMEPADS) {
+        const oldest = activePads.keys().next().value;
+        activePads.delete(oldest);
+      }
+      activePads.set(idx, expiresAt);
+    };
+
     const currentNow = readNow();
     if (currentNow !== null) {
       pruneExpired(currentNow);
       if (duration > 0 && (strong > 0 || weak > 0)) {
-        activePads.set(padIndex, currentNow + duration);
+        trackPad(padIndex, currentNow + duration);
       } else {
         activePads.delete(padIndex);
       }
     } else if (duration > 0 && (strong > 0 || weak > 0)) {
-      activePads.set(padIndex, Infinity);
+      trackPad(padIndex, Infinity);
     } else {
       activePads.delete(padIndex);
     }
@@ -190,9 +269,9 @@ export function createHapticsController({ getGamepads = defaultGetGamepads, now 
     const pads = readPads();
     let stopped = 0;
     for (const idx of targets) {
-      const pad = pads[idx];
+      const pad = readPad(pads, idx);
       if (!isConnectedPad(pad)) continue;
-      const actuator = pad.vibrationActuator;
+      const actuator = readActuator(pad);
       if (!actuator) continue;
 
       try {

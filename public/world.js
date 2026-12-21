@@ -60,7 +60,11 @@ async function post(path, data, signal, key) {
   if (path === 'enter' || path === 'preview')
     headers['X-Visual-Edition'] = document.documentElement.dataset.edition ?? 'historical';
   const response = await fetch('/api/' + path, { method: 'POST', headers, body: JSON.stringify(data), signal });
-  if (!response.ok) throw new Error((await response.json()).error);
+  if (!response.ok) {
+    let code = 'internal';
+    try { code = (await response.json())?.error || code; } catch {}
+    throw new Error(code);
+  }
   return response;
 }
 
@@ -76,7 +80,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   let key, phase, currentLetter, mailTimer, channel = 'local', sending = false;
   let timeout;
   const feedback = (message = '') => { $('feedback').textContent = message; };
-  const firstName = player => player.split(/\s+/)[0];
+  const firstName = player => (typeof player === 'string' ? player : '').split(/\s+/)[0] || '';
   $('roster').hidden = true;
   $('world').hidden = false;
   const windows = panels({ signal, preview, action, pause: () => view.pause() });
@@ -122,13 +126,13 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     phase = event.phase;
     if (phase !== 'ready') { windows.reset(); inventory.reset(); placement.close(false); }
     view.phase(phase);
-    $('phase').textContent = preview ? 'Offline preview' : phases[phase];
+    $('phase').textContent = preview ? 'Offline preview' : Object.hasOwn(phases, phase) ? phases[phase] : '';
     $('phase').classList.toggle('online', phase === 'ready' && !preview);
     if (event.scene) {
       const scene = event.scene.split('/').pop().replace(/\.trn$/i, '').replaceAll('_', ' ');
       $('planet-name').textContent = scene.replace(/([a-z])(\d)/gi, '$1 $2').replace(/\b\w/g, c => c.toUpperCase());
       $('planet-name').title = event.scene;
-      $('coordinates').textContent = event.position.map(n => Math.round(n)).join('  /  ');
+      $('coordinates').textContent = Array.isArray(event.position) ? event.position.map(n => Number.isFinite(n) ? Math.round(n) : '—').join('  /  ') : '';
     }
     if (phase === 'loading') $('objects').textContent = '';
     feedback(phase === 'leaving' ? 'Waiting for the game server to finish logout. Keep this tab open.' : '');
@@ -173,9 +177,10 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     const name = tell ? 'tell' : 'local';
     const log = $(tell ? 'tell-log' : 'chat-log');
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 42;
-    const entry = node('div', '', 'chat-line ' + event.kind);
+    const kind = /^[a-z-]+$/i.test(event.kind) ? event.kind : 'system';
+    const entry = node('div', '', 'chat-line ' + kind);
     const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const source = event.self ? 'You' : event.from;
+    const source = event.self ? 'You' : (typeof event.from === 'string' ? event.from : '');
     const label = event.room ? 'Room ' + event.room + ' · ' + source : event.private ? 'Private · ' + source : source;
     const sender = node(tell && !event.self ? 'button' : 'strong', label);
     if (tell && !event.self) {
@@ -186,7 +191,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         $('speech').focus();
       };
     }
-    entry.append(node('time', stamp), sender, node('span', event.text));
+    entry.append(node('time', stamp), sender, node('span', event.text ?? ''));
     if (log.querySelector('.empty')) log.replaceChildren();
     log.append(entry);
     if (log.childElementCount > 250) log.firstElementChild.remove();
@@ -208,8 +213,8 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     if (!letters.size) list.append(node('p', 'No mail received in this session.', 'empty'));
     for (const letter of [...letters.values()].sort((a, b) => b.time - a.time)) {
       const button = node('button', '', 'mail-item' + (letter.unread ? ' unread' : ''));
-      button.append(node('strong', letter.subject || '(No subject)'), node('small', letter.from),
-        node('time', new Date(letter.time * 1000).toLocaleDateString()));
+      button.append(node('strong', letter.subject || '(No subject)'), node('small', letter.from || ''),
+        node('time', Number.isFinite(letter.time) ? new Date(letter.time * 1000).toLocaleDateString() : ''));
       button.onclick = () => openLetter(letter);
       list.append(button);
     }
@@ -222,7 +227,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     clearTimeout(mailTimer);
     mailPage('letter-view');
     $('subject').textContent = letter.subject || '(No subject)';
-    $('byline').textContent = letter.from + ' · ' + new Date(letter.time * 1000).toLocaleString();
+    $('byline').textContent = (letter.from || '') + (Number.isFinite(letter.time) ? ' · ' + new Date(letter.time * 1000).toLocaleString() : '');
     $('letter-text').textContent = letter.header ? 'Loading message…' : letter.text || '(Empty message)';
     if (preview) {
       letter.unread = false;
@@ -237,10 +242,11 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   }
 
   function compose(reply) {
+    if (reply && !currentLetter) return;
     $('draft').reset();
     if (reply) {
       $('to').value = firstName(currentLetter.from);
-      $('draft-subject').value = ('Re: ' + currentLetter.subject).slice(0, 80);
+      $('draft-subject').value = ('Re: ' + (currentLetter.subject || '')).slice(0, 80);
     }
     mailPage('draft');
     $(reply ? 'body-text' : 'to').focus();
@@ -302,10 +308,13 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         const entry = line({ kind:'system', from:'Command', text, self:true });
         const status = node('small', 'Queued…');
         entry.append(status);
-        sent.set(result.sequence, { status, command:true });
-        if (earlyResults.has(result.sequence)) {
-          delivery(earlyResults.get(result.sequence));
-          earlyResults.delete(result.sequence);
+        if (result?.sequence != null) {
+          if (sent.size >= 256) sent.delete(sent.keys().next().value);
+          sent.set(result.sequence, { status, command:true });
+          if (earlyResults.has(result.sequence)) {
+            delivery(earlyResults.get(result.sequence));
+            earlyResults.delete(result.sequence);
+          }
         }
         $('speech').value = '';
         drafts.local = '';
@@ -347,7 +356,8 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         if (channel === (kind === 'say' ? 'local' : 'tell')) $('speech').value = '';
         drafts[kind === 'say' ? 'local' : 'tell'] = '';
       }
-      if (!preview) {
+      if (!preview && result?.sequence != null) {
+        if (sent.size >= 256) sent.delete(sent.keys().next().value);
         sent.set(result.sequence, { status });
         if (earlyResults.has(result.sequence)) {
           delivery(earlyResults.get(result.sequence));
@@ -368,7 +378,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   }
 
   function receive(event) {
-    if (signal.aborted) return;
+    if (signal.aborted || !event || typeof event !== 'object') return;
     clearTimeout(timeout);
     timeout = setTimeout(() => finish('lost'), 35000);
     switch (event.type) {
@@ -387,11 +397,12 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       case 'pose': view.receive(event); break;
       case 'placement': inventory.close(); placement.open(event); break;
       case 'environment': view.environment?.(event); break;
-      case 'objects': $('objects').textContent = event.count.toLocaleString() + ' objects'; break;
+      case 'objects': $('objects').textContent = (Number.isFinite(event.count) ? event.count : 0).toLocaleString() + ' objects'; break;
       case 'chat': line(event); break;
       case 'result': delivery(event); break;
       case 'letter':
         if (event.header && letters.get(event.id)?.header === false) break;
+        if (!letters.has(event.id) && letters.size >= 500) letters.delete(letters.keys().next().value);
         letters.set(event.id, event);
         updateInbox();
         if (!event.header && currentLetter?.id === event.id && !$('letter-view').hidden) openLetter(event);
@@ -424,7 +435,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   window.addEventListener('keydown', e => {
     if (e.defaultPrevented) return;
     if (e.key === 'Escape' && !folded()) collapse();
-    if (e.key === 'Enter' && folded() && !e.target.closest('input,button,textarea,dialog')) {
+    if (e.key === 'Enter' && folded() && !e.target?.closest?.('input,button,textarea,dialog')) {
       e.preventDefault();
       $('local-tab').click();
     }
@@ -475,6 +486,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     const response = await post('enter', { username, target, id: character.id, galaxyId: character.galaxyId }, signal);
     key = response.headers.get('X-World-Session');
     if (!key) throw new Error('session');
+    if (!response.body) throw new Error('invalidStream');
     const stream = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let partial = '';
     while (!signal.aborted) {
@@ -487,6 +499,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         let event;
         try { event=JSON.parse(row); }
         catch { return finish('invalidStream'); }
+        if (!event || typeof event !== 'object') return finish('invalidStream');
         try { receive(event); }
         catch (error) {
           // Report the stage and code location without including game messages or credentials.

@@ -3,7 +3,7 @@ const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export function controller(child) {
   const pending = new Map();
-  let id = 0, buffer = '';
+  let id = 0, buffer = '', closed = false;
   function fail(error) {
     for (const finish of [...pending.values()]) finish({ error });
   }
@@ -17,6 +17,7 @@ export function controller(child) {
     const parts = next.split('\0');
     buffer = parts.pop();
     for (const part of parts) {
+      if (!part) continue;
       let msg;
       try { msg = JSON.parse(part); }
       catch (err) { fail(err); return; }
@@ -24,14 +25,15 @@ export function controller(child) {
         fail(Error('Malformed Chromium control message'));
         return;
       }
-      pending.get(msg.id)?.(msg);
+      if (Object.hasOwn(msg, 'id')) pending.get(msg.id)?.(msg);
     }
   });
-  child.once('error', fail);
+  child.once('error', error => { closed = true; fail(error); });
   child.stdio[3].on('error', fail);
-  child.once('exit', () => fail(Error('Chromium exited')));
+  child.stdio[4].on('error', fail);
+  child.once('exit', () => { closed = true; fail(Error('Chromium exited')); });
   return (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-    if (child.exitCode !== null) throw Error('Chromium exited');
+    if (closed || child.exitCode !== null || (child.signalCode !== null && child.signalCode !== undefined)) throw Error('Chromium exited');
     const n = ++id;
     const timer = setTimeout(() => pending.get(n)?.({ error: Error('timeout') }), 10000);
     timer.unref?.();
@@ -41,6 +43,10 @@ export function controller(child) {
       if (error) reject(Error(method + ': ' + error.message));
       else resolve(result);
     });
-    child.stdio[3].write(JSON.stringify({ id: n, method, params, sessionId }) + '\0');
+    try {
+      child.stdio[3].write(JSON.stringify({ id: n, method, params, sessionId }) + '\0');
+    } catch (err) {
+      pending.get(n)?.({ error: err });
+    }
   });
 }

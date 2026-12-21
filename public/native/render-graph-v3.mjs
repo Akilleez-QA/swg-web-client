@@ -622,7 +622,7 @@ export function validateGraphV3(
       } else {
         seenResources.add(slot.canonicalResource);
       }
-      if (!Array.isArray(slot.samplerTypes) || slot.samplerTypes.length === 0) {
+      if (!Array.isArray(slot.samplerTypes) || slot.samplerTypes.length === 0 || slot.samplerTypes.some((t) => typeof t !== 'string' || !t.trim())) {
         errors.push({
           code: 'texture-unit-invalid-sampler-types',
           unit: slot.unit,
@@ -681,7 +681,7 @@ export function validateGraphV3(
           message: `UBO block "${blockName}" must use std140 layout, got ${safeStr(layout)}`,
         });
       }
-      if (!Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes % 16 !== 0) {
+      if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes % 16 !== 0) {
         errors.push({
           code: 'ubo-invalid-size',
           binding,
@@ -689,14 +689,14 @@ export function validateGraphV3(
           sizeBytes,
           message: `UBO block "${blockName}" sizeBytes must be a positive multiple of 16, got ${safeStr(sizeBytes)}`,
         });
-      } else if (Number.isInteger(vec4Slots) && vec4Slots * 16 !== sizeBytes) {
+      } else if (vec4Slots !== undefined && (!Number.isSafeInteger(vec4Slots) || vec4Slots * 16 !== sizeBytes)) {
         errors.push({
           code: 'ubo-size-mismatch',
           binding,
           blockName,
           sizeBytes,
           vec4Slots,
-          message: `UBO block "${blockName}" vec4Slots (${vec4Slots}) * 16 != sizeBytes (${sizeBytes})`,
+          message: `UBO block "${blockName}" vec4Slots (${safeStr(vec4Slots)}) * 16 != sizeBytes (${sizeBytes})`,
         });
       }
 
@@ -770,7 +770,7 @@ export function validateGraphV3(
     }
 
     for (const [id, pass] of passById.entries()) {
-      if (pass.order !== undefined && !Number.isInteger(pass.order)) {
+      if (pass.order !== undefined && !Number.isSafeInteger(pass.order)) {
         errors.push({
           code: 'invalid-pass-order',
           passId: id,
@@ -1039,7 +1039,7 @@ export function validateGraphV3(
     const sortQueue = () => queue.sort((a, b) => {
       const oa = orderNum(passById.get(a));
       const ob = orderNum(passById.get(b));
-      return oa !== ob ? oa - ob : a.localeCompare(b);
+      return oa < ob ? -1 : oa > ob ? 1 : a.localeCompare(b);
     });
     sortQueue();
 
@@ -1081,7 +1081,7 @@ export function validateGraphV3(
           errors.push({ code: 'invalid-vram-preset', preset, message: `VRAM preset "${preset}" must be a plain object` });
           continue;
         }
-        if (!Number.isInteger(budget.width) || budget.width <= 0 || !Number.isInteger(budget.height) || budget.height <= 0) {
+        if (!Number.isSafeInteger(budget.width) || budget.width <= 0 || !Number.isSafeInteger(budget.height) || budget.height <= 0) {
           errors.push({ code: 'invalid-vram-dimensions', preset, message: `VRAM preset "${preset}" has invalid dimensions` });
         }
         if (!Array.isArray(budget.targets)) {
@@ -1092,8 +1092,17 @@ export function validateGraphV3(
         let optV2Sum = 0;
         let optV3RtSum = 0;
         let optV3AssetSum = 0;
+        let sumOverflow = false;
+        const addSafe = (acc, val) => {
+          const next = acc + val;
+          if (!Number.isSafeInteger(next)) {
+            sumOverflow = true;
+            return acc;
+          }
+          return next;
+        };
         for (const t of budget.targets) {
-          if (!isPlainObject(t) || !Number.isInteger(t.bytes) || t.bytes < 0) {
+          if (!isPlainObject(t) || !Number.isSafeInteger(t.bytes) || t.bytes < 0) {
             errors.push({
               code: 'invalid-vram-target',
               preset,
@@ -1102,10 +1111,15 @@ export function validateGraphV3(
             });
             continue;
           }
-          if (t.tier === 'core') coreSum += t.bytes;
-          else if (t.tier === 'optional') optV2Sum += t.bytes;
-          else if (t.tier === 'optional_v3') optV3RtSum += t.bytes;
-          else if (t.tier === 'optional_v3_asset') optV3AssetSum += t.bytes;
+          if (t.tier === 'core') coreSum = addSafe(coreSum, t.bytes);
+          else if (t.tier === 'optional') optV2Sum = addSafe(optV2Sum, t.bytes);
+          else if (t.tier === 'optional_v3') optV3RtSum = addSafe(optV3RtSum, t.bytes);
+          else if (t.tier === 'optional_v3_asset') optV3AssetSum = addSafe(optV3AssetSum, t.bytes);
+        }
+        const rtTotal = addSafe(addSafe(coreSum, optV2Sum), optV3RtSum);
+        const fullTotal = addSafe(rtTotal, optV3AssetSum);
+        if (sumOverflow) {
+          errors.push({ code: 'vram-sum-overflow', preset, message: `VRAM "${preset}" byte sum exceeds Number.MAX_SAFE_INTEGER` });
         }
         if (coreSum !== budget.coreHdrBytes) {
           errors.push({ code: 'vram-sum-mismatch', preset, field: 'coreHdrBytes', actual: coreSum, expected: budget.coreHdrBytes, message: `VRAM "${preset}" coreHdrBytes mismatch` });
@@ -1119,11 +1133,9 @@ export function validateGraphV3(
         if (optV3AssetSum !== budget.optionalV3AssetBytes) {
           errors.push({ code: 'vram-sum-mismatch', preset, field: 'optionalV3AssetBytes', actual: optV3AssetSum, expected: budget.optionalV3AssetBytes, message: `VRAM "${preset}" optionalV3AssetBytes mismatch` });
         }
-        const rtTotal = coreSum + optV2Sum + optV3RtSum;
         if (rtTotal !== budget.totalV3RtBytes) {
           errors.push({ code: 'vram-sum-mismatch', preset, field: 'totalV3RtBytes', actual: rtTotal, expected: budget.totalV3RtBytes, message: `VRAM "${preset}" totalV3RtBytes mismatch` });
         }
-        const fullTotal = rtTotal + optV3AssetSum;
         if (fullTotal !== budget.totalFullV3Bytes) {
           errors.push({ code: 'vram-sum-mismatch', preset, field: 'totalFullV3Bytes', actual: fullTotal, expected: budget.totalFullV3Bytes, message: `VRAM "${preset}" totalFullV3Bytes mismatch` });
         }

@@ -29,30 +29,37 @@ export function placementPanel({ signal, action, notice }) {
   }
 
   function draw() {
-    if (!session) return;
-    const { chunk, origin } = session;
+    if (!g || !session || !(canvas.width > 0) || !(canvas.height > 0)) return;
+    const { chunk, origin, range } = session;
+    if (!Number.isFinite(range) || range <= 0 || !Number.isFinite(chunk) || chunk <= 0 ||
+        !Array.isArray(origin) || !Number.isFinite(origin[0]) || !Number.isFinite(origin[2])) return;
     g.fillStyle = '#1b2026';
     g.fillRect(0, 0, canvas.width, canvas.height);
     // Lot grid
     g.strokeStyle = 'rgba(255,255,255,0.06)';
     const [x0, z1] = toWorld(0, 0), [x1, z0] = toWorld(canvas.width, canvas.height);
-    for (let x = Math.floor(x0 / chunk) * chunk; x <= x1; x += chunk) { const [px] = toMap(x, 0); g.beginPath(); g.moveTo(px, 0); g.lineTo(px, canvas.height); g.stroke(); }
-    for (let z = Math.floor(z0 / chunk) * chunk; z <= z1; z += chunk) { const [, py] = toMap(0, z); g.beginPath(); g.moveTo(0, py); g.lineTo(canvas.width, py); g.stroke(); }
-    for (const [cx, cz, r] of session.circles) {
+    if ((x1 - x0) / chunk <= 512 && (z1 - z0) / chunk <= 512) {
+      for (let x = Math.floor(x0 / chunk) * chunk; x <= x1; x += chunk) { const [px] = toMap(x, 0); g.beginPath(); g.moveTo(px, 0); g.lineTo(px, canvas.height); g.stroke(); }
+      for (let z = Math.floor(z0 / chunk) * chunk; z <= z1; z += chunk) { const [, py] = toMap(0, z); g.beginPath(); g.moveTo(0, py); g.lineTo(canvas.width, py); g.stroke(); }
+    }
+    if (Array.isArray(session.circles)) for (const [cx, cz, r] of session.circles) {
+      if (!Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(r) || r < 0) continue;
       const [px, py] = toMap(cx, cz);
       g.fillStyle = 'rgba(200,60,60,0.12)';
       g.beginPath(); g.arc(px, py, r * scale(), 0, Math.PI * 2); g.fill();
     }
-    for (const [x, z, type] of session.lots) lot(x, z, type === 2 ? 'rgba(230,200,90,0.45)' : 'rgba(230,200,90,0.2)');
+    if (Array.isArray(session.lots)) for (const [x, z, type] of session.lots) lot(x, z, type === 2 ? 'rgba(230,200,90,0.45)' : 'rgba(230,200,90,0.2)');
     if (result) {
-      for (const [x, z, type, blocked] of result.lots) {
+      if (Array.isArray(result.lots)) for (const [x, z, type, blocked] of result.lots) {
         const ok = result.ok && !blocked;
         lot(x, z, ok ? (type === 2 ? 'rgba(80,200,120,0.55)' : 'rgba(80,200,120,0.25)')
           : blocked ? 'rgba(230,70,60,0.7)' : 'rgba(230,70,60,0.35)', ok ? '#5c8' : '#e64');
       }
-      const [px, py] = toMap(result.at[0], result.at[2]);
-      g.strokeStyle = '#fff';
-      g.beginPath(); g.arc(px, py, 4, 0, Math.PI * 2); g.stroke();
+      if (Array.isArray(result.at) && Number.isFinite(result.at[0]) && Number.isFinite(result.at[2])) {
+        const [px, py] = toMap(result.at[0], result.at[2]);
+        g.strokeStyle = '#fff';
+        g.beginPath(); g.arc(px, py, 4, 0, Math.PI * 2); g.stroke();
+      }
     }
     const [mx, my] = toMap(origin[0], origin[2]);
     g.fillStyle = '#7cf';
@@ -64,10 +71,11 @@ export function placementPanel({ signal, action, notice }) {
 
   function describe() {
     if (!result) { status.textContent = 'Move over the map to choose a lot.'; return; }
-    const where = Math.round(result.at[0]) + ', ' + Math.round(result.at[2]);
-    const rise = result.rise != null ? ' · rise ' + result.rise.toFixed(1) + ' m' : '';
+    const where = Array.isArray(result.at) && Number.isFinite(result.at[0]) && Number.isFinite(result.at[2])
+      ? Math.round(result.at[0]) + ', ' + Math.round(result.at[2]) : '—, —';
+    const rise = typeof result.rise === 'number' && Number.isFinite(result.rise) ? ' · rise ' + result.rise.toFixed(1) + ' m' : '';
     status.textContent = (result.ok ? 'Lot available' : Object.hasOwn(reasons,result.reason)?reasons[result.reason]:'This lot is not available.') +
-      ' · ' + where + ' · facing ' + names[rotation] + rise;
+      ' · ' + where + ' · facing ' + (names[rotation] ?? '') + rise;
     confirm.disabled = !result.ok || asking;
   }
 
@@ -80,7 +88,7 @@ export function placementPanel({ signal, action, notice }) {
       const r = await action({ kind:'placementCheck', x:hover[0], z:hover[1], rotation });
       if (ticket === view && session) result = r;
     } catch (e) {
-      if (ticket === view && session) { result = undefined; status.textContent = e.message === 'range' ? 'Stay within ' + session.range + ' m of your character.' : 'Could not check this lot.'; }
+      if (ticket === view && session) { result = undefined; status.textContent = e?.message === 'range' ? 'Stay within ' + session.range + ' m of your character.' : 'Could not check this lot.'; }
     } finally {
       asking = false;
       draw();
@@ -100,17 +108,18 @@ export function placementPanel({ signal, action, notice }) {
     confirm.disabled = true;
     try {
       const r = await action({ kind:'place', x:hover[0], z:hover[1], rotation });
-      if (r.placed) {
+      if (r?.placed) {
         notice?.('Placement requested. Construction status will appear in chat.');
         close(false);
         return;
       }
-      result = r.result;
+      result = r?.result;
     } catch { status.textContent = 'The placement request was not accepted. Try again.'; }
     finally { asking = false; draw(); if (session) describe(); }
   }
 
   function close(cancel = true) {
+    cancelAnimationFrame(pending);
     if (cancel && session) action({ kind:'cancelPlacement' }).catch(() => {});
     session = undefined;
     result = hover = undefined;
@@ -119,6 +128,10 @@ export function placementPanel({ signal, action, notice }) {
   }
 
   function open(event) {
+    if (!event || !Array.isArray(event.origin) || event.origin.length < 3 ||
+        !Number.isFinite(event.origin[0]) || !Number.isFinite(event.origin[2]) ||
+        !Number.isFinite(event.range) || event.range <= 0 ||
+        !Number.isFinite(event.chunk) || event.chunk <= 0) return;
     session = event;
     rotation = 0;
     result = hover = undefined;
@@ -131,16 +144,21 @@ export function placementPanel({ signal, action, notice }) {
 
   const at = e => {
     const r = canvas.getBoundingClientRect();
-    return toWorld((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height);
+    if (!session || !(r.width > 0) || !(r.height > 0)) return;
+    const pt = toWorld((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height);
+    if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return;
+    return pt;
   };
   let pending;
   canvas.addEventListener('pointermove', e => {
-    if (!session) return;
-    hover = at(e);
+    const pt = at(e);
+    if (!pt) return;
+    hover = pt;
     cancelAnimationFrame(pending);
     pending = requestAnimationFrame(check);
   }, { signal });
-  canvas.addEventListener('click', e => { if (!session) return; hover = at(e); place(); }, { signal });
+  canvas.addEventListener('click', e => { const pt = at(e); if (!pt) return; hover = pt; place(); }, { signal });
+  signal.addEventListener('abort', () => cancelAnimationFrame(pending), { once: true });
   canvas.addEventListener('contextmenu', e => { e.preventDefault(); rotate(); }, { signal });
   dialog.addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') { e.preventDefault(); rotate(); } }, { signal });
   dialog.addEventListener('cancel', e => { e.preventDefault(); close(); }, { signal });

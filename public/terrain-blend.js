@@ -10,9 +10,10 @@ function records(s){
   expect(blend?.v===1&&s.step===4&&[nx,nz].every(n=>Number.isInteger(n)&&n>0&&n<=512)&&
     [x0,z0].every(x=>Number.isFinite(x)&&x%4===0)&&tiles?.length===nx*nz&&
     Array.isArray(materials)&&materials.length&&materials.length<=64&&
-    materials.every(m=>key(m.texture)&&(m.normal==null||key(m.normal)))&&
-    Array.isArray(blend.masks)&&blend.masks.length===3&&blend.masks.every(key)&&
+    Array.isArray(blend.masks)&&blend.masks.length===3&&
     new Set(blend.masks).size===3&&typeof blend.cells==='string'&&blend.cells.length===4*Math.ceil(nx*nz*8/3));
+  for(let i=0;i<materials.length;i++)expect(materials[i]&&key(materials[i].texture)&&(materials[i].normal==null||key(materials[i].normal)));
+  for(let i=0;i<3;i++)expect(key(blend.masks[i]));
   const bytes=Uint8Array.from(atob(blend.cells),v=>v.charCodeAt(0));
   expect(bytes.length===nx*nz*8);
   let any=false;
@@ -128,6 +129,7 @@ export async function terrainBlend({THREE,surface,resource,signal,rank,anisotrop
       const bytes=await resource(id,'texture',rank);
       expect(bytes&&!signal?.aborted);
       const view=ArrayBuffer.isView(bytes)?new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength):new DataView(bytes);
+      expect(view.byteLength>=128);
       const w=view.getUint32(16,true),skip=Math.log2(w/256);
       expect(view.getUint32(12,true)===w&&Number.isInteger(skip)&&skip>=0&&skip<=4&&view.getUint32(112,true)===0);
       const chain=decodeDDSMipmaps(bytes,skip);
@@ -157,7 +159,7 @@ export async function terrainBlend({THREE,surface,resource,signal,rank,anisotrop
     function linear(map){
       map.minFilter=THREE.LinearMipmapLinearFilter;
       map.magFilter=THREE.LinearFilter;
-      map.anisotropy=Math.max(1,Math.min(16,anisotropy||1));
+      map.anisotropy=Math.max(1,Math.min(16,Number.isFinite(anisotropy)?anisotropy:1));
       return own(map);
     }
     function atlas(chain,srgb){

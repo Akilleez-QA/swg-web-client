@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **304** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **312** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -35,7 +35,7 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | [Flywheel & Tooling](#flywheel-tooling) | 26 | Evaluator (`--test-concurrency=8`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
 | [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 52 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
-| **Total** | **304** | **All `test/*.test.js` suites verified present** |
+| **Total** | **312** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway & Security
 

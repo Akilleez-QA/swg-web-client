@@ -21,10 +21,38 @@ function elapsed(seconds) {
   return m ? m + 'm ' + (seconds % 60) + 's' : seconds + 's';
 }
 
+const escXml = s => String(s).replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[c]);
+const hexRef = /^[0-9a-fA-F]{7,40}$/;
+const maxBins = 366;
+const maxEpoch = 8.64e12;
+const countKeys = ['commits', 'added', 'removed', 'binaryFiles', 'bulkCommits',
+  'bulkLines', 'testLines', 'docLines', 'otherLines'];
+const isCount = n => Number.isSafeInteger(n) && n >= 0;
+
 export function activityGraphic(report) {
+  if (!report || typeof report !== 'object') throw Error('Invalid activity report.');
   const { totals: t, bins, binSeconds: step, start, first, last, authorRate } = report;
+  if (typeof report.base !== 'string' || typeof report.tip !== 'string' ||
+      !hexRef.test(report.base) || !hexRef.test(report.tip))
+    throw Error('Invalid commit ID in activity report.');
+  if (!t || typeof t !== 'object' || !countKeys.every(k => isCount(t[k])) ||
+      !Number.isSafeInteger(t.added + t.removed) || !Number.isSafeInteger(lines(t)) ||
+      t.bulkLines > t.added + t.removed || t.bulkCommits > t.commits)
+    throw Error('Invalid activity totals.');
+  if (!Array.isArray(bins) || !bins.length || bins.length > maxBins ||
+      !bins.every(b => b && typeof b === 'object' && countKeys.every(k => isCount(b[k])) && Number.isSafeInteger(lines(b))))
+    throw Error('Invalid activity bins.');
+  if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(start) ||
+      !Number.isFinite(first) || !Number.isFinite(last) || last < first ||
+      Math.abs(first) > maxEpoch || Math.abs(last + step) > maxEpoch ||
+      Math.abs(start) > maxEpoch || Math.abs(start + step * bins.length) > maxEpoch)
+    throw Error('Invalid activity time range.');
+  if (authorRate !== null && (!Number.isFinite(authorRate) || authorRate < 0))
+    throw Error('Invalid author rate.');
   const cyan = '#53dace', gold = '#ffc971', white = '#f4f8fd', muted = '#b4c7dc';
-  const categories = [['otherLines', 'Code &amp; other', cyan], ['testLines', 'Tests', '#8aaaff'],
+  const categories = [['otherLines', 'Code & other', cyan], ['testLines', 'Tests', '#8aaaff'],
     ['docLines', 'Docs', '#d7b3ff']];
   const all = t.added + t.removed;
   const headline = plural(t.commits, 'commit') + (last === first ? '' : ' in ' + elapsed(last - first));
@@ -38,8 +66,8 @@ export function activityGraphic(report) {
   const period = b => date(b.tick) + '  ·  ' + clock(b.tick) + ' – ' +
     (date(b.tick) === date(b.tick + step) ? '' : date(b.tick + step) + ' ') + clock(b.tick + step);
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1180" viewBox="0 0 1680 1180" role="img" aria-labelledby="title desc">
-<title id="title">${title}</title>
-<desc id="desc">${instant(first)} to ${instant(last)} Eastern. ${count(all)} added and deleted lines. ${count(t.bulkLines)} in bulk commits. ${count(lines(t))} in all other commits. Bars in author time.</desc>
+<title id="title">${escXml(title)}</title>
+<desc id="desc">${escXml(instant(first))} to ${escXml(instant(last))} Eastern. ${escXml(count(all))} added and deleted lines. ${escXml(count(t.bulkLines))} in bulk commits. ${escXml(count(lines(t)))} in all other commits. Bars in author time.</desc>
 <defs>
  <linearGradient id="sky"><stop stop-color="#0a1727"/><stop offset="1" stop-color="#143751"/></linearGradient>
  <radialGradient id="sun"><stop stop-color="#fbd49d" stop-opacity=".4"/><stop offset="1" stop-color="#ffc971" stop-opacity="0"/></radialGradient>
@@ -56,7 +84,7 @@ export function activityGraphic(report) {
 </g>
 <g font-family="Arial, Liberation Sans, sans-serif">`];
   function label(x, y, text, size = 22, color = muted, weight = 400, anchor = 'start', tracking = 0) {
-    out.push(`<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-weight="${weight}" text-anchor="${anchor}" letter-spacing="${tracking}">${text}</text>`);
+    out.push(`<text x="${escXml(x)}" y="${escXml(y)}" font-size="${escXml(size)}" fill="${escXml(color)}" font-weight="${escXml(weight)}" text-anchor="${escXml(anchor)}" letter-spacing="${escXml(tracking)}">${escXml(text)}</text>`);
   }
   const line = (x1, y1, x2, y2) => out.push(`<path d="M${x1} ${y1}L${x2} ${y2}" stroke="#2b4156" stroke-width="1.5"/>`);
   const block = (x, y, w, h, color) => {
@@ -88,7 +116,7 @@ export function activityGraphic(report) {
     }
     series.forEach((b, i) => {
       const x = x0 + band * (i + 0.5), y = baseline - scale * b.commits;
-      out.push(`<g><title>${instant(b.tick)} ET · ${plural(b.commits, 'commit')} · ${count(lines(b))} changes outside bulk commits</title>`);
+      out.push(`<g><title>${escXml(instant(b.tick))} ET · ${escXml(plural(b.commits, 'commit'))} · ${escXml(count(lines(b)))} changes outside bulk commits</title>`);
       if (!volume) {
         block(x - width / 2, y, width, scale * b.commits, b.commits === peak ? gold : cyan);
         if (b.commits && (b.commits < 1000 || b === busiest))
@@ -150,7 +178,7 @@ export function activityGraphic(report) {
   line(64, 933, 1616, 933);
   label(65, 986, count(all) + ' line changes overall', 31, white, 700);
   label(1615, 986, count(t.added) + ' added   /   ' + count(t.removed) + ' removed', 22, muted, 500, 'end');
-  const bulkWidth = all ? 1550 * t.bulkLines / all : 0;
+  const bulkWidth = all ? Math.max(0, Math.min(1550, 1550 * t.bulkLines / all)) : 0;
   block(65, 1012, bulkWidth, 20, '#7091b1');
   block(65 + bulkWidth, 1012, all ? 1550 - bulkWidth : 0, 20, cyan);
   label(65, 1068, count(t.bulkLines) + ' in ' + plural(t.bulkCommits, 'bulk commit') + '  ·  ' + part(t.bulkLines, all), 22, white, 600);

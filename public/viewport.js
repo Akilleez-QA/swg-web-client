@@ -26,7 +26,9 @@ const bytes = text => Uint8Array.from(atob(text), ch => ch.charCodeAt(0));
 const tau = Math.PI * 2;
 
 function geometry(part,prelit=false) {
-  const data = bytes(part.v), src = new DataView(data.buffer), n = data.length/24;
+  const data = bytes(part.v);
+  if (data.length % 24 !== 0) throw Error('Invalid geometry vertices');
+  const src = new DataView(data.buffer, data.byteOffset, data.byteLength), n = data.length/24;
   const xyz = new Float32Array(n*3), uv = new Float32Array(n*2), light = new Float32Array(n*3);
   for (let i=0; i<n; i++) {
     const off=i*24;
@@ -46,7 +48,9 @@ function geometry(part,prelit=false) {
   g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
   g.setAttribute('color',new THREE.BufferAttribute(light,3));
   if(part.skin){
-    const skin=bytes(part.skin),joints=new Uint8Array(n*4),weights=new Float32Array(n*4);
+    const skin=bytes(part.skin);
+    if(skin.length<n*8)throw Error('Invalid geometry skin');
+    const joints=new Uint8Array(n*4),weights=new Float32Array(n*4);
     for(let i=0;i<n;i++)for(let k=0;k<4;k++){
       joints[4*i+k]=skin[8*i+k];
       weights[4*i+k]=skin[8*i+4+k]/255;
@@ -54,7 +58,9 @@ function geometry(part,prelit=false) {
     g.setAttribute('skinIndex',new THREE.BufferAttribute(joints,4));
     g.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4));
   }
-  g.setIndex(new THREE.BufferAttribute(new Uint16Array(bytes(part.i).buffer),1));
+  const idxBytes=bytes(part.i);
+  if(idxBytes.byteLength%2!==0)throw Error('Invalid geometry indices');
+  g.setIndex(new THREE.BufferAttribute(new Uint16Array(idxBytes.buffer,idxBytes.byteOffset,idxBytes.byteLength/2),1));
   return g;
 }
 
@@ -98,9 +104,10 @@ function contactShadow(selected=false) {
     if (!room) { shadow.visible=false; return; }
     const {x,y,z}=where;
     const h=floorAt(room.triangles,x,y,-z);
-    if(h==null){shadow.visible=false;return;}
-    const dx=(floorAt(room.triangles,x+0.08,y,-z)??h)-h;
-    const dz=(floorAt(room.triangles,x,y,-z-0.08)??h)-h;
+    if(!Number.isFinite(h)){shadow.visible=false;return;}
+    const hx=floorAt(room.triangles,x+0.08,y,-z), hz=floorAt(room.triangles,x,y,-z-0.08);
+    const dx=Number.isFinite(hx)?hx-h:0;
+    const dz=Number.isFinite(hz)?hz-h:0;
     normal.set(-dx,0.08,-dz).normalize();
     shadow.quaternion.setFromUnitVectors(up,normal);
     shadow.position.set(x,h+0.026,z);
@@ -110,6 +117,7 @@ function contactShadow(selected=false) {
 
 function radar(rooms, pose, heading, objects, selected) {
   const ctx=$('radar').getContext('2d');
+  if(!ctx || !Array.isArray(pose?.position) || !Number.isFinite(pose.position[0]) || !Number.isFinite(pose.position[2]) || !Number.isFinite(heading))return;
   const [x,,z]=pose.position;
   ctx.clearRect(0,0,288,288);
   ctx.save(); ctx.translate(144,144);
@@ -120,6 +128,7 @@ function radar(rooms, pose, heading, objects, selected) {
   ctx.fillStyle='#719aab9c';
   ctx.beginPath();
   for(const room of rooms){
+    if(!room?.triangles)continue;
     if(room.triangles.sample){
       const grid=room.triangles;
       for(let i=-23;i<=23;i++)for(let j=-23;j<=23;j++){
@@ -160,6 +169,7 @@ function hallPreviewPitch(event,preview,initial,hd,distance) {
   const room=event.rooms.find(r=>r.index===pose.room);
   if (room?.name!=='Hall 8') return ordinary;
   const [x,y,z]=pose.position;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(pose.yaw)) return ordinary;
   const run=6;
   const h=floorAt(room.triangles,x+Math.sin(pose.yaw)*run,y,
     z+Math.cos(pose.yaw)*run,run);
@@ -223,8 +233,9 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     redraw(){dirty=true;nextRadar=0;},
     look(obj) {
       const x=obj.position.x-here.x, z=here.z-obj.position.z;
-      yaw=Math.atan2(x,z);
       const y=obj.position.y+(obj.labelHeight||1.75)*0.6-here.y-1.62;
+      if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))return;
+      yaw=Math.atan2(x,z);
       pitch=remastered ? clamp(Math.atan2(y-(third?0.45:0),Math.hypot(x,z)+(third?cameraDistance:0))+(third?0.26:0),-1.28,1.28)
         : tiltRange(Math.atan2(y+1.62-lens.anchor[1],Math.hypot(x,z)));
       dirty=true;
@@ -505,7 +516,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
           const windowMesh=await exteriorWindowMesh(THREE,part,geo,map,texture,rank);
           if(windowMesh)return windowMesh;
         }
-        if(part.foliage)return treeMesh(geo,part,map,profile,context.getContextAttributes()?.antialias);
+        if(part.foliage)return treeMesh(geo,part,map,profile,context?.getContextAttributes()?.antialias);
         if(originalActor && map) {
           const a=part.actor;
           const normal=await texture(part.normal,rank,a.compressed?'actorCompressed':'actor');
@@ -567,9 +578,10 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   }
 
   function place(node,item) {
+    if(!Array.isArray(item?.position)||item.position.length<3||!item.position.every(Number.isFinite))return;
     const [px,py,pz]=item.position;
     node.position.set(px,py,-pz);
-    const [x,y,z,w]=item.rotation||[0,0,0,1];
+    const [x,y,z,w]=Array.isArray(item.rotation)&&item.rotation.length>=4&&item.rotation.every(Number.isFinite)?item.rotation:[0,0,0,1];
     node.quaternion.set(-x,-y,z,w);
     if(Number.isFinite(item.scale)&&item.scale>0)node.scale.setScalar(item.scale);
   }
@@ -596,6 +608,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
 
   let previewKey;
   function nearby(items,playerKey) {
+    if(!Array.isArray(items))return;
     dirty=true;
     const now=performance.now();
     dress(player,previewKey || playerKey);
@@ -641,6 +654,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   function animateActors(now,dt) {
     for(const item of objects){
       const obj=actors.get(item.id);
+      if(!obj)continue;
       if(!obj.motion){
         if(obj.shadow){
           obj.shadow.visible=!!obj.body;
@@ -680,11 +694,12 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   }
 
   function setPose(value,world) {
+    if(!Array.isArray(value?.position)||value.position.length<3)return;
     dirty=true;
     pose=held ? value : {...value,speed:0};
     target.copy(point(pose.position));
     const position=world || (origin ? pose.position.map((v,i)=>v+origin[i]) : pose.position);
-    $('coordinates').textContent=position.map(n=>n.toFixed(1)).join(' / ');
+    $('coordinates').textContent=position.map(n=>Number.isFinite(n)?n.toFixed(1):'—').join(' / ');
     showDistance();
   }
   async function view(event) {
@@ -733,7 +748,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     ) : undefined;
     const rendered=extra?[...rooms,extra,...(extra.sides||[])]:rooms.slice();
     if(passages)rendered.push(...passages);
-    for(const room of rooms)walkRooms[room.index]=room;
+    for(const room of rooms)if(Number.isInteger(room?.index)&&room.index>=0)walkRooms[room.index]=room;
     walking=false;
     $('room-name').textContent=event.area;
     status('Loading '+event.area+'…');
@@ -876,6 +891,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       const placements=(room.props||[]).map(prop=>model(prop.model,priority.prop,false,prop.localLighting?room:undefined,undefined,prop.originalStatic).then(item=>{
         if(!item||signal.aborted||(distant?!sightline.owns(obj):loaded.get(room.index)!==obj))return;
         const a=prop.matrix;
+        if(!Array.isArray(a)||a.length<12)return;
         item.matrixAutoUpdate=false;
         item.matrix.set(a[0],a[1],-a[2],a[3], a[4],a[5],-a[6],a[7], -a[8],-a[9],a[10],-a[11], 0,0,0,1);
         obj.add(item);
@@ -957,6 +973,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   const {reset:resetKeys}=bindControls({ui,canvas,keys,targeting:targets,switchCamera,stop,
     ready:()=>!paused && phase==='ready' && Boolean(pose),
     turn({pan,tilt,turnPlayer}) {
+      if(!Number.isFinite(pan)||!Number.isFinite(tilt))return;
       freeView();
       targets.interrupt();
       dirty=true;
@@ -965,6 +982,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       pitch=tiltRange(pitch+tilt);
     },
     zoom(delta) {
+      if(!Number.isFinite(delta))return;
       freeView();
       if (!remastered) {
         const next=nextChase(third?chase:0,delta,lens.stops);
@@ -1077,7 +1095,8 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   function render(now){
     if(signal.aborted)return;
     frame=requestAnimationFrame(render);
-    const dt=clamp((now-last)/1000,0,0.1);last=now;
+    const rawDt=(now-last)/1000;
+    const dt=Number.isFinite(rawDt)?clamp(rawDt,0,0.1):0;last=now;
     if(paused||!pose||!renderer)return;
     landscape?.animate(now);
     if(screens.advance(dt))dirty=true;
@@ -1186,7 +1205,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     for(const value of models.values())value.then(source=>dispose(source?.group));
     renderer?.dispose();renderer?.forceContextLoss();
     stage.replaceChildren();
-    $('radar').getContext('2d').clearRect(0,0,288,288);
+    $('radar').getContext('2d')?.clearRect(0,0,288,288);
   },{once:true});
   return {
     model,
@@ -1214,11 +1233,12 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     },
     environment() { void landscape?.refreshSky(); },
     receive(event) {
+      if(!event || typeof event!=='object')return;
       if(event.type==='view')view(event).catch(()=>status('Could not load this room. Check the local client data.'));
       if(event.type==='nearby')nearby(event.objects,event.player);
       if(event.type==='pose'){
         setPose(event.pose,event.world);
-        if(landscape && pose.room===0)landscape.step(pose.position)?.catch(()=>status('Could not refresh outdoor terrain.'));
+        if(landscape && pose?.room===0)landscape.step(pose.position)?.catch(()=>status('Could not refresh outdoor terrain.'));
       }
     },
   };

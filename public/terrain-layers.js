@@ -16,17 +16,24 @@ export function surveyControls(field,profile,renderer){
      field.sky.family!=='mainswamp'||field.sky.weather!==0||
      ![1,2,3,4].includes(bank.mode))return;
   const near=input.horizon?.local;
-  if(!Number.isInteger(near)||near<3||near>20||!Array.isArray(bank.ids)||bank.ids.length!==3||
-     new Set(bank.ids).size!==3||
-     !bank.ids.every(i=>Number.isInteger(i)&&i>0&&i<=near&&input.materials[i-1]?.length===3&&input.materials[i-1].every(Boolean)))return;
+  if(!Number.isInteger(near)||near<3||near>20||!Array.isArray(input.materials)||!Array.isArray(input.masks)||
+     !Array.isArray(bank.ids)||bank.ids.length!==3||new Set(bank.ids).size!==3)return;
+  for(let k=0;k<3;k++){
+    const i=bank.ids[k];
+    if(!Number.isInteger(i)||i<=0||i>near||!Array.isArray(input.materials[i-1])||
+       input.materials[i-1].length!==3||!input.materials[i-1][0]||!input.materials[i-1][1]||!input.materials[i-1][2])return;
+  }
   const hw=renderer?.capabilities;
   if(!hw?.isWebGL2||hw.precision!=='highp'||!(hw.maxTextures>=12&&hw.maxVaryings>=14&&
      hw.maxTextureSize>=1024&&Number.isFinite(hw.getMaxAnisotropy?.())&&hw.getMaxAnisotropy()>=4&&
      Number.isFinite(profile.maxAnisotropy)&&profile.maxAnisotropy>=4))return;
   const af=Math.min(hw.getMaxAnisotropy(),profile.maxAnisotropy,16);
-  const valid=Array.isArray(bank.orm)&&bank.orm.length===3&&new Set(bank.orm).size===3&&
-    bank.orm.every(key=>typeof key==='string'&&/^[a-f0-9]{24}$/.test(key))&&
-    ![...input.materials.flat(),...input.masks].some(key=>bank.orm.includes(key));
+  let valid=Array.isArray(bank.orm)&&bank.orm.length===3&&new Set(bank.orm).size===3;
+  if(valid)for(let k=0;k<3;k++){
+    const key=bank.orm[k];
+    if(typeof key!=='string'||!/^[a-f0-9]{24}$/.test(key)){valid=false;break;}
+  }
+  if(valid&&[...input.materials.flat(),...input.masks].some(key=>bank.orm.includes(key)))valid=false;
   return {ids:bank.ids,mode:bank.mode,af,orm:valid?bank.orm:null};
 }
 
@@ -677,10 +684,16 @@ function outerLevel(geometry,cells,near,profile){
 // no cached duplicate DataTexture for every terrain map.
 async function packHD(input,resource,signal,anisotropy,bank,outer=1){
   const {materials,masks,mipBudget:size}=input;
-  const near=input.horizon?input.horizon.local:13,far=materials.length-near;
+  const near=input.horizon?input.horizon.local:13,far=Array.isArray(materials)?materials.length-near:-1;
   if((size!==512&&size!==1024)||!resource||!Number.isInteger(near)||near<1||near>20||far<0||
-      !materials.every(m=>Array.isArray(m)&&m.length===3&&m[0]&&m[1]&&(m[2]||input.horizon&&m[2]===null))||
-      (!input.horizon&&(far||new Set([...materials.flat(),...masks]).size!==42)))
+      !Array.isArray(materials)||!Array.isArray(masks)||masks.length!==3)
+    throw Error('Unsupported terrain atlas layout');
+  for(let i=0;i<materials.length;i++){
+    const m=materials[i];
+    if(!Array.isArray(m)||m.length!==3||!m[0]||!m[1]||!(m[2]||input.horizon&&m[2]===null))
+      throw Error('Unsupported terrain atlas layout');
+  }
+  if(!input.horizon&&(far||new Set([...materials.flat(),...masks]).size!==42))
     throw Error('Unsupported terrain atlas layout');
   function levels(width,layers){
     const chain=[];
@@ -696,6 +709,7 @@ async function packHD(input,resource,signal,anisotropy,bank,outer=1){
     if(signal?.aborted)throw Error('Terrain cancelled');
     const header=ArrayBuffer.isView(bytes)?
       new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength):new DataView(bytes);
+    if(header.byteLength<128)throw Error('Unexpected terrain dimensions');
     const source=chain[0].width<<skip;
     if(header.getUint32(12,true)!==source||header.getUint32(16,true)!==source||
        header.getUint32(28,true)!==chain.length+skip)throw Error('Unexpected terrain dimensions');
@@ -898,7 +912,7 @@ export async function terrainLayers({field,terrain,texture,resource,profile,sign
   function release(){for(const t of owned.splice(0))t.dispose()}
   try{
     const {materials,masks,lights}=input;
-    if(!materials.length||materials.length>(fans?72:64)||masks.length!==3)return;
+    if(!Array.isArray(materials)||!materials.length||materials.length>(fans?72:64)||!Array.isArray(masks)||masks.length!==3)return;
     const colors=fans?null:bytes(input.colors,193*193*3),normals=fans?null:bytes(input.normals,colors.length);
     if(fans&&(!Number.isInteger(fans.count)||fans.count<1||fans.count>65536))return;
     const cols=fans?256:192,rows=fans?Math.ceil(fans.count/cols):192;
@@ -958,14 +972,18 @@ export async function terrainLayers({field,terrain,texture,resource,profile,sign
     if(hd)uniforms.airSurvey={value:0};
     uniforms.bankFog={value:new THREE.Color()};
     function setLight(phase,sunPosition){
-      const authored=lights[phase?.x];
+      const authored=lights&&Object.hasOwn(lights,phase?.x)?lights[phase.x]:undefined;
       const values=(hd&&roriHDLights(authored,phase?.raw))||authored;
-      if(!values || !Array.isArray(phase.fog) || phase.fog.length!==3 || !phase.fog.every(Number.isFinite))return false;
+      if(!Array.isArray(values)||values.length<keys.length||!Array.isArray(phase?.fog)||phase.fog.length!==3||!phase.fog.every(Number.isFinite))return false;
+      if(Array.isArray(phase.keyDirection)&&phase.keyDirection.length===3&&phase.keyDirection.every(Number.isFinite)&&
+         Math.hypot(...phase.keyDirection)>0){
+        uniforms.sunDir.value.fromArray(phase.keyDirection).normalize();
+      }else if(sunPosition?.isVector3){
+        uniforms.sunDir.value.copy(sunPosition).normalize();
+      }else return false;
       if(hd)uniforms.airSurvey.value=surveyAir(field,profile,phase);
       uniforms.bankFog.value.setRGB(...phase.fog).convertLinearToSRGB();
       for(let i=0;i<keys.length;i++)uniforms[keys[i]].value.fromArray(values[i]);
-      if(phase.keyDirection)uniforms.sunDir.value.fromArray(phase.keyDirection).normalize();
-      else uniforms.sunDir.value.copy(sunPosition).normalize();
       return true;
     }
     if(!setLight(field.sky.phases.noon))throw Error('No terrain lighting');

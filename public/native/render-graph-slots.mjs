@@ -133,6 +133,9 @@ function sameTypeSet(a, b) {
   for (let i = 0; i < a.length; i++) {
     if (!b.includes(a[i])) return false;
   }
+  for (let i = 0; i < b.length; i++) {
+    if (!a.includes(b[i])) return false;
+  }
   return true;
 }
 

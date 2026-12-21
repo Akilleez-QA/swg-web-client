@@ -3,7 +3,7 @@ import { portrait } from './portrait.js';
 import { changePack, contents, destinations, pathTo, wornModel } from './packing.js';
 
 const $=id=>document.getElementById(id);
-const number=n=>n==null ? '—' : n.toLocaleString('en-US');
+const number=n=>(n==null || (typeof n==='number' && !Number.isFinite(n))) ? '—' : n.toLocaleString('en-US');
 const symbols={Container:'bag-icon',Jacket:'gear-jacket',Clothing:'gear-jacket',Legwear:'gear-pants',
   Footwear:'gear-boot',Supplies:'gear-food',Data:'gear-data',Materials:'gear-spool'};
 const labels={chest2:'Outer layer',chest1:'Shirt',pants1:'Legs',pants2:'Outer legs',shoes:'Feet',back:'Back'};
@@ -26,7 +26,7 @@ function tile(item) {
   return disk;
 }
 function locationLabel(item) {
-  return item.slots?.map(s=>Object.hasOwn(labels,s)?labels[s]:s.replaceAll('_',' ')).join(', ');
+  return Array.isArray(item.slots)?item.slots.filter(s=>typeof s==='string').map(s=>Object.hasOwn(labels,s)?labels[s]:s.replaceAll('_',' ')).join(', '):'';
 }
 
 export function inventoryPanel({signal,preview,view,character,action}) {
@@ -41,16 +41,16 @@ export function inventoryPanel({signal,preview,view,character,action}) {
     state?.partial?'Some items could not be displayed.':'Showing items received from the server. Select an item, then Actions.'); };
 
   function profile() {
-    const {level,posture,active,pools,cash,bank}=state.status;
+    const {level,posture,active,pools,cash,bank}=state.status || {};
     $('pack-name').textContent=character.name;
-    $('pack-level').textContent=[level && 'Level '+level,posture,...active].filter(Boolean).join('  ·  ');
+    $('pack-level').textContent=[level && 'Level '+level,posture,...(Array.isArray(active)?active:[])].filter(Boolean).join('  ·  ');
     $('pack-cash').textContent=number(cash);
     $('pack-bank').textContent=number(bank);
-    $('pack-pools').replaceChildren(...pools.map(({name,current,maximum})=>{
+    $('pack-pools').replaceChildren(...(Array.isArray(pools)?pools:[]).map(({name,current,maximum})=>{
       const line=el('div',null,'pack-pool');
       const bar=el('div'), fill=el('b');
       bar.append(fill);
-      if (maximum>0 && current!=null) fill.style.width=Math.max(0,Math.min(100,current*100/maximum))+'%';
+      if (Number.isFinite(maximum) && maximum>0 && current!=null && Number.isFinite(current)) fill.style.width=Math.max(0,Math.min(100,current*100/maximum))+'%';
       else bar.className='unreported';
       line.append(el('span',name),el('span',number(current)+' / '+number(maximum)),bar);
       return line;
@@ -66,8 +66,8 @@ export function inventoryPanel({signal,preview,view,character,action}) {
     render();
     note(message);
     const target=list.querySelector('[aria-pressed=true]') || $('pack-bag');
-    target.focus({preventScroll:true});
-    target.scrollIntoView({block:'nearest'});
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'nearest'});
   }
 
   function change(row,revision,kind,extra) {
@@ -154,7 +154,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
     catch { reply=undefined; }
     if (signal.aborted || selected!==row.key) return;
     const back=button('Back',()=>inspect(row));
-    if (reply?.status!=='live') { actions.replaceChildren(el('p','No menu from the server. Try again.','pack-message'),back); return; }
+    if (reply?.status!=='live' || !Array.isArray(reply.entries)) { actions.replaceChildren(el('p','No menu from the server. Try again.','pack-message'),back); return; }
     const choices=reply.entries.filter(e=>e.action==='select' || e.reason && e.reason!=='Not available in this version');
     if (!choices.length) { actions.replaceChildren(el('p','The server offers no actions for this item.','pack-message'),back); return; }
     actions.replaceChildren(...choices.map(e=>{
@@ -197,7 +197,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
     const rows=contents(state,parent,search.value,sort.value);
     let size=all.length+(all.length===1?' item':' items');
     if (capacity!=null) size=all.length && all.every(i=>i.volume!=null) || preview ?
-      all.reduce((n,i)=>n+i.volume,0)+' / '+capacity+' vol.' : 'Capacity '+capacity;
+      all.reduce((n,i)=>n+(Number.isFinite(i.volume)?i.volume:0),0)+' / '+capacity+' vol.' : 'Capacity '+capacity;
     $('pack-space').textContent=search.value?rows.length+' of '+all.length:size;
     const hadFocus=list.contains(document.activeElement);
     list.replaceChildren();
@@ -211,7 +211,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
         entry.append(icon('right'));
         entry.ondblclick=()=>navigate(item.key);
       } else if (item.quantity>1) entry.append(el('b','×'+number(item.quantity)));
-      else if (item.limit) entry.append(el('small',Math.round(item.condition*100/item.limit)+'%'));
+      else if (Number.isFinite(item.limit) && item.limit>0 && Number.isFinite(item.condition)) entry.append(el('small',Math.round(item.condition*100/item.limit)+'%'));
       list.append(entry);
     }
     if (!rows.length) list.append(el('p',search.value?'No matching items.':preview?'Empty container.':
@@ -241,20 +241,20 @@ export function inventoryPanel({signal,preview,view,character,action}) {
   on($('pack-bag'),'click',()=>navigate('bag'));
   on($('pack-worn'),'click',()=>navigate('worn'));
   on(restore,'click',()=>{
-    const original=state.items.find(item=>item.key==='suit');
+    const original=state?.items.find(item=>item.key==='suit');
     if (original) change(original,state.revision,'equip');
   });
   on(dialog,'cancel',e=>{e.preventDefault();close();});
   on(dialog,'keydown',e=>{
     e.stopPropagation();
-    if (e.key==='Escape' || e.code==='KeyI' && !e.target.closest('input,select') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (e.key==='Escape' || e.code==='KeyI' && !e.target?.closest?.('input,select') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       if (!e.repeat) close();
     }
   });
   on(window,'keydown',e=>{
     if (e.code!=='KeyI' || open.disabled || e.repeat || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
-        e.isComposing || e.target.closest('input,textarea,select,dialog,[contenteditable],#comms')) return;
+        e.isComposing || e.target?.closest?.('input,textarea,select,dialog,[contenteditable],#comms')) return;
     e.preventDefault();
     toggle();
   });

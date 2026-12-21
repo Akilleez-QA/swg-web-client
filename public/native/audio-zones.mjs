@@ -16,6 +16,11 @@ function isFiniteNum(v) {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
+function readFinite(obj, key, fallback) {
+  const v = obj[key];
+  return isFiniteNum(v) ? v : fallback;
+}
+
 function clamp(v, lo, hi) {
   if (v <= lo) return lo;
   if (v >= hi) return hi;
@@ -63,23 +68,23 @@ export function mapEfxToWebAudio(
   const g = isFiniteNum(presetGain) ? clamp(presetGain, 0.0, 1.0) : DEFAULT_PRESET_GAIN;
   const cap = isFiniteNum(wetBusCap) ? Math.max(0.0, wetBusCap) : DEFAULT_WET_BUS_CAP;
 
-  const rawEarly = g * (isFiniteNum(src.reflectionsGain) ? src.reflectionsGain : 0.0);
-  const rawLate = g * (isFiniteNum(src.lateReverbGain) ? src.lateReverbGain : 0.0);
+  const rawEarly = g * readFinite(src, 'reflectionsGain', 0.0);
+  const rawLate = g * readFinite(src, 'lateReverbGain', 0.0);
   const rawTotalWet = rawEarly + rawLate;
 
   const wetGain = clamp(rawLate, 0.0, cap);
   const earlyGain = clamp(rawEarly, 0.0, cap);
   // Energy-preserving dry attenuation (keeps dry strong for intelligible dialogue/SFX)
   const dryGain = clamp(1.0 - 0.35 * Math.min(Math.max(rawLate, 0.0), 1.0), 0.35, 1.0);
-  const hfGain = isFiniteNum(src.gainHF) ? clamp(src.gainHF, 0.001, 1.0) : 1.0;
+  const hfGain = clamp(readFinite(src, 'gainHF', 1.0), 0.001, 1.0);
   // Map OpenAL gainHF [0.001, 1.0] to a musical lowpass cutoff [800 Hz, 20000 Hz]
   const lowpassHz = 800.0 * Math.pow(20000.0 / 800.0, hfGain);
-  const decayTime = isFiniteNum(src.decayTime) ? clamp(src.decayTime, 0.1, 20.0) : 1.0;
+  const decayTime = clamp(readFinite(src, 'decayTime', 1.0), 0.1, 20.0);
 
   return {
     decayTime,
-    density: isFiniteNum(src.density) ? clamp(src.density, 0.0, 1.0) : 1.0,
-    diffusion: isFiniteNum(src.diffusion) ? clamp(src.diffusion, 0.0, 1.0) : 1.0,
+    density: clamp(readFinite(src, 'density', 1.0), 0.0, 1.0),
+    diffusion: clamp(readFinite(src, 'diffusion', 1.0), 0.0, 1.0),
     earlyGain,
     wetGain,
     dryGain,
@@ -88,12 +93,8 @@ export function mapEfxToWebAudio(
     rawTotalWet,
     clippedLate: rawLate > cap,
     lowpassHz,
-    airAbsorptionGainHF: isFiniteNum(src.airAbsorptionGainHF)
-      ? clamp(src.airAbsorptionGainHF, 0.892, 1.0)
-      : 0.994,
-    roomRolloffFactor: isFiniteNum(src.roomRolloffFactor)
-      ? clamp(src.roomRolloffFactor, 0.0, 10.0)
-      : 0.0,
+    airAbsorptionGainHF: clamp(readFinite(src, 'airAbsorptionGainHF', 0.994), 0.892, 1.0),
+    roomRolloffFactor: clamp(readFinite(src, 'roomRolloffFactor', 0.0), 0.0, 10.0),
   };
 }
 
@@ -125,7 +126,7 @@ export function createFootstepResolver(footstepMap) {
 
     // 1. Priority-ordered match: per class in match_priority, skip excluded, check prefix then token.
     for (const clsName of priority) {
-      if (!Object.hasOwn(classes, clsName)) continue;
+      if (typeof clsName !== 'string' || !Object.hasOwn(classes, clsName)) continue;
       const cls = classes[clsName];
       if (!cls || typeof cls !== 'object') continue;
       const excludes = Array.isArray(cls.exclude_substrings) ? cls.exclude_substrings : [];
@@ -143,7 +144,7 @@ export function createFootstepResolver(footstepMap) {
     // 2. Fallback scan of global prefix_lookup for prefixes outside texture_prefixes.
     for (const [pfx, clsName] of prefixEntries) {
       if (base.startsWith(pfx)) {
-        const cls = Object.hasOwn(classes, clsName) ? classes[clsName] : null;
+        const cls = typeof clsName === 'string' && Object.hasOwn(classes, clsName) ? classes[clsName] : null;
         const excludes = cls && Array.isArray(cls.exclude_substrings) ? cls.exclude_substrings : [];
         const excluded = excludes.some((ex) => typeof ex === 'string' && base.includes(ex));
         if (!excluded) return { surface: clsName, matchedBy: `prefix-fallback:${pfx}` };
@@ -166,10 +167,10 @@ export function createFootstepResolver(footstepMap) {
     velocityNorm = 1.0,
     busHeadroom = FOOTSTEP_BUS_HEADROOM
   ) {
-    const cls = Object.hasOwn(classes, surfaceName) ? classes[surfaceName]
+    const cls = typeof surfaceName === 'string' && Object.hasOwn(classes, surfaceName) ? classes[surfaceName]
       : (Object.hasOwn(classes, fallback) ? classes[fallback] : null);
-    if (!cls || !cls.acoustic_material) {
-      throw new Error(`Unknown footstep surface class: ${surfaceName}`);
+    if (!cls || typeof cls !== 'object' || !cls.acoustic_material || typeof cls.acoustic_material !== 'object') {
+      throw new Error(`Unknown footstep surface class: ${safeString(surfaceName)}`);
     }
     const mat = cls.acoustic_material;
     const v = isFiniteNum(velocityNorm) ? clamp(velocityNorm, 0.0, 1.0) : 0.0;
@@ -182,13 +183,14 @@ export function createFootstepResolver(footstepMap) {
       return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.5;
     };
 
-    const pitchJitter = isFiniteNum(mat.pitch_jitter) ? mat.pitch_jitter : 0.0;
-    const impactGain = isFiniteNum(mat.impact_gain) ? mat.impact_gain : 1.0;
-    const lowpassHz = isFiniteNum(mat.lowpass_hz) ? mat.lowpass_hz : 20000.0;
+    const pitchJitter = readFinite(mat, 'pitch_jitter', 0.0);
+    const impactGain = readFinite(mat, 'impact_gain', 1.0);
+    const lowpassHz = readFinite(mat, 'lowpass_hz', 20000.0);
     const pitch = 1.0 + (unitRng() * 2.0 - 1.0) * pitchJitter;
     const volJitter = 0.9 + unitRng() * 0.2;
     const rawVolume = impactGain * v * volJitter;
-    const volume = clamp(rawVolume * headroom, 0.0, 1.0);
+    const scaledVolume = headroom === 0.0 ? 0.0 : rawVolume * headroom;
+    const volume = clamp(scaledVolume, 0.0, 1.0);
     const rawWavCount = cls.swg_sample_wav_count;
     const wavCountNum = typeof rawWavCount === 'number' && Number.isFinite(rawWavCount) ? rawWavCount : 1;
     const wavCount = Math.max(1, wavCountNum | 0);
@@ -204,7 +206,7 @@ export function createFootstepResolver(footstepMap) {
       rawVolume,
       lowpassHz,
       unscaledWouldClip: rawVolume > 1.0,
-      clipped: rawVolume * headroom > 1.0,
+      clipped: scaledVolume > 1.0,
     };
   }
 

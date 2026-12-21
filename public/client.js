@@ -49,8 +49,10 @@ async function api(path, data, signal) {
   } : {};
   const timeout = AbortSignal.timeout(data?.action === 'browse' ? 8000 : 30000);
   const response = await fetch('/api/' + path, { ...options, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  let result;
+  try { result = await response.json(); } catch { throw new Error('internal'); }
+  if (!response.ok) throw new Error(result?.error || 'internal');
+  if (!result || typeof result !== 'object') throw new Error('internal');
   return result;
 }
 
@@ -112,9 +114,10 @@ function displayEdition(result) {
   editions.hidden = !result.ready;
   for (const button of editions.querySelectorAll('input')) button.checked = button.value === mode;
   const overlay = result.overlay;
-  const description = overlay?.library ? 'HD '+overlay.library+' · '+overlay.visuals.toLocaleString()+' items in '+overlay.project+(overlay.project===1?' archive':' archives')
+  const visuals = Number.isFinite(overlay?.visuals) ? overlay.visuals.toLocaleString() : '0';
+  const description = overlay?.library ? 'HD '+overlay.library+' · '+visuals+' items in '+overlay.project+(overlay.project===1?' archive':' archives')
     : overlay?.project ? overlay.project + ' Akilleez archives'
-    : overlay?.visuals ? overlay.visuals.toLocaleString() + ' replacement assets' : 'Local artwork';
+    : overlay?.visuals ? visuals + ' replacement assets' : 'Local artwork';
   $('edition-note').textContent = mode === 'hd' && overlay
     ? description +
       ' · ' + (overlay.missing ? overlay.missing + ' mounts unavailable' : 'Originals fill any gaps')
@@ -122,7 +125,7 @@ function displayEdition(result) {
 }
 
 editions.addEventListener('change', async event => {
-  if (selectingFolder || checking || !filesReady) { displayEdition(fileState); return; }
+  if (selectingFolder || checking || !filesReady) { if (fileState) displayEdition(fileState); return; }
   selectingFolder = true;
   const chosen = event.target.value;
   editions.setAttribute('aria-busy','true');
@@ -160,7 +163,7 @@ function displayFiles(result) {
   $('folder-path').textContent = folder || '';
   $('folder-path').hidden = !folder;
   $('folder-path').title = filesReady
-    ? folder + ' · ' + count.toLocaleString() + ' assets in ' + archives + ' archives'
+    ? folder + ' · ' + (Number.isFinite(count) ? count.toLocaleString() : '0') + ' assets in ' + archives + ' archives'
     : folder || '';
   const error = fileIssue(result);
   $('folder-error').textContent = error;
@@ -226,14 +229,15 @@ function showFolders(result) {
   listing = result;
   installation.value = result.folder;
   const rows = document.createDocumentFragment();
-  for (const name of result.folders) {
+  const folders = Array.isArray(result.folders) ? result.folders : [];
+  for (const name of folders) {
     const row = element('button');
     row.type = 'button';
     row.append(icon(result.folder ? 'folder-icon' : 'drive-icon'), element('span', name), icon('right'));
     row.onclick = () => openFolder(result.folder ? result.folder.replace(/\\$/, '') + '\\' + name : name);
     rows.append(row);
   }
-  if (!result.folders.length) rows.append(element('p', result.folder ? 'No subfolders' : 'No drives found'));
+  if (!folders.length) rows.append(element('p', result.folder ? 'No subfolders' : 'No drives found'));
   folderList.replaceChildren(rows);
   folderList.scrollTop = 0;
   if (!result.folder) folderMessage('Choose a drive to browse or paste a folder path.');
@@ -297,7 +301,7 @@ $('choose-folder').onclick = () => {
   openFolder($('folder-path').textContent);
 };
 $('folder-home').onclick = () => openFolder('');
-$('folder-up').onclick = () => openFolder(listing.parent);
+$('folder-up').onclick = () => { if (listing?.parent != null) openFolder(listing.parent); };
 $('browse-folder').onclick = () => openFolder(installation.value);
 installation.oninput = () => {
   if (folderRequest) {
@@ -465,10 +469,11 @@ document.onfullscreenchange = () => {
 
 function characterRow(character, galaxy, preview) {
   const row = element('button', undefined, 'row');
-  const initials = character.name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('');
+  const name = typeof character.name === 'string' ? character.name : '';
+  const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map(word => [...word][0]).join('');
   const avatar = element('span', initials.toUpperCase(), 'avatar');
   avatar.setAttribute('aria-hidden', 'true');
-  const title = element('span', character.name, 'group-title');
+  const title = element('span', name, 'group-title');
   const description = [character.species, character.type === 'Normal' ? '' : character.type].filter(Boolean);
   title.append(element('small', description.join(' · ') || 'Standard character'));
   const arrow = icon('right');
@@ -476,10 +481,11 @@ function characterRow(character, galaxy, preview) {
   row.append(avatar, title, arrow);
   row.onclick = () => {
     const available = preview || galaxy.status === 'Online';
-    dialog(preview ? 'Preview  /  Sample character' : 'Character details', character.name, [
+    const crc = Number.isFinite(character.template) ? (character.template >>> 0).toString(16).toUpperCase().padStart(8, '0') : '00000000';
+    dialog(preview ? 'Preview  /  Sample character' : 'Character details', name, [
       fields([['Galaxy', galaxy.name], ['Status', galaxy.status], ['Species', character.species || 'Unknown'],
         ['Character type', character.type],
-        ['Network ID', character.id], ['Template CRC', '0x' + character.template.toString(16).toUpperCase().padStart(8, '0')]]),
+        ['Network ID', character.id], ['Template CRC', '0x' + crc]]),
       element('p', preview ? 'Explore the chat and mailbox with sample data. Nothing is sent to the server.'
         : available ? 'Your character will appear online. Movement changes your saved position. Entering may disconnect another session on this account.'
           : 'Refresh the roster when this galaxy is online.'),
@@ -506,8 +512,10 @@ function characterRow(character, galaxy, preview) {
 }
 
 function showRoster(data, preview) {
-  const galaxies = new Map(data.galaxies.map(g => [g.id, { ...g, characters: [] }]));
-  for (const character of data.characters) {
+  const galaxyList = Array.isArray(data?.galaxies) ? data.galaxies : [];
+  const characterList = Array.isArray(data?.characters) ? data.characters : [];
+  const galaxies = new Map(galaxyList.map(g => [g.id, { ...g, characters: [] }]));
+  for (const character of characterList) {
     if (!galaxies.has(character.galaxyId)) {
       galaxies.set(character.galaxyId, { name: 'Galaxy ' + character.galaxyId, status: 'Unknown', characters: [] });
     }
@@ -519,7 +527,7 @@ function showRoster(data, preview) {
   $('refresh-error').hidden = true;
   $('mode').textContent = preview ? 'Offline preview  /  Sample data'
     : signedIn.target.host + ':' + signedIn.target.port + '  /  ' + signedIn.username;
-  const count = data.characters.length;
+  const count = characterList.length;
   $('summary').textContent = count + (data.maxCharacters > 0 ? ' of ' + data.maxCharacters : '') +
     (data.maxCharacters === 1 || (!data.maxCharacters && count === 1) ? ' character' : ' characters') +
     '  ·  ' + galaxies.size + (galaxies.size === 1 ? ' galaxy' : ' galaxies');
@@ -536,7 +544,8 @@ function showRoster(data, preview) {
     if (population.length) title.append(element('small', population.join(' · ')));
     const arrow = icon('right');
     arrow.classList.add('chevron');
-    heading.append(icon('planet'), title, element('span', galaxy.status, 'state ' + galaxy.status.toLowerCase()), arrow);
+    const stateClass = typeof galaxy.status === 'string' && /^[a-z-]+$/i.test(galaxy.status) ? galaxy.status.toLowerCase() : 'unknown';
+    heading.append(icon('planet'), title, element('span', galaxy.status || 'Unknown', 'state ' + stateClass), arrow);
     group.append(heading);
     for (const character of galaxy.characters) group.append(characterRow(character, galaxy, preview));
     if (!galaxy.characters.length) group.append(element('p', 'No characters on this galaxy.', 'empty'));

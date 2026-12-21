@@ -1,14 +1,18 @@
 export function contents(state,parent,search='',order='default') {
-  const filter=search.trim().toLowerCase();
+  if (!Array.isArray(state?.items)) return [];
+  const filter=(typeof search==='string'?search:'').trim().toLowerCase();
   const rows=state.items.filter(item=>item.parent===parent &&
-    (!filter || [item.name,item.kind,item.title].some(text=>text?.toLowerCase().includes(filter))));
-  if (order==='name') rows.sort((a,b)=>a.name.localeCompare(b.name));
-  if (order==='kind') rows.sort((a,b)=>a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
-  if (order==='quantity') rows.sort((a,b)=>(b.quantity ?? 1)-(a.quantity ?? 1));
+    (!filter || [item.name,item.kind,item.title].some(text=>typeof text==='string' && text.toLowerCase().includes(filter))));
+  const str=v=>typeof v==='string'?v:'';
+  const qty=v=>Number.isFinite(v)?v:0;
+  if (order==='name') rows.sort((a,b)=>str(a.name).localeCompare(str(b.name)));
+  if (order==='kind') rows.sort((a,b)=>str(a.kind).localeCompare(str(b.kind)) || str(a.name).localeCompare(str(b.name)));
+  if (order==='quantity') rows.sort((a,b)=>qty(b.quantity ?? 1)-qty(a.quantity ?? 1));
   return rows;
 }
 
 export function pathTo(state,parent) {
+  if (!Array.isArray(state?.items)) return [];
   const path=[];
   let key=parent;
   while (key!=='bag' && key!=='worn') {
@@ -29,9 +33,11 @@ export function wornModel(state) {
 // A complete offline kit replaces the fixed preview boots and trousers.
 // Its linked pieces are inspectable on the doll and travel as one bag item.
 export function withOutfitLayers(state) {
-  if(!state.outfitLayers)return state;
+  if(!state?.outfitLayers || !Array.isArray(state.items))return state;
   const top=state.items.find(i=>i.changeable && i.parent==='worn');
-  const layers=top?.key==='mando'?state.outfitLayers.mando:state.outfitLayers.basic;
+  const key=top?.key==='mando'?'mando':'basic';
+  const layers=Object.hasOwn(state.outfitLayers,key)?state.outfitLayers[key]:undefined;
+  if(!Array.isArray(layers))return state;
   return {...state,items:[...state.items.filter(i=>!i.linkedLayer),
     ...layers.map(i=>({...i,linkedLayer:true}))]};
 }
@@ -46,7 +52,7 @@ export function destinations(state,item) {
 // proposed arrangement before publishing it or changing the displayed model.
 export function changePack(state,action) {
   const fail=message=>({state,error:message});
-  if (!state?.outfits || state.revision!==action.revision) return fail('Select the item again.');
+  if (!state?.outfits || !action || !Array.isArray(state.items) || !Number.isSafeInteger(state.revision) || state.revision!==action.revision) return fail('Select the item again.');
   const items=state.items.map(item=>({...item}));
   const row=items.find(item=>item.key===action.key);
   if (!row) return fail('This item is no longer here.');
@@ -57,7 +63,7 @@ export function changePack(state,action) {
     const old=items.find(item=>item.parent==='worn' && item.changeable);
     if (old) old.parent=row.parent;
     row.parent='worn';
-    message=row.name+' equipped.'+(old ? ' '+old.name+' returned to '+pathTo(changed,old.parent).at(-1).name+'.' : '');
+    message=row.name+' equipped.'+(old ? ' '+old.name+' returned to '+(pathTo(changed,old.parent).at(-1)?.name || 'inventory')+'.' : '');
   } else if (kind==='unequip' && row.changeable && row.parent==='worn') {
     row.parent='bag';
     message=row.name+' returned to inventory.';
@@ -66,7 +72,7 @@ export function changePack(state,action) {
     const path=pathTo(changed,to);
     if (!path.length) return fail('Invalid destination.');
     message=row.name+' moved to '+path.at(-1).name+'.';
-  } else if (kind==='split' && row.stack && Number.isInteger(quantity) && quantity>0 && quantity<row.quantity) {
+  } else if (kind==='split' && row.stack && Number.isSafeInteger(row.quantity) && Number.isSafeInteger(quantity) && quantity>0 && quantity<row.quantity) {
     row.quantity-=quantity;
     selected={...row,quantity,key:'split-'+changed.revision};
     items.push(selected);
@@ -74,14 +80,17 @@ export function changePack(state,action) {
   } else if (kind==='combine' && row.stack) {
     const other=items.find(i=>i!==row && i.stack===row.stack && i.parent===row.parent);
     if (!other) return fail('Move a matching stack into this bag first.');
+    if (!Number.isSafeInteger(row.quantity) || !Number.isSafeInteger(other.quantity) || row.quantity<1 || other.quantity<1 || row.quantity+other.quantity>Number.MAX_SAFE_INTEGER) return fail('That action is unavailable.');
     row.quantity+=other.quantity;
     items.splice(items.indexOf(other),1);
     message='Combined into a stack of '+row.quantity+'.';
   } else return fail('That action is unavailable.');
   for (const bag of [{key:'bag',...state.bag,name:'Inventory'},...items.filter(i=>i.container)]) {
     if (!pathTo(changed,bag.key).length) return fail('That container cannot go here.');
-    const volume=contents(changed,bag.key).reduce((n,i)=>n+i.volume,0);
-    if (volume>bag.capacity) return fail(bag.name+' is full. Nothing changed.');
+    const entries=contents(changed,bag.key);
+    if (entries.some(i=>!Number.isFinite(i.volume) || i.volume<0)) return fail(bag.name+' is full. Nothing changed.');
+    const volume=entries.reduce((n,i)=>n+i.volume,0);
+    if (!Number.isFinite(bag.capacity) || bag.capacity<0 || !(volume<=bag.capacity)) return fail(bag.name+' is full. Nothing changed.');
   }
   return {state:withOutfitLayers(changed),message,selected};
 }

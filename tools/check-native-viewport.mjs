@@ -17,7 +17,40 @@ if (flag !== '--chromium' || !executable || !isAbsolute(executable) || process.a
 const tmp = await mkdtemp(join(tmpdir(), 'native-viewport-'));
 const appDir = join(tmp, 'app'), folder = join(tmp, 'empty');
 const game = { status: async () => ({ ready: true, edition: 'historical', folder }) };
-let browser, send, route;
+let browser, send, route, cleanupPromise, escalate;
+const isAlive = () => browser?.pid && browser.exitCode === null && browser.signalCode === null;
+function cleanup(immediate = false) {
+  if (immediate) escalate?.();
+  if (cleanupPromise) return cleanupPromise;
+  cleanupPromise = (async () => {
+    if (isAlive()) {
+      const closed = once(browser, 'exit');
+      let killTimer;
+      escalate = () => {
+        if (!isAlive()) return;
+        browser.kill('SIGTERM');
+        if (!killTimer) killTimer = setTimeout(() => { if (isAlive()) browser.kill('SIGKILL'); }, 2000);
+      };
+      const termTimer = immediate ? (escalate(), null) : setTimeout(escalate, 5000);
+      try {
+        if (!immediate && send) await send('Browser.close').catch(() => {});
+        await closed;
+      } finally {
+        clearTimeout(termTimer);
+        clearTimeout(killTimer);
+        escalate = undefined;
+      }
+    }
+    server.closeAllConnections();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
+  })();
+  return cleanupPromise;
+}
+const onSignal = signal => {
+  cleanup(true).finally(() => process.exit(signal === 'SIGINT' ? 130 : 143));
+};
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, onSignal);
 const server = createServer(async (req, res) => {
   if (req.url === '/favicon.ico') return res.writeHead(204).end();
   try {
@@ -129,14 +162,6 @@ try {
   for (const dpr of [1, 1.25, 1.5, 2])
     for (const present of ['canvas', 'draw']) await check(present, dpr);
 } finally {
-  if (browser?.pid && browser.exitCode === null) {
-    const closed = once(browser, 'exit');
-    const timer = setTimeout(() => browser.kill(), 5000);
-    await send('Browser.close').catch(() => {});
-    await closed;
-    clearTimeout(timer);
-  }
-  server.closeAllConnections();
-  server.close();
-  await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
+  await cleanup();
+  for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal);
 }
