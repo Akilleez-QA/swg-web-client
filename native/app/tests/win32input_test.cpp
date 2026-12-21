@@ -615,6 +615,26 @@ static void closeTab()
 
 static void shellAndDevices()
 {
+	// SetupClientObject.cpp:70-75 reads SPI_GETMOUSE { threshold1, threshold2, speed } into MouseCursor::setAcceleration;
+	// the layer answers with the Windows defaults (6, 10, 1), so native default pointer acceleration applies
+	{
+		DWORD mouseData[3] = { 0, 0, 0 };
+		CHECK(SystemParametersInfo(SPI_GETMOUSE, 0, mouseData, 0) == TRUE);
+		CHECK(mouseData[0] == 6 && mouseData[1] == 10 && mouseData[2] == 1);
+		int set[3] = { 4, 12, 2 };
+		CHECK(SystemParametersInfo(SPI_SETMOUSE, 0, set, 0) == TRUE);
+		int got[3] = { 0, 0, 0 };
+		CHECK(SystemParametersInfo(SPI_GETMOUSE, 0, got, 0) == TRUE && got[0] == 4 && got[1] == 12 && got[2] == 2);
+		int restore[3] = { 6, 10, 1 };
+		SystemParametersInfo(SPI_SETMOUSE, 0, restore, 0);
+		CHECK(SystemParametersInfo(SPI_GETMOUSE, 0, NULL, 0) == FALSE);
+	}
+	// Os.cpp:158 LoadCursor(NULL, IDC_ARROW) (FATAL when NULL) and StatusWindow's LoadIcon(0, IDI_APPLICATION) are
+	// the native system-resource loads; ClientMain.cpp:288-289 LoadIcon(hInstance, IDI_ICON1/2) feeds Os's window class
+	// icon, which only the OS shell shows (no browser equivalent; NULL leaves the class without an icon)
+	CHECK(LoadCursor(NULL, IDC_ARROW) != NULL);
+	CHECK(LoadIcon(0, IDI_APPLICATION) != NULL);
+	CHECK(GetSystemMetrics(SM_SWAPBUTTON) == 0 && SwapMouseButton(FALSE) == FALSE);
 	// Os::launchBrowser (Os.cpp:1540) / WinMain.cpp:109: ShellExecute("open", url) > 32 at once;
 	// a pop-up the browser blocks outside a gesture opens at the next key press
 	HINSTANCE const r = ShellExecuteA(0, "open", "https://example.invalid/kb", 0, 0, SW_SHOWNORMAL);
