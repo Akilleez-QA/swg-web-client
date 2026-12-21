@@ -79,7 +79,10 @@ function bakedRelief(shader) {
 
 function floorMesh(room) {
   const values = [];
-  for (const tri of room.triangles) for (let k=0;k<9;k+=3) values.push(tri[k],tri[k+1],-tri[k+2]);
+  for (const tri of room.triangles) {
+    if (!tri || tri.length < 9) continue;
+    for (let k=0;k<9;k+=3) values.push(tri[k],tri[k+1],-tri[k+2]);
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(values,3));
   const mesh = new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x455664,side:THREE.DoubleSide}));
@@ -138,7 +141,8 @@ function radar(rooms, pose, heading, objects, selected) {
       continue;
     }
     for(const tri of room.triangles){
-    ctx.moveTo(tri[0],-tri[2]); ctx.lineTo(tri[3],-tri[5]); ctx.lineTo(tri[6],-tri[8]); ctx.closePath();
+      if(!tri || tri.length<9)continue;
+      ctx.moveTo(tri[0],-tri[2]); ctx.lineTo(tri[3],-tri[5]); ctx.lineTo(tri[6],-tri[8]); ctx.closePath();
     }
   }
   ctx.fill();
@@ -166,8 +170,9 @@ function radar(rooms, pose, heading, objects, selected) {
 function hallPreviewPitch(event,preview,initial,hd,distance) {
   const ordinary=hd?.14:0;
   if (!preview || !initial || event.corrected || event.field || !event.inventory) return ordinary;
-  const pose=event.pose;
-  const room=event.rooms.find(r=>r.index===pose.room);
+  const pose=event?.pose;
+  if (!pose || !Array.isArray(event.rooms) || !Array.isArray(pose.position)) return ordinary;
+  const room=event.rooms.find(r=>r?.index===pose.room);
   if (room?.name!=='Hall 8') return ordinary;
   const [x,y,z]=pose.position;
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(pose.yaw)) return ordinary;
@@ -612,7 +617,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       obj.body=body;
       dirty=true;
       complete?.(true);
-    },complete ? ()=>complete(false) : undefined);
+    },()=>{if(!signal.aborted && obj.modelKey===key)complete?.(false);});
   }
 
   let previewKey;
@@ -621,16 +626,17 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     dirty=true;
     const now=performance.now();
     dress(player,previewKey || playerKey);
-    objects=items;
-    landscape?.sync(items);
-    const seen=new Map(items.map(o=>[o.id,o.life]));
+    const valid=items.filter(o=>o && typeof o==='object');
+    objects=valid;
+    landscape?.sync(valid);
+    const seen=new Map(valid.map(o=>[o.id,o.life]));
     for(const [id,obj] of actors)if(!seen.has(id) || seen.get(id)!==obj.entity.life){
       obj.body?.release?.();
       if(obj.shadow){scene.remove(obj.shadow);dispose(obj.shadow);}
       scene.remove(obj);
       actors.delete(id);
     }
-    for(const item of items){
+    for(const item of valid){
       let obj=actors.get(item.id);
       if(!obj){
         obj=new THREE.Group();
@@ -695,6 +701,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     if(!coverRadius || !bankStart)return;
     const [x,,z]=bankStart.position;
     const meters=Math.hypot(pose.position[0]-x,pose.position[2]-z);
+    if(!Number.isFinite(meters))return;
     const label=meters>=coverRadius ? 'Beyond surveyed grass' :
       'Grass survey '+Math.floor(meters)+' / '+coverRadius+' m';
     if(distance.textContent===label)return;
@@ -703,15 +710,16 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   }
 
   function setPose(value,world) {
-    if(!Array.isArray(value?.position)||value.position.length<3)return;
+    if(!Array.isArray(value?.position)||value.position.length<3||!value.position.slice(0,3).every(Number.isFinite))return;
     dirty=true;
     pose=held ? value : {...value,speed:0};
     target.copy(point(pose.position));
-    const position=world || (origin ? pose.position.map((v,i)=>v+origin[i]) : pose.position);
+    const position=Array.isArray(world) ? world : (origin ? pose.position.map((v,i)=>v+origin[i]) : pose.position);
     $('coordinates').textContent=position.map(n=>Number.isFinite(n)?n.toFixed(1):'—').join(' / ');
     showDistance();
   }
   async function view(event) {
+    if(!event?.pose || !Array.isArray(event.rooms))return;
     resize();
     const version=++sequence;
     const initial=!pose, first=initial || event.corrected;
@@ -742,12 +750,14 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         zoom=third?cameraDistance:0;
         toggle.textContent=third?'First person':'Third person';
       }
-      here.copy(target);facing=yaw=pose.yaw;
+      here.copy(target);facing=yaw=Number.isFinite(pose.yaw)?pose.yaw:0;
       pitch=hallPreviewPitch(event,preview,initial,remastered,cameraDistance);
     }
     if(sightline)sightline.clear();
     const extra=sightline && !event.field && event.sightline;
-    rooms=event.rooms; walkRooms=[];
+    rooms=event.rooms.filter(room=>room && typeof room==='object').map(room=>Array.isArray(room.triangles) && room.triangles.some(t=>!Array.isArray(t)||t.length<9)
+      ? {...room,triangles:room.triangles.filter(t=>Array.isArray(t)&&t.length>=9)} : room);
+    walkRooms=[];
     // Keep camera collision, walkable cells, doors and radar at one hop.
     // A held exit is only useful on a return visit. Reuse an existing
     // ordinary shell request from the previous neighborhood. Cold
@@ -761,7 +771,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     walking=false;
     $('room-name').textContent=event.area;
     status('Loading '+event.area+'…');
-    for(const [id,obj] of loaded) if(!rooms.some(r=>r.index===id)){
+    for(const [id,obj] of loaded) if(!rooms.some(r=>r?.index===id)){
       if(cellWalls)cellWalls.get(id)?.setFloor(null);
       if(field && field.root===obj){field.dispose();field=undefined;}
       scene.remove(obj); loaded.delete(id); clearance?.remove(id);
@@ -786,21 +796,22 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     }
     // Start the occupied room before fan-out from nearby actors. Its
     // textures inherit the same priority when the mesh finishes loading.
-    const current=rooms.find(room=>room.index===pose.room);
+    const current=rooms.find(room=>room?.index===pose.room);
     contactActive=Boolean(preview && remastered && current && !event.field && current.lights?.length);
     if(contact && !contactActive)contact.release();
     if(remastered && survey)actorLights.setExterior(event.field,undefined,camera.far);
     if(remastered && preview && !event.field){
       // Each visible room keeps its own fog and stationary lighting when
       // the player crosses a portal. Hall 8 also has an original fallback.
-      hallWalls.set(rooms.find(room=>room.index===27 && room.name==='Hall 8'));
+      hallWalls.set(rooms.find(room=>room?.index===27 && room.name==='Hall 8'));
       for(const room of rendered){
+        if(!room)continue;
         if(!cellWalls.has(room.index))cellWalls.set(room.index,createOriginalWalls(THREE,room.index,!!profile.contactRays));
         cellWalls.get(room.index).set(room);
       }
-      panelLights.set(rooms.find(room=>room.index===28));
+      panelLights.set(rooms.find(room=>room?.index===28));
       for(const room of rendered){
-        if(room.index!==10 && room.index!==25 && !room.doors?.length && !room.props?.some(p=>p.localLighting))continue;
+        if(!room || (room.index!==10 && room.index!==25 && !room.doors?.length && !room.props?.some(p=>p?.localLighting)))continue;
         if(!sectionLights.has(room.index))sectionLights.set(room.index,createOriginalActorLighting(THREE,true));
         sectionLights.get(room.index).set(room);
       }
@@ -832,7 +843,8 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       }
       if(interior){
         const fog=interior.fog;
-        scene.fog=fog?.enabled ? new THREE.FogExp2(new THREE.Color().setRGB(...fog.color,THREE.SRGBColorSpace),fog.density) : null;
+        const validFog=fog?.enabled && Array.isArray(fog.color) && fog.color.length>=3 && fog.color.slice(0,3).every(Number.isFinite) && Number.isFinite(fog.density) && fog.density>=0;
+        scene.fog=validFog ? new THREE.FogExp2(new THREE.Color().setRGB(fog.color[0],fog.color[1],fog.color[2],THREE.SRGBColorSpace),fog.density) : null;
       }
     }
     if(exterior && current){
@@ -899,10 +911,10 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         if(mesh && !event.field)clearance?.attach(room.index,mesh);
       }
       dirty=true;
-      const placements=(room.props||[]).map(prop=>model(prop.model,priority.prop,false,prop.localLighting?room:undefined,undefined,prop.originalStatic).then(item=>{
+      const placements=(room.props||[]).filter(prop=>prop && typeof prop==='object').map(prop=>model(prop.model,priority.prop,false,prop.localLighting?room:undefined,undefined,prop.originalStatic).then(item=>{
         if(!item||signal.aborted||(distant?!sightline.owns(obj):loaded.get(room.index)!==obj))return;
         const a=prop.matrix;
-        if(!Array.isArray(a)||a.length<12)return;
+        if(!Array.isArray(a)||a.length<12||!a.slice(0,12).every(Number.isFinite))return;
         item.matrixAutoUpdate=false;
         item.matrix.set(a[0],a[1],-a[2],a[3], a[4],a[5],-a[6],a[7], -a[8],-a[9],a[10],-a[11], 0,0,0,1);
         obj.add(item);
@@ -1097,6 +1109,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
               throw Error('Preview room unavailable');
             }
             const data=await res.json();
+            if(!data || typeof data!=='object' || Array.isArray(data))throw Error('Preview room unavailable');
             if(signal.aborted || sequence!==version || phase!=='ready')return;
             expected=version+1;
             await view({...data,pose:next});
@@ -1134,14 +1147,15 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     if(screens.advance(dt))dirty=true;
     if(phase==='ready'&&walking)controls(now,dt);
     if(doors && doors.step(pose,dt))dirty=true;
-    if(!field&&!third&&!targets.active&&!objects.some(item=>item.kind!=='prop')&&!dirty&&!keys.size&&!pose.speed&&stride<0.001&&here.distanceToSquared(target)<0.000001)return;
+    const speed=Number.isFinite(pose.speed)?pose.speed:0;
+    if(!field&&!third&&!targets.active&&!objects.some(item=>item?.kind!=='prop')&&!dirty&&!keys.size&&!speed&&stride<0.001&&here.distanceToSquared(target)<0.000001)return;
     dirty=false;
     here.lerp(target,preview || !held ? 1 : 1-Math.exp(-dt*15));
-    stride+=((pose.speed||0)>0 ? 1-stride : -stride)*Math.min(1,dt*10);
-    animation+=dt*(pose.speed>2?11:7);
+    stride+=(speed>0 ? 1-stride : -stride)*Math.min(1,dt*10);
+    animation+=dt*(speed>2?11:7);
     player.position.copy(here);
     player.rotation.y=-facing;
-    if(third)player.body?.animate?.(dt,pose.speed||0);
+    if(third)player.body?.animate?.(dt,speed);
     animateActors(now,dt);
     targets.beforeCamera(walkRooms[targets.selected?.entity.room??pose.room]);
     player.visible=third;
@@ -1160,6 +1174,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         for(let step=.15;safe<zoom;step+=.15){
           const d=Math.min(step,zoom),[dx,dy,dz]=position(d);
           const aboveFloor=rooms.some(r=>{
+            if(!r?.triangles)return false;
             const h=floorAt(r.triangles,here.x+dx,here.y,-here.z-dz,d*.8+.5);
             return h!=null && here.y+dy>h+.25;
           });
@@ -1180,7 +1195,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       const free=!guard || guard.clear(camera.position.x,camera.position.y,camera.position.z);
       for(let d=0.2;free && rooms.length && d<cameraDistance;d+=0.15){
         const x=here.x-Math.sin(yaw)*d, z=-here.z-Math.cos(yaw)*d;
-        if(!rooms.some(r=>floorAt(r.triangles,x,here.y,z,d*0.8+0.5)!=null))break;
+        if(!rooms.some(r=>r?.triangles && floorAt(r.triangles,x,here.y,z,d*0.8+0.5)!=null))break;
         if(guard && !guard.clear(x,camera.position.y+lift*d,-z))break;
         follow=d;
       }

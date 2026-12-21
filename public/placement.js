@@ -15,13 +15,14 @@ export function placementPanel({ signal, action, notice }) {
   const dialog = $('placement'), canvas = $('place-map'), status = $('place-status');
   const confirm = $('place-confirm');
   const g = canvas.getContext('2d');
-  let session, rotation = 0, hover, result, asking = false, queued, view = 0;
+  let session, rotation = 0, hover, result, asking = false, queued = false, view = 0, callSeq = 0;
 
   const scale = () => canvas.width / (2 * session.range);
   const toWorld = (px, py) => [session.origin[0] + (px - canvas.width / 2) / scale(), session.origin[2] - (py - canvas.height / 2) / scale()];
   const toMap = (x, z) => [canvas.width / 2 + (x - session.origin[0]) * scale(), canvas.height / 2 - (z - session.origin[2]) * scale()];
 
   function lot(x, z, fill, stroke) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
     const c = session.chunk, [px, py] = toMap(x * c, (z + 1) * c), size = c * scale();
     g.fillStyle = fill;
     g.fillRect(px, py, size, size);
@@ -42,15 +43,23 @@ export function placementPanel({ signal, action, notice }) {
       for (let x = Math.floor(x0 / chunk) * chunk; x <= x1; x += chunk) { const [px] = toMap(x, 0); g.beginPath(); g.moveTo(px, 0); g.lineTo(px, canvas.height); g.stroke(); }
       for (let z = Math.floor(z0 / chunk) * chunk; z <= z1; z += chunk) { const [, py] = toMap(0, z); g.beginPath(); g.moveTo(0, py); g.lineTo(canvas.width, py); g.stroke(); }
     }
-    if (Array.isArray(session.circles)) for (const [cx, cz, r] of session.circles) {
+    if (Array.isArray(session.circles)) for (const entry of session.circles) {
+      if (!Array.isArray(entry)) continue;
+      const [cx, cz, r] = entry;
       if (!Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(r) || r < 0) continue;
       const [px, py] = toMap(cx, cz);
       g.fillStyle = 'rgba(200,60,60,0.12)';
       g.beginPath(); g.arc(px, py, r * scale(), 0, Math.PI * 2); g.fill();
     }
-    if (Array.isArray(session.lots)) for (const [x, z, type] of session.lots) lot(x, z, type === 2 ? 'rgba(230,200,90,0.45)' : 'rgba(230,200,90,0.2)');
+    if (Array.isArray(session.lots)) for (const entry of session.lots) {
+      if (!Array.isArray(entry)) continue;
+      const [x, z, type] = entry;
+      lot(x, z, type === 2 ? 'rgba(230,200,90,0.45)' : 'rgba(230,200,90,0.2)');
+    }
     if (result) {
-      if (Array.isArray(result.lots)) for (const [x, z, type, blocked] of result.lots) {
+      if (Array.isArray(result.lots)) for (const entry of result.lots) {
+        if (!Array.isArray(entry)) continue;
+        const [x, z, type, blocked] = entry;
         const ok = result.ok && !blocked;
         lot(x, z, ok ? (type === 2 ? 'rgba(80,200,120,0.55)' : 'rgba(80,200,120,0.25)')
           : blocked ? 'rgba(230,70,60,0.7)' : 'rgba(230,70,60,0.35)', ok ? '#5c8' : '#e64');
@@ -70,7 +79,7 @@ export function placementPanel({ signal, action, notice }) {
   }
 
   function describe() {
-    if (!result) { status.textContent = 'Move over the map to choose a lot.'; return; }
+    if (!result) { status.textContent = 'Move over the map to choose a lot.'; confirm.disabled = true; return; }
     const where = Array.isArray(result.at) && Number.isFinite(result.at[0]) && Number.isFinite(result.at[2])
       ? Math.round(result.at[0]) + ', ' + Math.round(result.at[2]) : '—, —';
     const rise = typeof result.rise === 'number' && Number.isFinite(result.rise) ? ' · rise ' + result.rise.toFixed(1) + ' m' : '';
@@ -80,20 +89,22 @@ export function placementPanel({ signal, action, notice }) {
   }
 
   async function check() {
-    if (!session || !hover) return;
+    if (signal.aborted || !session || !hover) return;
     if (asking) { queued = true; return; }
     asking = true;
-    const ticket = view;
+    const ticket = view, id = ++callSeq;
     try {
       const r = await action({ kind:'placementCheck', x:hover[0], z:hover[1], rotation });
-      if (ticket === view && session) result = r;
+      if (!signal.aborted && ticket === view && session) result = r;
     } catch (e) {
-      if (ticket === view && session) { result = undefined; status.textContent = e?.message === 'range' ? 'Stay within ' + session.range + ' m of your character.' : 'Could not check this lot.'; }
+      if (!signal.aborted && ticket === view && session) { result = undefined; confirm.disabled = true; status.textContent = e?.message === 'range' ? 'Stay within ' + session.range + ' m of your character.' : 'Could not check this lot.'; }
     } finally {
-      asking = false;
-      draw();
-      if (result) describe();
-      if (queued) { queued = false; check(); }
+      if (id === callSeq) asking = false;
+      if (!signal.aborted && ticket === view && session) {
+        draw();
+        if (result) describe();
+        if (queued) { queued = false; check(); }
+      }
     }
   }
 
@@ -103,19 +114,24 @@ export function placementPanel({ signal, action, notice }) {
   }
 
   async function place() {
-    if (!session || !result?.ok || asking) return;
+    if (signal.aborted || !session || !result?.ok || asking) return;
     asking = true;
+    const ticket = view, id = ++callSeq;
     confirm.disabled = true;
     try {
       const r = await action({ kind:'place', x:hover[0], z:hover[1], rotation });
+      if (signal.aborted || ticket !== view || !session) return;
       if (r?.placed) {
         notice?.('Placement requested. Construction status will appear in chat.');
         close(false);
         return;
       }
       result = r?.result;
-    } catch { status.textContent = 'The placement request was not accepted. Try again.'; }
-    finally { asking = false; draw(); if (session) describe(); }
+    } catch { if (!signal.aborted && ticket === view && session) status.textContent = 'The placement request was not accepted. Try again.'; }
+    finally {
+      if (id === callSeq) asking = false;
+      if (!signal.aborted && ticket === view && session) { draw(); describe(); }
+    }
   }
 
   function close(cancel = true) {
@@ -123,6 +139,9 @@ export function placementPanel({ signal, action, notice }) {
     if (cancel && session) action({ kind:'cancelPlacement' }).catch(() => {});
     session = undefined;
     result = hover = undefined;
+    asking = false;
+    queued = false;
+    callSeq++;
     view++;
     if (dialog.open) dialog.close();
   }
@@ -158,7 +177,7 @@ export function placementPanel({ signal, action, notice }) {
     pending = requestAnimationFrame(check);
   }, { signal });
   canvas.addEventListener('click', e => { const pt = at(e); if (!pt) return; hover = pt; place(); }, { signal });
-  signal.addEventListener('abort', () => cancelAnimationFrame(pending), { once: true });
+  signal.addEventListener('abort', () => { cancelAnimationFrame(pending); close(false); }, { once: true });
   canvas.addEventListener('contextmenu', e => { e.preventDefault(); rotate(); }, { signal });
   dialog.addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') { e.preventDefault(); rotate(); } }, { signal });
   dialog.addEventListener('cancel', e => { e.preventDefault(); close(); }, { signal });

@@ -4,8 +4,8 @@ const $ = id => document.getElementById(id);
 const clamp = (n,lo,hi) => Math.max(lo,Math.min(n,hi));
 
 export function speakerActor(actors, speaker) {
-  const actor=actors.get(speaker?.id);
-  return actor && actor.entity.life===speaker.life ? actor : undefined;
+  const actor=actors?.get?.(speaker?.id);
+  return actor?.entity && actor.entity.life===speaker?.life ? actor : undefined;
 }
 
 // Use the two sides of the face whenever possible. At a screen edge put
@@ -95,7 +95,7 @@ export function conversationBubbles({signal,reply,end,leaveRange}) {
       space[key]=size;
     }
     previous=space;
-    const measure=el=>({width:el.offsetWidth,height:el.offsetHeight});
+    const measure=el=>({width:Number.isFinite(el?.offsetWidth)?el.offsetWidth:0,height:Number.isFinite(el?.offsetHeight)?el.offsetHeight:0});
     const speechSize=measure(speech), replySize=measure(replies);
     const {sx,sy,rx,ry,tail,tip,bounds}=bubblePositions(space,speechSize,replySize);
     move(speech,sx,sy);
@@ -115,11 +115,12 @@ export function conversationBubbles({signal,reply,end,leaveRange}) {
     speakerName.textContent=line.textContent=note.textContent='';
   }
   function show(state) {
+    if (!state || typeof state !== 'object') return;
     clearTimeout(expiry);
     if (root.contains(document.activeElement)) focusScene();
     if (active?.speaker?.id!==state.speaker?.id || active?.speaker?.life!==state.speaker?.life) position();
     active=state;
-    speakerName.textContent=state.title;
+    speakerName.textContent=state.title ?? '';
     close.title=state.final?'Close (Esc)':'End conversation (Esc)';
     close.setAttribute('aria-label',state.final?'Close conversation':'End conversation');
     if (line.textContent!==state.prompt) {

@@ -67,9 +67,9 @@ export function projectView(camera, aspect, profile, lock) {
   const ratio = Math.max(.1, Number.isFinite(aspect) && aspect > 0 ? aspect : 1);
   const degree = Math.PI / 180;
   camera.aspect = ratio;
-  if (lock) {
+  if (lock && Number.isFinite(lock.horizontal) && lock.horizontal > 0 && lock.horizontal < 180) {
     camera.fov = 2 * Math.atan(Math.tan(lock.horizontal * degree / 2) / ratio) / degree;
-  } else if (profile.horizontalFov) {
+  } else if (profile?.horizontalFov) {
     camera.fov = profile.horizontalFov / Math.max(4/3, ratio);
     const scale = Math.tan(profile.horizontalFov * degree / 2) / Math.tan(camera.fov * degree / 2);
     camera.aspect = scale * Math.min(1, ratio / (4/3));
@@ -115,6 +115,8 @@ export const bankViews = Object.freeze([
     forward:[.87713534,-.00366955,-.48022923], horizontal:71.4 }
 ]);
 export function applyBankView(camera,view) {
+  if(!camera || !Array.isArray(view?.position) || view.position.length<3 || !view.position.slice(0,3).every(Number.isFinite) ||
+     !Array.isArray(view?.forward) || view.forward.length<3 || !view.forward.slice(0,3).every(Number.isFinite))return;
   const [x,y,z]=view.position, [fx,fy,fz]=view.forward;
   camera.position.set(x,y,-z);
   camera.rotation.set(Math.atan2(fy,Math.hypot(fx,fz)),-Math.atan2(fx,fz),0,'YXZ');

@@ -256,12 +256,12 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       letter.unread = false;
       updateInbox();
     } else if (letter.header) {
-      mailTimer = setTimeout(() => {
+      const timer = mailTimer = setTimeout(() => {
         if (!signal.aborted && currentLetter === letter) $('letter-text').textContent = 'No reply. Return to the inbox to retry.';
       }, 12000);
       try { await action({ kind: 'read', id: letter.id }); }
       catch {
-        clearTimeout(mailTimer);
+        if (mailTimer === timer) { clearTimeout(timer); mailTimer = undefined; }
         if (!signal.aborted && currentLetter === letter) $('letter-text').textContent = 'Could not load this message.';
       }
     }
@@ -538,8 +538,8 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
           try { receive(event); }
           catch (error) {
             // Report the stage and code location without including game messages or credentials.
-            const location=error.stack?.match(/[\w-]+\.js:\d+:\d+/)?.[0];
-            console.error('World update failed',phase,event?.type,error.name,location);
+            const location=error?.stack?.match(/[\w-]+\.js:\d+:\d+/)?.[0];
+            console.error('World update failed',phase,event?.type,error?.name,location);
             return finish('clientEvent');
           }
         }

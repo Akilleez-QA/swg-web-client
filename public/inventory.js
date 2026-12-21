@@ -42,11 +42,11 @@ export function inventoryPanel({signal,preview,view,character,action}) {
 
   function profile() {
     const {level,posture,active,pools,cash,bank}=state.status || {};
-    $('pack-name').textContent=character.name;
+    $('pack-name').textContent=character?.name ?? '';
     $('pack-level').textContent=[level && 'Level '+level,posture,...(Array.isArray(active)?active:[])].filter(Boolean).join('  ·  ');
     $('pack-cash').textContent=number(cash);
     $('pack-bank').textContent=number(bank);
-    $('pack-pools').replaceChildren(...(Array.isArray(pools)?pools:[]).map(({name,current,maximum})=>{
+    $('pack-pools').replaceChildren(...(Array.isArray(pools)?pools:[]).filter(p=>p && typeof p==='object').map(({name,current,maximum})=>{
       const line=el('div',null,'pack-pool');
       const bar=el('div'), fill=el('b');
       bar.append(fill);
@@ -183,11 +183,12 @@ export function inventoryPanel({signal,preview,view,character,action}) {
       entry.setAttribute('aria-pressed',String(chosen));
       entry.tabIndex=chosen?0:-1;
     }
-    inspect(state.items.find(item=>item.key===selected));
+    inspect(Array.isArray(state?.items) ? state.items.find(item=>item?.key===selected) : undefined);
   }
   function render() {
     let path=pathTo(state,parent);
     if (!path.length) {parent='bag';path=pathTo(state,parent);}
+    if (!path.length) return;
     const worn=path[0].key==='worn';
     $('pack-worn').setAttribute('aria-pressed',String(worn));
     $('pack-bag').setAttribute('aria-pressed',String(!worn));
@@ -246,7 +247,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
   on($('pack-bag'),'click',()=>navigate('bag'));
   on($('pack-worn'),'click',()=>navigate('worn'));
   on(restore,'click',()=>{
-    const original=state?.items.find(item=>item.key==='suit');
+    const original=Array.isArray(state?.items) ? state.items.find(item=>item?.key==='suit') : undefined;
     if (original) change(original,state.revision,'equip');
   });
   on(dialog,'cancel',e=>{e.preventDefault();close();});
@@ -287,7 +288,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
   return {close,reset,receive(event) {
     if (!event || typeof event !== 'object') return;
     const previous=state,previousKey=modelKey;
-    if (event.inventory) state=event.inventory;
+    if (event.inventory && typeof event.inventory === 'object' && !Array.isArray(event.inventory)) state=event.inventory;
     modelKey=preview ? (state && wornModel(state)) : event.player;
     open.disabled=!state;
     if (!dialog.open || !state || (previous===state && previousKey===modelKey)) return;

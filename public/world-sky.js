@@ -11,7 +11,9 @@ export function environmentFrame(env,rgba,elapsed=0){
     !(env.cycle>0 && Number.isFinite(env.cycle)) || !Number.isFinite(env.seconds) || env.seconds<0)return;
   // GroundEnvironment::computeNormalizedTimeRatio and getTime. Native time
   // allocates 70% to daylight but exactly half the palette to each phase.
-  const t=f(((env.seconds+(env.locked?0:Math.max(0,elapsed)))%env.cycle)/env.cycle);
+  const sumTime=env.seconds+(env.locked?0:Math.max(0,elapsed));
+  if(!Number.isFinite(sumTime))return;
+  const t=f((sumTime%env.cycle)/env.cycle);
   const day=t<f(.7);
   let u=day ? f(.5*f(t/f(.7))) : f(.5+.5*f(f(t-f(.7))/f(1-f(.7))));
   if(u===1)u=0;

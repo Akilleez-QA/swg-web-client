@@ -1,7 +1,7 @@
 export function contents(state,parent,search='',order='default') {
   if (!Array.isArray(state?.items)) return [];
   const filter=(typeof search==='string'?search:'').trim().toLowerCase();
-  const rows=state.items.filter(item=>item.parent===parent &&
+  const rows=state.items.filter(item=>item && typeof item==='object' && item.parent===parent &&
     (!filter || [item.name,item.kind,item.title].some(text=>typeof text==='string' && text.toLowerCase().includes(filter))));
   const str=v=>typeof v==='string'?v:'';
   const qty=v=>Number.isFinite(v)?v:0;
@@ -16,7 +16,7 @@ export function pathTo(state,parent) {
   const path=[];
   let key=parent;
   while (key!=='bag' && key!=='worn') {
-    const bag=state.items.find(row=>row.key===key && row.container);
+    const bag=state.items.find(row=>row && typeof row==='object' && row.key===key && row.container);
     if (!bag || path.includes(bag) || path.length>=12) return [];
     path.unshift(bag);
     key=bag.parent;
@@ -25,7 +25,8 @@ export function pathTo(state,parent) {
 }
 
 export function wornModel(state) {
-  const top=state.items.find(item=>item.parent==='worn' && item.changeable);
+  if (!Array.isArray(state?.items)) return undefined;
+  const top=state.items.find(item=>item && typeof item==='object' && item.parent==='worn' && item.changeable);
   const key=top?.key ?? 'none';
   return state.outfits && Object.hasOwn(state.outfits,key) ? state.outfits[key] : undefined;
 }
@@ -34,17 +35,17 @@ export function wornModel(state) {
 // Its linked pieces are inspectable on the doll and travel as one bag item.
 export function withOutfitLayers(state) {
   if(!state?.outfitLayers || !Array.isArray(state.items))return state;
-  const top=state.items.find(i=>i.changeable && i.parent==='worn');
+  const top=state.items.find(i=>i && typeof i==='object' && i.changeable && i.parent==='worn');
   const key=top?.key==='mando'?'mando':'basic';
   const layers=Object.hasOwn(state.outfitLayers,key)?state.outfitLayers[key]:undefined;
   if(!Array.isArray(layers))return state;
-  return {...state,items:[...state.items.filter(i=>!i.linkedLayer),
+  return {...state,items:[...state.items.filter(i=>i && typeof i==='object' && !i.linkedLayer),
     ...layers.map(i=>({...i,linkedLayer:true}))]};
 }
 
 export function destinations(state,item) {
-  if (!item || item.parent==='worn') return [];
-  const bags=[{key:'bag',name:'Inventory'},...state.items.filter(row=>row.container)];
+  if (!item || item.parent==='worn' || !Array.isArray(state?.items)) return [];
+  const bags=[{key:'bag',name:'Inventory'},...state.items.filter(row=>row && typeof row==='object' && row.container)];
   return bags.filter(row=>row.key!==item.parent && !pathTo(state,row.key).some(p=>p.key===item.key));
 }
 
@@ -52,8 +53,8 @@ export function destinations(state,item) {
 // proposed arrangement before publishing it or changing the displayed model.
 export function changePack(state,action) {
   const fail=message=>({state,error:message});
-  if (!state?.outfits || !action || !Array.isArray(state.items) || !Number.isSafeInteger(state.revision) || state.revision!==action.revision) return fail('Select the item again.');
-  const items=state.items.map(item=>({...item}));
+  if (!state?.outfits || !action || typeof action!=='object' || !Array.isArray(state.items) || !Number.isSafeInteger(state.revision) || state.revision!==action.revision) return fail('Select the item again.');
+  const items=state.items.filter(item=>item && typeof item==='object').map(item=>({...item}));
   const row=items.find(item=>item.key===action.key);
   if (!row) return fail('This item is no longer here.');
   const changed={...state,items,revision:state.revision+1};

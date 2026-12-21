@@ -6,7 +6,7 @@ const editing = el => el?.closest?.('input,textarea,select,dialog,[contenteditab
 export function gesture() {
   let pointer;
   function move(e) {
-    if (!pointer || pointer.id !== e.pointerId) return;
+    if (!e || !pointer || pointer.id !== e.pointerId) return;
     // A second mouse button changes buttons on pointermove, without a
     // second pointerdown. A chord permanently consumes this click.
     if (e.pointerType==='mouse' && (e.buttons & 3)===3) pointer.moved=true;
@@ -20,14 +20,14 @@ export function gesture() {
   }
   return {
     begin(e) {
-      if (pointer || ![0,2].includes(e.button) || !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return false;
+      if (!e || pointer || ![0,2].includes(e.button) || !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return false;
       pointer = { id:e.pointerId, button:e.button, x:e.clientX, y:e.clientY,
         threshold:e.pointerType === 'touch' ? 10 : 6 };
       return true;
     },
     move,
     release(e) {
-      if (pointer?.id !== e.pointerId) return;
+      if (!e || pointer?.id !== e.pointerId) return;
       move(e);
       const { button, moved, x, y } = pointer;
       pointer = undefined;

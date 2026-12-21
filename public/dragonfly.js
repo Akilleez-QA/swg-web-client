@@ -10,7 +10,8 @@ function length(v){
 }
 function scaleAt(points,u,t){
   const i=t<points[1][0]?0:1,a=points[i],b=points[i+1];
-  const f=Math.min(1,(t-a[0])/(b[0]-a[0]));
+  const span=b[0]-a[0];
+  const f=span>0&&Number.isFinite(t)?Math.max(0,Math.min(1,(t-a[0])/span)):0;
   const low=a[1]-a[3]+u*(a[2]+a[3]),high=b[1]-b[3]+u*(b[2]+b[3]);
   return low+(high-low)*f;
 }
@@ -19,7 +20,8 @@ export function dragonflyStand(THREE,{brush,model,height,signal,redraw,random=Ma
   if(!brush?.flock)return;
   const {profile:q,anchors,key}=brush.flock;
   const {range}=brush;
-  if(!key||!q||q.limit!==3||q.period!==30||q.rate!==1||!Array.isArray(anchors)||!anchors.length||anchors.length>brush.count)
+  if(!key||!q||q.limit!==3||q.period!==30||q.rate!==1||!Array.isArray(anchors)||!anchors.length||anchors.length>brush.count||
+     anchors.some(a=>!a||!Number.isFinite(a.scale)||a.scale<=0))
     throw Error('Invalid measured emitter');
   const root=new THREE.Group();
   root.name='Rori airborne mesh emitters';
@@ -131,7 +133,9 @@ export function dragonflyStand(THREE,{brush,model,height,signal,redraw,random=Ma
     f.debt=f.age=0;
   }
   function update(camera,here,now){
-    if(closed||signal.aborted||!Number.isFinite(now))return;
+    if(closed||signal.aborted||!Number.isFinite(now)||!here||!camera?.position||
+       !Number.isFinite(here.x)||!Number.isFinite(here.z)||
+       !Number.isFinite(camera.position.x)||!Number.isFinite(camera.position.y)||!Number.isFinite(camera.position.z))return;
     const dt=last==null?0:Math.min(.25,(now-last)/1000);
     last=now;
     if(dt<=0)return;

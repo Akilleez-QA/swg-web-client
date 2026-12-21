@@ -57,7 +57,7 @@ export function panels({signal, preview, action, pause}) {
     bubbles.hide();
     if (dialog.open) {
       dialog.close();
-      if (!signal.aborted) (returnTo?.isConnected && returnTo.closest('#comms') ?
+      if (!signal.aborted) (returnTo?.isConnected && returnTo.closest?.('#comms') ?
         returnTo : $('stage').querySelector('canvas'))?.focus({preventScroll:true});
     }
     returnTo=undefined;
@@ -128,7 +128,7 @@ export function panels({signal, preview, action, pause}) {
         // Do not replay a submitted choice on a delayed or lost stream.
         clearTimeout(timer);
         timer=setTimeout(()=>{
-          if (state===active) { busy=false; state.uncertain=true; surface.removeAttribute('aria-busy'); note.textContent='No confirmation. Close this window to continue.'; }
+          if (state===active && !signal.aborted) { busy=false; state.uncertain=true; surface.removeAttribute('aria-busy'); note.textContent='No confirmation. Close this window to continue.'; }
         },8000);
       }
     } catch (err) {
@@ -154,7 +154,7 @@ export function panels({signal, preview, action, pause}) {
   function dismiss() {
     if (!active || busy) return;
     if (active.layout==='conversation') return submit(active,{kind:'stopConversation'});
-    const cancel=Array.isArray(active.buttons)?active.buttons.find(b=>b.role==='cancel' && !b.disabled && /^(cancel|no|close|back)$/i.test(b.label)):undefined;
+    const cancel=Array.isArray(active.buttons)?active.buttons.find(b=>b && typeof b==='object' && b.role==='cancel' && !b.disabled && typeof b.label==='string' && /^(cancel|no|close|back)$/i.test(b.label)):undefined;
     if (cancel && !active.uncertain) sendEvent(active,cancel.event);
     else submit(active,{kind:'dismissPage'});
   }
@@ -201,7 +201,7 @@ export function panels({signal, preview, action, pause}) {
     if (state.layout==='unsupported') {
       focus=button(actions,'Dismiss','secondary',dismiss);
     } else {
-      const buttons=Array.isArray(state.buttons)?state.buttons:[];
+      const buttons=(Array.isArray(state.buttons)?state.buttons:[]).filter(b=>b && typeof b==='object');
       const rows=Array.isArray(state.rows)?state.rows:[];
       const updateButtons=()=>{
         for (const [i,option] of buttons.entries()) {

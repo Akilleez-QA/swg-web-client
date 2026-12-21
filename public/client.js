@@ -180,7 +180,7 @@ function displayFiles(result) {
   $('folder-path').textContent = folder || '';
   $('folder-path').hidden = !folder;
   $('folder-path').title = filesReady
-    ? folder + ' · ' + (Number.isFinite(count) ? count.toLocaleString() : '0') + ' assets in ' + archives + ' archives'
+    ? folder + ' · ' + (Number.isFinite(count) ? count.toLocaleString() : '0') + ' assets in ' + (Number.isFinite(archives) ? archives : 0) + ' archives'
     : folder || '';
   const error = fileIssue(result);
   $('folder-error').textContent = error;
@@ -244,17 +244,18 @@ function folderControls() {
 
 function showFolders(result) {
   listing = result;
-  installation.value = result.folder;
+  const currentFolder = typeof result.folder === 'string' ? result.folder : '';
+  installation.value = currentFolder;
   const rows = document.createDocumentFragment();
-  const folders = Array.isArray(result.folders) ? result.folders : [];
+  const folders = Array.isArray(result.folders) ? result.folders.filter(n => typeof n === 'string') : [];
   for (const name of folders) {
     const row = element('button');
     row.type = 'button';
-    row.append(icon(result.folder ? 'folder-icon' : 'drive-icon'), element('span', name), icon('right'));
-    row.onclick = () => openFolder(result.folder ? result.folder.replace(/\\$/, '') + '\\' + name : name);
+    row.append(icon(currentFolder ? 'folder-icon' : 'drive-icon'), element('span', name), icon('right'));
+    row.onclick = () => openFolder(currentFolder ? currentFolder.replace(/\\$/, '') + '\\' + name : name);
     rows.append(row);
   }
-  if (!folders.length) rows.append(element('p', result.folder ? 'No subfolders' : 'No drives found'));
+  if (!folders.length) rows.append(element('p', currentFolder ? 'No subfolders' : 'No drives found'));
   folderList.replaceChildren(rows);
   folderList.scrollTop = 0;
   if (!result.folder) folderMessage('Choose a drive to browse or paste a folder path.');
@@ -539,8 +540,8 @@ function characterRow(character, galaxy, preview) {
 }
 
 function showRoster(data, preview) {
-  const galaxyList = Array.isArray(data?.galaxies) ? data.galaxies : [];
-  const characterList = Array.isArray(data?.characters) ? data.characters : [];
+  const galaxyList = Array.isArray(data?.galaxies) ? data.galaxies.filter(g => g && typeof g === 'object') : [];
+  const characterList = Array.isArray(data?.characters) ? data.characters.filter(c => c && typeof c === 'object') : [];
   const galaxies = new Map(galaxyList.map(g => [g.id, { ...g, characters: [] }]));
   for (const character of characterList) {
     if (!galaxies.has(character.galaxyId)) {
@@ -555,8 +556,9 @@ function showRoster(data, preview) {
   $('mode').textContent = preview ? 'Offline preview  /  Sample data'
     : signedIn.target.host + ':' + signedIn.target.port + '  /  ' + signedIn.username;
   const count = characterList.length;
-  $('summary').textContent = count + (data.maxCharacters > 0 ? ' of ' + data.maxCharacters : '') +
-    (data.maxCharacters === 1 || (!data.maxCharacters && count === 1) ? ' character' : ' characters') +
+  const maxChars = Number.isFinite(data?.maxCharacters) && data.maxCharacters > 0 ? data.maxCharacters : 0;
+  $('summary').textContent = count + (maxChars ? ' of ' + maxChars : '') +
+    (maxChars === 1 || (!maxChars && count === 1) ? ' character' : ' characters') +
     '  ·  ' + galaxies.size + (galaxies.size === 1 ? ' galaxy' : ' galaxies');
   const list = $('galaxies');
   list.replaceChildren();
@@ -656,7 +658,7 @@ function explore(scene) {
 };
 
 async function loadRoster(refresh) {
-  if (!filesReady || selectingFolder || submit.disabled) return;
+  if (!filesReady || selectingFolder || submit.disabled || (refresh && !signedIn)) return;
   const request = refresh ? signedIn : { username: account.value.trim(), target: formTarget() };
   $('logout-notice').hidden = true;
   const notice = $(refresh ? 'refresh-error' : 'notice');

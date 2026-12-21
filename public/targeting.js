@@ -30,6 +30,7 @@ export function cycleTarget(list, selected, direction) {
 // Relative to the top edge of the actor. Keep the selected name closest
 // to its owner and stack other overlapping names a few lines above it.
 export function placePlate(placed, x, bottom, width, height) {
+  if (!Number.isFinite(x) || !Number.isFinite(bottom) || !Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0) return;
   const left=x-width/2, right=x+width/2;
   for (let line=0;line<=3;line++) {
     const top=bottom-height;
@@ -105,8 +106,8 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
     const key = [item.name,details,distance,disabled].join('|');
     if (previous === key) return;
     previous=key;
-    $('target-name').textContent=item.name;
-    $('target-name').title=item.name;
+    $('target-name').textContent=item.name ?? '';
+    $('target-name').title=item.name ?? '';
     $('target-type').textContent=details;
     $('target-distance').textContent=distance;
     $('inspect-distance').textContent=distance;
@@ -171,7 +172,7 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
   }
 
   function visible(obj) {
-    if (!obj?.entity.life || !obj.visible || !obj.body) return false;
+    if (!obj?.entity?.life || !obj.visible || !obj.body) return false;
     const center=project(obj,0.55);
     if (!(Math.abs(center.x)<=1 && Math.abs(center.y)<=1 && Math.abs(center.z)<=1)) return false;
     aim.set(center.x,center.y);
@@ -226,12 +227,12 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
     if (check) {
       nextCheck=now+180;
       for (const [obj,plate] of plates) {
-        if (obj !== selected && !names || actors.get(obj.entity.id) !== obj) {
+        if (obj !== selected && !names || actors.get(obj?.entity?.id) !== obj) {
           plate.remove();
           plates.delete(obj);
         }
       }
-      const nearby=names ? [...actors.values()].filter(o=>o.entity.life && o.position.distanceToSquared(here)<625)
+      const nearby=names ? [...actors.values()].filter(o=>o?.entity?.life && o.position.distanceToSquared(here)<625)
         .sort((a,b)=>a.position.distanceToSquared(here)-b.position.distanceToSquared(here)).slice(0,10) : [];
       if (selected && !nearby.includes(selected)) nearby.push(selected);
       for (const obj of nearby) {
@@ -258,8 +259,12 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
     }
     const boundary=telemetry.getBoundingClientRect();
     placed.push({left:boundary.left, right:boundary.right, top:0, bottom:boundary.bottom});
-    const order=[...plates.keys()].sort((a,b)=>a===selected ? -1 : b===selected ? 1 :
-      a.position.distanceToSquared(here)-b.position.distanceToSquared(here));
+    const order=[...plates.keys()].sort((a,b)=>{
+      if (a===selected) return -1;
+      if (b===selected) return 1;
+      const da=a.position.distanceToSquared(here), db=b.position.distanceToSquared(here);
+      return (Number.isFinite(da)?da:Infinity)-(Number.isFinite(db)?db:Infinity);
+    });
     for (const obj of order) {
       const plate=plates.get(obj);
       if (obj===speaking || plate.occluded) { plate.hidden=true; continue; }
@@ -267,8 +272,8 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
       if (!(Math.abs(p.x)<=1 && Math.abs(p.y)<=1 && Math.abs(p.z)<=1)) { plate.hidden=true; continue; }
       if (!plate.labelWidth) {
         plate.hidden=false;
-        plate.labelWidth=plate.offsetWidth;
-        plate.labelHeight=plate.offsetHeight;
+        plate.labelWidth=Number.isFinite(plate.offsetWidth)?plate.offsetWidth:0;
+        plate.labelHeight=Number.isFinite(plate.offsetHeight)?plate.offsetHeight:0;
       }
       const x=Math.max(plate.labelWidth/2,Math.min(w-plate.labelWidth/2,(p.x+1)*w/2));
       const top=placePlate(placed,x,(1-p.y)*h/2-6,plate.labelWidth,plate.labelHeight);
@@ -314,7 +319,7 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
     dismiss, reset, cycle, names:toggleNames, examine:inspect, menu:openMenu,
     interrupt() { tracking=false; },
     reconcile() {
-      if (selected && (actors.get(selected.entity.id) !== selected || !selected.entity.life)) choose();
+      if (selected && (actors.get(selected.entity?.id) !== selected || !selected.entity?.life)) choose();
     },
     selectAt(tap) {
       const rect=canvas.getBoundingClientRect();

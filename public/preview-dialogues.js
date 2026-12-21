@@ -27,6 +27,7 @@ export function previewDialogues(emit) {
       buttons:[cancel,button('Continue')]});
   }
   return function act(action,name) {
+    if (!action || typeof action !== 'object') throw new Error('invalidResponse');
     if (!panel) {
       if (action.kind==='converse') {
         speaker={id:action.id,life:action.life};

@@ -424,7 +424,7 @@ export function exteriorActorData(field,phase=field?.sky?.phases?.noon,far=280,r
   const corrected=remastered&&roriHDLights(data,phase.raw);
   const [ambient,key,specular,fill,bounce,back,tangent]=corrected||data;
   const sun=phase.keyDirection;
-  const fog=phase.fog.map(x=>Math.round(255*(x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055))/255);
+  const fog=phase.fog.map(x=>{const c=Math.max(0,x);return Math.round(255*(c<=.0031308?12.92*c:1.055*c**(1/2.4)-.055))/255;});
   return {ambient,key,specular,fill,bounce,back,tangent,fog,
     directions:[sun,[0,Math.SQRT1_2,-Math.SQRT1_2],sun.map(x=>-x)],
     density:corrected?roriHDFog(far):.008-.003*Math.min(1,Math.max(0,(far-512)/1536))};
@@ -1001,7 +1001,7 @@ export function createOriginalActorLighting(THREE,remastered=false) {
     if(mainGloss && (spec||cube||paint===relief))return;
     if(emitting){
       const wrap=s.normalClamp?THREE.ClampToEdgeWrapping:THREE.RepeatWrapping;
-      if(layers || !geo.index || !geo.hasAttribute('uv') || relief?.wrapS!==wrap || relief.wrapT!==wrap)return;
+      if(layers || !geo.index || !geo.hasAttribute('uv') || relief?.wrapS!==wrap || relief?.wrapT!==wrap)return;
     }
     if(geo.hasAttribute('tangent')!==bump || bump!==!!s.normal || separate!==!!s.spec ||
        (bump&&!raw(relief)) || (env&&(!cube?.isCubeTexture||cube.colorSpace!==THREE.SRGBColorSpace)) ||
