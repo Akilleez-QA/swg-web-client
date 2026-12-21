@@ -56,10 +56,11 @@ export function parseArgs(argv) {
     }
     if (raw === '--root' || raw.startsWith('--root=')) {
       const value = raw === '--root' ? argv[++i] : raw.slice('--root='.length);
-      if (!value || (raw === '--root' && value.startsWith('--'))) {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed || (raw === '--root' && trimmed.startsWith('-'))) {
         throw new UsageError('Missing value for --root');
       }
-      out.root = resolve(value);
+      out.root = resolve(trimmed);
       continue;
     }
     if (raw.startsWith('-')) {

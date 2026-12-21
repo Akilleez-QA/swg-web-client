@@ -364,15 +364,18 @@ test('native-modules-check.mjs: invalid --root, symlinks, file/dir swaps, and co
     assert.match(res.stderr, match);
   }
 
-  // Known quirk: --root checks value.startsWith('--') instead of '-', so '-h' resolves as a dir.
-  const singleDashRoot = runCli(TOOLS.modules, ['--root', '-h']);
-  assertCleanNonZero(singleDashRoot, 1, 'native-modules-check --root -h');
-  assert.match(singleDashRoot.stderr, /Missing lib\/native-app\.js/);
-
-  // Whitespace-only --root= resolves as a literal path and fails exit 1.
-  const wsRoot = runCli(TOOLS.modules, ['--root=   ']);
-  assertCleanNonZero(wsRoot, 1, 'native-modules-check --root=   ');
-  assert.match(wsRoot.stderr, /Missing lib\/native-app\.js/);
+  // Single-dash and whitespace-only --root values are rejected as usage errors (exit 2).
+  for (const args of [
+    ['--root', '-h'],
+    ['--root', '-x'],
+    ['--root=   '],
+    ['--root', '   '],
+  ]) {
+    const res = runCli(TOOLS.modules, args);
+    assertCleanNonZero(res, 2, `native-modules-check ${args.join(' ')}`);
+    assert.equal(res.stdout, '');
+    assert.match(res.stderr, /Missing value for --root/);
+  }
 
   // Missing dir, file-as-dir, broken symlink: exit 1 in text and JSON modes.
   for (const [label, target] of [
@@ -533,10 +536,18 @@ test('native-render-graph-summary.mjs: invalid enums, --root edges, and corrupt 
   assert.equal(trimmedPreset.status, 0, trimmedPreset.stderr);
   assert.equal(JSON.parse(trimmedPreset.stdout).preset, '1080p');
 
-  // Known quirk: --root checks value.startsWith('--') instead of '-', so '-x' resolves as a dir.
-  const singleDashRoot = runCli(TOOLS.graph, ['--root', '-x']);
-  assertCleanNonZero(singleDashRoot, 1, 'native-render-graph-summary --root -x');
-  assert.match(singleDashRoot.stderr, /Missing public\/native\/render-graph-v4\.mjs/);
+  // Single-dash and whitespace-only --root values are rejected as usage errors (exit 2).
+  for (const args of [
+    ['--root', '-x'],
+    ['--root', '-h'],
+    ['--root=   '],
+    ['--root', '   '],
+  ]) {
+    const res = runCli(TOOLS.graph, args);
+    assertCleanNonZero(res, 2, `native-render-graph-summary ${args.join(' ')}`);
+    assert.equal(res.stdout, '');
+    assert.match(res.stderr, /Missing value for --root/);
+  }
 
   // File-as-dir, broken symlink, and directory-as-file for render-graph-v4.mjs.
   const dirAsModule = makeTempDir(t, 'swg-err-rg-dirmod-');
@@ -545,7 +556,6 @@ test('native-render-graph-summary.mjs: invalid enums, --root edges, and corrupt 
     ['file-as-dir', dummyFile],
     ['broken-symlink', brokenLink],
     ['dir-as-module', dirAsModule],
-    ['whitespace-root', '   '],
   ]) {
     const res = runCli(TOOLS.graph, ['--root', root, '--json']);
     assertCleanNonZero(res, 1, `native-render-graph-summary ${label}`);
@@ -577,7 +587,9 @@ test('native-render-graph-summary.mjs: invalid enums, --root edges, and corrupt 
     ['syntax-error', 'export const bad = {\n', /Unexpected|SyntaxError|end of input/i],
     ['missing-validator', 'export const RENDER_GRAPH_V4_SCHEMA_VERSION = "4.0.0";\n', /does not export validateGraphV4/],
     ['throwing-validator', "export function validateGraphV4() { throw new Error('boom-rg'); }\n", /boom-rg/],
-    ['null-pass', 'export const RENDER_GRAPH_V4_PASSES = [null]; export function validateGraphV4() { return { ok: true, errors: [], warnings: [] }; }\n', /Cannot read properties of null/],
+    ['null-pass', 'export const RENDER_GRAPH_V4_PASSES = [null]; export function validateGraphV4() { return { ok: true, errors: [], warnings: [] }; }\n', /Invalid pass entry at index 0/],
+    ['string-pass', 'export const RENDER_GRAPH_V4_PASSES = ["bad"]; export function validateGraphV4() { return { ok: true, errors: [], warnings: [] }; }\n', /Invalid pass entry at index 0/],
+    ['array-pass', 'export const RENDER_GRAPH_V4_PASSES = [[]]; export function validateGraphV4() { return { ok: true, errors: [], warnings: [] }; }\n', /Invalid pass entry at index 0/],
   ];
   for (const [label, src, errRe] of corruptCases) {
     const r = makeTempDir(t, `swg-err-rg-${label}-`);
@@ -626,7 +638,7 @@ test('native-repo-summary.mjs: --root edges, symlinks, file/dir swaps, and inval
     assert.match(res.stderr, match);
   }
 
-  // Known quirk: --json fatal errors emit plain text stderr and empty stdout.
+  // Under --json, fatal errors emit structured JSON on stdout with empty stderr.
   for (const [label, target] of [
     ['missing-root', missingRoot],
     ['file-as-dir', dummyFile],
@@ -635,8 +647,11 @@ test('native-repo-summary.mjs: --root edges, symlinks, file/dir swaps, and inval
   ]) {
     const res = runCli(TOOLS.repo, ['--root', target, '--json']);
     assertCleanNonZero(res, 1, `native-repo-summary ${label}`);
-    assert.equal(res.stdout, '');
-    assert.match(res.stderr, /Repository root directory not found/);
+    assert.equal(res.stderr, '');
+    const parsed = JSON.parse(res.stdout);
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.checkOk, false);
+    assert.match(parsed.error, /Repository root directory not found/);
   }
 
   // Symlink to valid fixture root succeeds with --check and mutates nothing.
@@ -654,16 +669,22 @@ test('native-repo-summary.mjs: --root edges, symlinks, file/dir swaps, and inval
   writeFileSync(join(badUtf8Own, 'lib', 'native-app.js'), Buffer.from([0xff, 0xfe, 0x80]));
   const resUtf8Own = runCli(TOOLS.repo, ['--root', badUtf8Own, '--json']);
   assertCleanNonZero(resUtf8Own, 1, 'native-repo-summary invalid utf8 OWN');
-  assert.equal(resUtf8Own.stdout, '');
-  assert.match(resUtf8Own.stderr, /utf-8/i);
+  assert.equal(resUtf8Own.stderr, '');
+  const utf8OwnJson = JSON.parse(resUtf8Own.stdout);
+  assert.equal(utf8OwnJson.ok, false);
+  assert.equal(utf8OwnJson.checkOk, false);
+  assert.match(utf8OwnJson.error, /utf-8/i);
 
   const eisdirOwn = makeValidRepoFixture(t, 'swg-err-repo-eisdir-');
   rmSync(join(eisdirOwn, 'lib', 'native-app.js'));
   mkdirSync(join(eisdirOwn, 'lib', 'native-app.js'));
   const resEisdirOwn = runCli(TOOLS.repo, ['--root', eisdirOwn, '--json']);
   assertCleanNonZero(resEisdirOwn, 1, 'native-repo-summary EISDIR OWN');
-  assert.equal(resEisdirOwn.stdout, '');
-  assert.match(resEisdirOwn.stderr, /EISDIR/);
+  assert.equal(resEisdirOwn.stderr, '');
+  const eisdirOwnJson = JSON.parse(resEisdirOwn.stdout);
+  assert.equal(eisdirOwnJson.ok, false);
+  assert.equal(eisdirOwnJson.checkOk, false);
+  assert.match(eisdirOwnJson.error, /EISDIR/);
 
   // Invalid UTF-8 doc & empty markdown link are reported cleanly as broken links.
   const badDocRoot = makeValidRepoFixture(t, 'swg-err-repo-baddoc-');

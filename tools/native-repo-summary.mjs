@@ -631,7 +631,12 @@ export function main(argv = process.argv.slice(2)) {
   try {
     summary = summarizeRepo(opts.root);
   } catch (err) {
-    process.stderr.write(`Error: ${err.message}\n`);
+    const message = err instanceof Error ? err.message : String(err);
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify({ ok: false, checkOk: false, error: message }, null, 2)}\n`);
+    } else {
+      process.stderr.write(`Error: ${message}\n`);
+    }
     return 1;
   }
 

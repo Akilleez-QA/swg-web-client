@@ -120,10 +120,11 @@ export function parseArgs(argv) {
     }
     if (raw === '--root' || raw.startsWith('--root=')) {
       const value = raw === '--root' ? argv[++i] : raw.slice('--root='.length);
-      if (!value || (raw === '--root' && value.startsWith('--'))) {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed || (raw === '--root' && trimmed.startsWith('-'))) {
         throw new UsageError('Missing value for --root');
       }
-      out.root = resolve(value);
+      out.root = resolve(trimmed);
       continue;
     }
     if (raw.startsWith('-')) {
@@ -259,7 +260,10 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
 
   // Passes sorted deterministically by order then id.
   const passes = [...rawPasses]
-    .map((p) => {
+    .map((p, idx) => {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) {
+        throw new Error(`Invalid pass entry at index ${idx} in ${GRAPH_MODULE_REL} (expected object)`);
+      }
       const inputsObj = p.inputs && typeof p.inputs === 'object' ? p.inputs : {};
       const inputUnits = Object.keys(inputsObj)
         .filter((k) => /^\d+$/.test(k))
