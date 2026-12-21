@@ -1,0 +1,156 @@
+import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createNativeApp } from '../lib/native-app.js';
+import { checkArtwork, parseArtwork } from '../lib/native-artwork.js';
+import { bindArchives } from '../public/native/boot.mjs';
+
+const digest = data => createHash('sha256').update(data).digest('hex');
+const image = 'texture/panel.dds', mesh = 'appearance/parts/panel.msh';
+function texture(tint) {
+  const data = Buffer.alloc(132);
+  data.write('DDS ');
+  for (const [offset, n] of [[4, 124], [12, 1], [16, 1], [76, 32], [128, tint]])
+    data.writeUInt32LE(n, offset);
+  return data;
+}
+function model() {
+  const data = Buffer.alloc(64);
+  data.write('FORM');
+  data.writeUInt32BE(data.length - 8, 4);
+  data.write('MESH', 8);
+  return data;
+}
+function index(files) { return JSON.stringify({ version: 1, files }); }
+function fixture(t, flags = 7) {
+  const root = mkdtempSync(join(tmpdir(), 'artwork-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const appDir = join(root, 'app'), folder = join(root, 'game');
+  const store = join(appDir, '.swg-artwork'), blobs = join(store, 'blobs');
+  mkdirSync(blobs, { recursive: true });
+  mkdirSync(join(folder, 'texture'), { recursive: true });
+  const file = Buffer.alloc(64);
+  writeFileSync(join(folder, 'stock.tre'), file);
+  writeFileSync(join(folder, 'client.cfg'), '[SharedFile]\nsearchTree_00_0=stock.tre\n');
+  const normal = texture(1);
+  writeFileSync(join(folder, image), normal);
+  writeFileSync(join(appDir, 'loose.json'), JSON.stringify([
+    { name: image, bytes: normal.length, sha256: digest(normal) },
+  ]));
+  writeFileSync(join(appDir, 'SwgClient.mjs'), '');
+  const memory = [3, ...Buffer.from('env'), 6, ...Buffer.from('memory'), 2, flags, 1, 8];
+  writeFileSync(join(appDir, 'SwgClient.wasm'), Buffer.from([
+    0, 97, 115, 109, 1, 0, 0, 0, 2, memory.length + 1, 1, ...memory,
+  ]));
+  const state = { edition: 'hd', ready: true, folder };
+  const pins = JSON.stringify([{ name: 'stock.tre', role: 'stock', priority: 0, bytes: file.length,
+    head: file.length, sha256: digest(file) }]);
+  const route = createNativeApp({ appDir, pins, game: { status: async () => state } });
+  async function get(path, boot, range) {
+    const headers = { host: '127.0.0.1:41121', 'x-swg-archive': 'range-v1', 'x-swg-boot': boot, range };
+    const req = { method: 'GET', url: '/native/' + path, headers,
+      socket: { localPort: 41121, remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' } };
+    const response = {};
+    await route(req, { writeHead(status) { response.status = status; }, end(data) { response.data = data; } });
+    return response;
+  }
+  const launch = async () => {
+    const config = JSON.parse((await get('config.json')).data);
+    assert.ok(config.bootId);
+    return get('archive/manifest', config.bootId);
+  };
+  function row(name, data) {
+    const sha256 = digest(data);
+    writeFileSync(join(blobs, sha256), data, { flag: 'wx' });
+    return { name, bytes: data.length, sha256 };
+  }
+  function publish(files) {
+    writeFileSync(join(store, 'pending'), index(files));
+    renameSync(join(store, 'pending'), join(store, 'active.json'));
+  }
+  const read = item => get('archive/' + item.id, undefined, 'bytes=0-' + (item.bytes - 1));
+  return { launch, get, row, read, publish, state, blobs };
+}
+
+test('a browser refresh changes the model and texture without disturbing running tabs', async t => {
+  const { launch, get, row, read, publish, state } = fixture(t);
+  const original = JSON.parse((await launch()).data);
+  const first = row(image, texture(2));
+  publish([row(mesh, model()), first]);
+  const [a, b] = await Promise.all([launch(), launch()]);
+  assert.equal(a.status, 200);
+  assert.deepEqual(a.data, b.data);
+  const updated = JSON.parse(a.data);
+  assert.deepEqual(updated.files, original.files);
+  assert.deepEqual(updated.loose.map(o => o.name), [mesh, image]);
+  for (const item of updated.loose) assert.deepEqual(Object.keys(item).sort(), ['bytes', 'id', 'name']);
+  assert.deepEqual((await read(updated.loose[0])).data, model());
+  assert.deepEqual((await read(updated.loose[1])).data, texture(2));
+  assert.deepEqual((await read(original.loose[0])).data, texture(1));
+  const bound = [];
+  const heap = new Uint8Array(512);
+  bindArchives({ HEAPU8: heap, _malloc: () => 64n, _free() {},
+    _swg_archive_count: () => 0,
+    _swg_archive_add(offset) {
+      const p = Number(offset);
+      bound.push(new TextDecoder().decode(heap.subarray(p, heap.indexOf(0, p))));
+      return 1;
+    }, _swg_archive_seal: () => bound.length }, updated);
+  assert.deepEqual(bound, ['stock.tre', mesh, image]);
+  publish([row(image, texture(3))]);
+  const next = JSON.parse((await launch()).data);
+  assert.equal(next.loose.length, 1);
+  assert.deepEqual((await read(next.loose[0])).data, texture(3));
+  publish([]);
+  assert.deepEqual(JSON.parse((await launch()).data), original);
+  assert.deepEqual((await read(updated.loose[1])).data, texture(2));
+  for (const path of ['.swg-artwork/active.json', '.swg-artwork/blobs/' + first.sha256])
+    assert.equal((await get(path)).status, 404);
+  publish([first]);
+  state.edition = 'historical';
+  assert.equal(JSON.parse((await launch()).data).loose, undefined);
+  assert.equal((await read(updated.loose[1])).status, 404);
+});
+
+test('a corrupt candidate fails as a unit while the previous IDs still work', async t => {
+  const { launch, row, read, publish, blobs } = fixture(t);
+  const good = row(image, texture(20)), bad = row(image, texture(21));
+  publish([good]);
+  const old = JSON.parse((await launch()).data).loose[0];
+  writeFileSync(join(blobs, bad.sha256), texture(22));
+  publish([row(mesh, model()), bad]);
+  assert.equal((await launch()).status, 409);
+  assert.deepEqual((await read(old)).data, texture(20));
+  publish([good]);
+  assert.equal(JSON.parse((await launch()).data).loose[0].id, old.id);
+  writeFileSync(join(blobs, good.sha256), texture(0));
+  assert.equal((await read(old)).status, 409);
+  assert.equal((await launch()).status, 409);
+});
+
+test('unapproved file types, dimensions, names and ordering are rejected', () => {
+  const item = { name: image, sha256: '0'.repeat(64), bytes: 256 };
+  for (const name of ['texture/.dds', 'texture/../asset.dds', 'Texture/a.dds', 'texture/a.dds\n',
+    'shader/a.sht', 'ui/c.ui', 'a.msh', 'appearance/part.iff', 'appearance/a/../b.msh'])
+    assert.throws(() => parseArtwork(index([{ ...item, name }])));
+  for (const rows of [[item, item], [item, { ...item, name: mesh }], [{ ...item, bytes: -1 }],
+    [{ ...item, url: 'unused' }], [{ ...item, sha256: 'abc' }], [{ ...item, bytes: 4194305 }]])
+    assert.throws(() => parseArtwork(index(rows)));
+  for (const offset of [0, 4, 12, 16, 76]) {
+    const data = texture(12);
+    data.writeUInt32LE(0, offset);
+    assert.throws(() => checkArtwork(image, data));
+  }
+  assert.throws(() => checkArtwork(mesh, model().subarray(0, 60)));
+  assert.throws(() => checkArtwork(mesh, texture(12)));
+});
+
+test('a launch without a shared Memory64 build ignores the artwork channel', async t => {
+  const { launch, row, publish } = fixture(t, 3);
+  const original = await launch();
+  publish([row(image, texture(55))]);
+  assert.deepEqual(await launch(), original);
+});
