@@ -187,3 +187,15 @@ per update file is 4 MiB. The merged loose catalog must fit 1,024 files and
 file handles per selection. Restart the gateway after closing active clients
 if you exhaust that limit. Keep the previous blobs while tabs may still
 request them. A failed stage leaves the previous selection active.
+
+Check refresh behavior in a temporary, muted Chromium profile. Replace the
+executable path with an absolute path on your machine.
+
+```sh
+node tools/check-native-refresh.mjs --chromium /usr/bin/chromium
+```
+
+The test starts one local gateway, loads a tiny Memory64 module, changes
+both asset types, reads the old versions in a second tab and verifies rollback
+and Historical isolation. It exercises byte delivery with generated fixtures.
+It does not render a game scene.
