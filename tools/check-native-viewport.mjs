@@ -33,11 +33,11 @@ function cleanup(immediate = false, forceKill = false) {
           if (!isAlive()) return;
           if (killNow) {
             if (killTimer) { clearTimeout(killTimer); killTimer = null; }
-            browser.kill('SIGKILL');
+            try { browser.kill('SIGKILL'); } catch {}
             return;
           }
-          browser.kill('SIGTERM');
-          if (!killTimer) killTimer = setTimeout(() => { if (isAlive()) browser.kill('SIGKILL'); }, 2000);
+          try { browser.kill('SIGTERM'); } catch {}
+          if (!killTimer) killTimer = setTimeout(() => { if (isAlive()) try { browser.kill('SIGKILL'); } catch {} }, 2000);
         };
         termTimer = immediate ? (escalate(forceKill), null) : setTimeout(() => escalate(false), 5000);
         try {
@@ -175,6 +175,6 @@ try {
   for (const dpr of [1, 1.25, 1.5, 2])
     for (const present of ['canvas', 'draw']) await check(present, dpr);
 } finally {
-  await cleanup();
-  for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal);
+  try { await cleanup(); }
+  finally { for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal); }
 }

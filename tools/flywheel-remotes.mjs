@@ -23,6 +23,9 @@ function cleanGitEnv() {
 }
 
 export function runGateRemotes(repoRoot) {
+  if (typeof repoRoot !== 'string' || !repoRoot || repoRoot.includes('\0')) {
+    return { ok: false, targets: ['invalid'], head: null, branch: null };
+  }
   const env = cleanGitEnv();
   const git = (...args) => {
     const res = spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', env, maxBuffer: MAX_GIT_BUFFER });
@@ -69,20 +72,24 @@ export function runGateRemotes(repoRoot) {
     }
 
     // Reject legacy .git/remotes/* and .git/branches/* files and any symlink/non-directory replacement.
-    const commonDir = resolve(repoRoot, gitCommonDir);
-    for (const legacyDir of ['remotes', 'branches']) {
-      const legacyPath = join(commonDir, legacyDir);
-      try {
-        const st = lstatSync(legacyPath);
-        if (st.isSymbolicLink() || !st.isDirectory()) {
-          targets.push('invalid');
-          continue;
+    if (!gitCommonDir) {
+      targets.push('invalid');
+    } else {
+      const commonDir = resolve(repoRoot, gitCommonDir);
+      for (const legacyDir of ['remotes', 'branches']) {
+        const legacyPath = join(commonDir, legacyDir);
+        try {
+          const st = lstatSync(legacyPath);
+          if (st.isSymbolicLink() || !st.isDirectory()) {
+            targets.push('invalid');
+            continue;
+          }
+          if (readdirSync(legacyPath).length > 0) {
+            targets.push('invalid');
+          }
+        } catch (err) {
+          if (err?.code !== 'ENOENT') targets.push('invalid');
         }
-        if (readdirSync(legacyPath).length > 0) {
-          targets.push('invalid');
-        }
-      } catch (err) {
-        if (err?.code !== 'ENOENT') targets.push('invalid');
       }
     }
   }

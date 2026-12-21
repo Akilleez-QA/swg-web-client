@@ -15,14 +15,25 @@ const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const defaultReport = join(repoRoot, '.local', 'flywheel', 'latest.json');
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 
+function safeText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try { return String(value); } catch { return '[unserializable]'; }
+}
+
 function redactSecrets(text) {
-  return String(text ?? '')
+  return safeText(text)
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
     .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
     .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
-    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
-    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(^|[\s'"`(\[,;])((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
     .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
 }
@@ -49,14 +60,20 @@ function httpGet(port, path, headers = {}) {
       const chunks = [];
       res.on('data', c => chunks.push(c));
       res.on('end', () => ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      res.on('error', bad);
+      res.on('close', () => {
+        if (!res.complete) bad(Error('Connection closed prematurely'));
+      });
     });
+    req.setTimeout(10_000, () => req.destroy(Error('Request timed out')));
     req.on('error', bad);
     req.end();
   });
 }
 
 function countFilesRecursive(dir) {
-  if (!existsSync(dir)) return { files: 0, patches: 0, scripts: 0, reports: 0 };
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  if (!st?.isDirectory()) return { files: 0, patches: 0, scripts: 0, reports: 0 };
   let files = 0, patches = 0, scripts = 0, reports = 0;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, entry.name);
@@ -109,11 +126,21 @@ function appendRegularFileUtf8(path, content) {
 
 function writeFileAtomic(path, content) {
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  let fd;
+  let created = false;
   try {
-    writeFileSync(tmp, content, { encoding: 'utf8', flag: 'wx' });
+    fd = openSync(tmp, 'wx', 0o666);
+    created = true;
+    try {
+      writeFileSync(fd, content, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, path);
   } catch (err) {
-    rmSync(tmp, { force: true });
+    if (created) {
+      try { rmSync(tmp, { force: true }); } catch {}
+    }
     throw err;
   }
 }
@@ -165,6 +192,8 @@ function runTestSuite(repoRoot, files, env) {
       child.stderr.destroy();
       killTree('SIGKILL');
     };
+    child.stdout.on('error', () => {});
+    child.stderr.on('error', () => {});
     child.stdout.on('data', (c) => {
       if (overflowed) return;
       outBytes += c.length;

@@ -49,14 +49,25 @@ class UsageError extends Error {
   }
 }
 
+function safeText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try { return String(value); } catch { return '[unserializable]'; }
+}
+
 function redactSecrets(text) {
-  return String(text ?? '')
+  return safeText(text)
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
     .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
     .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
-    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
-    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(^|[\s'"`(\[,;])((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
     .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
 }
@@ -141,20 +152,20 @@ export function parseArgs(argv) {
     } else if (key === 'port') {
       if (out.url !== null) throw new UsageError('Options --url and --port are mutually exclusive.');
       if (!/^[1-9][0-9]{0,4}$/.test(value)) {
-        throw new UsageError(`Invalid --port value: ${value} (expected 1-65535).`);
+        throw new UsageError(`Invalid --port value: ${redactSecrets(value)} (expected 1-65535).`);
       }
       const port = Number(value);
       if (port < 1 || port > 65535) {
-        throw new UsageError(`Invalid --port value: ${value} (expected 1-65535).`);
+        throw new UsageError(`Invalid --port value: ${redactSecrets(value)} (expected 1-65535).`);
       }
       out.port = port;
     } else if (key === 'timeout') {
       if (!/^[1-9][0-9]{0,5}$/.test(value)) {
-        throw new UsageError(`Invalid --timeout value: ${value} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
+        throw new UsageError(`Invalid --timeout value: ${redactSecrets(value)} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
       }
       const ms = Number(value);
       if (ms < MIN_TIMEOUT_MS || ms > MAX_TIMEOUT_MS) {
-        throw new UsageError(`Invalid --timeout value: ${value} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
+        throw new UsageError(`Invalid --timeout value: ${redactSecrets(value)} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
       }
       out.timeoutMs = ms;
     }
@@ -170,7 +181,7 @@ function isPlainObject(value) {
 
 function validateTimeoutMs(timeoutMs) {
   if (!Number.isInteger(timeoutMs) || timeoutMs < MIN_TIMEOUT_MS || timeoutMs > MAX_TIMEOUT_MS) {
-    throw new UsageError(`Invalid timeoutMs value: ${timeoutMs} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
+    throw new UsageError(`Invalid timeoutMs value: ${redactSecrets(timeoutMs)} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
   }
 }
 
@@ -241,7 +252,7 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
   const { origin, port } = parseLoopbackOrigin(originInput);
   validateTimeoutMs(timeoutMs);
   if (!ALLOWED_PATHS.has(path)) {
-    return Promise.reject(new UsageError(`Refusing unexpected diagnostic path: ${path}`));
+    return Promise.reject(new UsageError(`Refusing unexpected diagnostic path: ${redactSecrets(path)}`));
   }
   const hostHeader = `127.0.0.1:${port}`;
   return new Promise(resolveResult => {
@@ -286,8 +297,8 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
           }
         });
         if (httpStatus !== null && httpStatus >= 300 && httpStatus < 400) {
-          res.resume();
           finish({ ok: false, httpStatus, error: 'redirect' });
+          req.destroy();
           return;
         }
         const chunks = [];

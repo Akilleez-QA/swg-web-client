@@ -14,14 +14,25 @@ const OWN_MAP_REL = 'lib/native-app.js';
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+function safeText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try { return String(value); } catch { return '[unserializable]'; }
+}
+
 function redactSecrets(text) {
-  return String(text ?? '')
+  return safeText(text)
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
     .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
     .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
-    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
-    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(^|[\s'"`(\[,;])((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
     .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
 }
@@ -71,7 +82,7 @@ export function parseArgs(argv) {
     if (raw === '--root' || raw.startsWith('--root=')) {
       const value = raw === '--root' ? argv[++i] : raw.slice('--root='.length);
       const trimmed = typeof value === 'string' ? value.trim() : '';
-      if (!trimmed || (raw === '--root' && trimmed.startsWith('-'))) {
+      if (!trimmed || trimmed.includes('\0') || (raw === '--root' && trimmed.startsWith('-'))) {
         throw new UsageError('Missing value for --root');
       }
       out.root = resolve(trimmed);
@@ -113,12 +124,12 @@ function readRegularBuffer(filePath, maxBytes = MAX_FILE_BYTES) {
 
 function safeFormatIssue(value) {
   if (typeof value === 'string') return value;
-  if (value?.message !== undefined) return String(value.message);
-  if (value?.code !== undefined) return String(value.code);
+  if (value?.message !== undefined) return safeText(value.message);
+  if (value?.code !== undefined) return safeText(value.code);
   try {
     return JSON.stringify(value);
   } catch {
-    return String(value);
+    return safeText(value);
   }
 }
 
@@ -446,6 +457,9 @@ export async function auditNativeModules(options = {}) {
     throw new Error('Options must be an object');
   }
   const { root = DEFAULT_ROOT, strict = false } = options;
+  if (typeof root !== 'string' || !root || root.includes('\0')) {
+    throw new Error('Invalid root directory');
+  }
   const resolvedRoot = resolve(root);
   const nativeDir = join(resolvedRoot, NATIVE_DIR_REL);
   const ownMapPath = join(resolvedRoot, OWN_MAP_REL);
@@ -502,7 +516,7 @@ export async function auditNativeModules(options = {}) {
     try {
       raw = readRegularBuffer(fullPath);
     } catch (err) {
-      errors.push(`Unreadable module: ${redactSecrets((err instanceof Error ? err.message : String(err)).split(realRoot).join('.').split(resolvedRoot).join('.'))}`);
+      errors.push(`Unreadable module: ${redactSecrets(safeText(err instanceof Error ? err.message : err).split(realRoot).join('.').split(resolvedRoot).join('.'))}`);
       modules.push({
         file,
         path: relPath,
@@ -587,11 +601,11 @@ export async function auditNativeModules(options = {}) {
           errors.push(`${name}() failed (${gvErrors.length} error(s))`);
         }
         for (const w of gvWarnings) {
-          warnings.push(`${name} warning: ${safeFormatIssue(w)}`);
+          warnings.push(`${name} warning: ${redactSecrets(safeFormatIssue(w))}`);
         }
       }
     } catch (err) {
-      importError = redactSecrets((err instanceof Error ? err.message : String(err)).split(realRoot).join('.').split(resolvedRoot).join('.'));
+      importError = redactSecrets(safeText(err instanceof Error ? err.message : err).split(realRoot).join('.').split(resolvedRoot).join('.'));
       errors.push(`Dynamic import failed: ${importError}`);
     }
 
@@ -687,7 +701,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   try {
     report = await auditNativeModules({ root: opts.root, strict: opts.strict });
   } catch (err) {
-    const message = redactSecrets(err instanceof Error ? err.message : String(err));
+    const message = redactSecrets(err instanceof Error ? err.message : err);
     if (opts.json) {
       io.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
     } else {
@@ -710,7 +724,7 @@ if (isMain) {
       process.exitCode = code;
     },
     err => {
-      process.stderr.write(`ERROR: ${redactSecrets(err instanceof Error ? err.message : String(err))}\n`);
+      process.stderr.write(`ERROR: ${redactSecrets(err instanceof Error ? err.message : err)}\n`);
       process.exitCode = 1;
     },
   );

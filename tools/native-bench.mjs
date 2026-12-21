@@ -24,14 +24,25 @@ const MAX_WARMUP = 500;
 const NS_PER_MS = 1_000_000;
 const BYTES_PER_MB = 1_000_000;
 
+function safeText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try { return String(value); } catch { return '[unserializable]'; }
+}
+
 function redactSecrets(text) {
-  return String(text ?? '')
+  return safeText(text)
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
     .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
     .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
-    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
-    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(^|[\s'"`(\[,;])((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
     .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
 }
@@ -118,8 +129,8 @@ export function parseArgs(argv) {
 
 // Nearest-rank percentile over a pre-sorted non-empty numeric array.
 export function percentile(sorted, p) {
-  if (!sorted.length) throw Error('Cannot compute percentile of empty sample array');
-  if (!Number.isFinite(p)) throw Error(`Invalid percentile value: ${p}`);
+  if (!Array.isArray(sorted) || !sorted.length) throw Error('Cannot compute percentile of empty sample array');
+  if (!Number.isFinite(p)) throw Error(`Invalid percentile value: ${redactSecrets(p)}`);
   if (p <= 0) return sorted[0];
   if (p >= 100) return sorted[sorted.length - 1];
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
@@ -127,17 +138,17 @@ export function percentile(sorted, p) {
 }
 
 export function summarizeSamples(samplesMs, bytesTotal, totalDurationMs) {
-  if (!samplesMs.length) throw Error('No latency samples recorded');
+  if (!Array.isArray(samplesMs) || !samplesMs.length) throw Error('No latency samples recorded');
   for (const v of samplesMs) {
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
-      throw Error(`Invalid latency sample: ${v}`);
+      throw Error(`Invalid latency sample: ${redactSecrets(v)}`);
     }
   }
   if (typeof bytesTotal !== 'number' || !Number.isFinite(bytesTotal) || bytesTotal < 0) {
-    throw Error(`Invalid bytesTotal: ${bytesTotal}`);
+    throw Error(`Invalid bytesTotal: ${redactSecrets(bytesTotal)}`);
   }
   if (typeof totalDurationMs !== 'number' || !Number.isFinite(totalDurationMs)) {
-    throw Error(`Invalid totalDurationMs: ${totalDurationMs}`);
+    throw Error(`Invalid totalDurationMs: ${redactSecrets(totalDurationMs)}`);
   }
   const sorted = [...samplesMs].sort((a, b) => a - b);
   const effectiveMs = totalDurationMs > 0 ? totalDurationMs : Math.max(sorted.reduce((s, v) => s + v, 0), 0.001);
@@ -249,6 +260,9 @@ function httpGet(port, agent, path, headers = {}) {
           });
         });
         res.on('error', rejectReq);
+        res.on('close', () => {
+          if (!res.complete) rejectReq(Error('Connection closed prematurely'));
+        });
       },
     );
     req.on('error', rejectReq);
@@ -279,17 +293,20 @@ async function measureEndpoint(route, { warmup, iterations, exec }) {
 }
 
 export async function runBench(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw Error('Options must be an object');
+  }
   const iterations = options.iterations ?? DEFAULT_ITERATIONS;
   const warmup = options.warmup ?? DEFAULT_WARMUP;
   const archiveBytes = options.archiveBytes ?? DEFAULT_ARCHIVE_BYTES;
   if (!Number.isInteger(iterations) || iterations < 1 || iterations > MAX_ITERATIONS) {
-    throw Error(`Invalid iterations: ${iterations}`);
+    throw Error(`Invalid iterations: ${redactSecrets(iterations)}`);
   }
   if (!Number.isInteger(warmup) || warmup < 0 || warmup > MAX_WARMUP) {
-    throw Error(`Invalid warmup: ${warmup}`);
+    throw Error(`Invalid warmup: ${redactSecrets(warmup)}`);
   }
   if (!Number.isInteger(archiveBytes) || archiveBytes < 1 || archiveBytes > MAX_RANGE) {
-    throw Error(`Invalid archiveBytes: ${archiveBytes}`);
+    throw Error(`Invalid archiveBytes: ${redactSecrets(archiveBytes)}`);
   }
 
   const totalStart = process.hrtime.bigint();
@@ -504,6 +521,7 @@ async function main() {
     return;
   }
   const report = await runBench(opts);
+  if (!report) return;
   if (opts.format === 'json') {
     process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   } else {

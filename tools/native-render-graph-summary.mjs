@@ -12,16 +12,32 @@ const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const GRAPH_MODULE_REL = 'public/native/render-graph-v4.mjs';
 const MAX_MODULE_BYTES = 4 * 1024 * 1024;
 
+function safeText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try { return String(value); } catch { return '[unserializable]'; }
+}
+
 function redactSecrets(text) {
-  return String(text ?? '')
+  return safeText(text)
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
     .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
     .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
-    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
-    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(^|[\s'"`(\[,;])((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
     .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+}
+
+function safeIssueText(issue) {
+  if (issue?.message !== undefined) return safeText(issue.message);
+  try { return JSON.stringify(issue); } catch { return safeText(issue); }
 }
 export const VALID_PRESETS = Object.freeze(['1080p', '1440p', '4k']);
 const TIER_ORDER = Object.freeze([
@@ -134,7 +150,7 @@ export function parseArgs(argv) {
     if (raw === '--root' || raw.startsWith('--root=')) {
       const value = raw === '--root' ? argv[++i] : raw.slice('--root='.length);
       const trimmed = typeof value === 'string' ? value.trim() : '';
-      if (!trimmed || (raw === '--root' && trimmed.startsWith('-'))) {
+      if (!trimmed || trimmed.includes('\0') || (raw === '--root' && trimmed.startsWith('-'))) {
         throw new UsageError('Missing value for --root');
       }
       out.root = resolve(trimmed);
@@ -376,6 +392,9 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
     : Number.isInteger(hw.maxUboBindingsWebgl2Min)
       ? hw.maxUboBindingsWebgl2Min
       : 24;
+  if (maxUboSlots < 0 || maxUboSlots > 4096) {
+    throw new Error(`Invalid UBO slot limit (${maxUboSlots}) in ${GRAPH_MODULE_REL}`);
+  }
   const dedicatedSlots = Array.isArray(mod.DEDICATED_UBO_SLOTS)
     ? [...mod.DEDICATED_UBO_SLOTS].sort((a, b) => a - b)
     : [];
@@ -542,6 +561,9 @@ export async function summarizeRenderGraph(options = {}) {
     throw new Error('Options must be an object');
   }
   const { root = DEFAULT_ROOT, preset = null, check = false } = options;
+  if (typeof root !== 'string' || !root || root.includes('\0')) {
+    throw new Error('Invalid root directory');
+  }
   const resolvedRoot = resolve(root);
   const fullPath = join(resolvedRoot, GRAPH_MODULE_REL);
   if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
@@ -557,7 +579,7 @@ export async function summarizeRenderGraph(options = {}) {
   try {
     mod = await import(pathToFileURL(realFull).href);
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : String(err);
+    const rawMsg = safeText(err instanceof Error ? err.message : err);
     throw new Error(redactSecrets(rawMsg.split(realRoot).join('.').split(resolvedRoot).join('.')));
   }
   const exportCount = Object.keys(mod).length;
@@ -597,10 +619,10 @@ export function formatMarkdown(summary) {
     lines.push('## Validation Issues');
     lines.push('');
     for (const err of v.errors) {
-      lines.push(`- **ERROR**${err.code ? ` (\`${err.code}\`)` : ''}: ${err.message ?? JSON.stringify(err)}`);
+      lines.push(`- **ERROR**${err.code ? ` (\`${err.code}\`)` : ''}: ${safeIssueText(err)}`);
     }
     for (const warn of v.warnings) {
-      lines.push(`- **WARN**${warn.code ? ` (\`${warn.code}\`)` : ''}: ${warn.message ?? JSON.stringify(warn)}`);
+      lines.push(`- **WARN**${warn.code ? ` (\`${warn.code}\`)` : ''}: ${safeIssueText(warn)}`);
     }
     lines.push('');
   }
@@ -707,7 +729,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
       check: opts.check,
     });
   } catch (err) {
-    const message = redactSecrets(err instanceof Error ? err.message : String(err));
+    const message = redactSecrets(err instanceof Error ? err.message : err);
     if (opts.json) {
       io.stdout.write(`${JSON.stringify({ ok: false, checkPassed: false, error: message }, null, 2)}\n`);
     } else {
@@ -722,7 +744,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
       io.stdout.write(formatMarkdown(summary));
     }
   } catch (err) {
-    const message = redactSecrets(err instanceof Error ? err.message : String(err));
+    const message = redactSecrets(err instanceof Error ? err.message : err);
     if (opts.json) {
       io.stdout.write(`${JSON.stringify({ ok: false, checkPassed: false, error: message }, null, 2)}\n`);
     } else {
@@ -743,7 +765,7 @@ if (isMain) {
       process.exitCode = code;
     },
     (err) => {
-      process.stderr.write(`ERROR: ${redactSecrets(err instanceof Error ? err.message : String(err))}\n`);
+      process.stderr.write(`ERROR: ${redactSecrets(err instanceof Error ? err.message : err)}\n`);
       process.exitCode = 1;
     },
   );
