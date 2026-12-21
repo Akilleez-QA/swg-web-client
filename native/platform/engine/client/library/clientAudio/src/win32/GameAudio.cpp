@@ -886,6 +886,20 @@ namespace GameAudio
                 }
             });
         })();});
+#if defined(__wasm64__)
+        // Memory64: miniaudio's ScriptProcessor callback passes the device and buffer pointers to its exported
+        // ma_device_process_pcm_frames_playback__webaudio as JS Numbers, but a wasm64 export takes them as BigInt
+        // ("Cannot convert ... to a BigInt", measured). miniaudio.h stays pinned, so rebind the export once to
+        // convert. (The shipped client never takes this main-thread path: it runs main on a pthread and uses the
+        // AudioWorklet device; this keeps the path working for main-thread builds and tests.)
+        EM_ASM({(function() {
+            if (typeof _ma_device_process_pcm_frames_playback__webaudio !== 'function' || _ma_device_process_pcm_frames_playback__webaudio.swg64) return;
+            var f = _ma_device_process_pcm_frames_playback__webaudio;
+            var g = function(d, n, p) { return f(BigInt(d), n, BigInt(p)); };
+            g.swg64 = true;
+            _ma_device_process_pcm_frames_playback__webaudio = g;
+        })();});
+#endif
 #endif
         return true;
 #endif
