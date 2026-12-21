@@ -306,6 +306,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const flag = process.argv.indexOf('--native-app');
   const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP;
   const native = nativeApp ? { appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || 'canvas' } : undefined;
+  const watch = process.argv.indexOf('--native-coverage');
+  if (watch > 0) {
+    if (!native || previewOnly || watch !== process.argv.lastIndexOf('--native-coverage'))
+      throw Error('--native-coverage requires a native app and one watch list.');
+    const { coverageCLI } = await import('./lib/native-coverage.js');
+    native.coverage = coverageCLI(process.argv[watch + 1]);
+  }
   const server = gateway(target,game,{previewOnly,survey,fixtures,native});
   server.on('error', error => {
     console.error('Cannot open the local web client on port %d (%s).', webPort, error.code);

@@ -29,6 +29,37 @@ In both modes `#canvas` is the HWND: it is the only visible, focusable element a
 `getContext`, runs a flush loop, transfers a canvas or layers anything over `#canvas`. Its box size comes from the
 `#stage` CSS.
 
+## Check archive transfers locally
+
+To inspect one native page load, put a JSON array of virtual asset keys in a local
+`watch.json` file. Use lower-case keys from your own material or draw list. For
+example, a synthetic test might use `["texture/surface.dds","texture/gear.dds"]`.
+The list accepts 1–512 distinct keys, up to 256 KiB.
+
+```sh
+node server.js --native-app ./app --native-coverage ./watch.json
+```
+
+Open the native page once, visit the scene, let it finish loading, then press
+Ctrl+C in the terminal. The gateway checks the pinned indexes and prints one line
+per target in list order. It adds no browser endpoint or UDP fields. A reload,
+second tab, changed index or more than 65,536 completed ranges invalidates the check.
+
+```text
+Target 1 hd stock#1=none hd#3=bounded
+Target 2 ambiguous hd#3=overlap
+```
+
+Target numbers start at 1. Archive numbers start at 0 in `indices.json`.
+`bounded` means that completed ranges inside the member covered all its packed
+bytes. `overlap` includes neighboring bytes that may come from read-ahead.
+Partial reads and transfers from several candidates also give `ambiguous`.
+`review` flags a stock or source transfer when an HD or loose alternative
+exists. `unobserved` means no matching bytes transferred. `unindexed` means the
+supported visual indexes and loose list had no matching entry. Check cached
+resources and the native mount configuration before diagnosing a fallback.
+Only a draw trace can confirm what appeared on screen.
+
 ## Routes
 
 | Path | Serves |
