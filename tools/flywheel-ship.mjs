@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Rapid CPU-only fork commit/eval/ship helper for Akilleez-QA/swg-web-client.
-// Guarantees origin (Cekis/swg-web-client) stays locked to no_push.
+// If present, origin must remain locked to no_push.
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,14 +30,24 @@ function parseMsg(argv) {
   return null;
 }
 
+function checkDestinations() {
+  const names = run('git', ['remote']).stdout.trimEnd().split(/\r?\n/);
+  const urls = name => run('git', ['remote', 'get-url', '--push', '--all', '--', name])
+    .stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+  // A fresh git clone -o fork has no upstream remote. When present it
+  // must stay disabled, even if somebody has configured several pushurls.
+  const origin = names.includes('origin') ? urls('origin') : null;
+  if (origin && (origin.length !== 1 || origin[0] !== 'no_push'))
+    throw Error('ABORT: origin push URL is unexpected, expected no_push');
+  const fork = names.includes('fork') ? urls('fork') : [];
+  if (fork.length !== 1 || !/^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/.test(fork[0]))
+    throw Error('ABORT: fork push URL is missing or unexpected, expected Akilleez-QA/swg-web-client');
+  return origin ? 'no_push' : 'absent';
+}
+
 function main() {
   const msg = parseMsg(process.argv.slice(2));
-  const originPush = run('git', ['remote', 'get-url', '--push', 'origin']).stdout.trim();
-  const forkPush = run('git', ['remote', 'get-url', '--push', 'fork']).stdout.trim();
-  if (originPush !== 'no_push') throw Error(`ABORT: origin push URL is ${originPush}, expected no_push`);
-  if (!/^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/.test(forkPush)) {
-    throw Error(`ABORT: fork push URL is ${forkPush}, expected Akilleez-QA/swg-web-client`);
-  }
+  const originState = checkDestinations();
 
   // Evaluate precisely the selected revision. Never collect unrelated files.
   const dirty = run('git', ['status', '--porcelain']).stdout.trim();
@@ -78,10 +88,11 @@ function main() {
     const head = run('git', ['rev-parse', 'HEAD']).stdout.trim();
     const short = head.slice(0, 7);
     run('git', ['branch', '-f', 'local/akilleez-flywheel', head]);
+    checkDestinations();
     const pushMain = run('git', ['push', 'fork', `${head}:refs/heads/main`], { allowFail: true });
     if (pushMain.status === 0) {
       run('git', ['push', 'fork', `${head}:refs/heads/hd-remaster-64bit`]);
-      console.log(`flywheel:ship: PUSHED ${short} -> fork/main & fork/hd-remaster-64bit (rebased=${rebased}, attempts=${attempts}, origin=no_push)`);
+      console.log(`flywheel:ship: PUSHED ${short} -> fork/main & fork/hd-remaster-64bit (rebased=${rebased}, attempts=${attempts}, origin=${originState})`);
       break;
     }
     const err = (pushMain.stderr || '') + (pushMain.stdout || '');

@@ -15,7 +15,7 @@ All scripts are defined in `package.json` and target Node `>=24`:
 |---|---|---|
 | `npm test` | `node --test --test-isolation=none test/*.test.js` | Run the repository unit and integration test suite. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Run the CPU-only flywheel gate suite (tests, live `/native/` probe, remote safety check, optional pin validation) and write a scorecard report. |
-| `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Verify `origin=no_push`, optionally commit dirty changes (`-m "<message>"`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `fork/main` and `fork/hd-remaster-64bit`. |
+| `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Check the fork and any upstream, optionally commit staged changes (`-m "<message>"`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `fork/main` and `fork/hd-remaster-64bit`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only 7-check health probe covering Node version, `origin=no_push`/`fork` remotes, `OWN` assets, forbidden DOM/CSS tokens, tracked files, and syntax. |
 | `npm run flywheel:summary` | `node tools/flywheel-summary.mjs` | Read-only Markdown summary of recent flywheel history runs, test-count delta, and live `origin=no_push` guard status. |
 | `npm run pins` | `node tools/generate-native-pins.mjs` | Generate and validate `indices.json` and `loose.json` pin sidecars for the `SWG_NATIVE_APP` directory. |
@@ -49,8 +49,11 @@ appends a summary line to `history.jsonl` beside the report.
 npm run flywheel:ship -- -m "Describe the change"
 ```
 
-Pass `-m` or `--message` when the working tree has uncommitted changes; otherwise the helper expects
-a clean tree. It fetches `fork`, rebases onto `fork/main` if needed (aborting cleanly on conflict),
+Select the intended files with `git add -- <paths>` and review them with `git diff --cached`.
+Pass `-m` or `--message` to commit the staged changes. Unstaged or untracked files block
+publication. Already committed changes need a clean checkout and no message.
+
+The helper fetches `fork`, rebases onto `fork/main` if needed (aborting cleanly on conflict),
 runs `tools/flywheel-eval.mjs`, updates local branch `local/akilleez-flywheel`, and pushes both
 `fork/main` and `fork/hd-remaster-64bit`. If a concurrent push causes a non-fast-forward rejection,
 it retries up to 3 times by fetching, rebasing onto `fork/main`, and re-running the evaluator before
@@ -180,9 +183,9 @@ Both automation checks enforce this contract:
 - `tools/flywheel-remotes.mjs` inspects every effective push URL across all remotes (including
   secondary `pushurl` entries) and passes only when at least one remote targets
   `Akilleez-QA/swg-web-client` and every other remote push URL is `no_push`.
-- `tools/flywheel-ship.mjs` refuses to run unless `git remote get-url --push origin` is exactly
-  `no_push` and `fork` pushes to `https://github.com/Akilleez-QA/swg-web-client` (with optional
-  `.git`).
+- For a fresh publishing checkout use `git clone -o fork https://github.com/Akilleez-QA/swg-web-client.git`.
+  The publishing helper accepts a single HTTPS push URL for that fork. If `origin` exists,
+  its only push URL must be `no_push`. The helper checks again before publishing.
 - `tools/flywheel-doctor.mjs` verifies the single `origin=no_push` lock and `fork` push target,
   and `tools/flywheel-summary.mjs` surfaces the live `origin=no_push` status in every report.
 

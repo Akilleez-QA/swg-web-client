@@ -569,3 +569,29 @@ test('a message never selects unrelated files or unstaged hunks for publication'
     assert.equal(readJsonLines(h.evalLog).length, 0);
   }
 });
+
+test('a direct -o fork clone can publish without adding an upstream remote', () => {
+  const h = createHarness();
+  runRealGit(h.repo, ['remote', 'remove', 'origin']);
+  const result = h.runShip([]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /origin=absent/);
+  assert.equal(runRealGit(h.repo, ['remote']), 'fork');
+  assert.equal(readJsonLines(h.evalLog).length, 1);
+});
+
+test('secondary push URLs stop publication before a commit or evaluation', () => {
+  for (const remote of ['origin', 'fork']) {
+    const h = createHarness();
+    if (remote === 'fork') runRealGit(h.repo, ['remote', 'set-url', '--push', 'fork', VALID_FORK_URL]);
+    runRealGit(h.repo, ['remote', 'set-url', '--push', '--add', remote, 'https://example.invalid/unexpected']);
+    writeFileSync(join(h.repo, 'README.md'), 'selected\n');
+    runRealGit(h.repo, ['add', '--', 'README.md']);
+    const result = h.runShip(['-m', 'should stop']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /ABORT:/);
+    assert.doesNotMatch(result.stderr, /example\.invalid/);
+    assert.equal(runRealGit(h.repo, ['rev-parse', 'HEAD']), h.initialHead);
+    assert.equal(readJsonLines(h.evalLog).length, 0);
+  }
+});

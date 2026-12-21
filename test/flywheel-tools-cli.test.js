@@ -185,20 +185,21 @@ test('flywheel-ship.mjs: isolated temp-repo guard checks reject unsafe remotes a
     assert.deepEqual(snapshotGitRepo(root), snap);
   }
 
-  // Case 3: missing origin remote aborts safely.
+  // Case 3: a fork-only clone must still have a valid publishing remote.
   {
     const { root } = initTempGitRepo(t, 'swg-cli-ship-missing-', {
       originUrl: null,
       originPush: null,
+      forkUrl: null,
     });
     const shipCopy = join(root, 'tools', 'flywheel-ship.mjs');
     mkdirSync(dirname(shipCopy), { recursive: true });
     copyFileSync(SCRIPTS.ship, shipCopy);
     const snap = snapshotGitRepo(root);
     const res = runCli(shipCopy, [], { cwd: root });
-    assertNoUnhandled(res, 'flywheel-ship missing origin');
+    assertNoUnhandled(res, 'flywheel-ship missing fork');
     assert.equal(res.status, 1);
-    assert.match(res.stderr, /git remote get-url --push origin failed/);
+    assert.match(res.stderr, /ABORT: fork push URL is missing or unexpected/);
     assert.deepEqual(snapshotGitRepo(root), snap);
   }
 
