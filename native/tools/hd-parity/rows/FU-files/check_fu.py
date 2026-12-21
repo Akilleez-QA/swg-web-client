@@ -389,17 +389,21 @@ emit("com-tu-diff-de95e074f41a", "equal-default-path", ok,
 
 # ---------------------------------------------------------------- 11. files-lane wasm64 tests (fixes landed after this freeze)
 def test_rows(rids, out, name, sources, what):
-    p = os.path.join(TESTLOG, out, name + ".out")
+    # flywheel/prove.sh (runner app: run-wasm64.sh runs these three scripts) harvests logs/wasm64-tests/<name>.out with a
+    # `# flywheel-proof tree=<tree>` header; the old per-script logs/wasm64-tests/<out>/ copies are ad-hoc runs and no
+    # longer count. The log must name this tree AND be newer than the live sources.
+    p = os.path.join(TESTLOG, name + ".out")
     if not os.path.isfile(p):
         for rid in rids: emit(rid, "fixed-tested", False, "no " + p)
         return
     t = read(p); passed = re.search(r"^%s: (\d+) checks, 0 failures" % name, t, re.M)
+    stamped = re.match(r"# flywheel-proof tree=%s " % re.escape(os.path.basename(TREE.rstrip("/"))), t) is not None
     fresh = all(os.path.getmtime(p) > os.path.getmtime(s) for s in sources)
-    ok = bool(passed) and "FAIL" not in t and fresh
+    ok = bool(passed) and "FAIL" not in t and fresh and stamped
     shas = ", ".join("%s %s" % (os.path.relpath(s, M), sha(s)[:12]) for s in sources)
     for rid in rids:
         emit(rid, "fixed-tested", ok, "%s; %s: %s checks, 0 failures, run after the sources (%s)" % (what, os.path.relpath(p, M), passed.group(1), shas)
-             if ok else "pass=%s fresh=%s" % (bool(passed), fresh))
+             if ok else "pass=%s fresh=%s stamped(tree %s)=%s" % (bool(passed), fresh, os.path.basename(TREE.rstrip("/")), stamped))
 osf = os.path.join(M, "platform/engine/shared/library/sharedFile/src/linux/OsFile.cpp")
 test_rows(["div-stub-trap-06c0dece9cb2", "div-stub-trap-5a164ddefb9e", "div-stub-trap-a117bcbf4f23", "div-stub-trap-b54843b53225",
            "div-stub-trap-6c171978402e", "div-stub-trap-7f23a6ce3a27"], "osfile_errors", "osfile_errors_test",

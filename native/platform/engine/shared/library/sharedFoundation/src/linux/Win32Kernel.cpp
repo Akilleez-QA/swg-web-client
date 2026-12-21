@@ -1431,11 +1431,33 @@ extern "C" int swg_win32_path_to_unix(const char *win32Path, char *unixPath, int
 
 namespace
 {
-	inline FILE *fileOf(HANDLE h)
+	// A handle's object for the duration of one call (E5-645/E5-624): looked up and referenced under waitLock
+	// (CloseHandle releases under it), released when the call ends. Natively the kernel holds such a reference
+	// while a call runs, so another thread's CloseHandle of the same handle cannot free the object under it.
+	struct Held
 	{
-		Object *const o = lookup(h, OK_file);
-		return o ? o->file : 0;
-	}
+		Object *o;
+		explicit Held(Object *adopted) : o(adopted) {}
+		Held(HANDLE h, ObjectKind kind) : o(0)
+		{
+			waitLock();
+			o = lookup(h, kind);
+			if (o)
+				++o->references;
+			waitUnlock();
+		}
+		~Held()
+		{
+			if (!o)
+				return;
+			waitLock();
+			releaseObject(o);
+			waitUnlock();
+		}
+	private:
+		Held(Held const &);
+		Held &operator=(Held const &);
+	};
 
 	DWORD missingPathError(char const *unixPath)
 	{
@@ -1535,12 +1557,24 @@ extern "C" BOOL WriteFile(HANDLE file, LPCVOID buffer, DWORD numberOfBytesToWrit
 {
 	if (numberOfBytesWritten)
 		*numberOfBytesWritten = 0;
+	// Pipe ends are looked up under waitLock: CloseHandle releases under it, so the object cannot be freed between
+	// the lookup and its use (natively the kernel holds a reference for the duration of the call).
+	waitLock();
 	Object *const o = lookupAny(file);
 	if (!o)
-		return FALSE;
-	if (o->kind == OK_pipeWrite)
 	{
-		waitLock();
+		waitUnlock();
+		return FALSE;
+	}
+	Held held(0);
+	if (o->kind != OK_pipeWrite)
+	{
+		++o->references;   // a file handle: referenced for the fwrite below
+		held.o = o;
+		waitUnlock();
+	}
+	else
+	{
 		Pipe *const p = o->pipe;
 		if (!p->readerOpen)
 		{
@@ -1582,17 +1616,31 @@ extern "C" BOOL ReadFile(HANDLE file, LPVOID buffer, DWORD numberOfBytesToRead, 
 {
 	if (numberOfBytesRead)
 		*numberOfBytesRead = 0;
+	waitLock();   // see WriteFile
 	Object *const o = lookupAny(file);
 	if (!o)
-		return FALSE;
-	if (o->kind == OK_pipeRead)
 	{
-		waitLock();
+		waitUnlock();
+		return FALSE;
+	}
+	Held held(0);
+	if (o->kind != OK_pipeRead)
+	{
+		++o->references;   // a file handle: referenced for the fread below
+		held.o = o;
+		waitUnlock();
+	}
+	else
+	{
+		// The read end stays alive while this call waits, as a pending ReadFile keeps the kernel object: a
+		// CloseHandle of either end from another thread no longer frees the end or the pipe under the wait.
+		++o->references;
 		Pipe *const p = o->pipe;
 		while (p->size == 0 && p->writerOpen)
 			pthread_cond_wait(&s_waitCondition, &s_waitMutex);
 		if (p->size == 0)
 		{
+			releaseObject(o);
 			waitUnlock();
 			setError(ERROR_BROKEN_PIPE);   // writer closed: ReadFile fails with ERROR_BROKEN_PIPE
 			return FALSE;
@@ -1601,6 +1649,7 @@ extern "C" BOOL ReadFile(HANDLE file, LPVOID buffer, DWORD numberOfBytesToRead, 
 		memcpy(buffer, p->data, n);
 		memmove(p->data, p->data + n, p->size - n);
 		p->size -= n;
+		releaseObject(o);
 		waitUnlock();
 		if (numberOfBytesRead)
 			*numberOfBytesRead = n;
@@ -1626,7 +1675,8 @@ extern "C" BOOL ReadFile(HANDLE file, LPVOID buffer, DWORD numberOfBytesToRead, 
 
 extern "C" DWORD SetFilePointer(HANDLE file, LONG distanceToMove, PLONG distanceToMoveHigh, DWORD moveMethod)
 {
-	FILE *const f = fileOf(file);
+	Held const held(file, OK_file);
+	FILE *const f = held.o ? held.o->file : 0;
 	if (!f)
 		return INVALID_SET_FILE_POINTER;
 	// With a high part the two LONGs are the halves of one 64-bit distance: the low half is unsigned 32 bits. Native x64
@@ -1655,7 +1705,8 @@ extern "C" DWORD SetFilePointer(HANDLE file, LONG distanceToMove, PLONG distance
 
 extern "C" DWORD GetFileSize(HANDLE file, LPDWORD fileSizeHigh)
 {
-	FILE *const f = fileOf(file);
+	Held const held(file, OK_file);
+	FILE *const f = held.o ? held.o->file : 0;
 	if (!f)
 		return INVALID_FILE_SIZE;
 	struct stat info;
@@ -1673,7 +1724,8 @@ extern "C" DWORD GetFileSize(HANDLE file, LPDWORD fileSizeHigh)
 
 extern "C" BOOL FlushFileBuffers(HANDLE file)
 {
-	FILE *const f = fileOf(file);
+	Held const held(file, OK_file);
+	FILE *const f = held.o ? held.o->file : 0;
 	if (!f)
 		return FALSE;
 	return fflush(f) == 0 ? TRUE : FALSE;
@@ -1681,7 +1733,8 @@ extern "C" BOOL FlushFileBuffers(HANDLE file)
 
 extern "C" BOOL SetEndOfFile(HANDLE file)
 {
-	FILE *const f = fileOf(file);
+	Held const held(file, OK_file);
+	FILE *const f = held.o ? held.o->file : 0;
 	if (!f)
 		return FALSE;
 	fflush(f);
@@ -2110,7 +2163,8 @@ extern "C" HANDLE FindFirstFileA(LPCSTR pattern, LPWIN32_FIND_DATA data)
 
 extern "C" BOOL FindNextFileA(HANDLE find, LPWIN32_FIND_DATA data)
 {
-	Object *const o = lookup(find, OK_find);
+	Held const held(find, OK_find);
+	Object *const o = held.o;
 	if (!o)
 		return FALSE;
 	if (!findNext(o->find, data))
@@ -2148,15 +2202,19 @@ extern "C" BOOL CreatePipe(PHANDLE readPipe, PHANDLE writePipe, LPSECURITY_ATTRI
 
 extern "C" BOOL PeekNamedPipe(HANDLE pipe, LPVOID buffer, DWORD bufferSize, LPDWORD bytesRead, LPDWORD totalBytesAvail, LPDWORD bytesLeftThisMessage)
 {
+	waitLock();   // see WriteFile
 	Object *const o = lookupAny(pipe);
 	if (!o)
+	{
+		waitUnlock();
 		return FALSE;
+	}
 	if (o->kind != OK_pipeRead && o->kind != OK_pipeWrite)
 	{
+		waitUnlock();
 		setError(ERROR_INVALID_HANDLE);
 		return FALSE;
 	}
-	waitLock();
 	Pipe *const p = o->pipe;
 	if (o->kind == OK_pipeRead && !p->writerOpen && p->size == 0)
 	{
@@ -3019,6 +3077,16 @@ static int decodeUtf8(unsigned char const *s, int n, int &consumed)
 		consumed = 1;
 		return -1;
 	}
+	// Well-formed UTF-8 only (Unicode Table 3-7), as Windows' CP_UTF8 decoder: the second byte's range excludes
+	// overlong forms (E0 80 AF is not '/', F0 80..8F), UTF-16 surrogates (ED A0..BF) and code points above
+	// U+10FFFF (F4 90..). A bad byte ends the sequence there (maximal subpart: one U+FFFD per subpart).
+	unsigned char const lo = c == 0xE0 ? 0xA0 : c == 0xF0 ? 0x90 : 0x80;
+	unsigned char const hi = c == 0xED ? 0x9F : c == 0xF4 ? 0x8F : 0xBF;
+	if (s[1] < lo || s[1] > hi)
+	{
+		consumed = 1;
+		return -1;
+	}
 	int v = c & (0xFF >> (len + 1));
 	for (int i = 1; i < len; ++i)
 	{
@@ -3399,11 +3467,14 @@ extern "C" HANDLE GetStdHandle(DWORD stdHandle)
 
 extern "C" DWORD GetFileType(HANDLE file)
 {
+	waitLock();   // the kind is read before a concurrent CloseHandle can release the object
 	Object *const o = lookupAny(file);
+	int const kind = o ? static_cast<int>(o->kind) : -1;
+	waitUnlock();
 	if (!o)
 		return FILE_TYPE_UNKNOWN;   // lookupAny set ERROR_INVALID_HANDLE
 	setError(NO_ERROR);
-	switch (o->kind)
+	switch (kind)
 	{
 		case OK_file:      return FILE_TYPE_DISK;
 		case OK_pipeRead:
@@ -3574,7 +3645,8 @@ extern "C" HANDLE CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES, DWORD p
 		setError(ERROR_NOT_SUPPORTED);   // page-file backed sections are not provided
 		return 0;
 	}
-	Object *const f = lookup(file, OK_file);
+	Held const held(file, OK_file);
+	Object *const f = held.o;
 	if (!f || !f->file)
 		return 0;
 	fflush(f->file);
@@ -3596,8 +3668,7 @@ extern "C" HANDLE CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES, DWORD p
 		setError(ERROR_ACCESS_DENIED);   // a read-only mapping cannot extend the file
 		return 0;
 	}
-	Object *const m = static_cast<Object *>(calloc(1, sizeof(Object)));
-	m->kind = OK_mapping;
+	Object *const m = newObject(OK_mapping);   // one reference: the handle (calloc left it at 0)
 	m->mapFd = dup(fd);
 	m->mapSize = size;
 	setError(ERROR_SUCCESS);
@@ -3606,7 +3677,8 @@ extern "C" HANDLE CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES, DWORD p
 
 extern "C" LPVOID MapViewOfFile(HANDLE mapping, DWORD desiredAccess, DWORD offsetHigh, DWORD offsetLow, SIZE_T bytes)
 {
-	Object *const m = lookup(mapping, OK_mapping);
+	Held const held(mapping, OK_mapping);
+	Object *const m = held.o;
 	if (!m)
 		return 0;
 	if (desiredAccess & FILE_MAP_WRITE)

@@ -16,17 +16,16 @@ if [ -z "${2:-}" ]; then
     grep -qx "tree=$(basename "$TREE")" "$b/BUILDINFO" 2>/dev/null && { SET=${b%/}; break; }; done
   SET=${SET:-$M/build/current64}; echo "compile census: set $SET" >&2
 else SET=$2; fi
-# Link (2026-12-21, coordinator): the newest app/build64-live133-<set>/app whose <set> is this tree's set (files
-# app/link.map + app/undefined.txt, app sources from app/build-app.sh). Falls back to the newest live133 link (noted on
-# stderr and in counts.txt), then to the old qualification/desktop/world92g16 layout (strict.sh, units/, obj-build/).
-if [ -n "${3:-}" ]; then LINK=$3; else
-  LINK=""; SETN=$(basename "$(realpath "$SET")")
-  for l in $(ls -d $M/app/build64-live133-*/app 2>/dev/null | sort -r); do
-    n=$(basename "$(dirname "$l")"); n=${n#build64-live133-}
-    [ "$n" = "$SETN" ] || [ "$n" = "${SETN#*-}" ] && { LINK=$l; break; }; done
-  if [ -z "$LINK" ]; then LINK=$(ls -d $M/app/build64-live133-*/app 2>/dev/null | sort -r | head -1)
-    [ -n "$LINK" ] && LINK_NOTE="LINK MISMATCH: no build64-live133-$SETN; using $(basename "$(dirname "$LINK")")"; fi
-  LINK=${LINK:-$Q/desktop/world92g16}
+# Link and graphics set (2026-12-21, Unowned-2): resolved by ../pair.py from what the published app actually linked:
+# a pairing file beside the app, else the app dir named for this tree's set or the tree itself (build64-live133-<set>,
+# web64-set3-<tree>.build, ...). The graphics set is the dir whose clientGraphics.a that link.map pulled (live133/set1,
+# freeze44/p11/set3, ...). No silent fallback: pair.py refuses (exit 3) when the candidate's link is missing or links a
+# different set; SWG_ALLOW_LINK_FALLBACK=1 audits against the newest link (LINK MISMATCH). Overrides: arg 3 / SWG_PUBLISHED_LINK
+# (link dir), GFX / SWG_CODEX_GFXSET (graphics set), STUBS.
+if [ -n "${3:-}" ]; then LINK=$3; [ -n "${GFX:-}" ] || GFX=$(SWG_PUBLISHED_LINK=$3 python3 -I "$H/../pair.py" "$TREE" "$(basename "$SET")" | sed -n "s/^PAIR_GFXSET=//p" | tr -d "'")
+else
+  PAIR=$(python3 -I "$H/../pair.py" "$TREE" "$(basename "$SET")") || { echo "compile census: no verified published pair for $(basename "$TREE") (see pair.py message above)" >&2; exit 3; }
+  eval "$PAIR"; LINK=$PAIR_LINK; LINK_NOTE=$PAIR_NOTE; GFX=${GFX:-$PAIR_GFXSET}
 fi
 if [ -f "$LINK/link.map" ]; then        # live133 layout
   LINKMAP=$LINK/link.map; UNDEF=$LINK/undefined.txt; APP_SCRIPT=${APP_SCRIPT:-$M/app/build-app.sh}; UNITS_DEFAULT=""
@@ -39,32 +38,45 @@ NATIVE_SHA=${NATIVE_SHA:-$Q/desktop/memory64/production/cut2/src.sha}   # native
 NATIVE_SRC=${NATIVE_SRC:-${SWG_PORT_ROOT}/.src-trees/hd-cut-f53d6ec7/src}
 # HD base for the port-delta rule (rebase/PLAN.md section 6): the release cut, compared through R2's portdiff rules.
 PORT_BASE=${PORT_BASE:-$M/rebase/hd-cut-f53d6ec7}; PORTDIFF=${PORTDIFF:-$M/logs/hd-parity/rows/R2-game/portdiff.py}
-# Graphics/terrain/renderer: Codex live133/set1 (board 14:58, MANIFEST.sha256 70a7598d), built from the live132927
-# renderer, frozen132927/clean terrain and live133/base1 clientGraphics (132927 tree). The member->source list and the
-# override units (base1/graphics + clean/src per source.plan) are generated into work/ (set1 is sealed, has no paths).
+# Graphics/terrain/renderer sources per known Codex graphics set (member -> source list and override units are generated
+# into work/, the sets are sealed and carry no paths file):
+#  live133/set1 (MANIFEST 70a7598d): live132927 renderer, frozen132927/clean terrain, live133/base1 clientGraphics.
+#  freeze44/p11/set3 (MANIFEST 7e449899): set1 with Graphics.o replaced by planet/cursor64/132927 (graphics/linux/Graphics.cpp).
+# Any other graphics set is refused: its member->source mapping is unknown.
 L133=${L133:-$Q/desktop/memory64/production/live133}
-GFX=${GFX:-$L133/set1}
+GFX=${GFX:-$L133/set1}; GFX=$(realpath "$GFX")
 RENDERER=${RENDERER:-$Q/presence/surface92/live132927}
 RENDERER_A=${RENDERER_A:-$GFX/screen1/libswg_webgl.a}
 DPVS=${DPVS:-$GFX/dpvs5/dpvs.a}
 SHADER=${SHADER:-$GFX/shader1/libswg_shader.a}
 TERRAIN=${TERRAIN:-$Q/naboo/terrain64/frozen132927}
 GFX_PATHS=${GFX_PATHS:-}; UNITS=${UNITS:-$UNITS_DEFAULT}
-if [ "$GFX" = "$L133/set1" ]; then
-  echo "70a7598d883a88e5f2522eb08aef4c1deb84dd4568347e6e693ab063cae9df5a  $GFX/MANIFEST.sha256" | sha256sum -c --status
-  (cd "$GFX" && sha256sum -c --status MANIFEST.sha256)
-  W=$H/work/live133-set1-70a7598d; rm -rf "$W"; mkdir -p "$W/units"
+P11S3=${P11S3:-$Q/desktop/freeze44/p11/set3}; CUR64=${CUR64:-$Q/planet/cursor64/132927}
+case "$GFX" in
+  "$(realpath "$L133/set1")") GKIND=set1; GPIN=70a7598d883a88e5f2522eb08aef4c1deb84dd4568347e6e693ab063cae9df5a ;;
+  "$(realpath "$P11S3" 2>/dev/null)") GKIND=set3; GPIN=7e4498992678ff34b533d8cdc70760bb403b97cc71273ab2cbbf7ecd1c180167 ;;
+  *) echo "compile census: graphics set $GFX is not a known Codex set (live133/set1, freeze44/p11/set3); refusing" >&2; exit 3 ;;
+esac
+STUBS=${STUBS:-$([ -f "$GFX/required" ] && echo "$GFX/required" || echo "$M/app/graphics-stub64/symbols.txt")}
+echo "compile census: graphics $GKIND $GFX, stubs $STUBS" >&2
+if true; then
+  echo "$GPIN  $GFX/MANIFEST.sha256" | sha256sum -c --status || { echo "compile census: $GFX MANIFEST.sha256 is not $GPIN" >&2; exit 3; }
+  (cd "$GFX" && sha256sum -c --status MANIFEST.sha256) || { echo "compile census: $GFX archives do not verify" >&2; exit 3; }
+  W=$H/work/$GKIND-${GPIN:0:8}; rm -rf "$W"; mkdir -p "$W/units"
   { sed -E 's|^[0-9a-f]{64}  .*/\.src-trees/[^/]+/||' "$L133/base1/sources.sha"
     echo engine/client/library/clientGraphics/src/linux/Graphics.cpp
     cat "$TERRAIN/set/paths"; } > "$W/paths"
-  ln -s "$L133/base1/graphics/linux/Graphics.cpp" "$W/units/Graphics.cpp"
+  if [ $GKIND = set3 ]; then   # the one member set3 changes: Graphics.o must be cursor64's object, then its source applies
+    ar=${AR:-$HOME/emsdk/upstream/bin/llvm-ar}; mkdir -p "$W/x"; (cd "$W/x" && "$ar" x "$GFX/clientGraphics.a" Graphics.o)
+    cmp -s "$W/x/Graphics.o" "$CUR64/Graphics.o" || { echo "compile census: set3 Graphics.o != $CUR64/Graphics.o" >&2; exit 3; }
+    rm -rf "$W/x"; ln -s "$CUR64/graphics/linux/Graphics.cpp" "$W/units/Graphics.cpp"
+  else ln -s "$L133/base1/graphics/linux/Graphics.cpp" "$W/units/Graphics.cpp"; fi
   ln -s "$L133/base1/graphics/shared/RenderWorldCommander.cpp" "$W/units/RenderWorldCommander.cpp"
   while read -r h rel _; do q=$TERRAIN/clean/src/$rel; echo "$h  $q" | sha256sum -c --status; ln -s "$q" "$W/units/$(basename "$rel")"
   done < "$TERRAIN/clean/source.plan"
   [ -n "$UNITS_DEFAULT" ] && for f in "$UNITS_DEFAULT"/*.cpp; do [ -e "$W/units/$(basename "$f")" ] || ln -s "$f" "$W/units/"; done
   GFX_PATHS=${GFX_PATHS:-$W/paths}; UNITS=$W/units
 fi
-STUBS=${STUBS:-$M/app/graphics-stub64/symbols.txt}
 python3 -I "$H/tu_diff.py" --tree "$TREE" --native-log "$NATIVE_LOG" --native-sha "$NATIVE_SHA" --native-src "$NATIVE_SRC" --port-base "$PORT_BASE" --portdiff "$PORTDIFF" \
   --set "$SET" --gfx "$GFX" --renderer "$RENDERER" --renderer-archive "$RENDERER_A" --gfx-paths "$GFX_PATHS" --dpvs "$DPVS" --app-script "$APP_SCRIPT" --units "$UNITS" \
   --linkmap "$LINKMAP" --stubs "$STUBS" --exclude "$M/EXCLUDE" --master "$M" --out "$H" | tee "$H/counts.txt"

@@ -61,6 +61,16 @@ fi
 parity="parity ratchet: not run"
 if [ -n "$W" ] && [ "${SWG_PARITY:-1}" != 0 ]; then
   rows=$(./run-row-checks.sh "$tree" "$SWG_BLD/lib")   # per-row checks first: the ratchet reads their check.log
+  # SWG_PREPUBLISH="<command>": runs after the row checks/prove and BEFORE the ratchet (the compile census's pair.py needs
+  # the candidate's app link), with SWG_CANDIDATE_SET=<the prove snapshot of these archives, flywheel/sets/...>, e.g.
+  # logs/integrator-prepublish.sh (strict app link + release strings + required tests). Nonzero: nothing is published.
+  if [ -n "${SWG_PREPUBLISH:-}" ]; then
+    csha=$( (cd $SWG_BLD/lib && sha256sum *.a) | sha256sum | cut -c1-12); cset=$M/flywheel/sets/$(basename $tree)-$csha
+    [ -d "$cset" ] || { echo "prepublish: no prove snapshot $cset; not publishing"; exit 1; }
+    echo "prepublish: $SWG_PREPUBLISH (candidate $cset)"
+    SWG_CANDIDATE_SET=$cset bash -c "$SWG_PREPUBLISH" || { echo "prepublish check failed; not publishing"; exit 1; }
+    prepub="prepublish: passed ($SWG_PREPUBLISH)"
+  fi
   logs/hd-parity/ratchet.sh "$tree" ${SWG_PARITY_INSTALL:+"$SWG_PARITY_INSTALL"} > logs/hd-parity/last-build-all.log 2>&1; prc=$?
   case $prc in 0) parity="parity ratchet: ok";; 1) parity="parity ratchet: FAIL (open player-visible rows rose or an owner was lost)";;
     2) parity="parity ratchet: census unavailable";; *) parity="parity ratchet: error $prc";; esac
@@ -74,15 +84,7 @@ fi
 stamp=$(date +%Y%m%d-%H%M%S)${CORE:+-core}; S=build/sets$W/$stamp; mkdir -p $S
 if [ -n "$ONLY" ]; then for a in $(awk '{print $2}' $prev/MANIFEST.sha256); do [ "$a" = libstlport.a ] && cp -p $SWG_STLPORT_LIB $S/ || cp -p $SWG_BLD/lib/$a $S/; done
 else cp -p $SWG_BLD/lib/*.a $SWG_STLPORT_LIB $S/; fi
-{ echo "tree=$(basename $tree)"; echo "flags=$SWG_FLAGS_FILE"; echo "flags_sha=$(sha256sum $SWG_FLAGS_FILE|cut -d' ' -f1)"; [ -n "$W" ] && echo "variant=wasm64 (MEMORY64, LP64)"; [ -n "$W" ] && echo "$gate"; [ -n "$W" ] && echo "$parity"; [ -n "$partial" ] && echo "$partial"; echo "CXXFLAGS=$CXXFLAGS"; } > $S/BUILDINFO
+{ echo "tree=$(basename $tree)"; echo "flags=$SWG_FLAGS_FILE"; echo "flags_sha=$(sha256sum $SWG_FLAGS_FILE|cut -d' ' -f1)"; [ -n "$W" ] && echo "variant=wasm64 (MEMORY64, LP64)"; [ -n "$W" ] && echo "$gate"; [ -n "$W" ] && echo "$parity"; [ -n "$partial" ] && echo "$partial"; [ -n "${prepub:-}" ] && echo "$prepub"; echo "CXXFLAGS=$CXXFLAGS"; } > $S/BUILDINFO
 (cd $S && sha256sum *.a > MANIFEST.sha256)
-# SWG_PREPUBLISH="<command>" (wasm64): run before the set goes live, with SWG_CANDIDATE_SET=<this set dir> (e.g. a
-# strict app link + release-strings gate). Nonzero: the candidate is moved to build/sets64/.rejected-<stamp>, nothing
-# is published and build/current64 is unchanged.
-if [ -n "$W" ] && [ -n "${SWG_PREPUBLISH:-}" ]; then
-  echo "prepublish: $SWG_PREPUBLISH"
-  SWG_CANDIDATE_SET=$(readlink -f $S) bash -c "$SWG_PREPUBLISH" || { mv $S build/sets$W/.rejected-$stamp; echo "prepublish check failed; not publishing (build/sets$W/.rejected-$stamp)"; exit 1; }
-  echo "prepublish: passed" >> $S/BUILDINFO
-fi
 chmod -R a-w $S
 touch $tree/.pin-published$W-$stamp; ln -sfn sets$W/$stamp build/current$W; echo "PUBLISHED $S"

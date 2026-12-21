@@ -20,6 +20,10 @@ def check(ok, what):
     n += 1; fails += 0 if ok else 1
     print(("ok   " if ok else "BAD  ") + what)
 def read(p): return open(p, errors="replace").read() if os.path.isfile(p) else ""
+# The tree run-row-checks.sh passes (argv[1]). miles_parity64 / clientaudio_archive_decode64 (prove runner audioparity) and
+# audio_speaker_device_test (runner app) count only from flywheel/prove.sh's harvest, stamped with that tree.
+TREE = os.path.basename(os.path.realpath(sys.argv[1])) if len(sys.argv) > 1 else None
+def stamped(t): return TREE is None or re.match(r"# flywheel-proof tree=%s " % re.escape(TREE), t) is not None
 
 out = subprocess.run([NM, "--format=just-symbols", "-u", A], capture_output=True, text=True).stdout.split()
 defined = subprocess.run([NM, "--format=just-symbols", "--defined-only", A], capture_output=True, text=True).stdout.split()
@@ -33,14 +37,18 @@ bad = sorted({s for s in out if s not in defined and re.search(r"DirectSound|sf_
 check(not bad, "no DirectSound / libsndfile / miles-pipe reference in clientAudio.a: %s" % bad)
 
 mp = read(M + "/logs/wasm64-tests/miles_parity64.log")
-check(re.search(r"host x64 vs wasm64: \d+ renders, 0 differ", mp) is not None, "GameAudio renders bit-identical on host x64 and wasm64")
+check(re.search(r"host x64 vs wasm64: \d+ renders, 0 differ", mp) is not None and stamped(mp),
+      "GameAudio renders bit-identical on host x64 and wasm64 (miles_parity64, stamped tree %s)" % TREE)
 check(re.search(r"scenes vs mss32.dll captures: 0 of \d+ out of tolerance", mp) is not None and
       re.search(r"speaker configurations vs mss32.dll captures: 0 of \d+ out of tolerance", mp) is not None,
       "GameAudio vs the game's mss32.dll captures within tolerance (2D/3D/reverb scenes and every speaker configuration)")
 for name, pat in (("clientaudio_archive_decode64", r"clientaudio_archive_decode64: (\d+) checks, 0 failures"),
                   ("worklet_speaker_test", r"worklet_speaker_test: \d+ checks, 0 failures"),
                   ("audio_speaker_device_test", r"audio_speaker_device_test: \d+ checks, 0 failures")):
-    t = read(M + "/logs/wasm64-tests/%s.log" % name) or read(M + "/logs/wasm64-tests/%s.out" % name)
-    check(re.search(pat, t) is not None, "%s passes" % name)
+    if name == "worklet_speaker_test":   # browser test (muted chromium-automation): not a prove runner, read as P2 leaves it
+        t = read(M + "/logs/wasm64-tests/%s.log" % name); fresh = True
+    else:                                 # prove-harvested: .log (audioparity) / .out (app), stamped with the tree
+        t = read(M + "/logs/wasm64-tests/%s.%s" % (name, "log" if name == "clientaudio_archive_decode64" else "out")); fresh = stamped(t)
+    check(re.search(pat, t) is not None and fresh, "%s passes%s" % (name, "" if name == "worklet_speaker_test" else " (stamped tree %s)" % TREE))
 print("clientaudio_miles_replaced: %d checks, %d failures" % (n, fails))
 sys.exit(1 if fails else 0)

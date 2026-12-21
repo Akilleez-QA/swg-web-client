@@ -275,7 +275,12 @@ addToLibrary({
       if (!state.tracking) return;
       state.ops.push([op, what]);
       // One transaction per main-loop turn, like IDBFS autoPersist: a burst of writes is one flush.
-      if (state.db && !state.timer && !state.flushing) state.timer = setTimeout(() => SWGUSERFS.flushState(state), 0);
+      if (!state.flushing) SWGUSERFS.schedule(state);
+    },
+
+    // A timer-started flush has no caller to report to; its failure is already logged by flushState.
+    schedule(state) {
+      if (state.db && !state.timer && state.ops.length) state.timer = setTimeout(() => SWGUSERFS.flushState(state).catch(() => {}), 0);
     },
 
     flushState(state) {
@@ -316,6 +321,10 @@ addToLibrary({
         if (state.ops.length) return SWGUSERFS.flushState(state);
       }, e => {
         state.flushing = null;
+        // Ops queued while this transaction ran were left for its completion (queue() starts no timer during a
+        // flush): start their own flush, or they wait for an unrelated later write. The failed batch is not
+        // retried (a persistent IndexedDB failure would loop).
+        SWGUSERFS.schedule(state);
         err('[userfs] ' + state.namespace + ': ' + e);
         throw e;
       });

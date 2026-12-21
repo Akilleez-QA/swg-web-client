@@ -1208,6 +1208,18 @@ int PASCAL swg_ws_select(int, fd_set *readfds, fd_set *writefds, fd_set *exceptf
 		writeIn = *writefds;
 	if (exceptfds)
 		exceptIn = *exceptfds;
+	// s_lock is released while waiting: a socket closed meanwhile and its handle reused by socket() is not the
+	// socket select() was given. Remember each entry's generation (all valid: checked above under the same lock)
+	// and treat a changed one as closed (WSAENOTSOCK), as before the reuse.
+	int gens[3][FD_SETSIZE];
+	fd_set const *ins[3] = { readfds ? &readIn : 0, writefds ? &writeIn : 0, exceptfds ? &exceptIn : 0 };
+	for (int j = 0; j < 3; ++j)
+		if (ins[j])
+			for (u_int i = 0; i < ins[j]->fd_count; ++i)
+			{
+				int slot;
+				gens[j][i] = aload(&lookup(ins[j]->fd_array[i], slot)->gen);
+			}
 	for (;;)
 	{
 		int const seen = aload(&s_wake);
@@ -1220,7 +1232,7 @@ int PASCAL swg_ws_select(int, fd_set *readfds, fd_set *writefds, fd_set *exceptf
 			{
 				int slot;
 				Socket *k = lookup(writeIn.fd_array[i], slot);
-				if (!k)
+				if (!k || aload(&k->gen) != gens[1][i])
 					return fail(WSAENOTSOCK);
 				if (!k->stream)
 					writefds->fd_array[writable++] = writeIn.fd_array[i];
@@ -1230,7 +1242,7 @@ int PASCAL swg_ws_select(int, fd_set *readfds, fd_set *writefds, fd_set *exceptf
 			{
 				int slot;
 				Socket *k = lookup(exceptIn.fd_array[i], slot);
-				if (!k)
+				if (!k || aload(&k->gen) != gens[2][i])
 					return fail(WSAENOTSOCK);
 				settleConnect(*k);
 				if (k->stream && k->connState == C_FAILED)
@@ -1243,7 +1255,7 @@ int PASCAL swg_ws_select(int, fd_set *readfds, fd_set *writefds, fd_set *exceptf
 			{
 				int slot;
 				Socket *k = lookup(readIn.fd_array[i], slot);
-				if (!k)
+				if (!k || aload(&k->gen) != gens[0][i])
 					return fail(WSAENOTSOCK);
 				if (aload(&k->queuedCount) > 0)
 					readfds->fd_array[out++] = readIn.fd_array[i];

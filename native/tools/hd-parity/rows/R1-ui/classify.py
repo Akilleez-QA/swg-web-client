@@ -28,6 +28,8 @@ Q = os.path.expandvars('${SWG_LAB}/evidence/akhd-stack/pass44/wasm/qualification
 SPEC = os.path.expandvars('${SWG_NEXTGEN_SRC}')
 TUDIFF = os.path.join(M, 'logs/hd-parity/compile/tu-diff.tsv')
 NSHA = os.path.join(Q, 'desktop/reference/enhanced/src.sha')
+# native HD 7e1a2185 source (the oracle cut): a hd-rebase row is compared against it once the freeze compiles HD code
+HDSRC = os.path.join(M, '.src-trees/hd-cut-f53d6ec7/src')
 SCOPE = re.compile(r'^(external/3rd/library/ui/|engine/client/library/clientUserInterface/|'
                    r'game/client/library/swgClientUserInterface/|nextgen/UiNextGenHooks/NextGenOptionsBridge\.cpp$)')
 CLOSED = {'compiled'}
@@ -45,11 +47,17 @@ P11 = {
     'external/3rd/library/ui/src/win32/UIClipboard.cpp': 'OpenClipboard/GetClipboardData/SetClipboardData (Win32User.cpp)',
     'external/3rd/library/ui/src/win32/UIMessage.cpp': 'GetAsyncKeyState/GetSystemMetrics(SM_SWAPBUTTON) (Win32User.cpp)',
     'engine/client/library/clientUserInterface/src/shared/core/IMEManager.cpp':
-        'Imm32 via WasmImm32.cpp -> library_swg_win32.js; ImmGetCandidateListW returns 0, ImmAssociateContext no-op',
+        'Imm32 via WasmImm32.cpp -> Win32User swg_win32_imm_* (imm32_test 106/0: contexts, composition, candidate list, NI_*, CPS_*)',
 }
 KEEP_OPEN = {  # source class is closable but runtime behaviour differs from native: stays open
     'engine/client/library/clientUserInterface/src/shared/core/IMEManager.cpp':
-        'IME candidate list unsupported in the browser Imm32 shim (native shows the candidate window)',
+        ('one open question: on ImmNotifyIME(NI_COMPOSITIONSTR, CPS_CANCEL) (IMEManager::ClearCompositionString) the port '
+         'sends WM_IME_COMPOSITION(lParam 0) then WM_IME_ENDCOMPOSITION; Wine builtin ime.c:726-730 sends only ENDCOMPOSITION. '
+         'IMEManager HandleIMEComposition(0) sets s_ignoreNextBackspace/s_ignoreNextEscape, so the next Backspace/Escape differs '
+         'if the MS IMEs do not send it. Missing: the message sequence of a real Windows MS-IME on CPS_CANCEL (no Windows host here). '
+         'Covered/inert: every other imm32 use (imm32_test 106/0); ImmSetCompositionStringW(SCS_SETSTR) is unreachable '
+         '(IMEManager::ResendCharacter needs UIText/UITextbox::ConsumeNextCharacter(), which nothing in the HD source calls); '
+         'ImmReleaseContext return discarded at all 16 sites; IMEManager never calls ImmSetConversionStatus. Source vs HD: abi-only (pin)'),
 }
 
 
@@ -107,18 +115,28 @@ def pch_only(p):
     return all(not l.split('//')[0].strip() or l.split('//')[0].strip().startswith('#') for l in body.splitlines())
 
 
-def classify(row, tree, nsha, pins):
-    """Return (class, evidence, wasm_sha)."""
+def classify(row, tree, nsha, pins, nat=None):
+    """Return (class, evidence, wasm_sha). nat: the native file to compare with (default: upstream SPEC)."""
     p, status = row['native_path'], row['status']
-    nat = os.path.join(SPEC, p)
+    nat = nat or os.path.join(SPEC, p)
     if not os.path.isfile(nat):
         return 'behaviour', 'native source missing from spec', ''
     nh = nsha.get(p)
     if row.get('hd_delta') == 'absent' or (nh and nh != sha(nat)):
+        # P3 sweep 21 Dec: once the freeze compiles the HD file, diff the compiled TU against the native HD
+        # 7e1a2185 file itself (hd-cut-f53d6ec7, verified against the HD hash); same normalizer and exact-sha pins.
+        hd = os.path.join(HDSRC, p)
+        if nh and os.path.isfile(hd) and sha(hd) == nh:
+            hc, hev, ws = classify(dict(row, hd_delta='n/a'), tree, {}, pins, hd)
+            if hc in ('identical', 'abi-only'):
+                return hc, f'vs native HD 7e1a2185 ({os.path.relpath(hd, M)}, = HD hash): {hev}', ws
+            hd_note = f'; vs HD 7e1a2185: {hc} ({hev})'
+        else:
+            hd_note = ''
         sub = dict(row, hd_delta='n/a')
         pc, pev, ws = classify(sub, tree, {}, pins)
         return 'hd-rebase', ('HD overlay 7e1a2185 changes this file; wasm64 compiles pre-HD upstream; '
-                             f'port diff vs upstream: {pc} ({pev})'), ws
+                             f'port diff vs upstream: {pc} ({pev})' + hd_note), ws
     ev = []
     if status == 'excluded':
         return ('pch-only', 'native unit has only #include/#pragma lines', '') if pch_only(nat) else \
@@ -152,10 +170,10 @@ def classify(row, tree, nsha, pins):
             return 'abi-only', '; '.join(ev), ws
     except ValueError as e:
         ev.append(f'normalizer: {e}')
-    pin = pins.get(p)
-    if pin and pin['native_sha256'] == ns and pin['wasm_sha256'] == ws:
-        ev.append('reviewed pin: ' + pin['note'])
-        return pin['class'], '; '.join(ev), ws
+    for pin in pins.get(p, []):
+        if pin['native_sha256'] == ns and pin['wasm_sha256'] == ws:
+            ev.append('reviewed pin: ' + pin['note'])
+            return pin['class'], '; '.join(ev), ws
     ev.append(f'unreviewed diff (native {ns[:12]}, wasm {ws[:12]})')
     return 'behaviour', '; '.join(ev), ws
 
@@ -169,7 +187,9 @@ def main():
     for l in open(NSHA):
         h, _, q = l.rstrip('\n').partition('  ')
         nsha[q[4:] if q.startswith('src/') else q] = h
-    pins = {r['native_path']: r for r in read_tsv(os.path.join(HERE, 'pins.tsv'))}
+    pins = {}
+    for r in read_tsv(os.path.join(HERE, 'pins.tsv')):
+        pins.setdefault(r['native_path'], []).append(r)
     seen, mine = {}, []
     for r in read_tsv(TUDIFF):
         rid = make_id(r, seen)

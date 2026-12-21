@@ -554,33 +554,29 @@ def patch_rows(label, diff_text, scope, own_hint=None):
             'upstream: %s | ours: %s' % (short(h['minus'], 110) or '(nothing)', short(h['plus'], 110) or '(nothing)'), scope)
 
 # ---------------------------------------------------------------- graphics stub symbols
-# Published link (2026-12-21, Unowned-2; inputs only): the stub/provider attribution reads the app the integrator links
-# for the tree's published set, app/build64-live133-<set>/app (link.map, undefined.txt), and the live133/setN graphics
-# archives that link pulled in. No matching link -> newest live133 link (LINK MISMATCH note); none -> the old
-# app/build64/app link with the frozen104314/window104314/memory64-104314 archives.
-def tree_set():
-    for base in sorted([os.path.join(M, 'build/sets64', d) for d in os.listdir(os.path.join(M, 'build/sets64'))], reverse=True) + \
-                sorted([os.path.join(M, 'flywheel/sets', d) for d in (os.listdir(os.path.join(M, 'flywheel/sets')) if os.path.isdir(os.path.join(M, 'flywheel/sets')) else [])], reverse=True):
-        if ('tree=' + os.path.basename(TREE)) in (read(os.path.join(base, 'BUILDINFO')) or '').splitlines(): return os.path.basename(base)
-    return ''
-def published_link():
-    if os.environ.get('SWG_PUBLISHED_LINK'): return os.environ['SWG_PUBLISHED_LINK'], ''
-    st = tree_set(); links = sorted(d for d in os.listdir(os.path.join(M, 'app')) if d.startswith('build64-live133-')
-                                    and os.path.isfile(os.path.join(M, 'app', d, 'app/link.map')))
-    for d in reversed(links):
-        n = d[len('build64-live133-'):]
-        if st and n in (st, st.split('-', 1)[-1]): return os.path.join(M, 'app', d, 'app'), ''
-    if links: return os.path.join(M, 'app', links[-1], 'app'), 'LINK MISMATCH: no build64-live133 link for set %s; using %s' % (st or '(none)', links[-1])
-    return os.path.join(M, 'app/build64/app'), 'no live133 link; using the old app/build64/app link'
-LINK, LINK_NOTE = published_link()
+# Published link and graphics set (2026-12-21, Unowned-2; inputs only): resolved by ../pair.py from what the published
+# app actually linked (pairing file, else the app dir named for the tree's set or the tree: build64-live133-<set>,
+# web64-set3-<tree>.build, ...); the graphics set is the dir whose clientGraphics.a that link.map pulled (live133/set1,
+# freeze44/p11/set3, ...). pair.py refuses rather than fall back to a link of another set (exit 3 here too);
+# SWG_ALLOW_LINK_FALLBACK=1 audits an unpublished tree against the newest link (LINK MISMATCH). Overrides:
+# SWG_PUBLISHED_LINK, SWG_CODEX_GFXSET. The trapping-stub list is the set's `required` file when it has one.
+def published_pair():
+    p = subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pair.py'), TREE],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr + 'divergence census: no verified published pair for %s; refusing\n' % os.path.basename(TREE))
+        sys.exit(3)
+    import shlex
+    kv = {l.split('=', 1)[0]: (shlex.split(l.split('=', 1)[1]) or [''])[0] for l in p.stdout.splitlines() if '=' in l}
+    return kv.get('PAIR_LINK', ''), kv.get('PAIR_NOTE', ''), kv.get('PAIR_GFXSET', '')
+LINK, LINK_NOTE, GFXSET = published_pair()
 LINKMAP = read(os.path.join(LINK, 'link.map')) or ''
 UNDEF = set(l.strip() for l in (read(os.path.join(LINK, 'undefined.txt')) or '').splitlines() if l.strip())
 STUB_LINKED = set(re.findall(r'graphics-stub64/[^\s(]+\.a\([^)]*\):\(([^)\s]+)\)', LINKMAP))
-_gs = sorted(set(re.findall(r'/(desktop/memory64/production/live133/set\d+)/', LINKMAP)))
-GFXSET = os.environ.get('SWG_CODEX_GFXSET') or (os.path.join(Q, _gs[-1]) if _gs else '')
 
 def gfx_rows():
-    symf = os.path.join(M, 'app/graphics-stub64/symbols.txt')
+    symf = os.path.join(GFXSET, 'required') if GFXSET and os.path.isfile(os.path.join(GFXSET, 'required')) else \
+        os.path.join(M, 'app/graphics-stub64/symbols.txt')
     syms = [l.strip() for l in (read(symf) or '').splitlines() if l.strip()]
     if GFXSET:
         archives = [os.path.join(GFXSET, a) for a in ('clientGraphics.a', 'sharedTerrain.a', 'clientTerrain.a', 'clientParticle.a',

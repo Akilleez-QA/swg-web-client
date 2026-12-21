@@ -25,7 +25,26 @@ if [ -n "$LD" ]; then for w in $ROW_TESTS; do
   [ $rc = 0 ] || bad=$((bad + 1))
   printf '%s\t%s\t%s\n' "$w/run-tests" "$rc" "$(tail -1 $H/rows/$w/run-tests.out | tr '\t' ' ')" >> $out.tmp
 done; fi
-for c in $H/rows/*/run-check.sh $H/rows/*/run-checks.sh $H/rows/*/run.sh; do
+# Order: glob order (run-check.sh, then run-checks.sh, then run.sh), except that a worker listed in AFTER runs only once
+# every worker it reads a check.log from has run, so it never reads the previous pass's result. AFTER is
+# "worker:dep,dep ..." (P3-sweep's check_p3s.py reads UNOWNED2/, FU-files/ and P3-latent/check.log). Workers not listed
+# keep their glob position. A dependency that has no check script is ignored.
+AFTER=${ROW_CHECK_AFTER-"P3-sweep:UNOWNED2,FU-files,P3-latent"}
+CHECKS=(); for c in $H/rows/*/run-check.sh $H/rows/*/run-checks.sh $H/rows/*/run.sh; do [ -f "$c" ] && CHECKS+=("$c"); done
+wk() { basename "$(dirname "$1")"; }
+deps_of() { local e; for e in $AFTER; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}" | tr ',' ' '; done; }
+ORDERED=(); declare -A DONE=() HELD=() PLACED=()
+place() { local c=$1 w d ok h x; [ -n "${PLACED[$c]:-}" ] && return; w=$(wk "$c"); ok=1
+  for d in $(deps_of "$w"); do
+    for x in "${CHECKS[@]}"; do [ "$(wk "$x")" = "$d" ] && [ -z "${DONE[$d]:-}" ] && ok=0; done
+  done
+  if [ $ok = 1 ]; then ORDERED+=("$c"); DONE[$w]=1; PLACED[$c]=1; unset 'HELD[$c]'
+    for h in "${!HELD[@]}"; do place "$h"; done
+  else HELD[$c]=1; fi; }
+for c in "${CHECKS[@]}"; do place "$c"; done
+for h in "${!HELD[@]}"; do ORDERED+=("$h"); done   # a dependency cycle: run what is left rather than skip it
+[ -n "${ROW_CHECK_ORDER_ONLY:-}" ] && { rm -f $out.tmp; for c in "${ORDERED[@]}"; do echo "$(wk "$c")/$(basename "$c")"; done; exit 0; }
+for c in "${ORDERED[@]}"; do
   [ -f "$c" ] || continue; w=$(basename $(dirname $c)); n=$((n + 1))
   timeout 1800 bash "$c" "$T" > $(dirname $c)/run-check.out 2>&1; rc=$?
   [ $rc = 0 ] || bad=$((bad + 1))

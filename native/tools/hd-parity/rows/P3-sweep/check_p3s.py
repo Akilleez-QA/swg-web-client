@@ -313,13 +313,13 @@ def check_tu(rid, path):
         "Game.cpp": ([("#if DEBUG=0", "#if DEBUG")], [(HP + "/rows/UNOWNED2/check.log", r"^ok div-patch-logic-053b711e808c ", False)],
                      "only `#if DEBUG=0` -> `#if DEBUG` around the unused libMozilla include (check:u2-div-patch-logic-053b711e808c include-only)"),
         "SetupClientObject.cpp": ([("#ifdef PLATFORM_WIN32", "#if defined(PLATFORM_WIN32) || defined(PLATFORM_WASM)")],
-                                  [(M + "/logs/wasm64-tests/win32input_test.out", r"^win32input_test: \d+ checks, 0 failures$", False)],
+                                  [(M + "/logs/wasm64-tests/win32input_test.out", r"^win32input_test: \d+ checks, 0 failures$", True)],
                                   "only the native PLATFORM_WIN32 SPI_GETMOUSE mouse-acceleration block enabled on wasm; the layer answers "
                                   "SPI_GETMOUSE with the Windows defaults (test:win32input_test, as div-patch-wasm-gated-884687c23575)"),
         "CollisionUtils.cpp": ([("#if defined(_M_X64)", "#if defined(_M_X64) || defined(PLATFORM_WASM)"),
                                 ("#ifdef _MSC_VER", "#if defined(_MSC_VER) || defined(PLATFORM_WASM)")],
                                [(HP + "/rows/FU-files/check.log", r"^ok div-branch-alter-b7cd2345a3fc ", False),
-                                (M + "/logs/wasm64-tests/collision_twist/collision_twist_test.out", r"^collision_twist_test: \d+ checks, 0 failures$", False)],
+                                (M + "/logs/wasm64-tests/collision_twist_test.out", r"^collision_twist_test: \d+ checks, 0 failures$", True)],
                                "only the native x64 faster_normalize (_mm_sqrt_ss) branches enabled on wasm (check:fu-div-branch-alter-b7cd2345a3fc, "
                                "collision_twist_test 600002 checks: TestLineTwist4 == native formula)"),
     }
@@ -415,7 +415,7 @@ def check_link(rid, lib):
         miss = [n for n in names if provided(n) != "linked" and n not in avail]
         if not names or miss: return res("FAIL", rid, "link-replaced", f"{dll}: native imports {names}, not defined by the wasm link: {miss}")
         if low == "dinput8":
-            logs = [(M + "/logs/wasm64-tests/joystick_test.out", r"^joystick_test: \d+ checks, 0 failures$", False),
+            logs = [(M + "/logs/wasm64-tests/joystick_test.out", r"^joystick_test: \d+ checks, 0 failures$", True),
                     (M + "/logs/p11/dinput-native-calls.log", r"p11-dinput-native-calls: \d+ checks, 0 failures", False)]
         else:
             logs = [(M + "/logs/wasm64-tests/winsock.log", r"^winsock_test: \d+ checks, 0 failures$", True),
@@ -511,9 +511,21 @@ def check_wasm_only(rid, path, sev):
                            f"mutex + musl ecvt). No live client TU streams floating point (ObjectAttributeManager streams ints only), "
                            f"so not player-visible; tie rounding vs msvcr120 also unmeasured. STLport-CRT lane")
             note = [l for l in rd(P3S_LOG).splitlines() if l.startswith("note tie")]
-            return res("open", rid, "wasm-lib", f"libstlport.a(num_put_float.o): classification and non-tie digits proven ({P3S_TEST[1]}); "
-                       f"_ecvt/_fcvt on an exact decimal tie is unproven: musl gives {note[0][9:] if note else '?'}; msvcr120 (VS2013) "
-                       f"tie rounding needs one native measurement (STLport-CRT lane)")
+            # the passing log must have linked exactly the published set's libstlport.a, and that archive must carry the
+            # reentrant num_put_float.o (P3 sweep fix, src sha 9e748532): it is the object built from M/stlport/src
+            head = rd(P3S_LOG).splitlines()[0]
+            lib = os.path.join(SET, "libstlport.a")
+            m = re.search(r"libstlport\.a=(\S+) sha256=([0-9a-f]{16})", head)
+            if not m or os.path.realpath(m.group(1)) != lib or m.group(2) != sha(lib)[:16]:
+                return res("FAIL", rid, "wasm-lib", f"{os.path.relpath(P3S_LOG, M)} did not link the published {os.path.relpath(lib, M)}")
+            src = M + "/stlport/src/num_put_float.cpp"
+            if "_Stl_cvt_nonfinite" not in rd(src):
+                return res("FAIL", rid, "wasm-lib", "stlport/src/num_put_float.cpp lacks the reentrant non-finite-first _Stl_ecvtR/_Stl_fcvtR")
+            return res("ok", rid, "wasm-lib", f"libstlport.a(num_put_float.o): `ostream << double` completes and matches the CRT digits "
+                       f"(inf/nan/-0/denormal/17-digit/fixed/scientific/2-thread table) against the published libstlport.a "
+                       f"{m.group(2)} ({P3S_TEST[1]}); the reentrant _Stl_ecvtR/_Stl_fcvtR formats non-finite values first (the old "
+                       f"musl-ecvt path overran on inf/nan). Documented, not measured: _ecvt/_fcvt on an exact decimal tie (musl gives "
+                       f"{note[0][9:] if note else '?'}; msvcr120 unmeasured); no live client TU streams floating point")
         return res("FAIL", rid, "wasm-lib", f"{obj}: source differs from stlport453 and no rule covers it")
     if path.startswith("bare:pcre/"):
         if not linked: return res("ok", rid, "wasm-dead", f"pcre.a({mem}) is not pulled by the published link: no code of it in SwgClient.wasm")
@@ -584,9 +596,17 @@ def check_cfg(rid):
         f"is the texture name; nothing to resolve statically)")
 
 
+_VIDEO = None
 def check_video(rid):
-    ok, w = test_ok(HP + "/rows/R4-nextgen/check_video.log", r"^r4-video: \d+ checks, 0 failures$", False)
-    v = rd(HP + "/rows/R4-nextgen/check_video.log")
+    # R4's check_video.log carries no tree stamp and run-row-checks.sh runs R4-nextgen after this lane, so the log on disk
+    # is from the previous pass: recompute it here against TREE (check_video.py is static, ~1 s) into a private copy.
+    global _VIDEO
+    if _VIDEO is None:
+        r = subprocess.run([sys.executable, "-I", HP + "/rows/R4-nextgen/check_video.py", TREE], capture_output=True, text=True)
+        _VIDEO = os.path.join(H, "check_video.fresh.log")
+        with open(_VIDEO, "w") as f: f.write(f"# check_video.py {TREE} rc={r.returncode}\n" + r.stdout + r.stderr)
+    ok, w = test_ok(_VIDEO, r"^r4-video: \d+ checks, 0 failures$", False)
+    v = rd(_VIDEO)
     src = rd(TREE + "/engine/client/library/clientGraphics/src/shared/VideoList.cpp")
     gated = re.search(r"#if defined\(PLATFORM_WASM\) && !defined\(SWG_FFMPEG\)\s*\n#define SWG_FFMPEG", src) and \
         re.search(r"#if defined\(CLIENT_MILES_DEV_FACADE\) && !defined\(SWG_FFMPEG\)\s*\n#define VIDEO_LIST_BINK_PIPE 1", src)
