@@ -42,6 +42,23 @@ frames even if the image looks unchanged. An increase in `failed` indicates disp
 A flat count alone cannot distinguish a paused producer, a graphics error, a busy transfer
 or context loss. The counters do not measure GPU frame time or loading completion.
 
+For a repeatable check, record `[Date.now(), globalThis.__swgScreenSnapshot?.()]`
+every five seconds during confirmed, uninterrupted gameplay on the same page.
+Save the pairs as one JSON array. Start after loading and keep the window size fixed.
+Pass only this array to the checker. It needs no account, network or image data.
+
+```sh
+node tools/check-native-presentation.mjs < samples.json
+```
+
+An advancing window needs at least 15 seconds of samples, with gaps of at most
+7.5 seconds. A count that stays flat for 10 seconds fails even if later samples
+advance. A new display error, detachment, restart, resize or counter reset also
+fails the window. Exit code 0 means frames advanced, 1 means the check did not pass,
+and 2 means the input could not be read as JSON within 1 MiB. These thresholds
+are for spotting stalls. A moving counter says nothing about the scene's contents,
+the GPU frame rate or visual parity.
+
 ## Refresh local HD resources
 
 To retain a reviewed UI, appearance and texture selection while refreshing an HD install,

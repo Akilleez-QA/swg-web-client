@@ -1,0 +1,80 @@
+// Progress in a confirmed, continuously running gameplay window. The caller
+// supplies the window. No access to the page, gateway or underlying frames.
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { screenSnapshot } from '../public/native/boot.mjs';
+
+const limit = 2 ** 20;
+const minWindowMs = 15_000;
+const maxGapMs = 7_500;
+const stallMs = 10_000;
+
+function timestamp(value) {
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value ? ms : null;
+}
+
+// A counter reset or a change of bridge invalidates the window. A single
+// advancing sample after a long pause must not erase an earlier freeze.
+export function evaluatePresentation(samples) {
+  const hold = reason => ({ ok: false, reason });
+  if (!Array.isArray(samples) || !samples.length || samples.length > 10_000) return hold('samples');
+  let first, prev, prevTime, start, lastChange;
+  let longestFlatMs = 0, largestGapMs = 0;
+  for (const row of samples) {
+    if (!Array.isArray(row) || row.length !== 2) return hold('shape');
+    const time = timestamp(row[0]);
+    if (time === null || (prev && time <= prevTime)) return hold('time');
+    const s = screenSnapshot({ swgScreen: row[1] });
+    if (!s || !s.active || !s.shown || !s.width || !s.height) return hold('no-display');
+    if (!prev) {
+      first = s;
+      start = lastChange = time;
+    } else {
+      if (s.id !== first.id) return hold('restarted');
+      if (s.width !== first.width || s.height !== first.height) return hold('resized');
+      if (s.shown < prev.shown || s.failed < prev.failed || s.displayMs < prev.displayMs) return hold('reset');
+      largestGapMs = Math.max(largestGapMs, time - prevTime);
+      if (s.shown !== prev.shown) lastChange = time;
+      else longestFlatMs = Math.max(longestFlatMs, time - lastChange);
+    }
+    prevTime = time;
+    prev = s;
+  }
+  const durationMs = prevTime - start;
+  const shown = prev.shown - first.shown;
+  const failed = prev.failed - first.failed;
+  const reason = failed ? 'display-error'
+    : longestFlatMs >= stallMs ? 'stalled'
+    : largestGapMs > maxGapMs ? 'sparse'
+    : durationMs < minWindowMs || !shown ? 'insufficient'
+    : 'advancing';
+  return { ok: reason === 'advancing', reason, samples: samples.length,
+    durationMs, shown, failed, longestFlatMs, largestGapMs };
+}
+
+async function main() {
+  try {
+    let count = 0;
+    const chunks = [];
+    for await (const chunk of process.stdin) {
+      count += chunk.length;
+      if (count > limit) throw Error();
+      chunks.push(chunk);
+    }
+    const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const result = evaluatePresentation(input);
+    console.log(JSON.stringify(result));
+    return result.ok ? 0 : 1;
+  } catch {
+    // A parse error can include parts of the supplied recording.
+    console.error('Expected a JSON array of [timestamp, screen snapshot] pairs on stdin, up to 1 MiB.');
+    return 2;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main();
+}
