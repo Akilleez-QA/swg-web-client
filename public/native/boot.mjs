@@ -82,6 +82,7 @@ export function bindArchives(m, catalog, onTelemetry) {
   if (!p) throw Error('cannot stage native archive catalog');
   const isMemory64 = typeof p === 'bigint';
   try {
+    if (typeof p !== 'number' && typeof p !== 'bigint') throw Error('invalid native archive staging range');
     // Native calls retain their pointer type. Only the typed array needs a
     // Number offset, which must represent the entire allocation exactly.
     const base = Number(p);
@@ -108,7 +109,7 @@ export const hasArchiveExports = m => Boolean(m) && ['_swg_archive_add', '_swg_a
 async function getJson(url, headers = {}, inspect) {
   const r = await fetch(url, { mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', headers });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw Error(body.error || String(r.status));
+  if (!r.ok) throw Error((body && typeof body === 'object' && body.error) || String(r.status));
   inspect?.(r.headers);
   return body;
 }
@@ -178,10 +179,12 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
   };
 }
 
+const SAFE_ENTRY = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(?:mjs|js)$/;
+
 // The profile namespace selects both persistent filesystems. A missing or
 // mismatched value must never silently mount the shared fallback profile.
 export function checkLaunch(config) {
-  const { edition, profileNamespace, cfgs, args } = config ?? {};
+  const { edition, profileNamespace, cfgs, args, entry, present } = config ?? {};
   const hd = edition === 'hd';
   const allowed = ['client.cfg', 'login.cfg', 'live.cfg', 'preload.cfg', 'options.cfg', 'user.cfg'];
   if (hd) allowed.push('custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg');
@@ -196,8 +199,11 @@ export function checkLaunch(config) {
     }
     return true;
   };
-  if (!config?.ready || !/^[0-9a-f]{32}$/.test(config.bootId) || (!hd && edition !== 'historical') ||
+  if (!config?.ready || typeof config.bootId !== 'string' || !/^[0-9a-f]{32}$/.test(config.bootId) ||
+      (!hd && edition !== 'historical') || typeof profileNamespace !== 'string' ||
       !new RegExp('^swg-v1-' + edition + '-[0-9a-f]{12}$').test(profileNamespace) ||
+      (entry !== undefined && (typeof entry !== 'string' || !SAFE_ENTRY.test(entry) || entry.includes('..'))) ||
+      (present !== undefined && !SAFE_PRESENT.has(present)) ||
       !denseStrings(cfgs, n => allowed.includes(n)) || cfgs.length !== new Set(cfgs).size ||
       !denseStrings(args) || JSON.stringify(args) !== JSON.stringify(expected))
     throw Error('Invalid native selection. Reload the page.');
@@ -370,7 +376,7 @@ function setNativeStatus(status, text, state) {
 // Keep update messages out of the canvas. The headers carry no asset paths,
 // publisher URLs, raw errors or game-provided text.
 export function artworkNotice(config, headers) {
-  if (config.edition !== 'hd' || config.memory64 !== true) return '';
+  if (config?.edition !== 'hd' || config?.memory64 !== true) return '';
   const source = headers?.get?.('X-SWG-Artwork');
   const count = headers?.get?.('X-SWG-Artwork-Count');
   if (typeof count !== 'string' || !/^(0|[1-9][0-9]{0,3})$/.test(count) || Number(count) > 1024) return '';
@@ -384,38 +390,47 @@ export function artworkNotice(config, headers) {
 }
 
 const TERRAIN_CFG = 'hd_environment.cfg';
+const MAX_CFG = 1024 * 1024;
 
 async function readProfileBytes(response, maxBytes, message) {
   const lengthHeader = response.headers?.get?.('content-length');
+  const encoding = response.headers?.get?.('content-encoding');
+  let expectedLength = null;
   if (lengthHeader !== null && lengthHeader !== undefined) {
     if (!/^[0-9]+$/.test(lengthHeader) || Number(lengthHeader) > maxBytes) {
       try { await response.body?.cancel?.(); } catch {}
       throw Error(message);
     }
+    if (!encoding) expectedLength = Number(lengthHeader);
   }
   const reader = response.body?.getReader?.();
   if (!reader) {
     const data = new Uint8Array(await response.arrayBuffer());
-    if (data.length > maxBytes) throw Error(message);
+    if (data.length > maxBytes || (expectedLength !== null && data.length !== expectedLength)) throw Error(message);
     return data.slice();
   }
   const chunks = [];
   let total = 0;
+  let completed = false;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!(value instanceof Uint8Array)) throw Error(message);
-      total += value.byteLength;
-      if (total > maxBytes) {
-        try { await reader.cancel(); } catch {}
+      const step = await reader.read();
+      if (!step || typeof step !== 'object') throw Error(message);
+      const { done, value } = step;
+      if (done) { completed = true; break; }
+      if (!(value instanceof Uint8Array) || value.buffer?.detached || value.byteLength > maxBytes - total)
         throw Error(message);
-      }
-      chunks.push(value);
+      const copy = value.slice();
+      total += copy.byteLength;
+      chunks.push(copy);
     }
   } finally {
+    if (!completed) {
+      try { await reader.cancel(); } catch {}
+    }
     try { reader.releaseLock(); } catch {}
   }
+  if (expectedLength !== null && total !== expectedLength) throw Error(message);
   const out = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
@@ -444,7 +459,10 @@ async function chooseEnvironment(doc, config, catalog, notice) {
       if (!preset.length || preset.length > 1024 || preset.includes(0))
         throw Error('Invalid native terrain profile.');
       supported = r.headers?.get?.('X-SWG-Materials') === '1';
-    } else if (r.status !== 404) throw Error('Cannot confirm the current terrain profile. Reload the page.');
+    } else {
+      try { await r.body?.cancel?.(); } catch {}
+      if (r.status !== 404) throw Error('Cannot confirm the current terrain profile. Reload the page.');
+    }
   }
   enhanced.disabled = !preset;
   materials.disabled = !supported;
@@ -481,8 +499,10 @@ async function chooseEnvironment(doc, config, catalog, notice) {
   // Only retrieve the extended profile on explicit selection. Verify it
   // extends the same terrain bytes and contains only the approved switches.
   const r = await request('materials.cfg');
-  if (r.status !== 200 || r.headers?.get?.('X-SWG-Materials') !== '1')
+  if (r.status !== 200 || r.headers?.get?.('X-SWG-Materials') !== '1') {
+    try { await r.body?.cancel?.(); } catch {}
     throw Error('Cannot confirm the current HD materials profile. Reload the page.');
+  }
   const full = await readProfileBytes(r, 1024, 'Invalid native materials profile. Reload the page.');
   const suffix = new TextEncoder().encode([
     'remasterBump', 'remasterBrdf', 'remasterLighting', 'sceneRadiance',
@@ -509,11 +529,12 @@ export function screenSnapshot(module) {
     const active = own(state, 'active');
     const displayMs = own(state, 'displayMs');
     if (typeof active !== 'boolean' || !Number.isFinite(displayMs) || displayMs < 0) return null;
-    const stats = { active, displayMs: Math.round(displayMs) };
+    const displayMsRound = Math.round(displayMs);
+    const stats = { active, displayMs: displayMsRound === 0 ? 0 : displayMsRound };
     for (const key of ['id', 'shown', 'failed', 'width', 'height']) {
       const value = own(state, key);
       if (!Number.isSafeInteger(value) || value < 0) return null;
-      stats[key] = value;
+      stats[key] = value === 0 ? 0 : value;
     }
     return Object.freeze(stats);
   } catch { return null; }
@@ -543,8 +564,10 @@ export async function boot(doc = document) {
   const say = (text, state) => setNativeStatus(status, text + notice, state);
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated.');
   const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json'));
-  if (!config.ready) throw Error('Choose a game folder in the web client first.');
+  if (!config?.ready) throw Error('Choose a game folder in the web client first.');
   checkLaunch(config);
+  if (typeof config.entry !== 'string' || !SAFE_ENTRY.test(config.entry) || config.entry.includes('..'))
+    throw Error('Invalid native selection. Reload the page.');
   telemetry.setConfig(config);
   async function confirmSelection() {
     if (!sameLaunch(config, await getJson(BASE + 'config.json')))
@@ -579,6 +602,10 @@ export async function boot(doc = document) {
   let userProfile, haptics;
   const save = () => { try { userProfile?.flush(); } catch {} };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch {} };
+  const safeText = v => {
+    try { return typeof v === 'symbol' ? v.toString() : String(v); }
+    catch { return 'unknown error'; }
+  };
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: '00000409',
@@ -587,8 +614,8 @@ export async function boot(doc = document) {
     locateFile: f => BASE + f,
     print: t => console.log(t),
     printErr: t => console.error(t),
-    onExit: code => { stopHaptics(); save(); say('The native client exited (' + code + ').'); },
-    onAbort: what => { stopHaptics(); save(); say('The native client stopped: ' + what, 'error'); },
+    onExit: code => { stopHaptics(); save(); say('The native client exited (' + safeText(code) + ').'); },
+    onAbort: what => { stopHaptics(); save(); say('The native client stopped: ' + safeText(what), 'error'); },
   }));
   // With signature conversions the JS allocator may return a Number even
   // though the guest uses 64-bit addresses. Keep evidence from the binary.
@@ -610,8 +637,11 @@ export async function boot(doc = document) {
     for (const name of config.cfgs) {
       const r = await fetch(BASE + 'cfg/' + name, { redirect: 'error', mode: 'same-origin',
         credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } });
-      if (!r.ok) throw Error('Cannot read ' + name + ' (' + r.status + ').');
-      const data = new Uint8Array(await r.arrayBuffer());
+      if (r.status !== 200) {
+        try { await r.body?.cancel?.(); } catch {}
+        throw Error('Cannot read ' + name + ' (' + r.status + ').');
+      }
+      const data = await readProfileBytes(r, MAX_CFG, 'Cannot read ' + name + ' (invalid size).');
       inputs[name] = data;
       FS.writeFile('/swg/' + name, data);
     }
@@ -635,7 +665,6 @@ export async function boot(doc = document) {
   );
   haptics = createHapticsController();
   haptics.bindModuleHaptics(Module);
-  globalThis.addEventListener?.('pagehide', () => { stopHaptics(); save(); });
   if (catalog && adapter) {
     await telemetry.measure('archiveBindMs', () => bindArchives(Module, catalog, info => {
       telemetry.setMemory64(memory64 || info.memory64);
@@ -643,6 +672,7 @@ export async function boot(doc = document) {
     }));
   }
   await confirmSelection();
+  globalThis.addEventListener?.('pagehide', () => { stopHaptics(); save(); });
   if (!catalog || !adapter) {
     notice = catalog ? ' This build has no game archive adapter.' : ' No game archive catalog was supplied.';
     doc.title = 'SWG native client — game archives unavailable';
@@ -662,6 +692,6 @@ export async function boot(doc = document) {
 if (globalThis.document?.getElementById('status')) {
   boot().catch(error => {
     const status = document.getElementById('status');
-    setNativeStatus(status, String(error.message || error), 'error');
+    setNativeStatus(status, String(error?.message ?? error), 'error');
   });
 }

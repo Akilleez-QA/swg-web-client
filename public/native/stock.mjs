@@ -19,7 +19,8 @@ const enhancedTerrain = new Set([
 ].map(k => k.toLowerCase()));
 
 export function stockLines(text) {
-  return text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '').split(/\r\n?|\n/).map(s => s.trim())
+  return text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '').split(/\r\n?|\n/)
+    .map(s => s.trim().replace(/^(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)+/, '').trim())
     .filter(s => s && !/^(?:;|#|\/\/)/.test(s));
 }
 
@@ -52,7 +53,12 @@ export function filterStockConfig(name, text, overridden) {
   let section, corruptSection = false, changed = false;
   const selected = [];
   for (const rawLine of body.split(/\r\n?|\n/)) {
-    const line = rawLine.trim();
+    let line = rawLine.trim();
+    // JS trim() strips U+FEFF but not raw UTF-8 BOM bytes decoded as Latin-1.
+    if (line.startsWith('\xef\xbb\xbf')) {
+      line = line.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '').trimStart();
+      changed = true;
+    }
     if (!line || /^[;#]/.test(line)) continue;
     // Unlike '#' and ';', a leading '//' does not suppress directives, headers,
     // or assignments in the native parser. Track slash-prefixed headers and
@@ -76,7 +82,7 @@ export function filterStockConfig(name, text, overridden) {
       /^(\.include "(?:login|live|options|preload|user)\.cfg")(?:\s*(?:[#;]|\/\/).*)?$/.exec(line);
     if (include) {
       // The native include reader ignores a comment after the closing quote.
-      if (line.includes('&')) changed = true;
+      if (line.includes('&') || line.includes('\0')) changed = true;
       selected.push(include[1]);
       continue;
     }
@@ -85,8 +91,8 @@ export function filterStockConfig(name, text, overridden) {
     if (header) {
       section = header[1].trim();
       corruptSection = false;
-    } else if (line.startsWith('[') && line.includes('\0')) {
-      // Never leave the previous section active after a NUL-corrupted header.
+    } else if (line.startsWith('[')) {
+      // Never leave the previous section active after a malformed or unclosed header.
       section = '';
       corruptSection = true;
       changed = true;
@@ -131,7 +137,18 @@ export function filterStockConfig(name, text, overridden) {
 // Preserve every byte of an unchanged save. Decode Latin-1 directly because
 // browser TextDecoder aliases it to Windows-1252 and remaps bytes 80..9f.
 export function mapStockRestore(path, bytes) {
-  const name = path.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/, '').toLowerCase();
+  const parts = [];
+  let escaped = false;
+  for (const seg of path.replaceAll('\\', '/').split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (parts.length) parts.pop();
+      else escaped = true;
+      continue;
+    }
+    parts.push(seg);
+  }
+  const name = (escaped ? '../' : '') + parts.join('/').toLowerCase();
   if (!startup.has(name)) return bytes;
   let text = '';
   for (let i = 0; i < bytes.length; i += 8192)
