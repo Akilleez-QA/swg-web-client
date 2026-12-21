@@ -3,7 +3,8 @@
 This guide covers the local verification, shipping, pin-generation, and runtime contracts for the
 `Akilleez-QA/swg-web-client` 64-bit HD Remaster fork (50+ commits ahead of upstream
 `origin/main`). For the general `/native/` route design and display modes, see
-[NATIVE.md](NATIVE.md); for the `public/native/` module reference see
+[NATIVE.md](NATIVE.md); for the overall 64-bit topology see
+[ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the `public/native/` module reference see
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for test suites, CLI flags, exit codes, and benchmark
 figures see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
 
@@ -75,7 +76,7 @@ Both tools are strictly read-only:
 - `npm run native:bench` (`tools/native-bench.mjs`) runs a temporary synthetic `gateway()`
   micro-benchmark over loopback keep-alive (reference 512 KiB range read: `246.120 MB/s`,
   `1.353 ms` p50).
-- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 8
+- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 9
   `public/native/*.mjs` modules for `OWN` registration, browser-safe ESM compliance, dynamic
   import health, and `validateGraphV3()` verification. See
   [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for all flags and exit codes.
@@ -207,7 +208,7 @@ and `udp-relay-metrics.test.js`.
 
 Run `npm run native:modules` to audit all `public/native/*.mjs` modules, `npm run native:graph` to
 validate and summarize `public/native/render-graph-v4.mjs`, and see
-[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 158-suite command index.
+[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 170-suite command index.
 
 For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as
 documented in [NATIVE.md](NATIVE.md).

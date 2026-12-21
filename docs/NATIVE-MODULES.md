@@ -141,4 +141,4 @@ node --test --test-isolation=none \
   test/native-frustum-hiz-route.test.js
 ```
 
-For full gateway security, display contracts, and boot-sequence behavior, see `docs/NATIVE.md` and `lib/native-app.js`.
+For full gateway security, display contracts, and boot-sequence behavior, see `docs/NATIVE.md` and `lib/native-app.js`. For the overall 64-bit client topology, see [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md).
