@@ -221,6 +221,21 @@ HD shaders on the destination client. Missing members, invalid libraries
 and oversized selections leave the previous selection in place. A successful
 command replaces the whole selection. Reload the HD game tab to use it.
 
+### Index existing GitHub release files
+
+Use `tools/index-release-artwork.mjs` to describe selected files by
+archive name and byte range. It reads the same installed HD receipt.
+The result contains release metadata and per-file digests. It includes
+no artwork bytes, local paths or download links.
+
+```sh
+node tools/index-release-artwork.mjs --library "$SWG_HD_LIBRARY" texture/thed_column_2tone.dds > candidate.json
+```
+
+Keep the last working index until the command succeeds. Generate the
+candidate separately and check the tag and selected paths before publishing.
+A Starter receipt can only select Starter files.
+
 ### Prepare a static update folder
 
 Use a separate publisher app directory to stage the assets you intend to

@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+// Print a metadata-only selection from an installed HD release.
+// node tools/index-release-artwork.mjs --library /absolute/receipt.json texture/panel.dds
+import { createHash } from 'node:crypto';
+import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { openLibrary } from '../lib/hd-library.js';
+import { release } from '../lib/hd-release.js';
+import { checkArtwork } from '../lib/native-artwork.js';
+
+const member = /^(?:texture\/[a-z0-9_-]+\.dds|appearance\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.msh)$/;
+const maxFile = 4 * 1024 * 1024, maxTotal = 32 * 1024 * 1024;
+const usage = 'Use --library ABSOLUTE_RECEIPT FILE [FILE ...]';
+
+// A test may supply a miniature catalog. The CLI always uses the shipped one.
+export function indexReleaseArtwork({ library, names }, catalog = release) {
+  if (typeof library !== 'string' || !isAbsolute(library) ||
+      !Array.isArray(names) || !names.length || names.length > 1024) throw Error(usage);
+  if (new Set(names).size !== names.length ||
+      names.some(name => typeof name !== 'string' || name.length >= 260 || !member.test(name)))
+    throw Error('Use unique lowercase texture DDS or appearance MSH paths.');
+  const source = openLibrary(library, catalog);
+  if (!source) throw Error('Missing HD library receipt.');
+  const key = source.status.library === 'starter' ? 'starterTag' : 'tag';
+  const tag = catalog[key];
+  if (tag !== release[key]) throw Error('Unexpected release tag.');
+
+  let total = 0, stored = 0;
+  const files = [...names].sort().map(name => {
+    const info = source.memberInfo(name);
+    if (!info) throw Error('Missing from the installed HD library: ' + name);
+    const { archive, length: bytes, offset, packed, method } = info;
+    if (bytes < 36 || bytes > maxFile || packed < 1 || packed > maxFile ||
+        (total += bytes) > maxTotal || (stored += packed) > maxTotal)
+      throw Error('Artwork budget exceeded at ' + name);
+    const hit = source.read(name);
+    if (!hit || hit.archive !== archive || hit.bytes.length !== bytes)
+      throw Error('The HD library changed during indexing.');
+    checkArtwork(name, hit.bytes);
+    const sha256 = createHash('sha256').update(hit.bytes).digest('hex');
+    return { name, bytes, sha256, archive, offset, packed, method };
+  });
+  if (source.check()) throw Error('The HD library changed during indexing.');
+  const index = { version: 2, tag, files };
+  if (Buffer.byteLength(JSON.stringify(index)) > 524288) throw Error('Artwork index too large.');
+  return index;
+}
+
+if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  try {
+    const { values, positionals } = parseArgs({
+      options: { library: { type: 'string', multiple: true } }, allowPositionals: true,
+    });
+    if (values.library?.length !== 1) throw Error(usage);
+    const index = indexReleaseArtwork({ library: values.library[0], names: positionals });
+    process.stdout.write(JSON.stringify(index));
+  } catch (error) {
+    console.error(error.code || error instanceof SyntaxError ? 'Could not read the release or its arguments.' : error.message);
+    process.exitCode = 1;
+  }
+}
