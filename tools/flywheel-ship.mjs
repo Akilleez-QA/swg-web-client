@@ -45,6 +45,24 @@ function checkDestinations() {
   return origin ? 'no_push' : 'absent';
 }
 
+function checkedHead() {
+  if (run('git', ['status', '--porcelain']).stdout)
+    throw Error('Local edits appeared during publication. Keep the checkout clean and rerun.');
+  return run('git', ['rev-parse', 'HEAD']).stdout.trim();
+}
+
+function evaluate(retry) {
+  const head = checkedHead();
+  const result = run(process.execPath, ['tools/flywheel-eval.mjs'], { allowFail: true });
+  process.stdout.write(result.stdout || '');
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.status !== 0)
+    throw Error(`flywheel-eval failed${retry ? ' on retry' : ''} (${result.status}); nothing pushed.`);
+  if (checkedHead() !== head)
+    throw Error('HEAD changed during evaluation. Rerun with the new commit.');
+  return head;
+}
+
 function main() {
   const msg = parseMsg(process.argv.slice(2));
   const originState = checkDestinations();
@@ -75,17 +93,12 @@ function main() {
     rebased = true;
   }
 
-  // Run flywheel eval strictly CPU-only
-  const evalRes = run(process.execPath, ['tools/flywheel-eval.mjs'], { allowFail: true });
-  process.stdout.write(evalRes.stdout || '');
-  if (evalRes.stderr) process.stderr.write(evalRes.stderr);
-  if (evalRes.status !== 0) throw Error(`flywheel-eval failed (${evalRes.status}); nothing pushed.`);
-
   // Fast-forward push to fork/main and fork/hd-remaster-64bit (retry up to 3x on concurrent push)
   let attempts = 0;
   while (true) {
     attempts++;
-    const head = run('git', ['rev-parse', 'HEAD']).stdout.trim();
+    // Always push the evaluated object ID, including after a retry rebase.
+    const head = evaluate(attempts > 1);
     const short = head.slice(0, 7);
     run('git', ['branch', '-f', 'local/akilleez-flywheel', head]);
     checkDestinations();
@@ -107,10 +120,6 @@ function main() {
       throw Error(`Retry rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}`);
     }
     rebased = true;
-    const reEval = run(process.execPath, ['tools/flywheel-eval.mjs'], { allowFail: true });
-    process.stdout.write(reEval.stdout || '');
-    if (reEval.stderr) process.stderr.write(reEval.stderr);
-    if (reEval.status !== 0) throw Error(`flywheel-eval failed on retry (${reEval.status}); nothing pushed.`);
   }
 }
 

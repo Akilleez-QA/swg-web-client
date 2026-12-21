@@ -40,6 +40,7 @@ function resolveRealGit() {
 const REAL_GIT = resolveRealGit();
 
 const STUB_EVAL_SOURCE = `import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const logPath = process.env.SWG_SHIP_TEST_EVAL_LOG;
 const failFile = process.env.SWG_SHIP_TEST_EVAL_FAIL;
 if (logPath) {
@@ -56,6 +57,10 @@ if (logPath) {
 }
 if (failFile && existsSync(failFile)) {
   const mode = readFileSync(failFile, 'utf8').trim();
+  if (mode === 'commit' || (mode === 'retry-commit' && readFileSync(logPath, 'utf8').trim().split('\\n').length === 2)) {
+    execFileSync('git', ['commit', '--allow-empty', '-m', 'concurrent local commit']);
+  }
+  if (mode === 'edit') appendFileSync('README.md', 'in progress\\n');
   if (mode === 'always') {
     process.stdout.write('stub eval stdout: FAIL\\n');
     process.stderr.write('stub eval stderr: gate failed\\n');
@@ -593,5 +598,24 @@ test('secondary push URLs stop publication before a commit or evaluation', () =>
     assert.doesNotMatch(result.stderr, /example\.invalid/);
     assert.equal(runRealGit(h.repo, ['rev-parse', 'HEAD']), h.initialHead);
     assert.equal(readJsonLines(h.evalLog).length, 0);
+  }
+});
+
+test('an edit or a new local HEAD during evaluation never rides along on a push', () => {
+  for (const mode of ['edit', 'commit', 'retry-commit']) {
+    const retry = mode === 'retry-commit';
+    const h = createHarness({ withSibling: retry });
+    if (retry) writeFileSync(h.raceFile, '1');
+    writeFileSync(h.evalFail, mode);
+    writeFileSync(join(h.repo, 'feature.txt'), 'ready\n');
+    runRealGit(h.repo, ['add', '--', 'feature.txt']);
+    const result = h.runShip(['-m', 'ready change']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, mode === 'edit' ? /Local edits appeared/ : /HEAD changed during evaluation/);
+    assert.equal(readJsonLines(h.evalLog).length, retry ? 2 : 1);
+    assert.equal(readJsonLines(h.gitLog).filter(c => c.args[0] === 'push').length, retry ? 1 : 0);
+    assert.equal(getRef(h.bareFork, 'refs/heads/hd-remaster-64bit'), h.initialHead);
+    if (!retry) assert.equal(getRef(h.bareFork, 'refs/heads/main'), h.initialHead);
+    if (mode === 'edit') assert.match(readFileSync(join(h.repo, 'README.md'), 'utf8'), /in progress/);
   }
 });
