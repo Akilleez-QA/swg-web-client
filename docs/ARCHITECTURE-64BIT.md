@@ -283,7 +283,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
 | `npm run preview` | `node server.js --preview-only` | Offline server | Run the offline preview UI with `/native/` and `/udp` disabled. |
 | `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `370` unit and integration test suites. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `371` unit and integration test suites. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests` via `--test-concurrency=12`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Publish helper | Verify remotes, commit staged changes (`-m`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `Akilleez-QA/swg-web-client`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only | Run 7 health checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`, `trackedFiles`, `syntax`). |

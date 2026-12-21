@@ -242,7 +242,7 @@ and `udp-relay-metrics.test.js`.
 
 Run `npm run native:modules` to audit all `public/native/*.mjs` modules, `npm run native:graph` to
 validate and summarize `public/native/render-graph-v4.mjs`, and see
-[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 370-suite command index.
+[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 371-suite command index.
 
 For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as
 documented in [NATIVE.md](NATIVE.md).
