@@ -10,7 +10,7 @@ import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
 import { attachUdpRelay } from './lib/udp-relay.js';
-import { createNativeApp } from './lib/native-app.js';
+import { createNativeApp, nativeHeaders } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { previewScene } from './lib/scene.js';
 import { loadEditionSurveys,studyFor } from './lib/rori-editions.js';
@@ -149,7 +149,13 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(data));
     };
-    if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== local) return json(403, { error: 'origin' });
+    if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== local) {
+      const reqPath = (req.url ?? '').split('?')[0];
+      if (nativeRoute && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
+        for (const [k, v] of Object.entries(nativeHeaders(server.address().port))) res.setHeader(k, v);
+      }
+      return json(403, { error: 'origin' });
+    }
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     try {
