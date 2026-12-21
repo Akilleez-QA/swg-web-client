@@ -14,6 +14,7 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | Web Gamepad dual-rumble bridge (`Module.SWGHAPTICS`) | Imported by `boot.mjs` before `callMain()` | `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` | Imported by `boot.mjs` when `SWGUSERFS.attach` exists | `test/native-screenshots.test.js` |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
+| `public/native/stock.mjs` | `/native/native-stock.mjs` | Filters saved Historical preferences before native startup | Imported for Historical when the profile adapter is available | `test/native-profile-reserved.test.js` |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | `pbr_materials.json` validator and material profile resolver | Standalone helper | `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | WebGL2 render-graph texture-unit, UBO, and pass-DAG registry/validator (schema `2.0.0`) | Standalone helper | `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | WebGL2 render-graph v3 registry, VRAM budget tables, and DAG validator (schema `3.0.0`) | Standalone helper | `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` |
@@ -66,6 +67,12 @@ Maps OpenAL EFX reverb preset fields to WebAudio `ConvolverNode` wet/early/dry/l
   - Constants: `DEFAULT_PRESET_GAIN` (`0.32`), `DEFAULT_WET_BUS_CAP` (`1.0`), `FOOTSTEP_BUS_HEADROOM` (`0.8`)
   - Functions: `createFootstepResolver`, `mapEfxToWebAudio`, `normalizeTextureBasename`
 - **Tests:** `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js`, `test/flywheel-doctor.test.js`
+
+### `public/native/stock.mjs` — `/native/native-stock.mjs`
+
+Historical applies the same configuration filter to its initial files and saved preferences. The browser supplies `mapStockRestore` to adapters that support `mapRestoredFile`. Compatible adapters filter the launch copy in memory and preserve the saved bytes. HD continues to restore its own settings. A client built with an older adapter must be relinked for saved-file filtering.
+
+The module exports `stockLines`, `filterStockConfig` and `mapStockRestore`. See `test/native-profile-reserved.test.js` and `test/native-historical-edge.test.js`.
 
 ### `public/native/pbr-profile.mjs` — `/native/native-pbr-profile.mjs`
 

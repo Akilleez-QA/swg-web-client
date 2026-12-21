@@ -132,8 +132,11 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
     const options = { mountpoint: '/swg', namespace: ns, inputs };
     // Reserved names may be staged this launch, but never replace those
     // inputs with a prior save from the profile. Keep HD options writable.
-    if (config.edition === 'historical')
+    if (config.edition === 'historical') {
       options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'];
+      const { mapStockRestore } = await import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs');
+      options.mapRestoredFile = mapStockRestore;
+    }
     if (config.edition === 'hd') options.ignoredRootNames = ['historical.cfg'];
     await Module.SWGUSERFS.attach(options);
     if (typeof screenshots?.attachToUserFs === 'function') {

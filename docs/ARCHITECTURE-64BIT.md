@@ -152,6 +152,7 @@ total) and audited by `npm run native:modules`.
 | `public/native/boot.mjs` | `/native/native-boot.mjs` | 17,908 B | 8 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, allow-listed `globalThis.__swgBootTelemetry` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 31,985 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 6,594 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
+| `public/native/stock.mjs` | `/native/native-stock.mjs` | 2,490 B | 3 | Applies the same Historical settings policy to installed and restored configuration files. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 24,586 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 23,219 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 77,994 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
