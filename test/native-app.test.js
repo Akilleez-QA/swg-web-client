@@ -282,6 +282,43 @@ test('parseRange handles explicit, open and suffix ranges', () => {
   for (const bad of ['bytes=10-', 'bytes=4-2', 'bytes=-0', 'bytes=-', 'items=1-2', 'bytes=1-2,3-4']) assert.equal(parseRange(bad, 10), null, bad);
 });
 
+test('parseRange rejects non-safe-integer and negative lengths while preserving length 0', () => {
+  const headers = [undefined, null, 'bytes=0-10', 'bytes=0-', 'bytes=-5'];
+  const invalidLengths = [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -1,
+    -100,
+    1.5,
+    0.1,
+    Number.MAX_SAFE_INTEGER + 1,
+    Number.MIN_SAFE_INTEGER,
+    undefined,
+    null,
+    '10',
+    10n,
+    {},
+  ];
+  for (const length of invalidLengths) {
+    for (const header of headers) {
+      assert.equal(parseRange(header, length), null, `header=${String(header)} length=${String(length)}`);
+    }
+  }
+  assert.deepEqual(parseRange(undefined, 0), { start: 0, end: -1, partial: false });
+  assert.deepEqual(parseRange(null, 0), { start: 0, end: -1, partial: false });
+  assert.equal(parseRange('bytes=0-0', 0), null);
+  assert.equal(parseRange('bytes=0-', 0), null);
+  assert.equal(parseRange('bytes=-1', 0), null);
+  assert.deepEqual(parseRange(null, Number.MAX_SAFE_INTEGER), { start: 0, end: Number.MAX_SAFE_INTEGER - 1, partial: false });
+  assert.deepEqual(parseRange('bytes=0-10', Number.MAX_SAFE_INTEGER), { start: 0, end: 10, partial: true });
+  assert.deepEqual(parseRange('bytes=-5', Number.MAX_SAFE_INTEGER), {
+    start: Number.MAX_SAFE_INTEGER - 5,
+    end: Number.MAX_SAFE_INTEGER - 1,
+    partial: true,
+  });
+});
+
 test('boot binds a sealed catalog exactly once before main', () => {
   const heap = new Uint8Array(4096), added = [];
   let sealed = false;

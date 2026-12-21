@@ -753,17 +753,13 @@ test('parseRange deterministic seeded PRNG fuzz (260 cases) + negative/NaN lengt
   assert.equal(parseRange('bytes=-5', -1), null);
   assert.equal(parseRange('bytes=0-', -1), null);
   assert.equal(parseRange('bytes=0-10', -Infinity), null);
-  assert.deepEqual(parseRange('bytes=0-10', Infinity), { start: 0, end: 10, partial: true });
-
-  // NaN length does not throw; documents current unguarded comparison behavior.
-  const nanExplicit = parseRange('bytes=0-10', Number.NaN);
-  assert.equal(nanExplicit.start, 0);
-  assert.ok(Number.isNaN(nanExplicit.end));
-  assert.equal(nanExplicit.partial, true);
-  const nanSuffix = parseRange('bytes=-5', Number.NaN);
-  assert.ok(Number.isNaN(nanSuffix.start));
-  assert.ok(Number.isNaN(nanSuffix.end));
-  assert.deepEqual(parseRange(null, Number.NaN), { start: 0, end: Number.NaN, partial: false });
+  assert.equal(parseRange('bytes=0-10', Infinity), null);
+  assert.equal(parseRange('bytes=0-10', Number.NaN), null);
+  assert.equal(parseRange('bytes=-5', Number.NaN), null);
+  assert.equal(parseRange(null, Number.NaN), null);
+  assert.equal(parseRange('bytes=0-10', 1.5), null);
+  assert.equal(parseRange('bytes=0-10', Number.MAX_SAFE_INTEGER + 1), null);
+  assert.equal(parseRange('bytes=0-10', undefined), null);
 
   // Exact 15-digit vs 16-digit boundary in parseRange.
   assert.deepEqual(parseRange('bytes=0-999999999999999', 100), { start: 0, end: 99, partial: true });
