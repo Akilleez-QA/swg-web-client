@@ -21,11 +21,11 @@ const enhancedTerrain = new Set([
 const leadingInvisible = /^(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+/;
 const stripInvisibleEdges = s => stripFilterTrailing(s.replace(leadingInvisible, ''), false);
 const leadingFilterInvisible = /^(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0])+/;
-function stripFilterTrailing(s, rawUtf8 = true, keyPunct = false) {
+function stripFilterTrailing(s, rawUtf8 = true, keyPunct = false, trailingDot = false) {
   let end = s.length;
   while (end > 0) {
     const c = s.charCodeAt(end - 1);
-    if (keyPunct && (c === 0x22 || c === 0x27 || c === 0x2e)) {
+    if ((keyPunct && (c === 0x22 || c === 0x27 || c === 0x2e)) || (trailingDot && c === 0x2e)) {
       end--;
     } else if (c === 0x20 || c === 0x09 || c === 0x0b || c === 0x0c || c === 0x85 || c === 0xa0 ||
         c === 0xfeff || c === 0x200b || c === 0x200c || c === 0x200d || c === 0x2060) {
@@ -222,7 +222,7 @@ export function mapStockRestore(path, bytes) {
   let escaped = false;
   for (const rawSeg of path.replaceAll('\\', '/').split('/')) {
     let seg = stripFilterEdges(rawSeg);
-    if (seg && seg !== '.' && seg !== '..' && /[^.]/.test(seg)) seg = seg.replace(/\.+$/, '');
+    if (seg && seg !== '.' && seg !== '..' && /[^.]/.test(seg)) seg = stripFilterTrailing(seg, true, false, true);
     if (!seg || seg === '.') continue;
     if (seg === '..') {
       if (parts.length) parts.pop();
