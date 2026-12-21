@@ -1,0 +1,311 @@
+# Native HTTP & WebSocket API Contract
+
+Concise reference for the opt-in native WebAssembly client routes (`/native`, `/native/*`) and the UDP-over-WebSocket relay (`/udp`) served by `swg-web-client`.
+
+Related docs: [NATIVE.md](NATIVE.md), [NATIVE-MODULES.md](NATIVE-MODULES.md), [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md), [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
+
+Source of truth: [server.js](../server.js), [native-app.js](../lib/native-app.js), [native-historical.js](../lib/native-historical.js), [udp-relay.js](../lib/udp-relay.js), and [native-api-schemas.test.js](../test/native-api-schemas.test.js).
+
+## Activation & Availability
+
+| Feature | Gate | When disabled |
+|---|---|---|
+| `/native`, `/native/*` | `--native-app <dir>` or `SWG_NATIVE_APP`, and **not** `--preview-only` | Standard gateway `404` JSON `{ "error": "missing" }` without COOP/COEP headers |
+| `/udp` WebSocket relay | Always attached unless `--preview-only` | Upgrade not handled by `attachUdpRelay` |
+| Coverage capture | `--native-coverage <watch.json>` (requires native app, not `--preview-only`) | Off; adds **no** HTTP or WebSocket fields |
+
+The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `config.webPort`). `SWG_NATIVE_PRESENT` selects `canvas` (default) or `draw`; any other value throws at startup.
+
+## Security Checks & Response Headers
+
+Every `/native` and `/native/*` request passes the gateway check first, then the native route handler check:
+
+1. **Loopback & Host:** `req.socket.remoteAddress === '127.0.0.1'`, `req.socket.localAddress === '127.0.0.1'`, and `Host === 127.0.0.1:<port>`.
+2. **Origin:** if present, `Origin === http://127.0.0.1:<port>`.
+3. **Fetch Metadata:** if present, `Sec-Fetch-Site === 'same-origin'`, except `GET /native/` which also permits `Sec-Fetch-Site: none`.
+4. **Method:** `GET` only; other methods return `405 { "error": "method" }`.
+
+Failure of checks 1–3 returns `403 { "error": "origin" }` with native security headers attached (even when rejected early in [server.js](../server.js)).
+
+All `/native` and `/native/*` responses carry these headers from `nativeHeaders(port)`:
+
+| Header | Value |
+|---|---|
+| `Cross-Origin-Opener-Policy` | `same-origin` |
+| `Cross-Origin-Embedder-Policy` | `require-corp` |
+| `Cross-Origin-Resource-Policy` | `same-origin` |
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:<port> wss://127.0.0.1:<port>; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `Cache-Control` | `private, no-store` |
+
+JSON responses use `Content-Type: application/json` and `Content-Length`. No endpoint ever returns host filesystem paths, backslashes, or sidecar files (`indices.json`, `loose.json`).
+
+## Route Summary
+
+Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
+
+| Route | Status codes | `Content-Type` | Purpose |
+|---|---|---|---|
+| `GET /native` | `308` | `text/plain` | Redirects via `Location: /native/` (empty body) |
+| `GET /native/` | `200`, `403`, `405` | `text/html; charset=utf-8` | Serves [index.html](../public/native/index.html) (`#canvas`, hidden `#draw`, `#status`) |
+| `GET /native/native-*.mjs` | `200`, `403`, `405` | `text/javascript` | Built-in ES modules from `OWN` allow-list |
+| `GET /native/native.css` | `200`, `403`, `405` | `text/css` | Page stylesheet [native.css](../public/native/native.css) |
+| `GET /native/config.json` | `200`, `403`, `405`, `409` | `application/json` | Committing launch config (mints/rotates `bootId`) |
+| `GET /native/status.json` | `200`, `403`, `405`, `409` | `application/json` | Read-only launch metadata (never rotates `bootId`) |
+| `GET /native/udp-stats.json` | `200`, `403`, `405` | `application/json` | Sanitized live UDP relay counters |
+| `GET /native/<app-file>` | `200`, `403`, `404`, `405` | `text/javascript` or `application/wasm` | Startup-scanned Emscripten files from `SWG_NATIVE_APP` |
+| `GET /native/cfg/<name>` | `200`, `206`, `403`, `404`, `405`, `409`, `416` | `text/plain; charset=utf-8` | Snapshot config file (≤ 1 MiB, single `Range`) |
+| `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot `409`) | Pinned archive catalog with random 32-hex IDs |
+| `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
+| `GET /native/<other>` | `404` | `application/json` | `{ "error": "missing" }` |
+| `WS /udp` | `101`, `400`, `403`, `404` | Binary RFC 6455 frames | Loopback/RFC 1918 UDPv4 datagram relay |
+
+## Built-in Assets (`OWN` Allow-List)
+
+`OWN` in [native-app.js](../lib/native-app.js) maps exact route filenames to `public/native/` sources and takes precedence over `SWG_NATIVE_APP` scanning:
+
+| Route | Source | `Content-Type` |
+|---|---|---|
+| `/native/native-audio-zones.mjs` | [audio-zones.mjs](../public/native/audio-zones.mjs) | `text/javascript` |
+| `/native/native-boot.mjs` | [boot.mjs](../public/native/boot.mjs) | `text/javascript` |
+| `/native/native-frustum-hiz-cull.mjs` | [frustum-hiz-cull.mjs](../public/native/frustum-hiz-cull.mjs) | `text/javascript` |
+| `/native/native-haptics.mjs` | [haptics.mjs](../public/native/haptics.mjs) | `text/javascript` |
+| `/native/native-pbr-profile.mjs` | [pbr-profile.mjs](../public/native/pbr-profile.mjs) | `text/javascript` |
+| `/native/native-render-graph-slots.mjs` | [render-graph-slots.mjs](../public/native/render-graph-slots.mjs) | `text/javascript` |
+| `/native/native-render-graph-v3.mjs` | [render-graph-v3.mjs](../public/native/render-graph-v3.mjs) | `text/javascript` |
+| `/native/native-render-graph-v4.mjs` | [render-graph-v4.mjs](../public/native/render-graph-v4.mjs) | `text/javascript` |
+| `/native/native-screenshots.mjs` | [screenshots.mjs](../public/native/screenshots.mjs) | `text/javascript` |
+| `/native/native.css` | [native.css](../public/native/native.css) | `text/css` |
+
+See [NATIVE-MODULES.md](NATIVE-MODULES.md) for exported symbols and module APIs.
+
+## Emscripten App Files (`/native/<app-file>`)
+
+At startup, `scanApp(appDir)` performs a one-level directory scan:
+
+- Accepts **regular files only** (no subdirectories, no symlinks at open time via `O_NOFOLLOW`).
+- Name must match `/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(mjs|js|wasm)$/` and must not appear in `OWN`.
+- MIME types: `.mjs` and `.js` → `text/javascript`; `.wasm` → `application/wasm`.
+- The configured entry module (default `SwgClient.mjs`) must exist at startup.
+- Sidecars `indices.json` and `loose.json` are excluded from the allow-list.
+- Responses stream with `200` and `Content-Length: info.size` (0-byte files end immediately). Missing or non-regular files at request time return `404 { "error": "missing" }`.
+
+## JSON Endpoints
+
+All three JSON status/config endpoints enforce exact key sets (zero extra fields).
+
+### `GET /native/config.json`
+
+Commits the current launch snapshot and mints a new 128-bit hex `bootId` whenever the snapshot fingerprint changes (`sha256(JSON.stringify([profileNamespace, args, cfgs.map(k => [k, sha256(bytes)])]))`).
+
+**Pre-boot (`ready: false`) — exact 3 keys (`200`):**
+
+```json
+{
+  "ready": false,
+  "edition": null,
+  "profileNamespace": null
+}
+```
+
+**Ready (`ready: true`) — exact 10 keys (`200`):**
+
+| Key | Type / Bounds | Notes |
+|---|---|---|
+| `ready` | `true` | Boolean |
+| `edition` | `"historical"` \| `"hd"` | Derived from `GameFiles.status()` (`hd` if `'hd'`, else `'historical'`) |
+| `entry` | `string` | Matches `/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(?:mjs\|js)$/` (default `"SwgClient.mjs"`) |
+| `present` | `"canvas"` \| `"draw"` | From `SWG_NATIVE_PRESENT` |
+| `cfgs` | `string[]` (≥ 1) | Unique names from the launch snapshot; see `/native/cfg/<name>` |
+| `args` | `string[]` (≥ 1) | `["--"]` (+ `"@historical.cfg"` if present) for historical; `["--", "@custom.cfg", "@remaster_gfx.cfg"]` (+ `"@nextgen.cfg"` if present) for HD |
+| `profileNamespace` | `string` | Matches `^swg-v1-(historical\|hd)-[0-9a-f]{12}$` (hash prefix of resolved folder path; never exposes the path) |
+| `udp` | `string` | Exact `"ws://127.0.0.1:<port>/udp"` |
+| `archives` | `boolean` | `true` if `indices.json` (or `pins` option) is loaded |
+| `bootId` | `string` | 32 lowercase hex chars (`randomBytes(16)`) |
+
+**Errors:** `409 { "error": "selection" }` if reading the selected folder or building the snapshot fails (e.g., folder disappeared, symlinked/unreadable cfg, or invalid stock mount table in [native-historical.js](../lib/native-historical.js)).
+
+### `GET /native/status.json`
+
+Read-only launch metadata (`commit: false`). **Never** creates or rotates `bootId`. Always returns exact 9 keys (`200`):
+
+| Key | Pre-boot (`ready: false`) | Ready (`ready: true`) |
+|---|---|---|
+| `ready` | `false` | `true` |
+| `edition` | `null` | `"historical"` \| `"hd"` |
+| `entry` | Entry filename | Entry filename |
+| `present` | `"canvas"` \| `"draw"` | `"canvas"` \| `"draw"` |
+| `cfgs` | `[]` | Same as `config.json` |
+| `args` | `[]` | Same as `config.json` |
+| `profileNamespace` | `null` | Same as `config.json` |
+| `archivesConfigured` | `boolean` (maps from `config.archives`) | `boolean` |
+| `udp` | `"ws://127.0.0.1:<port>/udp"` | `"ws://127.0.0.1:<port>/udp"` |
+
+`bootId` and `archives` are never present on `status.json`. **Errors:** `409 { "error": "selection" }` on snapshot read error.
+
+### `GET /native/udp-stats.json`
+
+Always returns `200` with exact 7 non-negative safe integer keys (`Number.isSafeInteger(v) && v >= 0`; invalid, negative, fractional, `NaN`, or missing values normalize to `0`, and extra fields are stripped):
+
+| Key | Meaning |
+|---|---|
+| `activeSessions` | Currently open `/udp` WebSocket relay sessions |
+| `packetsIn` | Client → UDPv4 datagrams sent |
+| `packetsOut` | UDPv4 → client datagrams relayed |
+| `bytesIn` | Client → UDPv4 payload bytes (excludes 6-byte address header) |
+| `bytesOut` | UDPv4 → client payload bytes (excludes 6-byte address header) |
+| `droppedPackets` | Dropped binary frames (truncated, disallowed IP, port `0`, or WS backpressure > 4 MiB) |
+| `rejectedOrigins` | `/udp` upgrades rejected with `403` (bad peer, `Host`, or `Origin`) |
+
+Reading `udp-stats.json` never touches game selection or rotates `bootId`.
+
+## Config Snapshot Endpoint (`/native/cfg/<name>`)
+
+Serves approved loose config files captured into the launch snapshot (`MAX_CFG = 1048576` bytes / 1 MiB per file).
+
+- **Allow-listed names:**
+  - Stock: `client.cfg`, `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`
+  - HD: `custom.cfg`, `remaster_gfx.cfg`, `nextgen.cfg` (note: `nextgen.cfg` is excluded from historical snapshots)
+  - Generated (historical only): `historical.cfg` (built by [native-historical.js](../lib/native-historical.js) from validated stock mounts and unambiguous display keys)
+- Any other name returns `404 { "error": "missing" }`.
+- Files larger than 1 MiB or non-regular files (including symlinks) are skipped during snapshot capture and therefore return `404 { "error": "missing" }`.
+- **Optional header `X-SWG-Boot`:**
+  - Omitted: calls `startup(chosen)` to ensure a current snapshot exists.
+  - Present: checks the already-active `packet`; returns `409 { "error": "selection" }` if no packet exists or `packet.bootId !== id`.
+- **`Range` header (`parseRange`):**
+  - Omitted: `200` full body, `Accept-Ranges: bytes`.
+  - Single range `bytes=a-b`, `bytes=a-`, or `bytes=-n` (each digit field `0..15` digits, not both empty, suffix `n > 0`, resolved `start <= end` and `start < length`): `206` with `Accept-Ranges: bytes` and `Content-Range: bytes <start>-<end>/<length>`.
+  - Malformed or unsatisfiable range (including any `Range` header on a 0-byte file): `416`, `text/plain`, empty body, `Content-Range: bytes */<length>`.
+- **Other errors:** `409 { "error": "gameFiles" }` if no game folder is selected.
+
+## Archive Protocol (`/native/archive/*`)
+
+Both archive endpoints **require** the request header:
+
+```text
+X-SWG-Archive: range-v1
+```
+
+Missing or mismatched `X-SWG-Archive` returns `403`, `Content-Type: application/octet-stream`, empty body.
+
+### `GET /native/archive/manifest`
+
+Builds (or reuses) the pinned catalog for the active game folder and edition (`historical` includes `stock` pins only; `hd` includes `stock`, `source`, `hd` pins plus optional `loose.json`; `buildCatalog` also accepts `source` for `stock` + `source`).
+
+- **Headers:** requires `X-SWG-Archive: range-v1`. Optional `X-SWG-Boot` must equal the active `packet.bootId` if supplied.
+- **Disallowed header:** any `Range` header returns `416` (`application/octet-stream`, empty body).
+- **Success (`200`, `application/json`):**
+
+```json
+{
+  "version": 1,
+  "edition": "hd",
+  "files": [
+    { "name": "sku0_client.toc", "id": "0123456789abcdef0123456789abcdef", "bytes": 1024, "priority": 0 }
+  ],
+  "loose": [
+    { "name": "defaultLights.iff", "id": "fedcba9876543210fedcba9876543210", "bytes": 24 }
+  ]
+}
+```
+
+- `loose` is omitted when empty (and never emitted for `historical`).
+- **Schema & bounds:**
+
+| Field / Sidecar | Constraints |
+|---|---|
+| `version` | Literal `1` |
+| `edition` | `"historical"` \| `"source"` \| `"hd"` |
+| `files` | `1..512` rows; unique `name` matching `/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre\|toc)$/` (no `..`); unique `id` (`[0-9a-f]{32}`); `bytes` integer `36..2147483647`; `priority` `null` or integer `0..99` |
+| `indices.json` pin sidecar | Regular non-symlink file, `1..524288` bytes; `role` in `["stock","source","hd"]`; `head` integer `1..min(bytes, 16777216)` (16 MiB); `sha256` 64 lowercase hex; optional `indexHash` 64 lowercase hex (index block `<= 8388608` bytes / 8 MiB) |
+| `loose` (HD only) | `1..1024` rows from optional `loose.json` (`1..524288` bytes); strictly ascending unique `name` (`< 260` chars); unique `id` (`[0-9a-f]{32}`); cumulative `bytes <= 33554432` (32 MiB) |
+| Fixed HD root `loose` sizes | `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`) |
+| Fixed HD shader `loose` sizes | `shaders_nextgen/gl07_parity/fullscreen_quad_vs30.cso` (`344`), `ssao_fast_ps30.cso` (`8540`), `aces_colorgrade_ps30.cso` (`8992`); verified for SM3.0 magic (`0xfffe0300` VS / `0xffff0300` PS) and end token `0xffff` |
+| Other `loose` sizes | Allow-listed subdirectories/extensions (`ui/`, `object/`, `datatables/`, `string/`, `appearance/`, `clientdata/`, `customization/`, `misc/`, `shader/`, `texture/`); `bytes` integer `36..4194304` (4 MiB) |
+
+- **Errors:**
+  - `403` (`application/octet-stream`, empty): missing/wrong `X-SWG-Archive`.
+  - `416` (`application/octet-stream`, empty): `Range` header present.
+  - `409` JSON `{ "error": "gameFiles" }`: no game folder selected.
+  - `503` JSON `{ "error": "noCatalog" }`: `indices.json` absent.
+  - `409` JSON `{ "error": "archives" }`: pin/loose validation, symlink check, size, or SHA-256 verification failed.
+  - `409` (`application/octet-stream`, empty): `X-SWG-Boot` mismatch.
+
+### `GET /native/archive/<id>`
+
+Reads one explicit byte slice from a cataloged archive or HD loose resource.
+
+- **Headers:** requires `X-SWG-Archive: range-v1` and a strict `Range` matching `/^bytes=(\d{1,10})-(\d{1,10})$/`.
+- **Bounds:** `a <= b`, `b < entry.length`, and `b - a < 524288` (`MAX_RANGE = 524288`, so response length is `1..524288` bytes / ≤ 512 KiB). Open-ended (`a-`) and suffix (`-n`) ranges are rejected.
+- **Identity check:** each read uses `O_NOFOLLOW` and verifies `dev:ino:size:mtimeNs:ctimeNs` via `lstat`/`fstat` before and after reading, plus checks that the active game selection has not changed.
+- **Success (`206`, `application/octet-stream`):**
+  - `Accept-Ranges: bytes`
+  - `Content-Range: bytes <a>-<b>/<entry.length>`
+  - `Content-Length: <b - a + 1>`
+- **Errors (all `application/octet-stream`, empty body):**
+  - `403`: missing/wrong `X-SWG-Archive`.
+  - `409`: no game folder selected, file changed/unreadable during read, or selection changed mid-read.
+  - `404`: `id` is not 32 lowercase hex chars or not in the current catalog (e.g., stale ID after folder/edition change).
+  - `416`: missing/invalid/oversized/out-of-bounds `Range`; includes `Content-Range: bytes */<entry.length>`.
+
+## WebSocket UDP Relay (`/udp`)
+
+Bridges the native client's SOE UDPv4 socket seam (`sendto`/`recvfrom`) over one RFC 6455 WebSocket per UDP4 socket (`bind(0, '0.0.0.0')`, `TCP_NODELAY` enabled).
+
+### Upgrade Handshake
+
+1. **Path:** `new URL(req.url, 'http://127.0.0.1:<port>').pathname === '/udp'` (query string permitted; `/udp/`, `/UDP`, `/udp2` fail with `404`).
+2. **Origin/Host/Loopback:** `remoteAddress === '127.0.0.1'`, `Host === 127.0.0.1:<port>`, and `Origin === http://127.0.0.1:<port>` (exact case/port match; missing, empty, `null`, `localhost`, IPv6 loopback, trailing slash, or duplicate `Origin` fails with `403` and increments `rejectedOrigins`).
+3. **WebSocket headers:** non-empty `Sec-WebSocket-Key` and `Upgrade` matching `'websocket'` case-insensitively (otherwise `400`; does not increment `rejectedOrigins`).
+4. **Reject wire format:** `HTTP/1.1 <code> Forbidden\r\nConnection: close\r\n\r\n` (note the literal `Forbidden` reason phrase is emitted for `404`, `403`, and `400`).
+5. **Accept (`101`):** `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: <base64(sha1(key + 258EAFA5-E914-47DA-95CA-C5AB0DC85B11))>\r\n\r\n`.
+
+### Binary Frame Format
+
+Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endian address header followed by the raw UDP payload:
+
+```text
++------------------+------------------+---------------------------+
+| IPv4 (4 bytes)   | Port (uint16 BE) | UDP payload (0..65507 B)  |
++------------------+------------------+---------------------------+
+  offset 0..3        offset 4..5        offset 6..N
+```
+
+- **Client → Server:** destination IPv4 + port. Frames **must** be masked (unmasked closes the socket).
+- **Server → Client:** source IPv4 + port (`rinfo.address`, `rinfo.port`). Frames are unmasked.
+
+### Bounds, Opcodes & Error Semantics
+
+| Condition | Behavior | Counter effect |
+|---|---|---|
+| `MAX_DATAGRAM` payload | `65507` bytes (max WS message = `65513` bytes including 6-byte header) | — |
+| Oversized single frame, fragmented sum `> 65513`, or 64-bit length with MSB set | Session closed immediately | None (`activeSessions--`) |
+| Unmasked client frame | Session closed immediately | None (`activeSessions--`) |
+| Opcode `8` (Close) | Idempotent close; trailing frames in same TCP chunk ignored | None (`activeSessions--`) |
+| Opcode `9` (Ping) | Echoes opcode `10` (Pong) with identical payload | None |
+| Opcode `10` (Pong) or `1` (Text) | Ignored | None |
+| Opcode `2` (or unstarted `0` with `FIN=1`) and `length < 6` | Dropped | `droppedPackets++` |
+| Destination IP fails `relayAllowed(ip)` | Dropped | `droppedPackets++` |
+| Destination `port === 0` | Dropped | `droppedPackets++` |
+| UDP → WS when `socket.writableLength > 4194304` (4 MiB) | Dropped | `droppedPackets++` |
+| Valid outbound datagram (`port` in `1..65535`) | Sent via UDPv4 | `packetsIn++`, `bytesIn += payload.length` |
+| Valid inbound datagram (under backpressure limit) | Sent as binary WS frame | `packetsOut++`, `bytesOut += msg.length` |
+
+`relayAllowed(ip)` accepts strict dotted-quad IPv4 strings only (no leading zeros, octets `0..255`; rejects IPv6, IPv4-mapped IPv6, scoped addresses, CGNAT `100.64.0.0/10`, link-local `169.254.0.0/16`, multicast `224.0.0.0/4`, reserved `240.0.0.0/4`, broadcast, and `0.0.0.0/8`):
+
+- `127.0.0.0/8` (loopback)
+- `10.0.0.0/8` (RFC 1918)
+- `172.16.0.0/12` (RFC 1918)
+- `192.168.0.0/16` (RFC 1918)
+
+## Verification
+
+Contract tests covering these routes and invariants:
+
+- [native-app.test.js](../test/native-app.test.js) — route gating, headers, allow-list, traversal/symlink rejection, cfg/archive Range & `416`, edition switching, and file-change `409`.
+- [native-api-schemas.test.js](../test/native-api-schemas.test.js) — exact key sets and value bounds across `config.json`, `status.json`, `udp-stats.json`, and `archive/manifest`.
+- [native-status.test.js](../test/native-status.test.js) — read-only `status.json` guarantees and `bootId` preservation.
+- [native-udp-stats.test.js](../test/native-udp-stats.test.js) — live counter updates and sanitization.
+- [native-udp-relay-bounds.test.js](../test/native-udp-relay-bounds.test.js) — `relayAllowed`, upgrade validation, frame limits, max datagram round-trip, and handle cleanup.
+- [native-docs-links-and-hygiene.test.js](../test/native-docs-links-and-hygiene.test.js) — UTF-8, relative links, and hygiene rules for `docs/*.md`.
