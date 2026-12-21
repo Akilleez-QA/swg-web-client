@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parseReleaseIndex } from '../lib/native-release-artwork.js';
 import { releaseScenario, checkReleaseArtwork } from '../tools/check-release-artwork.mjs';
@@ -16,6 +17,19 @@ test('Theed trial reuses the Starter texture even though Core uses another archi
   assert.equal(fresh.reduce((n, row) => n + row.packed, arch.packed), 2117262);
   starter.files.length = 0;
   assert.equal(releaseScenario().starter.files.length, 1);
+});
+
+test('the published Theed example selects only the verified column and no mesh dependencies', () => {
+  const { core } = releaseScenario();
+  const payload = readFileSync(new URL('../examples/theed/active.json', import.meta.url), 'utf8');
+  const sample = JSON.parse(payload);
+  const name = 'texture/thed_column_2tone.dds';
+  assert.deepEqual(sample, { ...core, files: [core.files.find(row => row.name === name)] });
+  const { ranges } = parseReleaseIndex(sample);
+  assert.equal(ranges.size, 1);
+  const entry = ranges.get(name);
+  assert.equal(entry.packed, 546012);
+  assert.equal(entry.bytes, 699192);
 });
 
 test('Theed trial requires explicit network opt-in', () => {

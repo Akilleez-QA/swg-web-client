@@ -251,6 +251,30 @@ This also works when switching between the two index formats at one address.
 The release tag must be supported by the installed gateway. Changing an
 executable, a shader or the release catalog still needs a client update.
 
+### Try one Theed texture in a running client
+
+The [example index](../examples/theed/active.json) selects just the
+Theed column texture. Use your own Memory64 app, game files and normal
+display setting. Configure the gateway once in the shell that starts it.
+
+```sh
+export SWG_NATIVE_ARTWORK_URL=https://raw.githubusercontent.com/Akilleez-QA/swg-web-client/main/examples/theed/
+node server.js --native-app ./native-app
+```
+
+Select HD Remaster and load `/native/`. In the network panel, check the
+response to `archive/manifest` for `X-SWG-Artwork: current` and
+`X-SWG-Artwork-Count: 1`. The first launch reads a 546,012-byte range
+from the Core release. Reload the game tab to check for updates again.
+This starts a new session. An unchanged selection uses the cached texture.
+Clients that already have this exact texture will look the same.
+
+This example follows a public branch. For a fixed test replace `main`
+in the URL with the full commit ID you reviewed. GitHub may cache a
+branch URL for several minutes. To switch off the example, remove
+`SWG_NATIVE_ARTWORK_URL` from the gateway environment and restart it.
+Historical Preservation skips the feed in either case.
+
 ### Check the GitHub download path
 
 Run this opt-in check from the repository root. It needs internet access
