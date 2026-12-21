@@ -72,9 +72,12 @@ function writeFileAtomic(path, content) {
   }
 }
 
-function runTestShard(repoRoot, files, env) {
-  return new Promise((resolveShard) => {
-    const child = spawn(process.execPath, ['--test', '--test-isolation=none', ...files], {
+const TEST_CONCURRENCY = 8;
+
+function runTestSuite(repoRoot, files, env) {
+  const concurrency = Math.min(TEST_CONCURRENCY, Math.max(1, files.length));
+  return new Promise((resolveRun) => {
+    const child = spawn(process.execPath, ['--test', `--test-concurrency=${concurrency}`, ...files], {
       cwd: repoRoot,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -86,7 +89,7 @@ function runTestShard(repoRoot, files, env) {
     child.stderr.on('data', (c) => errChunks.push(c));
     child.on('error', (e) => { spawnErr = e; });
     child.on('close', (status, signal) => {
-      resolveShard({
+      resolveRun({
         status,
         signal,
         error: spawnErr,
@@ -102,10 +105,10 @@ async function runGateTests(repoRoot) {
   const env = { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa' };
   delete env.NODE_TEST_CONTEXT;
   const allFiles = readdirSync(join(repoRoot, 'test')).filter(f => f.endsWith('.test.js')).sort().map(f => join('test', f));
-  const shardCount = Math.min(4, Math.max(1, allFiles.length));
-  const shards = Array.from({ length: shardCount }, () => []);
-  allFiles.forEach((f, idx) => shards[idx % shardCount].push(f));
-  const runs = await Promise.all(shards.map(files => runTestShard(repoRoot, files, env)));
+  if (allFiles.length === 0) {
+    return { ok: false, durationMs: Date.now() - t0, exitCode: 1, tests: 0, pass: 0, fail: 0, skipped: 0 };
+  }
+  const run = await runTestSuite(repoRoot, allFiles, env);
   const pickFrom = (text, key) => {
     const re = new RegExp(`^(?:ℹ|#)\\s+${key}\\s+(\\d+)\\s*$`, 'gm');
     let last = null;
@@ -113,38 +116,27 @@ async function runGateTests(repoRoot) {
     while ((m = re.exec(text)) !== null) last = Number(m[1]);
     return last;
   };
-  let tests = 0, pass = 0, fail = 0, skipped = 0;
-  let allSeen = true;
-  let exitCode = 0;
-  let signal = null;
-  let error = null;
-  const failLines = [];
-  for (const r of runs) {
-    const pick = key => {
-      const fromStdout = pickFrom(r.stdout, key);
-      return fromStdout !== null ? fromStdout : pickFrom(r.stderr, key);
-    };
-    const st = pick('tests');
-    const sp = pick('pass');
-    const sf = pick('fail');
-    const sk = pick('skipped');
-    if (st === null || sp === null || sf === null || sk === null) allSeen = false;
-    tests += st ?? 0;
-    pass += sp ?? 0;
-    fail += sf ?? 0;
-    skipped += sk ?? 0;
-    if (r.signal && !signal) { signal = r.signal; exitCode = null; }
-    else if (r.status !== 0 && exitCode === 0) exitCode = r.status ?? 1;
-    if (r.error && !error) error = r.error;
-    if (r.status !== 0 || (sf ?? 0) > 0) {
-      for (const line of `${r.stdout}\n${r.stderr}`.split(/\r?\n/)) {
-        if (/^(?:✖|not ok)\b|AssertionError|Error:/.test(line.trim())) failLines.push(line);
-      }
-    }
-  }
+  const pick = key => {
+    const fromStdout = pickFrom(run.stdout, key);
+    return fromStdout !== null ? fromStdout : pickFrom(run.stderr, key);
+  };
+  const tests = pick('tests');
+  const pass = pick('pass');
+  const fail = pick('fail');
+  const skipped = pick('skipped');
+  const allSeen = tests !== null && pass !== null && fail !== null && skipped !== null;
+  const signal = run.signal || null;
+  const exitCode = signal ? null : (run.status ?? 1);
+  const error = run.error || null;
   const ok = allSeen && exitCode === 0 && !error && !signal && fail === 0 && pass > 0;
-  if (!ok && failLines.length > 0) {
-    console.error(`flywheel-eval: test failure excerpt:\n${failLines.slice(0, 30).join('\n')}`);
+  if (!ok) {
+    const failLines = [];
+    for (const line of `${run.stdout}\n${run.stderr}`.split(/\r?\n/)) {
+      if (/^(?:✖\s|not ok\b)|AssertionError|Error:/.test(line.trim())) failLines.push(line);
+    }
+    if (failLines.length > 0) {
+      console.error(`flywheel-eval: test failure excerpt:\n${failLines.slice(0, 30).join('\n')}`);
+    }
   }
   const result = { ok, durationMs: Date.now() - t0, exitCode, tests: allSeen ? tests : null, pass: allSeen ? pass : null, fail: allSeen ? fail : null, skipped: allSeen ? skipped : null };
   if (signal) result.signal = signal;

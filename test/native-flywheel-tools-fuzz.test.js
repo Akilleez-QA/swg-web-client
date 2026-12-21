@@ -465,7 +465,7 @@ test('should not run', () => writeFileSync(${JSON.stringify(ranFile)}, '1'));
   // Child test process killed by SIGKILL surfaces signal in scorecard JSON.
   const hSig = createEvalHarness(t, {
     'sig.test.js': `import test from 'node:test';
-test('kills runner', () => { process.kill(process.pid, 'SIGKILL'); });
+test('kills runner', () => { process.kill(process.ppid, 'SIGKILL'); setTimeout(() => {}, 5000); });
 `,
   });
   const sigRes = hSig.runEval();

@@ -2,9 +2,9 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { looseRootSizes } from '../lib/native-app.js';
 
@@ -357,4 +357,99 @@ test('CLI parses test counts when caller env has NODE_TEST_CONTEXT=child-v8', ()
     },
     { ok: true, exitCode: 0, tests: 1, pass: 1, fail: 0, skipped: 0 },
   );
+});
+
+function createIsolatedEvalRepo(testFiles) {
+  const dir = join(tempRoot, `eval-case-${Math.random().toString(16).slice(2)}`);
+  const repo = join(dir, 'repo');
+  const outDir = join(dir, 'out');
+  mkdirSync(join(repo, 'tools'), { recursive: true });
+  mkdirSync(join(repo, 'test'), { recursive: true });
+  mkdirSync(outDir, { recursive: true });
+  const script = join(repo, 'tools', 'flywheel-eval.mjs');
+  copyFileSync(flywheelSrc, script);
+  copyFileSync(join(repoRoot, 'tools', 'flywheel-remotes.mjs'), join(repo, 'tools', 'flywheel-remotes.mjs'));
+  symlinkSync(join(repoRoot, 'package.json'), join(repo, 'package.json'));
+  symlinkSync(join(repoRoot, 'server.js'), join(repo, 'server.js'));
+  symlinkSync(join(repoRoot, 'lib'), join(repo, 'lib'));
+  symlinkSync(join(repoRoot, 'public'), join(repo, 'public'));
+  for (const [name, src] of Object.entries(testFiles)) {
+    writeFileSync(join(repo, 'test', name), src, 'utf8');
+  }
+  runGit(repo, ['init', '-b', 'hd-remaster-64bit']);
+  runGit(repo, ['config', 'user.name', 'Test User']);
+  runGit(repo, ['config', 'user.email', 'test@example.invalid']);
+  runGit(repo, ['add', 'test']);
+  runGit(repo, ['commit', '-m', 'init isolated repo']);
+  runGit(repo, ['remote', 'add', 'origin', 'https://github.com/Cekis/swg-web-client.git']);
+  runGit(repo, ['remote', 'set-url', '--push', 'origin', 'no_push']);
+  runGit(repo, ['remote', 'add', 'fork', VALID_FORK_URL]);
+  return { repo, script, latestPath: join(outDir, 'latest.json') };
+}
+
+test('concurrent runner aggregates counts across >8 files and writes latest.json atomically', () => {
+  const files = {};
+  for (let i = 0; i < 10; i++) {
+    files[`suite-${String(i).padStart(2, '0')}.test.js`] = [
+      "import test from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      `test('pass ${i}', () => assert.equal(${i}, ${i}));`,
+      i < 2 ? `test('skip ${i}', { skip: true }, () => {});` : '',
+    ].join('\n') + '\n';
+  }
+  const { repo, script, latestPath } = createIsolatedEvalRepo(files);
+  const res = runFlywheel(repo, script, ['--report', latestPath]);
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.deepEqual(readdirSync(dirname(latestPath)).sort(), ['history.jsonl', 'latest.json']);
+  const sc = JSON.parse(readFileSync(latestPath, 'utf8'));
+  assert.equal(sc.ok, true);
+  assert.equal(sc.gates.tests.ok, true);
+  assert.equal(sc.gates.tests.exitCode, 0);
+  assert.equal('signal' in sc.gates.tests, false);
+  assert.equal(sc.gates.tests.tests, 12);
+  assert.equal(sc.gates.tests.pass, 10);
+  assert.equal(sc.gates.tests.fail, 0);
+  assert.equal(sc.gates.tests.skipped, 2);
+});
+
+test('failing test suite records exitCode=1, exact counts, failure excerpt, and atomic latest.json', () => {
+  const { repo, script, latestPath } = createIsolatedEvalRepo({
+    'a-pass.test.js': "import test from 'node:test'; import assert from 'node:assert/strict'; test('ok', () => assert.ok(true));\n",
+    'b-fail.test.js': "import test from 'node:test'; import assert from 'node:assert/strict'; test('boom-marker', () => assert.equal(1, 2));\n",
+  });
+  writeFileSync(latestPath, JSON.stringify({ sentinel: true }), 'utf8');
+  const res = runFlywheel(repo, script, ['--report', latestPath]);
+  assert.equal(res.status, 1);
+  assert.match(res.stdout.trim(), /^flywheel: FAIL .* tests=1\/2 fail=1 skip=0 /);
+  assert.match(res.stderr, /boom-marker/);
+  assert.deepEqual(readdirSync(dirname(latestPath)).sort(), ['history.jsonl', 'latest.json']);
+  const sc = JSON.parse(readFileSync(latestPath, 'utf8'));
+  assert.equal(sc.ok, false);
+  assert.equal(sc.gates.tests.ok, false);
+  assert.equal(sc.gates.tests.exitCode, 1);
+  assert.equal('signal' in sc.gates.tests, false);
+  assert.equal(sc.gates.tests.tests, 2);
+  assert.equal(sc.gates.tests.pass, 1);
+  assert.equal(sc.gates.tests.fail, 1);
+  assert.equal(sc.gates.tests.skipped, 0);
+});
+
+test('signal-terminated test runner records exitCode=null, signal, null counts, and atomic latest.json', () => {
+  const { repo, script, latestPath } = createIsolatedEvalRepo({
+    'sigkill.test.js': "import test from 'node:test'; test('kill-parent', () => { process.kill(process.ppid, 'SIGKILL'); setTimeout(() => {}, 5000); });\n",
+  });
+  writeFileSync(latestPath, JSON.stringify({ sentinel: true }), 'utf8');
+  const res = runFlywheel(repo, script, ['--report', latestPath]);
+  assert.equal(res.status, 1);
+  assert.match(res.stdout.trim(), /^flywheel: FAIL .* tests=null\/null fail=null skip=null /);
+  assert.deepEqual(readdirSync(dirname(latestPath)).sort(), ['history.jsonl', 'latest.json']);
+  const sc = JSON.parse(readFileSync(latestPath, 'utf8'));
+  assert.equal(sc.ok, false);
+  assert.equal(sc.gates.tests.ok, false);
+  assert.equal(sc.gates.tests.exitCode, null);
+  assert.equal(sc.gates.tests.signal, 'SIGKILL');
+  assert.equal(sc.gates.tests.tests, null);
+  assert.equal(sc.gates.tests.pass, null);
+  assert.equal(sc.gates.tests.fail, null);
+  assert.equal(sc.gates.tests.skipped, null);
 });
