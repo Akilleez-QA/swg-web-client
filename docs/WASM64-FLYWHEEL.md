@@ -22,6 +22,7 @@ All scripts are defined in `package.json` and target Node `>=24`:
 | `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback probe for `GET /native/status.json` and `GET /native/udp-stats.json`. |
 | `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic CPU-only loopback micro-benchmark for status, UDP stats, and 512 KiB archive range reads. |
 | `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only audit of all `public/native/*.mjs` modules against `OWN`, Node-only restrictions, dynamic ESM import, and `validateGraphV3()`. |
+| `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only summary and `validateGraphV4()` gate for `public/native/render-graph-v4.mjs` (passes, texture units, UBOs, VRAM tiers). |
 
 ### Flywheel evaluator (`tools/flywheel-eval.mjs`)
 
@@ -75,6 +76,10 @@ Both tools are strictly read-only:
   `public/native/*.mjs` modules for `OWN` registration, browser-safe ESM compliance, dynamic
   import health, and `validateGraphV3()` verification. See
   [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for all flags and exit codes.
+- `npm run native:graph` (`tools/native-render-graph-summary.mjs --check`) summarizes
+  `public/native/render-graph-v4.mjs` (schema `4.0.0`: 23 passes, 16 texture units, 24/24 UBO slots,
+  32 VRAM targets) deterministically and exits `0` only when `validateGraphV4()` passes with `0`
+  errors and `0` warnings.
 
 ### Pin generator (`tools/generate-native-pins.mjs`)
 
@@ -116,6 +121,7 @@ same-origin WebSocket relay connections.
 | `/native/native-haptics.mjs` | `public/native/haptics.mjs` | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()`. Accepts options object or positional `(index, weakMagnitude, strongMagnitude, durationMs)`, caps duration at `5000` ms, and calls `stopAll()` on exit, abort, and `pagehide`. |
 | `/native/native-screenshots.mjs` | `public/native/screenshots.mjs` | Attaches to `Module.SWGUSERFS.onFileWritten` for `/swg/screenshots/<safe>.{tga,bmp,jpg,jpeg}`, copies bytes out of heap/`SharedArrayBuffer` views, records a bounded metadata ring (default `32`), and triggers a detached `<a download>` without overlaying `#canvas`. |
 | `/native/native-render-graph-v3.mjs` | `public/native/render-graph-v3.mjs` | Frozen WebGL2 Render Graph v3 registry (schema `3.0.0`, 23-pass acyclic DAG, 16 texture units, 36 `std140` UBO entries, 29-target VRAM budgets for `1080p`/`1440p`/`4k`) and `validateGraphV3()`. Audited automatically by `npm run native:modules`. |
+| `/native/native-render-graph-v4.mjs` | `public/native/render-graph-v4.mjs` | Frozen WebGL2 Render Graph v4 registry (schema `4.0.0`, 23-pass acyclic DAG, 16 texture units, 36 active `std140` UBO blocks across 24/24 slots / `8,016 B`, 32-target VRAM budgets for `1080p`/`1440p`/`4k`) and `validateGraphV4()` (`0` warnings). Checked by `npm run native:graph`. |
 | `/native/archive/*` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` (`403` otherwise). `/native/archive/manifest` returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs and optional `X-Swg-Boot` check. `/native/archive/<id>` requires a single explicit `Range: bytes=a-b` (`b - a < 524288`, max 512 KiB), returns `206` with `Content-Range`, `416` on invalid range, `404` on unknown ID, and `409` if file identity (`dev`/`ino`/`size`/`mtimeNs`/`ctimeNs`) or game selection changed. |
 
 Also served under `/native/`: `/native/native-boot.mjs` (`public/native/boot.mjs`),
@@ -190,12 +196,14 @@ Relevant test files in `test/` cover these contracts: `flywheel-doctor.test.js`,
 `native-diag.test.js`, `native-haptics.test.js`, `native-haptics-bridge.test.js`,
 `native-haptics-readpads-guard.test.js`, `native-haptics-stress.test.js`, `native-launch.test.js`,
 `native-memory64.test.js`, `native-modules-browser-safe.test.js`, `native-modules-check.test.js`,
-`native-pins.test.js`, `native-render-graph-v3.test.js`, `native-render-graph-v3-route.test.js`,
+`native-pins.test.js`, `native-render-graph-summary.test.js`, `native-render-graph-v3.test.js`,
+`native-render-graph-v3-route.test.js`, `native-render-graph-v4.test.js`, `native-render-graph-v4-route.test.js`,
 `native-route-security.test.js`, `native-screenshots.test.js`, `native-server-isolation.test.js`,
 `native-snapshot.test.js`, `native-status.test.js`, `native-udp-stats.test.js`, `udp-relay.test.js`,
 and `udp-relay-metrics.test.js`.
 
-Run `npm run native:modules` to audit all `public/native/*.mjs` modules, and see
+Run `npm run native:modules` to audit all `public/native/*.mjs` modules, `npm run native:graph` to
+validate and summarize `public/native/render-graph-v4.mjs`, and see
 [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 158-suite command index.
 
 For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as

@@ -26,6 +26,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run native:diag` | `tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` on `127.0.0.1`. |
 | `npm run native:bench` | `tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark `/native/` status, UDP stats, and 512 KiB archive range reads. |
 | `npm run native:modules` | `tools/native-modules-check.mjs --strict` | Read-only | Audit all `public/native/*.mjs` modules, `OWN` routes, ESM imports, and `validateGraphV3()`. |
+| `npm run native:graph` | `tools/native-render-graph-summary.mjs --check` | Read-only | Summarize and validate `public/native/render-graph-v4.mjs` (passes, texture units, UBOs, VRAM, `validateGraphV4()`). |
 
 Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm run flywheel:ship`,
 `npm run pins`) are covered in [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) and the root
@@ -65,6 +66,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 - `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` — `public/native/pbr-profile.mjs` and its `/native/` route.
 - `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` — `public/native/render-graph-slots.mjs` and its `/native/` route.
 - `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` — `public/native/render-graph-v3.mjs` schema `3.0.0` validator and `/native/native-render-graph-v3.mjs` route isolation/parity tests.
+- `test/native-render-graph-v4.test.js`, `test/native-render-graph-v4-route.test.js` — `public/native/render-graph-v4.mjs` schema `4.0.0` validator (`0` warnings) and `/native/native-render-graph-v4.mjs` route isolation/parity tests.
 - `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` — `public/native/frustum-hiz-cull.mjs` and its `/native/` route.
 - `test/native-modules-browser-safe.test.js`, `test/native-server-isolation.test.js` — browser-safe ESM contracts across `public/native/*.mjs` and native vs. legacy server isolation.
 - `test/native-viewport.test.js` — viewport helper checks (for live headless layout checks, run `tools/check-native-viewport.mjs`).
@@ -74,6 +76,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 - `test/native-diag.test.js` — loopback-only URL validation, payload validation, formatting, and exit codes for `tools/native-diag.mjs`.
 - `test/native-bench.test.js` — argument parsing, quantile/throughput math, synthetic `runBench()`, and `--json` CLI output for `tools/native-bench.mjs`.
 - `test/native-modules-check.test.js` — argument parsing, `OWN` map parsing, Node-only import/global scanning, `--strict` invariants, JSON output, and exit codes for `tools/native-modules-check.mjs`.
+- `test/native-render-graph-summary.test.js` — argument parsing, deterministic Markdown/JSON output, `--preset`, `--check`, and exit codes for `tools/native-render-graph-summary.mjs`.
 - `test/native-udp-stats.test.js` — `GET /native/udp-stats.json` counter schema and read-only behavior.
 - `test/udp-relay.test.js`, `test/udp-relay-metrics.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-strict-ip.test.js` — relay session handling, counters, framing fuzz tests, and strict loopback/RFC 1918 IP filtering.
 
@@ -191,3 +194,23 @@ runtime error), `2` (invalid CLI arguments).
 On the current 8-module set documented in [NATIVE-MODULES.md](NATIVE-MODULES.md), `npm run
 native:modules` passes `8/8` modules with `1` non-fatal `validateGraphV3` `resource-alias` warning
 on `P06_Clouds_NightSky` unit `0`.
+
+## Render Graph v4 Summary (`npm run native:graph`)
+
+Zero-dependency, strictly read-only CLI (`tools/native-render-graph-summary.mjs`, invoked with
+`--check` by `npm run native:graph`) that inspects `public/native/render-graph-v4.mjs` (schema
+`4.0.0`) and emits deterministic Markdown or JSON summaries of passes, texture units, UBO slots,
+VRAM tiers, and `validateGraphV4()` status.
+
+```sh
+npm run native:graph
+node tools/native-render-graph-summary.mjs --check --json --preset 4k
+```
+
+Flags: `--json`, `--preset 1080p|1440p|4k`, `--check`, `--root <dir>`, `-h` / `--help`.
+Exit codes: `0` (success, and in `--check` mode `validateGraphV4().ok === true` with `0`
+warnings), `1` (missing module, runtime error, or `--check` failure), `2` (invalid CLI
+arguments). On the current `render-graph-v4.mjs`, it reports `23` passes (`10` required, `13`
+optional), `16` texture units, `24/24` UBO slots (`36` active blocks, `8,016 B`), and `32`
+VRAM targets (`1080p` `299.40 MiB`, `1440p` `448.06 MiB`, `4k` `872.80 MiB`) with `0`
+errors and `0` warnings.
