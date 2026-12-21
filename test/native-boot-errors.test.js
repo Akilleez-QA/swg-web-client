@@ -820,7 +820,6 @@ test('onExit, onAbort, and pagehide invoke haptics.stopAll() and userProfile.flu
 
   await t.test(
     'onAbort calls userProfile.flush()',
-    { todo: 'public/native/boot.mjs:353 onAbort omits save(); add save() to flush userProfile on abort' },
     () => {
       const startUserFsFlush = state.userFsFlushCalls;
       const startSyncfsSave = state.syncfsSaveCalls;

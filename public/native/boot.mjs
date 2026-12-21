@@ -341,7 +341,7 @@ export async function boot(doc = document) {
   status.hidden = true;
   input.focus({ preventScroll: true });
   let userProfile, haptics;
-  const save = () => userProfile?.flush();
+  const save = () => { try { userProfile?.flush(); } catch {} };
   const stopHaptics = () => haptics?.stopAll();
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
@@ -352,7 +352,7 @@ export async function boot(doc = document) {
     print: t => console.log(t),
     printErr: t => console.error(t),
     onExit: code => { stopHaptics(); save(); say('The native client exited (' + code + ').'); },
-    onAbort: what => { stopHaptics(); say('The native client stopped: ' + what, 'error'); },
+    onAbort: what => { stopHaptics(); save(); say('The native client stopped: ' + what, 'error'); },
   }));
   telemetry.setMemory64(detectMemory64(Module));
   const FS = Module.FS;
