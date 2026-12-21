@@ -264,14 +264,15 @@ export function extractFrustumPlanes(viewProj, options = {}) {
   const writePlane = (idx, a, b, c, d) => {
     const o = idx * 4;
     const len = Math.hypot(a, b, c);
-    if (len > 0) {
-      const inv = 1.0 / len;
+    const inv = len > 0 ? 1.0 / len : Infinity;
+    if (inv > 0 && Number.isFinite(inv)) {
       out[o] = a * inv;
       out[o + 1] = b * inv;
       out[o + 2] = c * inv;
       out[o + 3] = d * inv;
     } else {
-      // Degenerate plane (e.g., infinite far plane): keep distance sign safely inside.
+      // Degenerate plane (e.g., infinite far plane or subnormal 1/len overflow):
+      // keep distance sign safely inside.
       out[o] = 0;
       out[o + 1] = 0;
       out[o + 2] = 0;
@@ -754,8 +755,13 @@ export function testSmallObjectCull(camPos, cx, cy, cz, radius, projection, minP
  * If invert === true, produces back-to-front ordering (0 = far, 0xFFFFFF = near).
  */
 export function quantizeDepth24(distance, near, far, invert = false) {
+  if (!Number.isFinite(distance)) {
+    const q = distance === Infinity ? 0xFFFFFF : 0;
+    return invert ? (0xFFFFFF - q) : q;
+  }
   const span = Math.max(1e-6, far - near);
-  const t = Math.max(0.0, Math.min(1.0, (distance - near) / span));
+  const raw = (distance - near) / span;
+  const t = Number.isNaN(raw) ? 0.0 : Math.max(0.0, Math.min(1.0, raw));
   const q = Math.round(t * 0xFFFFFF);
   return invert ? (0xFFFFFF - q) : q;
 }

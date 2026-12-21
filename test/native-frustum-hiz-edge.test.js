@@ -33,6 +33,7 @@ import {
   testDistanceCull,
   estimateSpherePixelDiameter,
   testSmallObjectCull,
+  quantizeDepth24,
   cullSceneBatch,
 } from '../public/native/frustum-hiz-cull.mjs';
 
@@ -318,18 +319,29 @@ test('Distance, small-object pixel size, and cullSceneBatch stay safe on degener
   assert.equal(testSmallObjectCull([0, 0, 0], 0, 0, -50, 0, perspProj, -5).culled, false);
   assert.equal(testSmallObjectCull([0, 0, 0], NaN, 0, -50, 1, perspProj, 5).culled, false);
 
-  // Document real HEAD edge bug: an object with NaN center survives distance/pixel/frustum/Hi-Z
-  // checks, produces depth24 = NaN in quantizeDepth24(), and crashes makeSortKey() with RangeError.
+  // NaN center survives distance/pixel/frustum/Hi-Z conservatively; quantizeDepth24()
+  // guards NaN/non-finite inputs so cullSceneBatch() keeps the object without throwing.
   const hiz = new HiZPyramid(16, 16, null);
-  assert.throws(
-    () => cullSceneBatch(
-      [{ id: 'nan-obj', cx: NaN, cy: 0, cz: -20, radius: 1 }],
-      { pos: cam.eye, viewProj: cam.viewProj, near: cam.near, far: cam.far, projection: perspProj },
-      hiz,
-      { defaultMaxDistance: 1000, minPixelSize: 0 },
-    ),
-    RangeError,
+  assert.equal(quantizeDepth24(NaN, cam.near, cam.far, false), 0);
+  assert.equal(quantizeDepth24(NaN, cam.near, cam.far, true), 0xFFFFFF);
+  assert.equal(quantizeDepth24(Infinity, cam.near, cam.far, false), 0xFFFFFF);
+  assert.equal(quantizeDepth24(-Infinity, cam.near, cam.far, false), 0);
+  assert.equal(quantizeDepth24(20, NaN, cam.far, false), 0);
+  assert.equal(quantizeDepth24(20, cam.near, NaN, true), 0xFFFFFF);
+  const nanBatch = cullSceneBatch(
+    [
+      { id: 'nan-opaque', cx: NaN, cy: 0, cz: -20, radius: 1 },
+      { id: 'nan-trans', cx: 0, cy: NaN, cz: -20, radius: 1, renderPass: RENDER_PASS.TRANSPARENT, blendMode: BLEND_MODE.ALPHA_BLEND },
+    ],
+    { pos: cam.eye, viewProj: cam.viewProj, near: cam.near, far: cam.far, projection: perspProj },
+    hiz,
+    { defaultMaxDistance: 1000, minPixelSize: 0 },
   );
+  assert.equal(nanBatch.visible.length, 2);
+  assert.equal(nanBatch.culledCounts.total, 0);
+  assert.equal(nanBatch.sortKeys.length, 2);
+  assert.equal(typeof nanBatch.sortKeys[0], 'bigint');
+  assert.equal(typeof nanBatch.sortKeys[1], 'bigint');
 
   // cullSceneBatch processes non-NaN degenerate objects without throwing.
   const objects = [
@@ -671,15 +683,28 @@ test('Degenerate, zero-length, infinite-far, and subnormal frustum planes behave
   const d3dZeroNear = extractFrustumPlanes(new Float64Array(16), { ndcDepthMode: 'd3d' });
   assert.deepEqual(Array.from(d3dZeroNear.slice(PLANE_NEAR * 4, PLANE_NEAR * 4 + 4)), [0, 0, 0, 1e30]);
 
-  // 6. Document current subnormal normal behavior: len = 1e-320 > 0 causes inv = 1/len = Infinity,
-  //    producing [Infinity, NaN, NaN, NaN] in PLANE_LEFT which conservatively evaluates to CULL_INSIDE.
+  // 6. Subnormal plane normal (len = 1e-320) would overflow 1/len to Infinity;
+  //    extractFrustumPlanes() falls back cleanly to (0, 0, 0, ±1e30).
   const subnormal = new Float64Array(16);
   subnormal[0] = 1e-320;
   const subPlanes = extractFrustumPlanes(subnormal);
-  assert.equal(subPlanes[PLANE_LEFT * 4], Infinity);
-  assert.ok(Number.isNaN(subPlanes[PLANE_LEFT * 4 + 1]));
+  assert.deepEqual(Array.from(subPlanes.slice(PLANE_LEFT * 4, PLANE_LEFT * 4 + 4)), [0, 0, 0, 1e30]);
+  assert.deepEqual(Array.from(subPlanes.slice(PLANE_RIGHT * 4, PLANE_RIGHT * 4 + 4)), [0, 0, 0, 1e30]);
   assert.equal(testSphereFrustum(subPlanes, 0, 0, 0, 1), CULL_INSIDE);
   assert.equal(testAabbFrustum(subPlanes, -1, -1, -1, 1, 1, 1), CULL_INSIDE);
+  for (let i = 0; i < subPlanes.length; i++) {
+    assert.ok(Number.isFinite(subPlanes[i]), `subPlanes[${i}] must be finite`);
+  }
+  const subnormalNeg = new Float64Array(16);
+  subnormalNeg[0] = 1e-320;
+  subnormalNeg[12] = -1;
+  const subNegPlanes = extractFrustumPlanes(subnormalNeg);
+  assert.deepEqual(Array.from(subNegPlanes.slice(PLANE_LEFT * 4, PLANE_LEFT * 4 + 4)), [0, 0, 0, -1e30]);
+  assert.deepEqual(Array.from(subNegPlanes.slice(PLANE_RIGHT * 4, PLANE_RIGHT * 4 + 4)), [0, 0, 0, 1e30]);
+  const infNormal = new Float64Array(16);
+  infNormal[0] = Infinity;
+  const infNormPlanes = extractFrustumPlanes(infNormal);
+  assert.deepEqual(Array.from(infNormPlanes.slice(PLANE_LEFT * 4, PLANE_LEFT * 4 + 4)), [0, 0, 0, 1e30]);
 });
 
 test('Direct degenerate plane tuples passed to frustum query helpers', () => {
