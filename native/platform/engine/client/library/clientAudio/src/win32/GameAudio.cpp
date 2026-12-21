@@ -1,0 +1,1804 @@
+// Built separately from STLport. All TreeFile access and game callbacks stay on
+// the game thread. The device reads private encoded data in bounded PCM blocks.
+#include "GameAudio.h"
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+// x64 Linux / Emscripten: the same mixer with POSIX equivalents of the two Win32
+// facilities it uses (a recursive CRITICAL_SECTION and QueryPerformanceCounter).
+#include <pthread.h>
+#include <time.h>
+#endif
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <cerrno>
+#define MA_NO_ENCODING
+#define MA_NO_ENGINE
+#define MA_NO_RESOURCE_MANAGER
+#define MA_NO_NODE_GRAPH
+#define MA_NO_GENERATION
+#define MA_NO_FLAC
+#ifndef SWG_GAMEAUDIO_NULL_DEVICE
+#define MA_NO_NULL
+#endif
+#define MINIAUDIO_IMPLEMENTATION
+#include <miniaudio.h>
+// Browser builds that run the game on a pthread (-sPROXY_TO_PTHREAD) render through an AudioWorklet
+// (link with -sAUDIO_WORKLET=1 -sWASM_WORKERS=1): Web Audio exists only on the browser main thread, and
+// miniaudio's own worklet path needs ASYNCIFY. See NOTES-audio.md "Browser device on a pthread".
+#if defined(__EMSCRIPTEN__) && defined(SWG_WEB_AUDIO_WORKLET) && !defined(SWG_GAMEAUDIO_NULL_DEVICE)
+#define SWG_WEB_WORKLET 1
+#include "GameAudioWebAudio.h"
+#include <emscripten/threading.h>
+#include <emscripten/proxying.h>
+#include <semaphore.h>
+#include <atomic>
+// Weak: the worklet calls come from GameAudioWebAudio.o only when the app links it in (see GameAudioWebAudio.h).
+#pragma weak swg_gameaudio_webaudio
+#endif
+#include "GameAudioMilesPan.h"
+#include "GameAudioMilesSpeakers.h"
+
+namespace
+{
+    constexpr unsigned outputRate = 48000;
+    constexpr double pi = 3.14159265358979323846;   // M_PI is not in MSVC's <cmath> without _USE_MATH_DEFINES
+    constexpr unsigned blockSize = 512;
+    struct Point { float x, y, z; };
+    GameMixer *mixer = nullptr;
+    float clampGain(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+
+    // ---- Miles 7.2a 3D model (MSS_MC_STEREO software mixer), measured with the game's mss32.dll ----
+    // Doppler: shift = c/(c + v), v = radial (source - listener) velocity * doppler * distance factor,
+    // clamped to [0.25, 4]; at or beyond Mach 1 receding the shift is 0.25 (all measured).
+    constexpr float soundSpeed = 0.355f;            // meters per millisecond
+    // Miles mixes at the driver rate Audio.cpp opens (22050 Hz, 16-bit stereo); the device resamples that
+    // mix. GameAudio does the same: voices and reverb run on a 22050 Hz bus, then one band-limited
+    // resampler takes the bus to the 48 kHz device. The bus keeps Miles' 11 kHz bandwidth and gives
+    // 22050 Hz samples (most of SWG's) a step of exactly 1, so Heron's linear interpolation is exact.
+    constexpr unsigned mixRate = 22050;
+
+    float dot(const Point &a, const Point &b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
+    Point normalized(Point p)
+    {
+        float l = sqrtf(dot(p, p));
+        return l > 0 ? Point{p.x/l, p.y/l, p.z/l} : p;
+    }
+
+    // Left-speaker level of the stereo positioner (table measured from AIL_calculate_3D_channel_levels).
+    float panLevel(float elevation, float azimuth)
+    {
+        using namespace GameAudioMilesPan;
+        float e = elevation / 5;
+        int e0 = int(e);
+        if (e0 >= elevationRows - 1) { e0 = elevationRows - 2; }
+        float te = e - e0;
+        azimuth = fmodf(azimuth, 360.0f);
+        if (azimuth < 0) azimuth += 360;
+        int a0 = int(azimuth) % azimuthColumns, a1 = (a0 + 1) % azimuthColumns;
+        float ta = azimuth - floorf(azimuth);
+        float lo = left[e0][a0] + ta * (left[e0][a1] - left[e0][a0]);
+        float hi = left[e0+1][a0] + ta * (left[e0+1][a1] - left[e0+1][a0]);
+        return lo + te * (hi - lo);
+    }
+
+    // ---- Speaker configurations (MSS_MC_SPEC), measured with the game's mss32.dll under Wine ----
+    // Miles positions every 3D voice with AIL_calculate_3D_channel_levels for the logical speakers of the
+    // configuration (tables in GameAudioMilesSpeakers.h; stereo keeps GameAudioMilesPan.h), then applies the
+    // sample's volume levels per speaker (AIL_sample_output_levels, measured): speakers on the left take the
+    // left level, on the right the right level, FC and LFE the p-norm of both (p = log2 10, so equal levels
+    // give 1.2311x; FC clamped to 1), BC their mean. 2D mono samples play on every speaker by the same rule
+    // (7.2a; the 7.2d changelog moved them to FL/FR); 2D stereo samples play on FL/FR only; 3D stereo
+    // samples are downmixed to mono. LFE is a constant 1/sqrt(3 x logical speakers), not low-passed.
+    // There is no per-configuration scale on the dry mix (2D voices play at 1.0 on every speaker); the reverb
+    // is 1.8 dB lower from 5.1 up (wetDb below, measured against stereo).
+    // Dolby Surround (FL, FR, BC on two wires): Lt = 0.5 FL + 0.5 BC', Rt = 0.5 FR - 0.5 BC', where BC' is BC
+    // delayed by 32 samples (fitted to the capture with 0.0003 residual). Headphones are plain level panning
+    // with the speakers at +-90 degrees: no HRTF (identical spectra, zero inter-channel delay, measured).
+    constexpr int maxSpeakers = 9, maxOutputs = 16, dolbyDelay = 32;
+    enum { speakerFL, speakerFR, speakerFC, speakerLFE, speakerBL, speakerBR, speakerBC = 8, speakerSL, speakerSR };
+    enum { sideLeft, sideRight, sideFront, sideBack };
+    int speakerSide(int id)
+    {
+        switch (id)
+        {
+        case speakerFL: case speakerBL: case speakerSL: return sideLeft;
+        case speakerFR: case speakerBR: case speakerSR: return sideRight;
+        case speakerBC: return sideBack;
+        default: return sideFront;
+        }
+    }
+    struct Layout
+    {
+        int spec, logical, physical;
+        const uint16_t *table;                       // [logical][rows][columns]; null: stereo (GameAudioMilesPan.h)
+        const unsigned char *ids, *mirror;
+        const float *origin;                         // levels of a source at the listener
+        float lfe;                                   // the constant LFE level
+        float dryDb, wetDb;                          // output scales of the dry mix and of the reverb (dB)
+        const unsigned char *physicalIds;
+    };
+    constexpr unsigned char stereoIds[2] = {speakerFL, speakerFR}, stereoMirror[2] = {1, 0};
+    constexpr float stereoOrigin[2] = {0.70710678f, 0.70710678f};
+    namespace S = GameAudioMilesSpeakers;
+    // dry/wet dB: 3D and 2D level captures (all speakers) and room 3's reverb against stereo, both measured on the
+    // gap-free parts of the Wine captures (tests/miles_parity.py --mc). 8.1 reuses 7.1's reverb scale.
+    const Layout layouts[] =
+    {
+        {MSS_MC_STEREO, 2, 2, nullptr, stereoIds, stereoMirror, stereoOrigin, 0, 0, 0, stereoIds},
+        {MSS_MC_MONO, 1, 1, &S::mono[0][0][0], S::monoIds, S::monoMirror, S::monoOrigin, S::monoLfe, 0, 0, S::monoIds},
+        {MSS_MC_HEADPHONES, 2, 2, &S::headphones[0][0][0], S::headphonesIds, S::headphonesMirror, S::headphonesOrigin, S::headphonesLfe, 0, 0, S::headphonesIds},
+        {MSS_MC_DOLBY_SURROUND, 3, 2, &S::dolby[0][0][0], S::dolbyIds, S::dolbyMirror, S::dolbyOrigin, S::dolbyLfe, 0, 0, stereoIds},
+        {MSS_MC_40_DISCRETE, 4, 4, &S::quad[0][0][0], S::quadIds, S::quadMirror, S::quadOrigin, S::quadLfe, 0, 0, S::quadIds},
+        {MSS_MC_51_DISCRETE, 6, 6, &S::surround51[0][0][0], S::surround51Ids, S::surround51Mirror, S::surround51Origin, S::surround51Lfe, 0, -1.84f, S::surround51Ids},
+        {MSS_MC_61_DISCRETE, 7, 7, &S::surround61[0][0][0], S::surround61Ids, S::surround61Mirror, S::surround61Origin, S::surround61Lfe, 0, -1.83f, S::surround61Ids},
+        {MSS_MC_71_DISCRETE, 8, 8, &S::surround71[0][0][0], S::surround71Ids, S::surround71Mirror, S::surround71Origin, S::surround71Lfe, 0, -1.44f, S::surround71Ids},
+        {MSS_MC_81_DISCRETE, 9, 9, &S::surround81[0][0][0], S::surround81Ids, S::surround81Mirror, S::surround81Origin, S::surround81Lfe, 0, -1.44f, S::surround81Ids},
+    };
+    const Layout *findLayout(int spec)
+    {
+        for (const Layout &l : layouts)
+            if (l.spec == spec) return &l;
+        return nullptr;
+    }
+    // MSS_MC_USE_SYSTEM_CONFIG: Miles maps the OS speaker setup (IDirectSound::GetSpeakerConfig); GameAudio
+    // maps the device's channel count the same way (mono, stereo, quad, 5.1, 6.1, 7.1).
+    int systemSpec(int channels)
+    {
+        return channels <= 1 ? MSS_MC_MONO : channels < 4 ? MSS_MC_STEREO : channels < 6 ? MSS_MC_40_DISCRETE :
+            channels == 6 ? MSS_MC_51_DISCRETE : channels == 7 ? MSS_MC_61_DISCRETE : MSS_MC_71_DISCRETE;
+    }
+
+    float speakerLevel(const Layout &layout, int k, float elevation, float azimuth)
+    {
+        using namespace GameAudioMilesSpeakers;
+        if (layout.ids[k] == speakerLFE) return layout.lfe;
+        azimuth = fmodf(azimuth, 360.0f);
+        if (azimuth < 0) azimuth += 360;
+        if (azimuth > 180) { k = layout.mirror[k]; azimuth = 360 - azimuth; }
+        float const e = elevation / elevationStep, a = azimuth / azimuthStep;
+        int e0 = int(e), a0 = int(a);
+        if (e0 > elevationRows - 2) e0 = elevationRows - 2;
+        if (a0 > azimuthColumns - 2) a0 = azimuthColumns - 2;
+        float const te = e - e0, ta = a - a0;
+        const uint16_t *t = layout.table + k*elevationRows*azimuthColumns + e0*azimuthColumns + a0;
+        float const scale = 1.0f / 65535;
+        float const v00 = t[0] * scale, v01 = t[1] * scale, v10 = t[azimuthColumns] * scale, v11 = t[azimuthColumns + 1] * scale;
+        float const lo = v00 + ta * (v01 - v00), hi = v10 + ta * (v11 - v10);
+        return lo + te * (hi - lo);
+    }
+
+    // FC/LFE level from the sample's left/right volume levels (AIL_sample_output_levels, measured).
+    float frontLevel(float l, float r)
+    {
+        double const p = 3.321928094887362;   // log2(10)
+        return float(pow(pow(double(l), p) + pow(double(r), p), 1 / p));
+    }
+
+    // Windows downmix when the device has fewer channels than the configuration (Miles hands its speaker
+    // buffer to DirectSound, which folds it down). Measured with Wine's dsound, whose fold-down Wine fitted to
+    // recordings of Windows' dsound (tests/mileslab dstest): 5.1/7.1 -> stereo: L = FL + 0.7 FC + 0.24 BL
+    // (+ 0.24 SL), R likewise, LFE dropped; quad -> stereo: L = 0.9 FL + 0.1 BL. Derived (not measured): BC
+    // splits into BL/BR (or SL/SR) at 0.7071, or into L/R at 0.24 x 0.7071; side and back pairs stand in for
+    // each other; FC goes to L/R at 0.7; a mono device takes 0.5 (L + R) of the stereo fold-down.
+    void buildRoute(const Layout &layout, const ma_channel *device, int outputs, float route[maxOutputs][maxSpeakers])
+    {
+        for (int d = 0; d < maxOutputs; ++d)
+            for (int s = 0; s < maxSpeakers; ++s) route[d][s] = 0;
+        auto toMss = [](ma_channel c) -> int
+        {
+            switch (c)
+            {
+            case MA_CHANNEL_MONO: return 100;
+            case MA_CHANNEL_FRONT_LEFT: return speakerFL;
+            case MA_CHANNEL_FRONT_RIGHT: return speakerFR;
+            case MA_CHANNEL_FRONT_CENTER: return speakerFC;
+            case MA_CHANNEL_LFE: return speakerLFE;
+            case MA_CHANNEL_BACK_LEFT: return speakerBL;
+            case MA_CHANNEL_BACK_RIGHT: return speakerBR;
+            case MA_CHANNEL_BACK_CENTER: return speakerBC;
+            case MA_CHANNEL_SIDE_LEFT: return speakerSL;
+            case MA_CHANNEL_SIDE_RIGHT: return speakerSR;
+            default: return -1;
+            }
+        };
+        int at[11]; for (int &a : at) a = -1;
+        int mono = -1;
+        for (int d = 0; d < outputs && d < maxOutputs; ++d)
+        {
+            int const id = toMss(device[d]);
+            if (id == 100) mono = d;
+            else if (id >= 0 && at[id] < 0) at[id] = d;
+        }
+        bool const anyBack = at[speakerBL] >= 0 || at[speakerSL] >= 0;
+        bool const quad = layout.physical == 4;
+        int const P = layout.physical;
+        if (P == 1)
+        {
+            // A one-channel buffer plays centred: full level on both front speakers (DirectSound pan 0).
+            bool const front = at[speakerFL] >= 0 || at[speakerFR] >= 0;
+            if (front) { if (at[speakerFL] >= 0) route[at[speakerFL]][0] = 1; if (at[speakerFR] >= 0) route[at[speakerFR]][0] = 1; }
+            else route[mono >= 0 ? mono : at[speakerFC] >= 0 ? at[speakerFC] : 0][0] = 1;
+            return;
+        }
+        float stereo[2][maxSpeakers] = {};                 // fold-down to L/R for channels the device lacks
+        for (int s = 0; s < P; ++s)
+        {
+            int const id = layout.physicalIds[s];
+            auto put = [&](int target, float v) { if (at[target] >= 0) { route[at[target]][s] += v; return true; } return false; };
+            auto pair = [&](int a, int b, float v) { bool const x = put(a, v), y = put(b, v); return x || y; };
+            if (id != speakerFL && id != speakerFR && put(id, 1)) continue;
+            if ((id == speakerFL || id == speakerFR) && at[id] >= 0)
+            {
+                route[at[id]][s] += quad && !anyBack ? 0.9f : 1;
+                continue;
+            }
+            switch (id)
+            {
+            case speakerFL: stereo[0][s] = 1; break;
+            case speakerFR: stereo[1][s] = 1; break;
+            case speakerFC: stereo[0][s] = stereo[1][s] = 0.7f; break;
+            case speakerLFE: break;
+            case speakerBL: if (!put(speakerSL, 1)) stereo[0][s] = quad ? 0.1f : 0.24f; break;
+            case speakerBR: if (!put(speakerSR, 1)) stereo[1][s] = quad ? 0.1f : 0.24f; break;
+            case speakerSL: if (!put(speakerBL, 1)) stereo[0][s] = 0.24f; break;
+            case speakerSR: if (!put(speakerBR, 1)) stereo[1][s] = 0.24f; break;
+            case speakerBC:
+                if (!pair(speakerBL, speakerBR, 0.70710678f) && !pair(speakerSL, speakerSR, 0.70710678f))
+                    stereo[0][s] = stereo[1][s] = 0.24f * 0.70710678f;
+                break;
+            }
+        }
+        for (int s = 0; s < P; ++s)
+        {
+            if (at[speakerFL] >= 0 || at[speakerFR] >= 0)
+            {
+                if (at[speakerFL] >= 0) route[at[speakerFL]][s] += stereo[0][s];
+                if (at[speakerFR] >= 0) route[at[speakerFR]][s] += stereo[1][s];
+            }
+            else
+            {
+                int const m = mono >= 0 ? mono : at[speakerFC] >= 0 ? at[speakerFC] : 0;
+                route[m][s] += 0.5f * (stereo[0][s] + stereo[1][s]);
+            }
+        }
+    }
+
+    ma_channel maChannel(int id)
+    {
+        switch (id)
+        {
+        case speakerFL: return MA_CHANNEL_FRONT_LEFT;
+        case speakerFR: return MA_CHANNEL_FRONT_RIGHT;
+        case speakerFC: return MA_CHANNEL_FRONT_CENTER;
+        case speakerLFE: return MA_CHANNEL_LFE;
+        case speakerBL: return MA_CHANNEL_BACK_LEFT;
+        case speakerBR: return MA_CHANNEL_BACK_RIGHT;
+        case speakerBC: return MA_CHANNEL_BACK_CENTER;
+        case speakerSL: return MA_CHANNEL_SIDE_LEFT;
+        default: return MA_CHANNEL_SIDE_RIGHT;
+        }
+    }
+
+    // Second-order Butterworth low-pass, bilinear transform. Miles' per-sample low-pass (occlusion)
+    // measures as exactly this at the sample's own rate with cutoff = fraction * Nyquist; the reverb
+    // damping filter measures as this at the 22050 Hz mix rate with cutoff = damping * rate / 8.
+    struct Biquad
+    {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+        void lowPass(float cutoff, float rate)
+        {
+            float const k = float(tan(pi * cutoff / rate)), q = 1.41421356f;
+            float const n = 1 / (1 + q*k + k*k);
+            b0 = b2 = k*k*n; b1 = 2*b0;
+            a1 = 2*(k*k - 1)*n; a2 = (1 - q*k + k*k)*n;
+        }
+        void quantize()
+        {
+            // Miles' integer form: y = (A*(x0 + 2*x1 + x2) - B0*y1 - B1*y2) / 4096.
+            auto q = [](float v) { return float(lrint(double(v) * 4096)) / 4096; };
+            b0 = b2 = q(b0); b1 = 2*b0; a1 = q(a1); a2 = q(a2);
+        }
+    };
+    struct BiquadState
+    {
+        float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        float run(const Biquad &f, float x)
+        {
+            float y = f.b0*x + f.b1*x1 + f.b2*x2 - f.a1*y1 - f.a2*y2;
+            x2 = x1; x1 = x; y2 = y1; y1 = y;
+            return y;
+        }
+    };
+
+    // Miles room types (AIL_set_room_type): reverb time (s), predelay (s), damping and master wet
+    // level, read back from the game's mss32.dll with the documented getters (dry is 1 for all).
+    // trim (dB) corrects the two rooms whose wet energy the fitted reverb misses by more than 0.5 dB.
+    struct Room { float time, predelay, damping, wet, trim; };
+    constexpr Room rooms[ENVIRONMENT_COUNT] =
+    {
+        {1.493f, 0.011f, 0.500f, 0.000f,  0.00f},   // 0 generic
+        {0.100f, 0.002f, 0.100f, 0.250f,  0.00f},   // 1 padded cell
+        {0.400f, 0.003f, 0.666f, 0.417f,  0.00f},   // 2 room
+        {1.499f, 0.011f, 0.166f, 0.750f,  0.00f},   // 3 bathroom
+        {0.478f, 0.004f, 0.100f, 0.208f,  0.00f},   // 4 living room
+        {2.309f, 0.017f, 0.680f, 0.300f,  0.00f},   // 5 stone room
+        {4.279f, 0.030f, 0.500f, 0.403f,  0.00f},   // 6 auditorium
+        {3.961f, 0.029f, 0.500f, 0.500f,  0.00f},   // 7 concert hall
+        {2.886f, 0.022f, 1.304f, 0.500f,  0.00f},   // 8 cave
+        {7.284f, 0.030f, 0.332f, 0.361f,  0.00f},   // 9 arena
+        {10.000f, 0.030f, 0.300f, 0.500f,  0.00f},   // 10 hangar
+        {0.259f, 0.030f, 0.550f, 0.153f,  0.00f},   // 11 carpeted hallway
+        {1.493f, 0.011f, 0.500f, 0.361f,  0.00f},   // 12 hallway
+        {2.697f, 0.020f, 0.638f, 0.444f,  0.00f},   // 13 stone corridor
+        {1.752f, 0.011f, 0.776f, 0.250f,  0.00f},   // 14 alley
+        {3.145f, 0.088f, 0.472f, 0.111f,  0.00f},   // 15 forest
+        {2.767f, 0.011f, 0.224f, 0.111f,  0.00f},   // 16 city
+        {0.800f, 0.300f, 0.200f, 0.200f,  0.00f},   // 17 mountains
+        {3.000f, 0.043f, 0.550f, 0.550f,  0.00f},   // 18 quarry
+        {0.800f, 0.100f, 0.180f, 0.120f,  0.00f},   // 19 plain
+        {1.652f, 0.012f, 1.500f, 0.208f,  0.00f},   // 20 parking lot
+        {2.886f, 0.021f, 0.250f, 0.652f,  0.00f},   // 21 sewer pipe
+        {1.499f, 0.011f, 0.100f, 1.000f, -1.63f},   // 22 underwater
+        {8.392f, 0.011f, 1.388f, 0.875f, -0.66f},   // 23 drugged
+        {10.000f, 0.011f, 1.500f, 0.139f,  0.00f},   // 24 dizzy
+        {7.563f, 0.011f, 2.500f, 0.486f,  0.00f},   // 25 psychotic
+    };
+
+    // Mono reverb bus. Miles 7.2 documents six delay lines and a low-pass ("damping") on the reverb
+    // input; its algorithm is proprietary. This is a Schroeder reverb fitted to the measured responses:
+    // damping low-pass (cutoff = damping * 22050 / 8 Hz, 2nd-order Butterworth) after the predelay,
+    // four parallel delayed-output combs (29.7/37.1/41.1/43.7 ms, the periodicities in the measured
+    // impulse responses) whose feedback gives a -60 dB decay over the reverb time, two series allpasses
+    // (5.0 and 1.7 ms, the measured early tap spacing); the output goes to both channels (Miles' wet
+    // output measures L/R correlation 0.97).
+    struct Reverb
+    {
+        static constexpr int maxPredelay = mixRate / 2;          // mss.h DEFAULT_MPDMS = 500 ms
+        static constexpr int combCount = 4, allpassCount = 2;
+        static constexpr float combSeconds[combCount] = {0.0297f, 0.0371f, 0.0411f, 0.0437f};
+        static constexpr float allpassSeconds[allpassCount] = {0.0050f, 0.0017f};
+        static constexpr int combMax = 1024, allpassMax = 128;
+        static constexpr float outputGain = 0.2823f;               // fitted, -10.99 dB
+        float predelayLine[maxPredelay] = {};
+        float comb[combCount][combMax] = {}, allpass[allpassCount][allpassMax] = {};
+        int combLength[combCount] = {}, allpassLength[allpassCount] = {};
+        int predelayAt = 0, combAt[combCount] = {}, allpassAt[allpassCount] = {};
+        float feedback[combCount] = {};
+        int predelay = 0;
+        Biquad damping; BiquadState dampingState;
+        float time = -1, predelaySeconds = -1, dampingValue = -1;
+        Reverb()
+        {
+            for (int i = 0; i < combCount; ++i) combLength[i] = int(combSeconds[i] * mixRate + 0.5f);
+            for (int i = 0; i < allpassCount; ++i) allpassLength[i] = int(allpassSeconds[i] * mixRate + 0.5f);
+        }
+        void configure(float t, float pre, float damp)
+        {
+            if (t == time && pre == predelaySeconds && damp == dampingValue) return;
+            time = t; predelaySeconds = pre; dampingValue = damp;
+            for (int i = 0; i < combCount; ++i)
+                feedback[i] = t > 0 ? float(pow(10.0, -3.0 * combLength[i] / (double(t) * mixRate))) : 0;
+            predelay = int(pre * mixRate + 0.5f);
+            predelay = predelay < 0 ? 0 : predelay >= maxPredelay ? maxPredelay - 1 : predelay;
+            float cut = damp * mixRate / 8;
+            cut = cut < 20 ? 20 : cut > 0.45f * mixRate ? 0.45f * mixRate : cut;
+            damping.lowPass(cut, float(mixRate));
+        }
+        float run(float x)
+        {
+            predelayLine[predelayAt] = x;
+            int read = predelayAt - predelay;
+            if (read < 0) read += maxPredelay;
+            predelayAt = predelayAt + 1 == maxPredelay ? 0 : predelayAt + 1;
+            float const in = dampingState.run(damping, predelayLine[read]);
+            float y = 0;
+            for (int i = 0; i < combCount; ++i)
+            {
+                // Output taken after the delay: y[n] = x[n-L] + g*y[n-L] (no coherent direct spike,
+                // matching the slow build-up of the measured responses).
+                float &cell = comb[i][combAt[i]];
+                float const delayed = cell;
+                cell = in + feedback[i] * delayed;
+                y += delayed;
+                combAt[i] = combAt[i] + 1 == combLength[i] ? 0 : combAt[i] + 1;
+            }
+            for (int i = 0; i < allpassCount; ++i)
+            {
+                // y[n] = -g x[n] + x[n-L] + g y[n-L], kept as the direct-form-II delay w.
+                float &cell = allpass[i][allpassAt[i]];
+                float const w = y + 0.7f * cell;
+                float const out = cell - 0.7f * w;
+                cell = w;
+                y = out;
+                allpassAt[i] = allpassAt[i] + 1 == allpassLength[i] ? 0 : allpassAt[i] + 1;
+            }
+            return y;
+        }
+    };
+
+    // Bus (22050 Hz) to device (48 kHz): Kaiser-windowed sinc, 48 taps, cutoff 10.4 kHz, 512 phases with
+    // linear interpolation between neighbouring phases. Coefficients are computed in double and rounded,
+    // so the x64 and wasm tables are identical.
+    struct OutputResampler
+    {
+        static constexpr int half = 24, taps = 2*half, phases = 512;
+        static constexpr double cutoff = 10400.0 / mixRate, beta = 8.0;
+        float kernel[phases + 1][taps];
+        static double besselI0(double x)
+        {
+            double sum = 1, term = 1;
+            for (int k = 1; k < 40; ++k) { term *= (x / (2*k)) * (x / (2*k)); sum += term; }
+            return sum;
+        }
+        OutputResampler()
+        {
+            double const norm = besselI0(beta);
+            for (int p = 0; p <= phases; ++p)
+            {
+                double const frac = double(p) / phases;
+                double sum = 0;
+                for (int k = 0; k < taps; ++k)
+                {
+                    double const x = (k - half + 1) - frac;              // tap position relative to the output time
+                    double const w = x / half;
+                    double const window = fabs(w) >= 1 ? 0 : besselI0(beta * sqrt(1 - w*w)) / norm;
+                    double const sinc = x == 0 ? 1 : sin(2 * pi * cutoff * x) / (2 * pi * cutoff * x);
+                    kernel[p][k] = float(2 * cutoff * sinc * window);
+                    sum += 2 * cutoff * sinc * window;
+                }
+                for (int k = 0; k < taps; ++k) kernel[p][k] = float(kernel[p][k] / sum);   // unity DC gain
+            }
+        }
+    };
+
+    // Listener and driver-wide 3D state, read by every voice during a mix.
+    struct Scene
+    {
+        Point position{}, forward{0,0,1}, up{0,1,0}, right{1,0,0}, velocity{};
+        float rolloff = 1, doppler = 1, distance = 1;   // Miles driver defaults
+    };
+
+#ifdef _WIN32
+    typedef CRITICAL_SECTION Mutex;
+    typedef LONGLONG Ticks;
+    void mutexInit(Mutex &m) { InitializeCriticalSection(&m); }
+    void mutexDestroy(Mutex &m) { DeleteCriticalSection(&m); }
+    void mutexLock(Mutex &m) { EnterCriticalSection(&m); }
+    void mutexUnlock(Mutex &m) { LeaveCriticalSection(&m); }
+    Ticks ticksNow() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+    Ticks ticksPerSecond() { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f.QuadPart; }
+#else
+    typedef pthread_mutex_t Mutex;
+    typedef long long Ticks;
+    void mutexInit(Mutex &m)
+    {
+        // CRITICAL_SECTION is recursive; Audio::lock() callers re-enter through AIL_* calls.
+        pthread_mutexattr_t a;
+        pthread_mutexattr_init(&a);
+        pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+        pthread_mutex_init(&m, &a);
+        pthread_mutexattr_destroy(&a);
+    }
+    void mutexDestroy(Mutex &m) { pthread_mutex_destroy(&m); }
+    void mutexLock(Mutex &m) { pthread_mutex_lock(&m); }
+    void mutexUnlock(Mutex &m) { pthread_mutex_unlock(&m); }
+    Ticks ticksNow() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return Ticks(t.tv_sec) * 1000000000LL + t.tv_nsec; }
+    Ticks ticksPerSecond() { return 1000000000LL; }
+#endif
+}
+
+struct GameVoice
+{
+    GameVoice *next = nullptr;
+    GameEndCallback callback = nullptr;
+    ma_decoder decoder{};
+    void *encoded = nullptr;
+    unsigned bytes = 0, sampleRate = 0;
+    ma_uint64 length = 0, loopBegin = 0, loopEnd = 0, blockBegin = 0;
+    ma_uint64 count = 0;
+    float buffer[(blockSize + 1) * 2];
+    double cursor = 0;
+    int rate = 0, repeats = 1, remaining = 1, sourceChannels = 1;
+    float left = 1, right = 1, dry = 1, obstruction = 0, occlusion = 0;
+    // Miles sample defaults (AIL_sample_3D_distances / reverb levels on a fresh handle).
+    float wet = 0, exclusion = 0, lowPass = 1, minDistance = 1, maxDistance = 200;
+    bool autoWet = true;
+    Point pos{}, velocity{};
+    bool playing = false, pending = false, spatial = false;
+    Biquad filter; BiquadState filterState[2]; float filterCut = 2; int filterRate = 0; bool filtering = false;
+
+    // Miles: occlusion is implemented with the sample low-pass (cutoff_param = 1.01 - occlusion), so the
+    // two are exclusive; >= 1 means no filter.
+    float cutoff() const { return occlusion > 0 ? 1.01f - clampGain(occlusion) : lowPass; }
+
+    void clear()
+    {
+        if (encoded)
+        {
+            ma_decoder_uninit(&decoder);
+            free(encoded);
+            encoded = nullptr;
+        }
+        length = count = blockBegin = loopBegin = loopEnd = 0;
+        cursor = 0;
+        rate = bytes = sampleRate = 0;
+    }
+
+    ~GameVoice() { clear(); }
+
+    bool load(const void *data, unsigned size)
+    {
+        clear();
+        if (!data || !size || !(encoded = malloc(size)))
+            return false;
+        memcpy(encoded, data, size);
+        ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 2, 0);
+        if (ma_decoder_init_memory(encoded, size, &cfg, &decoder) != MA_SUCCESS)
+        {
+            free(encoded);
+            encoded = nullptr;
+            return false;
+        }
+        if (ma_decoder_get_length_in_pcm_frames(&decoder, &length) != MA_SUCCESS ||
+            !length || !decoder.outputSampleRate)
+        {
+            clear();
+            return false;
+        }
+        bytes = size;
+        sourceChannels = int(decoder.converter.channelsIn);
+        rate = sampleRate = decoder.outputSampleRate;
+        loopEnd = length;
+        return true;
+    }
+
+    bool fill(ma_uint64 frame)
+    {
+        if (frame >= blockBegin && frame < blockBegin + count)
+            return true;
+        if (frame != blockBegin + count &&
+            ma_decoder_seek_to_pcm_frame(&decoder, frame) != MA_SUCCESS)
+            return false;
+        blockBegin = frame;
+        count = 0;
+        ma_decoder_read_pcm_frames(&decoder, buffer, blockSize, &count);
+        if (!count)
+            return false;
+        // Duplicate the last point for interpolation at a block boundary.
+        buffer[count*2] = buffer[count*2-2];
+        buffer[count*2+1] = buffer[count*2-1];
+        return true;
+    }
+
+    void render(float *out, float *send, unsigned frames, const Scene &scene, const Layout &layout)
+    {
+        // Miles: obstruction is a volume control on the sample; occlusion is the low-pass in fill().
+        float gain = dry * (1 - clampGain(obstruction));
+        float l = left * gain, r = right * gain;
+        float sendGain = wet * (1 - clampGain(obstruction)) * (1 - clampGain(exclusion)) * 0.5f * (left + right);
+        double shift = 1;
+        bool const stereoLayout = layout.table == nullptr;
+        int const n = layout.logical;
+        float levels[maxSpeakers];
+        float attenuation = 1;
+        if (spatial)
+        {
+            Point const rel{pos.x - scene.position.x, pos.y - scene.position.y, pos.z - scene.position.z};
+            float const distance = sqrtf(dot(rel, rel));
+            float panL = 0.70710678f, panR = 0.70710678f;   // source at the listener
+            for (int k = 0; k < n; ++k) levels[k] = layout.origin[k];
+            if (distance > 1e-6f)
+            {
+                float const x = dot(rel, scene.right) / distance;
+                float const y = dot(rel, scene.up) / distance;
+                float const z = dot(rel, scene.forward) / distance;
+                // Double-precision libm then rounded, so x64 and wasm give the same bits.
+                float const azimuth = float(atan2(double(x), double(z)) * (180 / pi));
+                float const elevation = float(fabs(asin(y < -1 ? -1.0 : y > 1 ? 1.0 : double(y))) * (180 / pi));
+                if (stereoLayout)
+                {
+                    panL = panLevel(elevation, azimuth);
+                    panR = panLevel(elevation, 360 - azimuth);
+                }
+                else
+                    for (int k = 0; k < n; ++k) levels[k] = speakerLevel(layout, k, elevation, azimuth);
+                // Doppler from the relative radial velocity.
+                if (scene.doppler != 0)
+                {
+                    Point const v{velocity.x - scene.velocity.x, velocity.y - scene.velocity.y, velocity.z - scene.velocity.z};
+                    float const radial = dot(v, rel) / distance * scene.doppler * scene.distance;
+                    if (radial >= soundSpeed) shift = 0.25;
+                    else
+                    {
+                        float const denominator = soundSpeed + radial;
+                        shift = denominator <= 0 ? 4 : soundSpeed / denominator;
+                        shift = shift < 0.25 ? 0.25 : shift > 4 ? 4 : shift;
+                    }
+                }
+            }
+            // Distance: full level within min, min/(min + rolloff*(d - min)) beyond, silent past max.
+            if (maxDistance > 0 && distance > maxDistance) attenuation = 0;
+            else if (distance > minDistance && scene.rolloff > 0)
+                attenuation = minDistance / (minDistance + scene.rolloff * (distance - minDistance));
+            if (stereoLayout)
+            {
+                l *= panL * attenuation;
+                r *= panR * attenuation;
+            }
+            if (autoWet) sendGain *= attenuation;
+        }
+        // Per-speaker gains for the other configurations (rules at Layout).
+        float gains[maxSpeakers] = {};
+        bool fromRight[maxSpeakers] = {};
+        if (!stereoLayout)
+        {
+            float const front = frontLevel(l, r), back = 0.5f * (l + r);
+            float const scale = float(pow(10.0, double(layout.dryDb) / 20));
+            for (int k = 0; k < n; ++k)
+            {
+                int const id = layout.ids[k], side = speakerSide(id);
+                fromRight[k] = side == sideRight;
+                float g;
+                if (!spatial && sourceChannels != 1)
+                    g = id == speakerFL ? l : id == speakerFR ? r : 0;
+                else
+                {
+                    float const v = spatial ? levels[k] * attenuation : 1;
+                    g = side == sideLeft ? v * l : side == sideRight ? v * r : side == sideBack ? v * back :
+                        (v * front > 1 ? 1 : v * front);
+                }
+                gains[k] = g * scale;
+            }
+        }
+        if (!send) sendGain = 0;
+        // Miles runs the sample low-pass on the resampled data at the mix rate, with the cutoff a
+        // fraction of the sample's Nyquist (a 44.1 kHz sample at occlusion 0.95 cuts at 1323 Hz,
+        // measured with fs = 22050), and quantizes the coefficients to 1/4096 (LOWPASS_CONSTANT_INFO
+        // A, B0, B1 read back from mss32.dll). Cutoffs at or above the bus Nyquist leave it off.
+        float const cut = cutoff();
+        if (cut != filterCut || rate != filterRate)
+        {
+            filterCut = cut;
+            filterRate = rate;
+            float const hz = cut * rate / 2;
+            bool const was = filtering;
+            filtering = cut < 1 && hz > 0 && hz < 0.5f * mixRate;
+            if (filtering)
+            {
+                filter.lowPass(hz, float(mixRate));
+                filter.quantize();
+            }
+            if (filtering && !was)
+                filterState[0] = filterState[1] = BiquadState();
+        }
+        double step = double(rate) * shift / mixRate;
+        for (unsigned i = 0; i < frames; ++i)
+        {
+            if (cursor >= loopEnd && remaining != 1 && loopEnd > loopBegin)
+            {
+                if (remaining > 1)
+                    --remaining;
+                cursor = double(loopBegin) + fmod(cursor - loopEnd, double(loopEnd - loopBegin));
+            }
+            ma_uint64 index = static_cast<ma_uint64>(cursor);
+            if (index >= length || !fill(index))
+            {
+                cursor = double(length);
+                playing = false;
+                pending = callback != nullptr;
+                break;
+            }
+            float frac = static_cast<float>(cursor - index);
+            const float *p = buffer + (index - blockBegin)*2;
+            float a = p[0] + frac * (p[2] - p[0]), b = p[1] + frac * (p[3] - p[1]);
+            if (filtering)
+            {
+                a = filterState[0].run(filter, a);
+                b = filterState[1].run(filter, b);
+            }
+            if (stereoLayout)
+            {
+                out[2*i] += l * a;
+                out[2*i+1] += r * b;
+            }
+            else
+            {
+                float *o = out + i*n;
+                // 3D voices are mono (stereo sources downmixed); a one-speaker configuration downmixes 2D
+                // stereo too (measured 0.5 (L + R)).
+                float const m = 0.5f * (a + b);
+                bool const mono = spatial || n == 1;
+                for (int k = 0; k < n; ++k)
+                    o[k] += gains[k] * (mono ? m : fromRight[k] ? b : a);
+            }
+            if (sendGain != 0) send[i] += sendGain * 0.5f * (a + b);
+            cursor += step;
+        }
+    }
+};
+
+#if defined(__EMSCRIPTEN__) || defined(SWG_MOVIE_AUDIO_HOOKS)
+struct GameMovieStream
+{
+    // Heron's waveOut queue: 128 buffers of at most 4096 interleaved samples.
+    static constexpr int maxWrite = 4096;
+    static constexpr int capacity = 128*maxWrite;
+    short *ring = new short[capacity];
+    int channels = 2, readAt = 0, queued = 0;   // in samples
+    double step = 1, phase = 0;
+    bool paused = false;
+    GameMovieStream *next = nullptr;
+    ~GameMovieStream() { delete[] ring; }
+    float sample(int frame, int channel) const
+    {
+        return ring[(readAt + frame*channels + (channels == 2 ? channel : 0)) % capacity] * (1.0f/32768.0f);
+    }
+    void render(float *out, int stride, unsigned frames)
+    {
+        // Linear interpolation from the movie rate to the device rate, like GameVoice.
+        // An empty queue outputs silence and resumes where it stopped. Movies play on FL/FR (both halves
+        // on a one-speaker configuration).
+        if (paused) return;
+        for (unsigned i = 0; i < frames; ++i)
+        {
+            if (queued < 2*channels) return;
+            float const t = float(phase);
+            for (int c = 0; c < 2; ++c)
+            {
+                float const a = sample(0, c), b = sample(1, c);
+                if (stride == 1) out[i] += 0.5f * (a + (b - a)*t);
+                else out[i*stride + c] += a + (b - a)*t;
+            }
+            phase += step;
+            while (phase >= 1 && queued >= 2*channels)
+            {
+                readAt = (readAt + channels) % capacity;
+                queued -= channels;
+                phase -= 1;
+            }
+        }
+    }
+};
+namespace { GameMovieStream *movies = nullptr; }
+#endif
+
+struct GameMixer
+{
+    ma_device device{};
+    Mutex mutex{};
+    GameVoice *head = nullptr;
+    Scene scene;
+    Reverb reverb;
+    OutputResampler resampler;
+    static constexpr int busBlock = 256;
+    const Layout *layout = &layouts[0];
+    int outputs = 2;                                       // device (or offline) channels
+    bool direct = true;                                    // outputs carry the physical channels in order
+    float route[maxOutputs][maxSpeakers] = {};
+    float wetScale = 1;
+    float dolbyLine[dolbyDelay] = {};
+    int dolbyAt = 0;
+    float bus[(busBlock + OutputResampler::taps)*maxSpeakers] = {};
+    int busCount = OutputResampler::taps;                   // starts with silent history
+    double busTime = OutputResampler::half - 1;
+    int room = ENVIRONMENT_GENERIC;
+    float reverbTime = rooms[0].time, reverbPredelay = rooms[0].predelay, reverbDamping = rooms[0].damping;
+    float masterDry = 1, masterWet = 1, roomTrim = 1;   // Miles: master wet is 1 until a room type is set
+    bool online = false;
+    int cpu = 0, delay = 0, latency = 0;
+    Ticks previous = 0;
+    GameMixer() { mutexInit(mutex); }
+    ~GameMixer() { mutexDestroy(mutex); }
+};
+
+namespace
+{
+    struct Guard
+    {
+        Guard() { GameAudio::lock(); }
+        ~Guard() { GameAudio::unlock(); }
+    };
+
+    // The device's data callback: mix plus the latency/cpu statistics.
+    void render(float *out, unsigned frames)
+    {
+        Ticks const frequency = ticksPerSecond();
+        Ticks const start = ticksNow();
+        GameAudio::mix(out, frames);
+        Ticks const end = ticksNow();
+        Guard guard;
+        mixer->delay = mixer->previous ?
+            int((start - mixer->previous) * 1000 / frequency) : 0;
+        mixer->previous = start;
+        if (frames)
+            mixer->cpu = int((end - start) * 100LL * outputRate /
+                (frequency * frames));
+    }
+
+    void playback(ma_device *, void *out, const void *, ma_uint32 frames)
+    {
+        render(static_cast<float *>(out), frames);
+    }
+}
+
+namespace GameAudio
+{
+    void lock() { if (mixer) mutexLock(mixer->mutex); }
+    void unlock() { if (mixer) mutexUnlock(mixer->mutex); }
+    int latency() { return mixer ? mixer->latency : 0; }
+    int cpu() { Guard guard; return mixer ? mixer->cpu : 0; }
+    int delay() { Guard guard; return mixer ? mixer->delay : 0; }
+    const char *version() { return "miniaudio " MA_VERSION_STRING; }
+
+    static void setLayout(const Layout &layout)
+    {
+        mixer->layout = &layout;
+        mixer->wetScale = float(pow(10.0, double(layout.wetDb) / 20));
+        mixer->outputs = layout.physical;
+        mixer->direct = true;
+    }
+
+    // Route the physical channels to the device's channel map: in order when it matches, else the
+    // Windows fold-down (buildRoute).
+    static void routeTo(const ma_channel *map, int outputs)
+    {
+        GameMixer &g = *mixer;
+        Layout const &l = *g.layout;
+        g.outputs = outputs;
+        g.direct = outputs == l.physical;
+        for (int c = 0; g.direct && c < outputs; ++c)
+            g.direct = l.physical == 1 ? true : map[c] == maChannel(l.physicalIds[c]);
+        if (!g.direct)
+            buildRoute(l, map, outputs, g.route);
+    }
+
+    static bool openDevice(int channels, const ma_channel *map)
+    {
+        ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+        cfg.playback.format = ma_format_f32;
+        cfg.playback.channels = ma_uint32(channels);
+        cfg.playback.pChannelMap = const_cast<ma_channel *>(map);
+        cfg.sampleRate = outputRate;
+        cfg.dataCallback = playback;
+#ifdef SWG_GAMEAUDIO_NULL_DEVICE
+        static ma_context nullContext;
+        ma_backend const nullBackend = ma_backend_null;
+        static bool nullContextReady = ma_context_init(&nullBackend, 1, nullptr, &nullContext) == MA_SUCCESS;
+        return nullContextReady && ma_device_init(&nullContext, &cfg, &mixer->device) == MA_SUCCESS;
+#else
+        if (ma_device_init(nullptr, &cfg, &mixer->device) != MA_SUCCESS) return false;
+#ifdef __EMSCRIPTEN__
+        // miniaudio resumes its AudioContext only on touchend/click. A keyboard-first player should hear the
+        // game after the first key, as on native where sound starts at once: add keydown, mousedown and
+        // pointerdown to its unlock events (miniaudio.unlock removes every listed type once it runs).
+        // (JS bodies sit in an IIFE: the preprocessor would split EM_ASM's argument at top-level commas.)
+        EM_ASM({(function() {
+            var m = typeof window !== 'undefined' ? window.miniaudio : undefined;
+            if (!m || typeof document === 'undefined') return;
+            ['keydown', 'mousedown', 'pointerdown'].forEach(function(t) {
+                if (m.unlock_event_types.indexOf(t) < 0) {
+                    m.unlock_event_types.push(t);
+                    document.addEventListener(t, m.unlock, true);
+                }
+            });
+        })();});
+#endif
+        return true;
+#endif
+    }
+
+    // Open with the device's own channel layout as the client layout too, so miniaudio passes channels
+    // through unchanged (its converter would otherwise remix, e.g. side to back) and buildRoute does the
+    // whole fold-down. channels 0: the device's native count.
+    static bool openNative(int channels)
+    {
+        if (!openDevice(channels, nullptr)) return false;
+        const auto &p = mixer->device.playback;
+        bool same = p.channels == p.internalChannels;
+        for (ma_uint32 c = 0; same && c < p.channels; ++c) same = p.channelMap[c] == p.internalChannelMap[c];
+        if (same) return true;
+        ma_channel map[MA_MAX_CHANNELS];
+        ma_uint32 const n = p.internalChannels;
+        memcpy(map, p.internalChannelMap, n*sizeof(ma_channel));
+        ma_device_uninit(&mixer->device);
+        return openDevice(int(n), map);
+    }
+
+#ifdef __EMSCRIPTEN__
+    // The Web Audio destination of the open device: returns maxChannelCount (2 if the browser does not say)
+    // and, when want > 0 fits, switches it to want discrete channels so the browser does not upmix or
+    // downmix our speakers itself.
+    static int webDestination(int want)
+    {
+        int const max = EM_ASM_INT({
+            var device = window.miniaudio.get_device_by_index($0);
+            var destination = device.webaudio.destination;
+            var max = destination.maxChannelCount | 0;
+            if ($1 > 0 && $1 <= max) {
+                destination.channelCount = $1;
+                destination.channelCountMode = 'explicit';
+                destination.channelInterpretation = 'discrete';
+            }
+            return max;
+        }, mixer->device.webaudio.deviceIndex, want);
+        return max > 0 ? max : 2;
+    }
+#endif
+
+#ifdef SWG_WEB_WORKLET
+    // ---- Browser device when the game runs on a pthread (the shipped -sPROXY_TO_PTHREAD build) ----
+    // Web Audio exists only on the browser main thread, so miniaudio's context init fails on the game
+    // thread (typeof window === 'undefined'). The context and an AudioWorklet node are created on the
+    // main thread (proxied); the game thread waits for them. The worklet's process() runs GameAudio::mix
+    // on the browser's audio rendering thread, the counterpart of miniaudio's device thread on native:
+    // the same lock, the same mixer, 128-frame quanta, nothing on the busy main thread.
+    struct WebOut
+    {
+        EMSCRIPTEN_WEBAUDIO_T context = 0, node = 0;
+        int channels = 2, max = 2, rate = 0, latencyMs = 0;
+        std::atomic<int> active{0}, busy{0}, result{0};   // result: 0 pending, 1 running node, -1 failed
+        sem_t done;
+        float *scratch = nullptr;
+        int scratchFrames = 0;
+        void *stack = nullptr;
+    };
+    // A WebOut is never freed: the audio thread may still hold it after the node is destroyed.
+    static WebOut *web = nullptr;
+    static const SwgWebAudioApi *webApi = nullptr;
+    constexpr uint32_t webStackSize = 1u << 20;   // dr_mp3 needs more than 64 KiB (see tests); 16-byte aligned
+    constexpr int webMaxFrames = 4096;            // render quantum is 128 (Web Audio 1.0); room for larger hints
+
+    static bool webProcess(int, const AudioSampleFrame *, int numOutputs, AudioSampleFrame *outputs, int,
+        const AudioParamFrame *, void *userData)
+    {
+        WebOut &w = *static_cast<WebOut *>(userData);
+        if (numOutputs < 1) return true;
+        AudioSampleFrame &o = outputs[0];
+        int const n = o.numberOfChannels, frames = o.samplesPerChannel;
+        // busy/active (sequentially consistent) let shutdown wait until no callback is inside the mixer.
+        w.busy.store(1);
+        if (w.active.load() && n == w.channels && frames <= w.scratchFrames)
+        {
+            render(w.scratch, unsigned(frames));
+            for (int c = 0; c < n; ++c)
+                for (int i = 0; i < frames; ++i)
+                    o.data[c*frames + i] = w.scratch[i*n + c];
+        }
+        else
+            memset(o.data, 0, size_t(n)*size_t(frames)*sizeof(float));
+        w.busy.store(0);
+        return true;
+    }
+
+    // Main thread: the context (48 kHz, interactive latency) and what the destination offers.
+    static void webCreate(WebOut *w)
+    {
+        // No device (as before) when the app did not link the worklet runtime in (GameAudioWebAudio.h).
+        if (!webApi)
+            return;
+        if (!EM_ASM_INT({ return typeof AudioContext !== 'undefined' && typeof AudioWorkletNode !== 'undefined'; }))
+            return;
+        EmscriptenWebAudioCreateAttributes attributes = {"interactive", outputRate, AUDIO_CONTEXT_RENDER_SIZE_DEFAULT};
+        w->context = webApi->createContext(&attributes);
+        if (!w->context) return;
+        w->rate = webApi->sampleRate(w->context);
+        w->max = EM_ASM_INT({ return emscriptenGetAudioObject($0).destination.maxChannelCount | 0; }, w->context);
+        // One quantum plus the context's own buffering (baseLatency); the output device's latency is not known
+        // until it runs.
+        w->latencyMs = EM_ASM_INT({
+            var c = emscriptenGetAudioObject($0);
+            return Math.round(1000 * (128 / c.sampleRate + (c.baseLatency || 0)));
+        }, w->context);
+    }
+
+    static void webFinish(WebOut *w, int result)
+    {
+        w->result.store(result);
+        sem_post(&w->done);
+    }
+
+    static void webNodeReady(EMSCRIPTEN_WEBAUDIO_T context, bool success, void *userData)
+    {
+        WebOut *w = static_cast<WebOut *>(userData);
+        if (!w->context) return;   // closed after a timed-out start
+        if (!success) { webFinish(w, -1); return; }
+        int outputChannels[1] = {w->channels};
+        EmscriptenAudioWorkletNodeCreateOptions options = {};
+        options.numberOfInputs = 0;
+        options.numberOfOutputs = 1;
+        options.outputChannelCounts = outputChannels;
+        w->node = webApi->createNode(context, "swg-gameaudio", &options, webProcess, w);
+        if (!w->node) { webFinish(w, -1); return; }
+        webApi->connect(w->node, context, 0, 0);
+        // A discrete destination passes our channels to the device in order (Windows WAVE order), as in the
+        // ScriptProcessor path; mono and stereo leave it alone (mono keeps the browser's up-mix).
+        // Autoplay: the context starts suspended until the page has a user gesture. Resume now (allowed once
+        // the page was activated) and on the first keydown, mousedown, pointerdown, touchend or click.
+        EM_ASM({(function(c, channels) {
+            if (channels > 2 && channels <= c.destination.maxChannelCount) {
+                c.destination.channelCount = channels;
+                c.destination.channelCountMode = 'explicit';
+                c.destination.channelInterpretation = 'discrete';
+            }
+            var types = ['keydown', 'mousedown', 'pointerdown', 'touchend', 'click'];
+            var remove = function() {
+                types.forEach(function(t) { document.removeEventListener(t, c.swgUnlock, true); });
+            };
+            c.swgUnlock = function() {
+                if (c.state === 'closed') { remove(); return; }
+                c.resume().then(function() { if (c.state === 'running') remove(); }, function() {});
+            };
+            c.swgUnlockRemove = remove;
+            if (typeof document !== 'undefined')
+                types.forEach(function(t) { document.addEventListener(t, c.swgUnlock, true); });
+            c.resume().catch(function() {});
+        })(emscriptenGetAudioObject($0), $1);}, context, w->channels);
+        webFinish(w, 1);
+    }
+
+    static void webThreadReady(EMSCRIPTEN_WEBAUDIO_T context, bool success, void *userData)
+    {
+        WebOut *w = static_cast<WebOut *>(userData);
+        if (!w->context) return;
+        if (!success) { webFinish(w, -1); return; }
+        static const WebAudioWorkletProcessorCreateOptions processor = {"swg-gameaudio", 0, nullptr};
+        webApi->createProcessor(context, &processor, webNodeReady, w);
+    }
+
+    // Main thread: start the worklet's wasm thread, then the processor and the node (asynchronous; webFinish
+    // wakes the game thread).
+    static void webStart(WebOut *w)
+    {
+        webApi->startThread(w->context, w->stack, webStackSize, webThreadReady, w);
+    }
+
+    // Main thread: disconnect and close. Nothing in the mixer is touched after active is cleared.
+    static void webClose(WebOut *w)
+    {
+        if (!w->context) return;
+        // emscripten_destroy_audio_context only suspends; close it afterwards to release the output device.
+        EM_ASM({
+            var c = emscriptenGetAudioObject($0);
+            if (c.swgUnlockRemove) c.swgUnlockRemove();
+            setTimeout(function() { c.close().catch(function() {}); }, 0);
+        }, w->context);
+        if (w->node) webApi->destroyNode(w->node);
+        webApi->destroyContext(w->context);
+        w->node = 0;
+        w->context = 0;
+    }
+
+    // Run f(w) on the browser main thread and wait. emscripten_proxy_sync is typed (void(*)(void *)), so it is
+    // correct on wasm64 too; the legacy EM_FUNC_SIG_VI route passes the pointer as i32 and traps there with
+    // "function signature mismatch".
+    static void onMain(void (*f)(WebOut *), WebOut *w)
+    {
+        if (emscripten_is_main_runtime_thread()) { f(w); return; }
+        struct Call { void (*f)(WebOut *); WebOut *w; } call = {f, w};
+        emscripten_proxy_sync(emscripten_proxy_get_system_queue(), emscripten_main_runtime_thread_id(),
+            [](void *arg) { Call *c = static_cast<Call *>(arg); c->f(c->w); }, &call);
+    }
+
+    static void webStop()
+    {
+        if (!web) return;
+        web->active.store(0);
+        while (web->busy.load()) {}
+        onMain(webClose, web);
+        web = nullptr;
+    }
+
+    // Game thread: open the worklet device with the configuration's channels (same layout rules as the
+    // ScriptProcessor path below), waiting up to 20 s for the asynchronous worklet start.
+    static bool webOpen(bool system)
+    {
+        webApi = swg_gameaudio_webaudio ? swg_gameaudio_webaudio() : nullptr;
+        WebOut *w = new WebOut;
+        sem_init(&w->done, 0, 0);
+        onMain(webCreate, w);
+        if (!w->context || w->rate != int(outputRate))
+        {
+            onMain(webClose, w);
+            return false;
+        }
+        int const max = w->max > 0 ? w->max : 2;
+        int channels;
+        if (system)
+        {
+            const Layout *l = findLayout(systemSpec(max));
+            if (l) setLayout(*l);
+            channels = mixer->layout->physical;
+        }
+        else
+        {
+            channels = mixer->layout->physical;
+            if (channels > 2 && max < channels)
+            {
+                int const fit = max >= 8 ? 8 : max >= 6 ? 6 : max >= 4 ? 4 : max >= 2 ? 2 : 1;
+                ma_channel map[MA_MAX_CHANNELS];
+                ma_channel_map_init_standard(ma_standard_channel_map_webaudio, map, MA_MAX_CHANNELS, ma_uint32(fit));
+                routeTo(map, fit);
+                channels = fit;
+            }
+        }
+        w->channels = channels;
+        w->scratchFrames = webMaxFrames;
+        w->scratch = static_cast<float *>(malloc(sizeof(float)*size_t(webMaxFrames)*size_t(channels)));
+        w->stack = aligned_alloc(16, webStackSize);
+        if (!w->scratch || !w->stack)
+        {
+            onMain(webClose, w);
+            return false;
+        }
+        w->active.store(1);   // the mixer is ready; the node may render as soon as it exists
+        onMain(webStart, w);
+        timespec deadline;
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_sec += 20;
+        while (sem_timedwait(&w->done, &deadline) != 0 && errno == EINTR) {}
+        if (w->result.load() != 1)
+        {
+            web = w;
+            webStop();   // a late start finds active == 0 and renders silence
+            return false;
+        }
+        mixer->latency = w->latencyMs;
+        web = w;
+        return true;
+    }
+#endif
+
+    HDIGDRIVER start(bool offline, int spec)
+    {
+        if (mixer)
+            return nullptr;
+        mixer = new GameMixer;
+        bool const system = spec == MSS_MC_USE_SYSTEM_CONFIG;
+        const Layout *wanted = findLayout(system ? MSS_MC_STEREO : spec);
+        setLayout(wanted ? *wanted : layouts[0]);
+        if (offline)
+            return mixer;
+        ma_channel map[maxSpeakers];
+        bool opened;
+#ifdef SWG_WEB_WORKLET
+        // Game on a pthread: Web Audio is out of reach of miniaudio here; use the AudioWorklet device.
+        if (!emscripten_is_main_browser_thread())
+        {
+            if (!webOpen(system))
+            {
+                shutdown();
+                return nullptr;
+            }
+            return mixer;
+        }
+#endif
+#ifdef __EMSCRIPTEN__
+        // Browser: open with the configuration's channels; keep them if destination.maxChannelCount allows,
+        // otherwise reopen with the largest standard layout that fits and fold down as Windows would.
+        if (system)
+        {
+            opened = openDevice(2, nullptr);
+            if (opened)
+            {
+                const Layout *l = findLayout(systemSpec(webDestination(0)));
+                if (l && l->physical != 2)
+                {
+                    ma_device_uninit(&mixer->device);
+                    setLayout(*l);
+                    ma_channel_map_init_standard(ma_standard_channel_map_webaudio, map, maxSpeakers, ma_uint32(l->physical));
+                    opened = openDevice(l->physical, map);
+                    if (opened && l->physical > 2) webDestination(l->physical);
+                }
+            }
+        }
+        else
+        {
+            // A discrete destination passes channels to the device in order, so the speakers go out in their
+            // Windows (WAVE) order, labelled with miniaudio's Web Audio map so it passes them through as they
+            // are (the two agree for 1, 2, 4, 6 and 8 channels; Web Audio defines no 7-channel order).
+            int const want = mixer->layout->physical;
+            ma_channel_map_init_standard(ma_standard_channel_map_webaudio, map, maxSpeakers, ma_uint32(want));
+            opened = openDevice(want, map);
+            // Mono keeps the browser's speaker up-mix (one channel to both front speakers, as Windows plays it).
+            if (opened && want > 2)
+            {
+                int const max = webDestination(want);
+                if (max < want)
+                {
+                    int const fit = max >= 8 ? 8 : max >= 6 ? 6 : max >= 4 ? 4 : max >= 2 ? 2 : 1;
+                    ma_device_uninit(&mixer->device);
+                    opened = openNative(fit);
+                    if (opened)
+                    {
+                        if (fit > 2) webDestination(fit);
+                        routeTo(mixer->device.playback.channelMap, fit);
+                    }
+                }
+            }
+        }
+#else
+        // Native: ask miniaudio for the configuration's layout; if the device has fewer channels or another
+        // map, reopen with the device's own layout and fold down as Windows would. USE_SYSTEM_CONFIG takes
+        // the device's reported layout.
+        if (system)
+        {
+            opened = openNative(0);
+            if (opened)
+            {
+                const Layout *l = findLayout(systemSpec(int(mixer->device.playback.internalChannels)));
+                setLayout(l ? *l : layouts[0]);
+                routeTo(mixer->device.playback.channelMap, int(mixer->device.playback.channels));
+            }
+        }
+        else
+        {
+            Layout const &l = *mixer->layout;
+            int const want = l.physical;
+            for (int c = 0; c < want; ++c) map[c] = want == 1 ? ma_channel(MA_CHANNEL_MONO) : maChannel(l.physicalIds[c]);
+            opened = openDevice(want, map);
+            if (opened && want != 2)
+            {
+                const auto &p = mixer->device.playback;
+                bool fits = int(p.internalChannels) >= want;
+                for (int c = 0; fits && c < want; ++c)
+                {
+                    bool found = false;
+                    for (ma_uint32 d = 0; d < p.internalChannels; ++d) found = found || p.internalChannelMap[d] == map[c];
+                    fits = found || want == 1;
+                }
+                if (!fits)
+                {
+                    ma_device_uninit(&mixer->device);
+                    opened = openNative(0);
+                    if (opened) routeTo(mixer->device.playback.channelMap, int(mixer->device.playback.channels));
+                }
+            }
+        }
+#endif
+        if (!opened)
+        {
+            shutdown();
+            return nullptr;
+        }
+        mixer->online = true;
+        const auto &p = mixer->device.playback;
+        if (p.internalSampleRate)
+            mixer->latency = int(1000ULL*p.internalPeriodSizeInFrames*p.internalPeriods/p.internalSampleRate);
+        if (ma_device_start(&mixer->device) != MA_SUCCESS)
+            shutdown();
+        return mixer;
+    }
+
+    void shutdown()
+    {
+        if (!mixer)
+            return;
+#ifdef SWG_WEB_WORKLET
+        webStop();
+#endif
+        if (mixer->online)
+            ma_device_uninit(&mixer->device);
+        while (mixer->head)
+            AIL_release_sample_handle(mixer->head);
+        delete mixer;
+        mixer = nullptr;
+    }
+
+    void listener(float x, float y, float z, float fx, float fy, float fz, float ux, float uy, float uz)
+    {
+        Guard guard;
+        if (!mixer) return;
+        // Miles (left-handed): right = up x forward; the measured positioner uses the orthonormal basis.
+        Point const f = normalized({fx,fy,fz});
+        Point const r = normalized({uy*fz-uz*fy, uz*fx-ux*fz, ux*fy-uy*fx});
+        mixer->scene.position = {x,y,z};
+        mixer->scene.forward = f;
+        mixer->scene.right = r;
+        mixer->scene.up = {f.y*r.z-f.z*r.y, f.z*r.x-f.x*r.z, f.x*r.y-f.y*r.x};
+    }
+
+    int channels() { Guard guard; return mixer ? mixer->outputs : 2; }
+    int speakers() { Guard guard; return mixer ? mixer->layout->spec : MSS_MC_STEREO; }
+
+    // One block of the 22050 Hz bus: voices (dry) plus the reverb of their sends, as Miles mixes, in the
+    // configuration's physical channels (Dolby Surround is matrix-encoded here).
+    static void renderBus(float *out, unsigned n)
+    {
+        GameMixer &g = *mixer;
+        Layout const &layout = *g.layout;
+        int const logical = layout.logical;
+        float send[GameMixer::busBlock];
+        float encode[GameMixer::busBlock*3];
+        float *mix = layout.physical != logical ? encode : out;
+        memset(mix, 0, n*logical*sizeof(float));
+        bool const reverb = g.masterWet > 0;
+        if (reverb)
+        {
+            g.reverb.configure(g.reverbTime, g.reverbPredelay, g.reverbDamping);
+            memset(send, 0, n*sizeof(float));
+        }
+        for (GameVoice *s = g.head; s; s = s->next)
+            if (s->playing)
+                s->render(mix, reverb ? send : nullptr, n, g.scene, layout);
+        if (g.masterDry != 1)
+            for (unsigned i = 0; i < n*logical; ++i) mix[i] *= g.masterDry;
+        if (reverb)
+        {
+            // Every speaker gets the reverb (Miles: speaker reverb levels 1/1), scaled per configuration. Miles'
+            // two reverb outputs differ by 1.5 dB (left louder, measured in every configuration): speakers at even
+            // logical indices (FL, FC, BL, ...) take +0.76 dB, odd ones (FR, LFE, BR, ...) -0.76 dB.
+            float const wetGain = Reverb::outputGain * g.masterWet * g.roomTrim * g.wetScale;
+            float const even = 1.0914f, odd = 0.9162f;
+            for (unsigned i = 0; i < n; ++i)
+            {
+                float const w = wetGain * g.reverb.run(send[i]);
+                for (int k = 0; k < logical; ++k) mix[i*logical + k] += w * (k & 1 ? odd : even);
+            }
+        }
+        if (mix == encode)
+            for (unsigned i = 0; i < n; ++i)
+            {
+                float const bc = g.dolbyLine[g.dolbyAt];
+                g.dolbyLine[g.dolbyAt] = encode[i*3 + 2];
+                g.dolbyAt = g.dolbyAt + 1 == dolbyDelay ? 0 : g.dolbyAt + 1;
+                out[2*i] = 0.5f * encode[i*3] + 0.5f * bc;
+                out[2*i+1] = 0.5f * encode[i*3 + 1] - 0.5f * bc;
+            }
+    }
+
+    // Resample the 22050 Hz bus to the device rate (physical channels, interleaved), rendering bus blocks
+    // as the filter needs them.
+    static void resample(float *out, unsigned frames)
+    {
+        GameMixer &g = *mixer;
+        int const channels = g.layout->physical;
+        double const busStep = double(mixRate) / outputRate;
+        for (unsigned i = 0; i < frames; ++i)
+        {
+            int n = int(g.busTime);
+            if (n + OutputResampler::half >= g.busCount)
+            {
+                int const keep = n - OutputResampler::half + 1;
+                memmove(g.bus, g.bus + keep*channels, (g.busCount - keep)*channels*sizeof(float));
+                g.busCount -= keep;
+                g.busTime -= keep;
+                n -= keep;
+                // Render only what this call still needs (plus the filter's 24-frame lookahead), so
+                // voice positions and parameter changes lag the device by about 1 ms, not a block.
+                int need = int(g.busTime + (frames - 1 - i) * busStep) + OutputResampler::half + 1 - g.busCount;
+                need = need < 1 ? 1 : need > GameMixer::busBlock ? GameMixer::busBlock : need;
+                renderBus(g.bus + g.busCount*channels, unsigned(need));
+                g.busCount += need;
+            }
+            float const phase = float(g.busTime - n) * OutputResampler::phases;
+            int const p = int(phase);
+            float const t = phase - p;
+            const float *k0 = g.resampler.kernel[p], *k1 = g.resampler.kernel[p + 1];
+            const float *src = g.bus + (n - OutputResampler::half + 1)*channels;
+            if (channels == 2)
+            {
+                float l = 0, r = 0;
+                for (int k = 0; k < OutputResampler::taps; ++k)
+                {
+                    float const c = k0[k] + t * (k1[k] - k0[k]);
+                    l += c * src[2*k];
+                    r += c * src[2*k + 1];
+                }
+                out[2*i] = l;
+                out[2*i+1] = r;
+            }
+            else
+            {
+                float acc[maxSpeakers] = {};
+                for (int k = 0; k < OutputResampler::taps; ++k)
+                {
+                    float const c = k0[k] + t * (k1[k] - k0[k]);
+                    for (int ch = 0; ch < channels; ++ch) acc[ch] += c * src[k*channels + ch];
+                }
+                for (int ch = 0; ch < channels; ++ch) out[i*channels + ch] = acc[ch];
+            }
+            g.busTime += busStep;
+        }
+    }
+
+    void mix(float *out, unsigned frames)
+    {
+        Guard guard;
+        int const outputs = mixer ? mixer->outputs : 2;
+        memset(out, 0, frames*outputs*sizeof(float));
+        if (!mixer) return;
+        GameMixer &g = *mixer;
+        int const physical = g.layout->physical;
+        // Physical channels in chunks, plus movies on FL/FR, then routed to the device and clamped.
+        constexpr unsigned chunk = 256;
+        float buffer[chunk*maxSpeakers];
+        for (unsigned done = 0; done < frames; done += chunk)
+        {
+            unsigned const count = frames - done < chunk ? frames - done : chunk;
+            float *phys = g.direct ? out + done*outputs : buffer;
+            resample(phys, count);
+#if defined(__EMSCRIPTEN__) || defined(SWG_MOVIE_AUDIO_HOOKS)
+            for (GameMovieStream *m = movies; m; m = m->next)
+                m->render(phys, physical, count);
+#endif
+            float *o = out + done*outputs;
+            if (!g.direct)
+                for (unsigned i = 0; i < count; ++i)
+                    for (int d = 0; d < outputs && d < maxOutputs; ++d)
+                    {
+                        float v = 0;
+                        for (int s = 0; s < physical; ++s) v += g.route[d][s] * phys[i*physical + s];
+                        o[i*outputs + d] = v;
+                    }
+            for (unsigned i = 0; i < count*outputs; ++i)
+                o[i] = o[i] > 1 ? 1 : o[i] < -1 ? -1 : o[i];
+        }
+    }
+
+    void service()
+    {
+        // Completion may delete this voice or another one. Re-scan after each callback.
+        while (mixer)
+        {
+            GameVoice *s;
+            GameEndCallback cb;
+            {
+                Guard guard;
+                s = mixer->head;
+                while (s && !s->pending) s = s->next;
+                if (!s) break;
+                s->pending = false;
+                cb = s->callback;
+            }
+            if (cb) cb(s);
+        }
+    }
+
+    bool describe(const void *data, unsigned size, GameSoundInfo &info)
+    {
+        ma_decoder decoder;
+        if (ma_decoder_init_memory(data, size, nullptr, &decoder) != MA_SUCCESS)
+            return false;
+        ma_uint64 frames = 0;
+        ma_decoder_get_length_in_pcm_frames(&decoder, &frames);
+        int bytes = ma_get_bytes_per_sample(decoder.outputFormat);
+        int channels = decoder.outputChannels;
+        info = {bytes*8, bytes*channels, channels, int(frames*channels*bytes),
+                size >= 4 && !memcmp(data, "RIFF", 4) ? 1 : 85,
+                int(decoder.outputSampleRate), int(frames)};
+        ma_decoder_uninit(&decoder);
+        return frames != 0;
+    }
+}
+
+HSAMPLE AIL_allocate_sample_handle(HDIGDRIVER driver)
+{
+    if (!driver || driver != mixer) return nullptr;
+    GameVoice *s = new GameVoice;
+    Guard guard;
+    s->next = driver->head;
+    driver->head = s;
+    return s;
+}
+
+void AIL_release_sample_handle(HSAMPLE s)
+{
+    if (!mixer || !s) return;
+    {
+        Guard guard;
+        GameVoice **link = &mixer->head;
+        while (*link && *link != s) link = &(*link)->next;
+        if (!*link) return;
+        *link = s->next;
+    }
+    delete s;
+}
+
+int AIL_set_named_sample_file(HSAMPLE s, const char *, const void *data, unsigned bytes, int)
+{
+    if (!s) return 0;
+    AIL_stop_sample(s);
+    return s->load(data, bytes);
+}
+
+void AIL_start_sample(HSAMPLE s)
+{
+    Guard guard;
+    if (!s || !s->encoded) return;
+    s->cursor = 0;
+    s->filterState[0] = s->filterState[1] = BiquadState();
+    s->remaining = s->repeats;
+    s->pending = false;
+    s->playing = true;
+}
+
+void AIL_stop_sample(HSAMPLE s)
+{
+    Guard guard;
+    if (s) s->playing = s->pending = false;
+}
+
+int AIL_sample_status(HSAMPLE s)
+{
+    Guard guard;
+    return s && s->playing ? SMP_PLAYING : SMP_DONE;
+}
+
+void AIL_register_EOS_callback(HSAMPLE s, GameEndCallback cb)
+{
+    Guard guard;
+    if (s) s->callback = cb;
+}
+
+void AIL_set_sample_volume_levels(HSAMPLE s, float l, float r)
+{
+    Guard guard;
+    if (s) { s->left = l; s->right = r; }
+}
+
+void AIL_sample_volume_levels(HSAMPLE s, float *l, float *r)
+{
+    Guard guard;
+    *l = s ? s->left : 0;
+    *r = s ? s->right : 0;
+}
+
+int AIL_sample_playback_rate(HSAMPLE s)
+{
+    Guard guard;
+    return s ? s->rate : 0;
+}
+
+void AIL_set_sample_playback_rate(HSAMPLE s, int rate)
+{
+    Guard guard;
+    if (s && rate > 0) s->rate = rate;
+}
+
+void AIL_set_sample_loop_count(HSAMPLE s, int count)
+{
+    Guard guard;
+    if (s) s->repeats = s->remaining = count;
+}
+
+void AIL_set_sample_loop_block(HSAMPLE s, int begin, int end)
+{
+    Guard guard;
+    if (!s || begin < 0 || !s->bytes) return;
+    // Music table offsets are encoded bytes. Proportional for variable-rate files.
+    ma_uint64 a = s->length * begin / s->bytes;
+    ma_uint64 b = end <= 0 || unsigned(end) >= s->bytes ? s->length : s->length * end / s->bytes;
+    if (a < b) { s->loopBegin = a; s->loopEnd = b; }
+}
+
+void AIL_sample_ms_position(HSAMPLE s, int *total, int *current)
+{
+    Guard guard;
+    *total = *current = 0;
+    if (!s || !s->sampleRate) return;
+    *total = int(s->length * 1000 / s->sampleRate);
+    *current = s->cursor >= s->length ? *total : int(s->cursor * 1000 / s->sampleRate);
+}
+
+void AIL_set_sample_ms_position(HSAMPLE s, int ms)
+{
+    Guard guard;
+    if (s && ms >= 0) s->cursor = double(ms) * s->sampleRate / 1000;
+}
+
+int AIL_sample_position(HSAMPLE s)
+{
+    Guard guard;
+    return s && s->length ? int(s->cursor * s->bytes / s->length) : 0;
+}
+
+void AIL_set_sample_position(HSAMPLE s, int offset)
+{
+    Guard guard;
+    if (s && offset >= 0 && s->bytes) s->cursor = double(offset) * s->length / s->bytes;
+}
+
+void AIL_set_sample_3D_position(HSAMPLE s, float x, float y, float z)
+{
+    Guard guard;
+    if (s) { s->spatial = true; s->pos = {x,y,z}; }
+}
+
+void AIL_set_sample_obstruction(HSAMPLE s, float value)
+{
+    Guard guard;
+    if (s) s->obstruction = value;
+}
+
+void AIL_set_sample_occlusion(HSAMPLE s, float value)
+{
+    Guard guard;
+    if (s) s->occlusion = value;
+}
+
+void AIL_set_sample_reverb_levels(HSAMPLE s, float dry, float wet)
+{
+    Guard guard;
+    if (s) { s->dry = dry; s->wet = wet; }
+}
+
+void AIL_sample_reverb_levels(HSAMPLE s, float *dry, float *wet)
+{
+    Guard guard;
+    *dry = s ? s->dry : 0;
+    *wet = s ? s->wet : 0;
+}
+
+void AIL_set_sample_3D_distances(HSAMPLE s, float maxDistance, float minDistance, int autoWet)
+{
+    Guard guard;
+    if (!s) return;
+    s->maxDistance = maxDistance;
+    s->minDistance = minDistance;
+    s->autoWet = autoWet != 0;
+}
+
+void AIL_sample_3D_distances(HSAMPLE s, float *maxDistance, float *minDistance, int *autoWet)
+{
+    Guard guard;
+    if (maxDistance) *maxDistance = s ? s->maxDistance : 0;
+    if (minDistance) *minDistance = s ? s->minDistance : 0;
+    if (autoWet) *autoWet = s ? int(s->autoWet) : 0;
+}
+
+void AIL_set_sample_3D_velocity_vector(HSAMPLE s, float x, float y, float z)
+{
+    Guard guard;
+    if (s) s->velocity = {x,y,z};
+}
+
+void AIL_set_sample_exclusion(HSAMPLE s, float value)
+{
+    Guard guard;
+    if (s) s->exclusion = value;
+}
+
+void AIL_set_sample_low_pass_cut_off(HSAMPLE s, float value)
+{
+    Guard guard;
+    if (s) s->lowPass = value;
+}
+
+float AIL_sample_obstruction(HSAMPLE s) { Guard guard; return s ? s->obstruction : 0; }
+float AIL_sample_occlusion(HSAMPLE s) { Guard guard; return s ? s->occlusion : 0; }
+
+void AIL_set_listener_3D_velocity_vector(HDIGDRIVER d, float x, float y, float z)
+{
+    Guard guard;
+    if (d && d == mixer) d->scene.velocity = {x,y,z};
+}
+
+void AIL_set_3D_rolloff_factor(HDIGDRIVER d, float v) { Guard guard; if (d && d == mixer) d->scene.rolloff = v; }
+float AIL_3D_rolloff_factor(HDIGDRIVER d) { Guard guard; return d && d == mixer ? d->scene.rolloff : 0; }
+void AIL_set_3D_doppler_factor(HDIGDRIVER d, float v) { Guard guard; if (d && d == mixer) d->scene.doppler = v; }
+float AIL_3D_doppler_factor(HDIGDRIVER d) { Guard guard; return d && d == mixer ? d->scene.doppler : 0; }
+void AIL_set_3D_distance_factor(HDIGDRIVER d, float v) { Guard guard; if (d && d == mixer) d->scene.distance = v; }
+float AIL_3D_distance_factor(HDIGDRIVER d) { Guard guard; return d && d == mixer ? d->scene.distance : 0; }
+
+void AIL_speaker_configuration(HDIGDRIVER d, S32 *physical, S32 *logical, F32 *falloff, MSS_MC_SPEC *spec)
+{
+    Guard guard;
+    bool const ok = d && d == mixer;
+    if (physical) *physical = ok ? d->layout->physical : 0;
+    if (logical) *logical = ok ? d->layout->logical : 0;
+    if (falloff) *falloff = 3;   // Miles' default falloff power (measured)
+    if (spec) *spec = ok ? MSS_MC_SPEC(d->layout->spec) : MSS_MC_INVALID;
+}
+
+void AIL_set_room_type(HDIGDRIVER d, int type)
+{
+    Guard guard;
+    if (!d || d != mixer || type < 0 || type >= ENVIRONMENT_COUNT) return;
+    Room const &r = rooms[type];
+    d->room = type;
+    d->reverbTime = r.time;
+    d->reverbPredelay = r.predelay;
+    d->reverbDamping = r.damping;
+    d->masterDry = 1;
+    d->masterWet = r.wet;
+    d->roomTrim = powf(10.0f, r.trim / 20);
+}
+
+int AIL_room_type(HDIGDRIVER d) { Guard guard; return d && d == mixer ? d->room : -1; }
+
+void AIL_set_digital_master_reverb(HDIGDRIVER d, float time, float predelay, float damping)
+{
+    Guard guard;
+    if (!d || d != mixer) return;
+    // Documented ranges: time 0..8 s (room presets go to 10), predelay 0..0.25 s, damping 0..1.
+    d->reverbTime = time < 0 ? 0 : time;
+    d->reverbPredelay = predelay < 0 ? 0 : predelay;
+    d->reverbDamping = damping < 0 ? 0 : damping;
+    d->roomTrim = 1;
+}
+
+void AIL_digital_master_reverb(HDIGDRIVER d, float *time, float *predelay, float *damping)
+{
+    Guard guard;
+    bool const ok = d && d == mixer;
+    if (time) *time = ok ? d->reverbTime : 0;
+    if (predelay) *predelay = ok ? d->reverbPredelay : 0;
+    if (damping) *damping = ok ? d->reverbDamping : 0;
+}
+
+void AIL_set_digital_master_reverb_levels(HDIGDRIVER d, float dry, float wet)
+{
+    Guard guard;
+    if (d && d == mixer) { d->masterDry = dry; d->masterWet = wet; }
+}
+
+void AIL_digital_master_reverb_levels(HDIGDRIVER d, float *dry, float *wet)
+{
+    Guard guard;
+    bool const ok = d && d == mixer;
+    if (dry) *dry = ok ? d->masterDry : 0;
+    if (wet) *wet = ok ? d->masterWet : 0;
+}
+
+#if defined(__EMSCRIPTEN__) || defined(SWG_MOVIE_AUDIO_HOOKS)
+// Streams live in their own list and outlive GameAudio::shutdown(); they are silent while
+// no mixer is running. open() works with audio disabled so the movie player needs no
+// special case; writes then fill the queue and drop once it is full.
+void *swg_movie_audio_open(int rate, int channels)
+{
+    if (rate <= 0 || (channels != 1 && channels != 2)) return nullptr;
+    GameMovieStream *m = new GameMovieStream;
+    m->channels = channels;
+    m->step = double(rate) / outputRate;
+    Guard guard;
+    m->next = movies;
+    movies = m;
+    return m;
+}
+
+int swg_movie_audio_write(void *stream, const short *pcm, int count)
+{
+    GameMovieStream *m = static_cast<GameMovieStream *>(stream);
+    if (!m || !pcm || count <= 0 || count > GameMovieStream::maxWrite || count % m->channels)
+        return 0;
+    Guard guard;
+    if (m->queued + count > GameMovieStream::capacity)
+        return 0;
+    int at = (m->readAt + m->queued) % GameMovieStream::capacity;
+    int const first = count < GameMovieStream::capacity - at ? count : GameMovieStream::capacity - at;
+    memcpy(m->ring + at, pcm, first*sizeof(short));
+    memcpy(m->ring, pcm + first, (count - first)*sizeof(short));
+    m->queued += count;
+    return 1;
+}
+
+void swg_movie_audio_pause(void *stream, int paused)
+{
+    Guard guard;
+    if (stream) static_cast<GameMovieStream *>(stream)->paused = paused != 0;
+}
+
+void swg_movie_audio_reset(void *stream)
+{
+    Guard guard;
+    if (!stream) return;
+    GameMovieStream *m = static_cast<GameMovieStream *>(stream);
+    m->readAt = m->queued = 0;
+    m->phase = 0;
+}
+
+void swg_movie_audio_close(void *stream)
+{
+    if (!stream) return;
+    {
+        Guard guard;
+        for (GameMovieStream **p = &movies; *p; p = &(*p)->next)
+            if (*p == stream) { *p = static_cast<GameMovieStream *>(stream)->next; break; }
+    }
+    delete static_cast<GameMovieStream *>(stream);
+}
+#endif

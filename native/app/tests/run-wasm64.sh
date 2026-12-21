@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# run-wasm64.sh (wasm64 worker): build and run the app/tests unit tests under node as wasm64 (Memory64), against
+# the published build/current64 set (or LIBDIR). Same flags as the client (flags.sh with SWG_WASM64=1), the
+# Win32 JS library linked, PROXY_TO_PTHREAD like the client. Output: logs/wasm64-tests/. Exit 0 = all pass.
+# SWG_WASM64=0 runs the same tests as wasm32 against build/current for comparison.
+set -u
+export SWG_WASM64=${SWG_WASM64:-1}
+# The tests compile against the frozen tree of the set they link (live src may need symbols the set lacks):
+# SWG_SRC_TREE defaults to the set's BUILDINFO tree=.
+if [ -z "${SWG_SRC_TREE:-}" ]; then
+  _set=$(readlink -f "${LIBDIR:-${SWG_PORT_ROOT}/build/current64}")
+  _t=$(sed -n 's/^tree=//p' "$_set/BUILDINFO" 2>/dev/null)
+  [ -n "$_t" ] && [ -d "${SWG_PORT_ROOT}/.src-trees/$_t" ] && export SWG_SRC_TREE=${SWG_PORT_ROOT}/.src-trees/$_t
+fi
+source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1
+source ${SWG_PORT_ROOT}/flags.sh
+[ "$SWG_WASM64" = 1 ] && V=64 || V=32
+L=${LIBDIR:-$M/build/current$([ $V = 64 ] && echo 64)}; OUT=${OUT:-$M/logs/wasm${V}-tests}; mkdir -p $OUT
+T=$M/app/tests
+LIBS="$L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedThread.a $L/sharedLog.a $L/sharedFile.a $L/fileInterface.a $L/sharedCompression.a $L/zlib.a $L/archive.a $L/sharedRegex.a $L/sharedFoundation.a"
+# Test-only include dirs: dinput.h (joystick_test), sharedRegex public headers (r3 tests).
+TINC="-I$R/external/3rd/library/directx9/include -I$R/engine/shared/library/sharedRegex/include/public"
+LINK="-O2 -sENVIRONMENT=node,worker -sEXIT_RUNTIME=1 -sPROXY_TO_PTHREAD=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 -sDEFAULT_PTHREAD_STACK_SIZE=1048576 --js-library $R/wasm/win32/js/library_swg_win32.js -Wl,--start-group $LIBS -Wl,--end-group $LDFLAGS $SWG_CRT_WRAP $SWG_USERFS_LINK"
+rc=0; summary=""
+run() { # name sources...
+  local n=$1; shift
+  local extra; extra=$(sed -n 's|^// R3-LINK: ||p' "$1" 2>/dev/null)
+  if em++ $CXXFLAGS $INC $TINC "$@" -o $OUT/$n.js $LINK $extra 2> $OUT/$n.build.log; then
+    if timeout 300 node $OUT/$n.js > $OUT/$n.out 2>&1; then summary="$summary $n=PASS"; else summary="$summary $n=FAIL"; rc=1; fi
+  else summary="$summary $n=BUILD-FAIL"; rc=1; grep -m5 "error" $OUT/$n.build.log; fi
+}
+emcc $CFLAGS -I$R/wasm/win32/include -O2 -c $T/crtnames_c_test.c -o $OUT/crtnames_c_test.o 2> $OUT/crtnames_c.build.log
+run crtnames_test $T/crtnames_test.cpp $OUT/crtnames_c_test.o
+for t in queue_test guard_test tick_test win32add_test crt_test snprintf_test thread_test wide_test crtlong_test crtformat_test sysparity_test mxcsr_ftz_test win32input_test joystick_test mathoverload_test r3_report_test r3_fpu_test r3_sync_test abi64_test ${EXTRA_TESTS:-}; do run $t $T/$t.cpp; done
+# Tests with their own build script (<name>.sh: LIBDIR and SWG_SRC_TREE as here; exit 0 = pass).
+for t in audio_exit_order_test audio_nextgen_fallback_test; do
+  if LIBDIR=$L bash $T/$t.sh > $OUT/$t.script.log 2>&1; then summary="$summary $t=PASS"; else summary="$summary $t=FAIL"; rc=1; fi
+done
+echo "wasm$V tests ($L, tree ${SWG_SRC_TREE:-live src}):$summary"
+exit $rc

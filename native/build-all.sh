@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Clean, coherent rebuild of every master archive from ONE overlay tree and ONE flags.sh, then publish an
+# immutable set: build/sets/<stamp>/{*.a,MANIFEST.sha256,BUILDINFO}. Fails without publishing if anything fails.
+# wasm64 (SWG_WASM64=1): objects/archives in build64/, STLport rebuilt into stlport/lib64, published to
+# build/sets64/<stamp> with its own link build/current64 (build/sets and build/current are never touched).
+# SWG_SRC_TREE=<frozen tree> (wasm64 only) builds from that pinned tree instead of running overlay.sh.
+# SWG_ONLY_LIBS="a b" (wasm64 only): rebuild just those archives; every other archive in build64/lib must match
+# build/current64's MANIFEST byte for byte, else nothing is published. wasm64 publishes only after the format
+# gate (check-format64.sh: no printf/scanf argument whose size or value differs from native x64); SWG_FORMAT_GATE=0
+# skips it and BUILDINFO records that.
+set -uo pipefail
+M=${SWG_PORT_ROOT}; cd $M
+if [ "${SWG_WASM64:-0}" = 1 ]; then W=64; else W=""; fi
+exec 9>$M/.build-all$W.lock; flock 9
+if [ -n "$W" ] && [ -n "${SWG_SRC_TREE:-}" ]; then tree=$(readlink -f "$SWG_SRC_TREE"); else ./overlay.sh || exit 1; tree=$(readlink -f src); fi
+pin=$tree/.pin-build-all$W-$$; touch $pin; trap "rm -f $pin" EXIT
+export SWG_SRC_TREE=$tree; fail=0
+source ./flags.sh
+ONLY=""; [ -n "$W" ] && ONLY=${SWG_ONLY_LIBS:-}
+want() { [ -z "$ONLY" ] || [[ " $ONLY " == *" $1 "* ]]; }
+[ -n "$W" ] && want stlport && { bash stlport/build.sh || fail=1; }
+for l in sharedCollision sharedCommandParser sharedCompression sharedDebug sharedFile sharedFoundation sharedFractal sharedGame sharedImage sharedInputMap sharedIoWin sharedLog sharedMath sharedMemoryManager sharedMessageDispatch sharedNetwork sharedNetworkMessages sharedObject sharedPathfinding sharedRandom sharedRegex sharedRemoteDebugServer sharedSkillSystem sharedSwitcher sharedSynchronization sharedTemplate sharedTemplateDefinition sharedThread sharedUtility sharedXml; do want $l || continue; ./build.sh $l shared || fail=1; done
+for l in archive crypto fileInterface localization localizationArchive unicode unicodeArchive; do want $l || continue; ./build.sh $l ours || fail=1; done
+for l in swgSharedNetworkMessages swgSharedUtility; do want $l || continue; ./build.sh $l game-shared || fail=1; done
+for l in zlib pcre libxml2 udplibrary winsock; do want $l || continue; ./build3rd.sh $l || fail=1; done
+if [ -z "${CORE:-}" ]; then
+for l in clientObject clientAnimation clientSkeletalAnimation clientGame clientUserInterface clientBugReporting clientDirectInput; do want $l || continue; ./build.sh $l client || fail=1; done
+want swgClientUserInterface && { ./build.sh swgClientUserInterface game-client || fail=1; }
+for l in ui lcdui_src blat194 libEverQuestTCG vivoxSharedWrapper; do want $l || continue; ./build.sh $l 3rd || fail=1; done
+fi
+want clientAudio && { bash replacement/clientAudio/build-wasm.sh || fail=1; }
+[ $fail = 0 ] || { echo "build failures; not publishing"; exit 1; }
+partial=""
+if [ -n "$ONLY" ]; then
+  prev=$(readlink -f build/current$W); partial="partial: rebuilt [$ONLY]; others identical to $(basename $prev)"
+  while read -r h a; do
+    want ${a%.a} && continue; [ "$a" = libstlport.a ] && f=$SWG_STLPORT_LIB || f=$SWG_BLD/lib/$a
+    [ "$(sha256sum < $f | cut -d' ' -f1)" = "$h" ] || { echo "$a differs from $prev; not publishing"; exit 1; }
+  done < $prev/MANIFEST.sha256
+fi
+gate="format gate: skipped (SWG_FORMAT_GATE=0)"
+if [ -n "$W" ] && [ "${SWG_FORMAT_GATE:-1}" != 0 ]; then
+  ./check-format64.sh "$tree" || { echo "format gate failed; not publishing"; exit 1; }; gate="format gate: passed"
+fi
+# P17 parity ratchet (wasm64 only): census the frozen tree once the build and format gate have passed. Recorded in
+# BUILDINFO; it blocks publishing only with SWG_PARITY_GATE=1 (exit 2 = a census generator is missing or failed).
+parity="parity ratchet: not run"
+if [ -n "$W" ] && [ "${SWG_PARITY:-1}" != 0 ]; then
+  rows=$(./run-row-checks.sh "$tree" "$SWG_BLD/lib")   # per-row checks first: the ratchet reads their check.log
+  logs/hd-parity/ratchet.sh "$tree" ${SWG_PARITY_INSTALL:+"$SWG_PARITY_INSTALL"} > logs/hd-parity/last-build-all.log 2>&1; prc=$?
+  case $prc in 0) parity="parity ratchet: ok";; 1) parity="parity ratchet: FAIL (open player-visible rows rose or an owner was lost)";;
+    2) parity="parity ratchet: census unavailable";; *) parity="parity ratchet: error $prc";; esac
+  [ -f logs/hd-parity/counts.json ] && [ $prc -le 1 ] && parity="$parity; $rows; $(jq -c '{freeze,totals,open_by_census,gate:.gate.ok}' logs/hd-parity/counts.json)"
+  echo "$parity"
+  # closed rows that reopen also break the gate (ratchet.py records them in diff_vs_baseline.reopened), unless accepted
+  [ "${prc:-0}" = 0 ] && [ -f logs/hd-parity/counts.json ] && [ -z "${RATCHET_ACCEPT:-}" ] && \
+  [ "$(jq -r '.diff_vs_baseline.reopened // 0' logs/hd-parity/counts.json 2>/dev/null || echo 0)" != 0 ] && { prc=1; parity="$parity; FAIL: closed rows reopened"; }
+  [ "${SWG_PARITY_GATE:-1}" = 1 ] && [ $prc != 0 ] && { echo "parity gate failed (see logs/hd-parity/STATUS.md); not publishing"; exit 1; }
+fi
+stamp=$(date +%Y%m%d-%H%M%S)${CORE:+-core}; S=build/sets$W/$stamp; mkdir -p $S
+if [ -n "$ONLY" ]; then for a in $(awk '{print $2}' $prev/MANIFEST.sha256); do [ "$a" = libstlport.a ] && cp -p $SWG_STLPORT_LIB $S/ || cp -p $SWG_BLD/lib/$a $S/; done
+else cp -p $SWG_BLD/lib/*.a $SWG_STLPORT_LIB $S/; fi
+{ echo "tree=$(basename $tree)"; echo "flags=$SWG_FLAGS_FILE"; echo "flags_sha=$(sha256sum $SWG_FLAGS_FILE|cut -d' ' -f1)"; [ -n "$W" ] && echo "variant=wasm64 (MEMORY64, LP64)"; [ -n "$W" ] && echo "$gate"; [ -n "$W" ] && echo "$parity"; [ -n "$partial" ] && echo "$partial"; echo "CXXFLAGS=$CXXFLAGS"; } > $S/BUILDINFO
+(cd $S && sha256sum *.a > MANIFEST.sha256); chmod -R a-w $S
+touch $tree/.pin-published$W-$stamp; ln -sfn sets$W/$stamp build/current$W; echo "PUBLISHED $S"
