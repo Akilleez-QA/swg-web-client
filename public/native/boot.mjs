@@ -26,6 +26,14 @@ const looseRootSizes = new Map([
   ['pbr_materials.json', 27316],
   ['reverb_zones.json', 2733894],
 ]);
+// Optional native post-processing programs. Only these named shader binaries
+// are admitted, independently of the four top-level HD resources.
+const looseProgramSizes = new Map([
+  ['shaders_nextgen/gl07_parity/aces_colorgrade_ps30.cso', 8992],
+  ['shaders_nextgen/gl07_parity/fullscreen_quad_vs30.cso', 344],
+  ['shaders_nextgen/gl07_parity/ssao_fast_ps30.cso', 8540],
+]);
+const fixedLooseSizes = new Map([...looseRootSizes, ...looseProgramSizes]);
 function validateLoose(rows, edition) {
   if (rows === undefined) return [];
   if (edition !== 'hd' || !Array.isArray(rows) || !rows.length || rows.length > 1024)
@@ -34,7 +42,7 @@ function validateLoose(rows, edition) {
   for (const row of rows) {
     const { name, bytes } = row ?? {};
     if (typeof name !== 'string' || name.length >= 260 || name <= last || !Number.isInteger(bytes) ||
-        (looseRootSizes.has(name) ? bytes !== looseRootSizes.get(name)
+        (fixedLooseSizes.has(name) ? bytes !== fixedLooseSizes.get(name)
           : !looseTypes.some(type => type.test(name)) || bytes < 36 || bytes > 4194304) ||
         (total += bytes) > 33554432)
       throw Error('invalid loose file row');
