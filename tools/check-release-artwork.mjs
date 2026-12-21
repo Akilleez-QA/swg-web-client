@@ -79,9 +79,59 @@ export async function checkReleaseArtwork(download, log = console.log) {
   }
 }
 
+// Exercise the operator's actual HTTPS index in an isolated temporary cache.
+// The same reader handles both a static folder and a GitHub release recipe.
+export async function checkConfiguredFeed(source, request = fetch) {
+  if (!source) throw Error('Missing artwork directory.');
+  const root = mkdtempSync(join(tmpdir(), 'swg-configured-check-'));
+  try {
+    const results = [];
+    let selected;
+    for (const phase of ['cold', 'warm', 'offline']) {
+      let calls = 0;
+      const feed = createArtworkFeed(root, source, async (url, options) => {
+        calls++;
+        if (phase === 'offline') throw Error('Offline check');
+        return request(url, options);
+      });
+      const answer = await feed(() => {});
+      assert.equal(answer.status, phase === 'offline' ? 'offline' : 'current');
+      const current = statusArtwork({ app: answer.directory });
+      if (phase === 'cold') {
+        selected = current;
+      } else {
+        // A fallback cannot masquerade as a successful warm launch. A
+        // publisher change between the two reads requires a fresh check.
+        assert.deepEqual(current, selected);
+        assert.equal(calls, 1, 'Expected only the index lookup.');
+      }
+      results.push({
+        phase, files: current.files.length,
+        decodedBytes: current.files.reduce((n, item) => n + item.bytes, 0),
+        requests: phase === 'offline' ? 0 : calls,
+      });
+    }
+    return results;
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3 || process.argv[2] !== '--github') {
+  if (process.argv.length === 3 && process.argv[2] === '--configured') {
+    try {
+      const results = await checkConfiguredFeed(process.env.SWG_NATIVE_ARTWORK_URL);
+      for (const row of results)
+        console.log(row.phase + ' · ' + row.files + ' selected · ' + row.decodedBytes +
+          ' decoded bytes · ' + row.requests + ' network requests');
+      console.log('PASS configured artwork, cache reuse and offline fallback');
+    } catch {
+      console.error('Check SWG_NATIVE_ARTWORK_URL, the published index and its files. Retry if publication changed.');
+      process.exitCode = 1;
+    }
+  } else if (process.argv.length !== 3 || process.argv[2] !== '--github') {
     console.error('Use node tools/check-release-artwork.mjs --github for a temporary 2.02 MiB Theed download.');
+    console.error('Use --configured to check a trusted SWG_NATIVE_ARTWORK_URL with a fresh cache.');
     process.exitCode = 2;
   } else {
     try {

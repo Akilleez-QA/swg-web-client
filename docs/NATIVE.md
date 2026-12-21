@@ -297,6 +297,22 @@ simulated outage, withdrawal and restore each use zero archive bytes.
 The check removes its temporary cache on exit. It tests delivery and cache
 behavior. Use the full client with matching game data to check rendering.
 
+To check your own publisher, set `SWG_NATIVE_ARTWORK_URL` to the trusted
+directory first, as in the Theed example. Run this before connecting a
+game client.
+
+```sh
+node tools/check-release-artwork.mjs --configured
+```
+
+This starts with a separate, empty cache. It reads and verifies the
+published files, checks for an identical selection on a second launch,
+then simulates an offline launch. The count of network requests includes
+redirects. The decoded byte count describes the selected files, including
+paths that share the same data. A publisher change or outage during the
+second launch fails the check. Rerun against a stable publication.
+The check leaves the game installation and gateway cache untouched.
+
 ### Prepare a static update folder
 
 Use a separate publisher app directory to stage the assets you intend to
