@@ -169,6 +169,15 @@ function hasDuplicateContentType(req) {
   return false;
 }
 
+const ERROR_STATUS = new Map([
+  ['gameFiles', 409], ['noScene', 400], ['invalid', 400], ['invalidServer', 400],
+  ['invalidMessage', 400], ['recipient', 400], ['letter', 400], ['notReady', 409],
+  ['target', 409], ['invalidResponse', 400], ['range', 409], ['expired', 409],
+  ['cooldown', 409], ['direction', 400], ['clock', 409], ['noFloor', 409],
+  ['busy', 409], ['character', 403], ['rejected', 401],
+  ['offline', 504], ['incomplete', 504], ['internal', 500],
+]);
+
 export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native } = {}) {
   const surveyEditions=previewOnly?['historical','hd'].filter(e=>studyFor(survey,e)):[];
   const fixtureEditions=surveyEditions.filter(e=>fixturesFor(fixtures,e,studyFor(survey,e)));
@@ -361,9 +370,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
     } catch (error) {
       const code = error instanceof LoginError ? error.code : 'internal';
-      const status = { gameFiles: 409, noScene: 400, invalid: 400, invalidServer: 400, invalidMessage: 400, recipient: 400, letter: 400, notReady: 409,
-        target: 409, invalidResponse: 400, range: 409, expired: 409, cooldown: 409, direction: 400, clock: 409, noFloor: 409, busy: 409, character: 403, rejected: 401,
-        offline: 504, incomplete: 504, internal: 500 }[code] ?? 502;
+      const status = ERROR_STATUS.get(code) ?? 502;
       if (!res.destroyed && !res.headersSent && !res.writableEnded) {
         if (error?.closeConnection) res.setHeader('Connection', 'close');
         const reqPath = (req.url ?? '').split('?')[0];
