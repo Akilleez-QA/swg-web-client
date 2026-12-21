@@ -22,10 +22,44 @@ if (flag !== '--chromium' || !executable || !isAbsolute(executable) || process.a
 const tmp = await mkdtemp(join(tmpdir(), 'native-art-test-'));
 const app = join(tmp, 'app'), folder = join(tmp, 'game'), from = join(tmp, 'source');
 const state = { edition: 'hd', ready: true, folder };
-let route, browser, send;
+let route, browser, send, cleanupPromise, escalate;
+const isAlive = () => browser?.pid && browser.exitCode === null && browser.signalCode === null;
+function cleanup(immediate = false) {
+  if (immediate) escalate?.();
+  if (cleanupPromise) return cleanupPromise;
+  cleanupPromise = (async () => {
+    if (isAlive()) {
+      const closed = once(browser, 'exit');
+      let killTimer;
+      escalate = () => {
+        if (!isAlive()) return;
+        browser.kill('SIGTERM');
+        if (!killTimer) killTimer = setTimeout(() => { if (isAlive()) browser.kill('SIGKILL'); }, 2000);
+      };
+      const termTimer = immediate ? (escalate(), null) : setTimeout(escalate, 5000);
+      try {
+        if (!immediate && send) await send('Browser.close').catch(() => {});
+        await closed;
+      } finally {
+        clearTimeout(termTimer);
+        clearTimeout(killTimer);
+        escalate = undefined;
+      }
+    }
+    server.closeAllConnections();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
+  })();
+  return cleanupPromise;
+}
+const onSignal = signal => {
+  cleanup(true).finally(() => process.exit(signal === 'SIGINT' ? 130 : 143));
+};
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, onSignal);
 const settings = [];
 const server = createServer(async (req, res) => {
-  if (/^\/native\/(terrain|materials)\.cfg$/.test(req.url)) settings.push(req.url);
+  const path = req.url?.split('?')[0] ?? '';
+  if (/^\/native\/(terrain|materials)\.cfg$/.test(path)) settings.push(path);
   try { if (!await route(req, res)) res.writeHead(404).end(); }
   catch { res.destroy(); }
 });
@@ -69,12 +103,14 @@ async function open(graphics = false) {
     const hd = state.edition === 'hd';
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     for (let i = 0; i < 200; i++) {
-      if (await evaluate("document.querySelector('#graphics')?.open")) break;
+      const open = await evaluate("document.querySelector('#graphics')?.open")
+        .catch(error => { if (!/context.*(destroyed|found)/i.test(error.message)) throw error; });
+      if (open) break;
       await wait(50);
     }
     assert.deepEqual(await evaluate(`(() => {
       const dialog = document.querySelector('#graphics');
-      return [dialog.open, document.activeElement.id, dialog.clientWidth >= dialog.scrollWidth,
+      return [dialog.open, document.activeElement?.id, dialog.clientWidth >= dialog.scrollWidth,
         dialog.getBoundingClientRect().height <= innerHeight,
         ...[...dialog.querySelectorAll('button')].map(b => b.disabled)];
     })()`), [true, 'terrain-current', true, true, false, !hd, !hd]);
@@ -83,7 +119,7 @@ async function open(graphics = false) {
         await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     } else {
       const point = await evaluate(`(() => {
-        const button = document.getElementById('${id}');
+        const button = document.getElementById(${JSON.stringify(id)});
         button.scrollIntoView({ block: 'center' });
         const r = button.getBoundingClientRect();
         return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -193,14 +229,6 @@ try {
   assert.deepEqual(settings, ['/native/terrain.cfg', '/native/materials.cfg', ...Array(3).fill('/native/terrain.cfg')]);
   console.log('PASS installed, Escape, Historical, terrain and material launches across five viewport sizes');
 } finally {
-  if (browser?.pid && browser.exitCode === null) {
-    const closed = once(browser, 'exit');
-    const timer = setTimeout(() => browser.kill(), 5000);
-    await send('Browser.close').catch(() => {});
-    await closed;
-    clearTimeout(timer);
-  }
-  server.closeAllConnections();
-  server.close();
-  await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
+  await cleanup();
+  for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal);
 }
