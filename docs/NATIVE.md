@@ -195,6 +195,10 @@ executable path with an absolute path on your machine.
 node tools/check-native-refresh.mjs --chromium /usr/bin/chromium
 ```
 
+Both browser checks use `tools/native-browser.mjs` to control their own
+temporary Chromium process over a private pipe. The helper is a shared
+module and takes no command-line arguments.
+
 The test starts one local gateway, loads a tiny Memory64 module, changes
 both asset types, reads the old versions in a second tab and verifies rollback
 and Historical isolation. It exercises byte delivery with generated fixtures.
