@@ -153,13 +153,16 @@ test('historical edition isolates HD cfgs while hd edition includes them', async
   state.edition = 'hd';
   const hdCfg = await (await get('/native/config.json')).json();
   assert.deepEqual(hdCfg.cfgs, ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']);
-  assert.deepEqual(hdCfg.args, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
+  assert.deepEqual(hdCfg.args, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
   assert.match(hdCfg.profileNamespace, /^swg-v1-hd-[0-9a-f]{12}$/);
   assert.notEqual(hdCfg.profileNamespace, histCfg.profileNamespace);
   assert.equal(hdCfg.profileNamespace.includes(f.root), false);
   assert.equal((await get('/native/cfg/custom.cfg')).status, 200);
   assert.equal((await get('/native/cfg/remaster_gfx.cfg')).status, 200);
   assert.equal((await get('/native/cfg/nextgen.cfg')).status, 200);
+  rmSync(join(f.game, 'nextgen.cfg'));
+  const hdNoNextgen = await (await get('/native/config.json')).json();
+  assert.deepEqual(hdNoNextgen.args, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
 });
 
 test('cfgs come from the selected game folder with Range support', async t => {
