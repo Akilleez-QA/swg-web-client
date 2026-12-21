@@ -285,7 +285,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     }
   });
   server.requestTimeout = 15000;
-  relay = attachUdpRelay(server);
+  relay = previewOnly ? null : attachUdpRelay(server);
   server.on('close', () => game.close?.());
   return server;
 }

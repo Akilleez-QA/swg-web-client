@@ -535,22 +535,27 @@ test('CLI --preview-only with SWG_NATIVE_APP set disables /native/ and omits nat
   assertLegacyHeaders(enter.headers, 'CLI --preview-only POST /api/enter');
 });
 
-test(
-  'previewOnly and CLI --preview-only disable the /udp WebSocket relay',
-  {
-    todo: 'F5-77 finding: server.js:288 calls attachUdpRelay(server) unconditionally even when previewOnly is true (should gate on !previewOnly)',
-  },
-  async t => {
-    const f = makeFixture(t);
-    const { port } = await startGateway(t, {
-      game: makeGame(f.game),
-      options: { previewOnly: true, native: { appDir: f.app } },
-    });
-    const gwUpgrade = await probeWsUpgrade(port, '/udp');
-    assert.equal(gwUpgrade.upgraded, false, `gateway previewOnly must not upgrade /udp (got HTTP ${gwUpgrade.status})`);
+test('previewOnly and CLI --preview-only disable the /udp WebSocket relay', async t => {
+  const f = makeFixture(t);
+  const { port } = await startGateway(t, {
+    game: makeGame(f.game),
+    options: { previewOnly: true, native: { appDir: f.app } },
+  });
+  const gwUpgrade = await probeWsUpgrade(port, '/udp');
+  assert.equal(gwUpgrade.upgraded, false, `gateway previewOnly must not upgrade /udp (got HTTP ${gwUpgrade.status})`);
+  assert.equal(gwUpgrade.status, 404, `gateway previewOnly /udp status (got HTTP ${gwUpgrade.status})`);
 
-    const cli = await startCliPreview(t, f);
-    const cliUpgrade = await probeWsUpgrade(cli.port, '/udp');
-    assert.equal(cliUpgrade.upgraded, false, `CLI --preview-only must not upgrade /udp (got HTTP ${cliUpgrade.status})`);
-  },
-);
+  const cli = await startCliPreview(t, f);
+  const cliUpgrade = await probeWsUpgrade(cli.port, '/udp');
+  assert.equal(cliUpgrade.upgraded, false, `CLI --preview-only must not upgrade /udp (got HTTP ${cliUpgrade.status})`);
+  assert.equal(cliUpgrade.status, 404, `CLI --preview-only /udp status (got HTTP ${cliUpgrade.status})`);
+
+  // Normal mode (previewOnly: false) still upgrades /udp to HTTP 101.
+  const normal = await startGateway(t, {
+    game: makeGame(f.game),
+    options: { previewOnly: false, native: { appDir: f.app } },
+  });
+  const normalUpgrade = await probeWsUpgrade(normal.port, '/udp');
+  assert.equal(normalUpgrade.upgraded, true, `normal mode must still upgrade /udp (got HTTP ${normalUpgrade.status})`);
+  assert.equal(normalUpgrade.status, 101, `normal mode /udp status (got HTTP ${normalUpgrade.status})`);
+});
