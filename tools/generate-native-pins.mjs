@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { checkLooseProgram, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
+import { parseUniqueJson } from '../lib/native-artwork.js';
 
 const INT_MAX = 2147483647;
 const MAX_INDEX = 8 * 1024 * 1024;
@@ -18,12 +19,26 @@ const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 
 function redactSecrets(text) {
   return String(text ?? '')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`<>]*@/gi, '$1[REDACTED]@')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>?#]+)[?#][^\s'"`<>]*/gi, '$1[REDACTED]')
-    .replace(/([^\s@:/'"`<>]+:[^\s@:/'"`<>]+@)/g, '[REDACTED]@')
-    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Basic|Bearer|Digest|token)\s+)\S+/gi, '$1[REDACTED]')
+    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>]*)/gi, url => {
+      const schemeEnd = url.indexOf('://') + 3;
+      let rest = url.slice(schemeEnd);
+      const slash = rest.search(/[/\\?#]/);
+      const authority = slash >= 0 ? rest.slice(0, slash) : rest;
+      const at = authority.lastIndexOf('@');
+      if (at >= 0) rest = '[REDACTED]@' + rest.slice(at + 1);
+      const qf = rest.search(/[?#]/);
+      if (qf >= 0) rest = rest.slice(0, qf) + '[REDACTED]';
+      return url.slice(0, schemeEnd) + rest;
+    })
+    .replace(/(?<![^\s@:/'"`<>])[^\s@:/'"`<>]+:[^\s@:/'"`<>]+@/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
-    .replace(/([?&](?:token|access_token|auth|key|secret|password|sig|signature)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
     .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
 }
@@ -236,7 +251,7 @@ function main() {
     // Start from reviewed names, never a recursive walk of the install.
     const sizes = new Map(looseRootSizes);
     if (args['base-loose']) {
-      const rows = validateLoose(JSON.parse(readRegularText(args['base-loose'], MAX_PIN_FILE, 'Base loose')), 'hd');
+      const rows = validateLoose(parseUniqueJson(readRegularText(args['base-loose'], MAX_PIN_FILE, 'Base loose')), 'hd');
       for (const { name } of rows) {
         if (!sizes.has(name)) sizes.set(name, looseProgramSizes.get(name));
       }
