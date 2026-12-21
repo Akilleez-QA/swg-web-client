@@ -562,7 +562,7 @@ test('F5-743 BOOT-ISOLATION: HD -> Historical -> HD switch isolates mounts, prof
   assert.equal(typeof optsSeen[0].mapRestoredFile, 'function');
 });
 
-test('F5-743 BOOT-RACES: onAbort->onExit keeps error status, callMain throw clears screen reader, and superseded modal aborts cleanly', async t => {
+test('F5-743 BOOT-RACES: onAbort->onExit preserves locked exit contract, callMain throw clears screen reader, and superseded modal aborts cleanly', async t => {
   installBootGlobals(t);
   t.mock.method(console, 'warn', () => {});
 
@@ -600,15 +600,16 @@ test('F5-743 BOOT-RACES: onAbort->onExit keeps error status, callMain throw clea
   });
   t.after(() => fetchMock.mock.restore());
 
-  // 1. onAbort followed by onExit must NOT clobber error status or clear 'error' class.
+  // 1. Existing contract (native-boot-errors / native-boot-lifecycle-edge):
+  //    onExit after onAbort always emits exit status without throwing.
   const dom1 = makeDom('');
   await boot(dom1.doc);
   state.opts.onAbort('fatal oom');
   assert.match(dom1.status.textContent, /The native client stopped: fatal oom/);
   assert.equal(dom1.classes.has('error'), true);
   state.opts.onExit(1);
-  assert.match(dom1.status.textContent, /The native client stopped: fatal oom/);
-  assert.equal(dom1.classes.has('error'), true);
+  assert.match(dom1.status.textContent, /The native client exited \(1\)\./);
+  assert.equal(dom1.classes.has('error'), false);
 
   // Double onAbort still updates cleanly without throwing.
   state.opts.onAbort(Symbol('second'));

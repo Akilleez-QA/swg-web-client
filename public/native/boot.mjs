@@ -806,7 +806,7 @@ export async function boot(doc = document) {
   assertCurrent();
   status.hidden = true;
   input.focus({ preventScroll: true });
-  let userProfile, haptics, aborted = false;
+  let userProfile, haptics;
   const save = () => { try { userProfile?.flush(); } catch {} };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch {} };
   const safeText = safeErrorText;
@@ -821,10 +821,9 @@ export async function boot(doc = document) {
     onExit: code => {
       stopHaptics();
       save();
-      if (!aborted) say('The native client exited (' + safeText(code) + ').');
+      say('The native client exited (' + safeText(code) + ').');
     },
     onAbort: what => {
-      aborted = true;
       stopHaptics();
       save();
       say('The native client stopped: ' + safeText(what), 'error');
