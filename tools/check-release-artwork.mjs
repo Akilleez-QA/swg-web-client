@@ -82,7 +82,7 @@ export async function checkReleaseArtwork(download, log = console.log) {
 // Exercise the operator's actual HTTPS index in an isolated temporary cache.
 // The same reader handles both a static folder and a GitHub release recipe.
 export async function checkConfiguredFeed(source, request = fetch) {
-  if (!source) throw Error('Missing artwork directory.');
+  if (typeof source !== 'string' || !source) throw Error('Missing artwork directory.');
   const root = mkdtempSync(join(tmpdir(), 'swg-configured-check-'));
   try {
     const results = [];
