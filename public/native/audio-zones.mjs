@@ -1,0 +1,190 @@
+// Zero-dependency, browser-safe WebAudio reverb & footstep surface helper.
+// Intended to live at public/native/audio-zones.mjs and be served at /native/audio-zones.mjs.
+// Incorporates E5-32 verified parity fixes:
+//   1. mapEfxToWebAudio() clamps derived ConvolverNode wet/early/dry gains into [0, 1]
+//      (prevents clipping on RT_underWater=2.2656, RT_bathRoom=1.0464, RT_sewerPipe=1.0464).
+//   2. FOOTSTEP_BUS_HEADROOM = 0.8 scales impact_gain > 1.0 surfaces (grate=1.12, metal=1.05)
+//      so peak jittered volume stays <= 0.9856 < 1.0 with full dynamic contrast.
+//   3. createFootstepResolver() evaluates match_priority (prefix then token, minus excludes)
+//      before falling back to global prefix_lookup (e.g. dirt_sand_cracked.dds -> sand).
+
+export const DEFAULT_PRESET_GAIN = 0.32;
+export const DEFAULT_WET_BUS_CAP = 1.0;
+export const FOOTSTEP_BUS_HEADROOM = 0.8;
+
+function isFiniteNum(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function clamp(v, lo, hi) {
+  if (v <= lo) return lo;
+  if (v >= hi) return hi;
+  return v;
+}
+
+/**
+ * Normalize a texture path to its lowercase basename without extension.
+ *
+ * @param {string} texturePath
+ * @returns {string}
+ */
+export function normalizeTextureBasename(texturePath) {
+  let base = String(texturePath ?? '').toLowerCase().replace(/\\/g, '/');
+  const slash = base.lastIndexOf('/');
+  if (slash >= 0) base = base.slice(slash + 1);
+  const dot = base.lastIndexOf('.');
+  if (dot >= 0) base = base.slice(0, dot);
+  return base;
+}
+
+/**
+ * Derive WebAudio ConvolverNode wet/dry/early/filter parameters from OpenAL EFX.
+ * OpenAL allows lateReverbGain up to 10.0 (modulated by preset master gain = 0.32).
+ * Clamps linear wet/early/dry gains to prevent downstream bus clipping.
+ *
+ * @param {object} efx
+ * @param {number} [presetGain=0.32]
+ * @param {number} [wetBusCap=1.0]
+ */
+export function mapEfxToWebAudio(
+  efx,
+  presetGain = DEFAULT_PRESET_GAIN,
+  wetBusCap = DEFAULT_WET_BUS_CAP
+) {
+  const src = efx && typeof efx === 'object' ? efx : {};
+  const g = isFiniteNum(presetGain) ? clamp(presetGain, 0.0, 1.0) : DEFAULT_PRESET_GAIN;
+  const cap = isFiniteNum(wetBusCap) ? Math.max(0.0, wetBusCap) : DEFAULT_WET_BUS_CAP;
+
+  const rawEarly = g * (isFiniteNum(src.reflectionsGain) ? src.reflectionsGain : 0.0);
+  const rawLate = g * (isFiniteNum(src.lateReverbGain) ? src.lateReverbGain : 0.0);
+  const rawTotalWet = rawEarly + rawLate;
+
+  const wetGain = clamp(rawLate, 0.0, cap);
+  const earlyGain = clamp(rawEarly, 0.0, cap);
+  // Energy-preserving dry attenuation (keeps dry strong for intelligible dialogue/SFX)
+  const dryGain = clamp(1.0 - 0.35 * Math.min(Math.max(rawLate, 0.0), 1.0), 0.35, 1.0);
+  const hfGain = isFiniteNum(src.gainHF) ? clamp(src.gainHF, 0.001, 1.0) : 1.0;
+  // Map OpenAL gainHF [0.001, 1.0] to a musical lowpass cutoff [800 Hz, 20000 Hz]
+  const lowpassHz = 800.0 * Math.pow(20000.0 / 800.0, hfGain);
+  const decayTime = isFiniteNum(src.decayTime) ? clamp(src.decayTime, 0.1, 20.0) : 1.0;
+
+  return {
+    decayTime,
+    density: isFiniteNum(src.density) ? clamp(src.density, 0.0, 1.0) : 1.0,
+    diffusion: isFiniteNum(src.diffusion) ? clamp(src.diffusion, 0.0, 1.0) : 1.0,
+    earlyGain,
+    wetGain,
+    dryGain,
+    rawEarlyGain: rawEarly,
+    rawLateGain: rawLate,
+    rawTotalWet,
+    clippedLate: rawLate > cap,
+    lowpassHz,
+    airAbsorptionGainHF: isFiniteNum(src.airAbsorptionGainHF)
+      ? clamp(src.airAbsorptionGainHF, 0.892, 1.0)
+      : 0.994,
+    roomRolloffFactor: isFiniteNum(src.roomRolloffFactor)
+      ? clamp(src.roomRolloffFactor, 0.0, 10.0)
+      : 0.0,
+  };
+}
+
+/**
+ * Create a footstep surface resolver mirroring footstep_surface_map.json semantics.
+ * Checks match_priority (prefix then token, honoring exclude_substrings) before
+ * falling back to global prefix_lookup.
+ *
+ * @param {object} footstepMap
+ */
+export function createFootstepResolver(footstepMap) {
+  const fm = footstepMap && typeof footstepMap === 'object' ? footstepMap : {};
+  const priority = Array.isArray(fm.match_priority) ? fm.match_priority : [];
+  const classes = fm.surface_classes && typeof fm.surface_classes === 'object' ? fm.surface_classes : {};
+  const fallback = typeof fm.fallback_surface === 'string' ? fm.fallback_surface : 'stone';
+  const aliases = fm.interior_iff_surface_aliases && typeof fm.interior_iff_surface_aliases === 'object'
+    ? fm.interior_iff_surface_aliases
+    : {};
+  const prefixEntries = Object.entries(fm.prefix_lookup || {}).sort(
+    (a, b) => b[0].length - a[0].length
+  );
+
+  function resolveTexture(texturePath) {
+    const base = normalizeTextureBasename(texturePath);
+    if (!base) return { surface: fallback, matchedBy: 'empty-fallback' };
+
+    // 1. Priority-ordered match: per class in match_priority, skip excluded, check prefix then token.
+    for (const clsName of priority) {
+      if (!Object.hasOwn(classes, clsName)) continue;
+      const cls = classes[clsName];
+      if (!cls) continue;
+      if ((cls.exclude_substrings || []).some((ex) => base.includes(ex))) continue;
+      for (const pfx of cls.texture_prefixes || []) {
+        if (base.startsWith(pfx)) return { surface: clsName, matchedBy: `prefix:${pfx}` };
+      }
+      for (const tok of cls.token_patterns || []) {
+        if (base.includes(tok)) return { surface: clsName, matchedBy: `token:${tok}` };
+      }
+    }
+
+    // 2. Fallback scan of global prefix_lookup for prefixes outside texture_prefixes.
+    for (const [pfx, clsName] of prefixEntries) {
+      if (base.startsWith(pfx)) {
+        const cls = Object.hasOwn(classes, clsName) ? classes[clsName] : null;
+        const excluded = (cls?.exclude_substrings || []).some((ex) => base.includes(ex));
+        if (!excluded) return { surface: clsName, matchedBy: `prefix-fallback:${pfx}` };
+      }
+    }
+
+    return { surface: fallback, matchedBy: 'fallback' };
+  }
+
+  function resolveInteriorAlias(alias) {
+    const key = String(alias ?? '').toLowerCase().trim();
+    if (Object.hasOwn(aliases, key)) return { surface: aliases[key], matchedBy: `alias:${key}` };
+    if (Object.hasOwn(classes, key)) return { surface: key, matchedBy: `direct:${key}` };
+    return { surface: fallback, matchedBy: 'alias-fallback' };
+  }
+
+  function sampleFootstep(
+    surfaceName,
+    rng = Math.random,
+    velocityNorm = 1.0,
+    busHeadroom = FOOTSTEP_BUS_HEADROOM
+  ) {
+    const cls = Object.hasOwn(classes, surfaceName) ? classes[surfaceName] : classes[fallback];
+    if (!cls || !cls.acoustic_material) {
+      throw new Error(`Unknown footstep surface class: ${surfaceName}`);
+    }
+    const mat = cls.acoustic_material;
+    const v = isFiniteNum(velocityNorm) ? clamp(velocityNorm, 0.0, 1.0) : 0.0;
+    const headroom = isFiniteNum(busHeadroom) ? Math.max(0.0, busHeadroom) : FOOTSTEP_BUS_HEADROOM;
+
+    const pitch = 1.0 + (rng() * 2.0 - 1.0) * mat.pitch_jitter;
+    const volJitter = 0.9 + rng() * 0.2;
+    const rawVolume = mat.impact_gain * v * volJitter;
+    const volume = clamp(rawVolume * headroom, 0.0, 1.0);
+    const wavCount = Math.max(1, cls.swg_sample_wav_count | 0);
+    const variantIndex = 1 + Math.min(Math.max(0, Math.floor(rng() * wavCount)), wavCount - 1);
+
+    return {
+      surface: cls.acoustic_class,
+      sampleToken: cls.swg_sample_token,
+      steamAudioMaterial: cls.steam_audio_material,
+      variantIndex,
+      pitch,
+      volume,
+      rawVolume,
+      lowpassHz: mat.lowpass_hz,
+      unscaledWouldClip: rawVolume > 1.0,
+      clipped: rawVolume * headroom > 1.0,
+    };
+  }
+
+  return {
+    resolveTexture,
+    resolveInteriorAlias,
+    sampleFootstep,
+    classes,
+    fallback,
+  };
+}
