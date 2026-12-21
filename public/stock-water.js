@@ -84,8 +84,8 @@ export function stockWater({scene,sun,geometry,maps={},lights}){
     if(!Object.hasOwn(highlights,name))return false;
     const [r,g,b,k]=highlights[name];
     uniforms.highlight.value.set(r,g,b).multiplyScalar(k/(255*32));
-    const authored=lights?.[phase?.x]?.[2];
-    if(authored)uniforms.highlight.value.fromArray(authored);
+    const authored=lights&&typeof lights==='object'&&phase&&Object.hasOwn(lights,phase.x)?lights[phase.x]?.[2]:undefined;
+    if(Array.isArray(authored)&&authored.length>=3&&authored.slice(0,3).every(Number.isFinite))uniforms.highlight.value.fromArray(authored);
     // Both surveyed and trail dusk fall inside the native 0.7 day window.
     const cube=name==='night'?maps.waterNight:maps.waterDay;
     uniforms.hasCube.value=!!cube?.isCubeTexture;
@@ -93,6 +93,7 @@ export function stockWater({scene,sun,geometry,maps={},lights}){
     return true;
   }
   function update(now){
+    if(!Number.isFinite(now))return;
     start??=now;
     const t=(now-start)*.001;
     // Two independent Rori swamp scroll rates. Wrap before GPU upload.
@@ -100,13 +101,13 @@ export function stockWater({scene,sun,geometry,maps={},lights}){
     uniforms.drift.value.set(slow,slow,-fast,fast);
     uniforms.phaseAngle.value=(6328+6422+2*t)%(2*Math.PI);
     const light=uniforms.keyDir.value;
-    if(sun){
+    if(sun?.position&&sun?.target?.position){
       light.subVectors(sun.position,sun.target.position).normalize();
       light.z=-light.z;
     }
-    uniforms.density.value=lights&&scene.fog?.isFogExp2?scene.fog.density:0;
-    if(scene.fog)uniforms.fallback.value.copy(scene.fog.color);
+    uniforms.density.value=lights&&scene?.fog?.isFogExp2?scene.fog.density:0;
+    if(scene?.fog)uniforms.fallback.value.copy(scene.fog.color);
   }
   setPhase('noon');
-  return {mesh,setPhase,update,dispose(){}};
+  return {mesh,setPhase,update,dispose(){material.dispose();}};
 }

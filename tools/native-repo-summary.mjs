@@ -3,13 +3,14 @@
 // repository counts, doc link integrity, native/platform <-> native/replacement
 // mirror pairs, and lib/native-app.js OWN routes.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPOSITORY_NAME = 'Akilleez-QA/swg-web-client';
-const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
+const MAX_READ_BYTES = 8 * 1024 * 1024;
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const IGNORED_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i;
 
@@ -151,6 +152,27 @@ function escapesBase(baseDir, targetPath) {
   return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
 }
 
+function readRegularBuffer(filePath, maxBytes = MAX_READ_BYTES) {
+  const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${filePath}'`), { code: 'EISDIR' });
+    if (!st.isFile()) throw new Error(`Not a regular file: ${filePath}`);
+    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total <= maxBytes) {
+      const got = readSync(fd, buf, total, buf.length - total, total);
+      if (got <= 0) break;
+      total += got;
+    }
+    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    return buf.subarray(0, total);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // Linear-time extractor matching [text](target) / ![alt](target) within a single line.
 function extractInlineLinks(line) {
   const out = [];
@@ -193,15 +215,48 @@ export function scanDocs(rootDir) {
   } catch {
     realRoot = rootDir;
   }
+  try {
+    if (escapesBase(realRoot, realpathSync(docsDir))) {
+      return {
+        present: false,
+        count: 0,
+        files: [],
+        linksChecked: 0,
+        brokenLinkCount: 1,
+        brokenLinks: [{ file: 'docs', line: 1, target: 'docs', reason: 'escapes-repo-root' }],
+      };
+    }
+  } catch {
+    return {
+      present: false,
+      count: 0,
+      files: [],
+      linksChecked: 0,
+      brokenLinkCount: 1,
+      brokenLinks: [{ file: 'docs', line: 1, target: 'docs', reason: 'missing-target' }],
+    };
+  }
 
   let linksChecked = 0;
   const brokenLinks = [];
 
   for (const name of listing.files) {
     const absPath = join(docsDir, name);
+    let raw;
+    try {
+      raw = readRegularBuffer(absPath);
+    } catch {
+      brokenLinks.push({
+        file: `docs/${name}`,
+        line: 1,
+        target: '',
+        reason: 'unreadable-or-too-large',
+      });
+      continue;
+    }
     let text;
     try {
-      text = UTF8_FATAL.decode(readFileSync(absPath));
+      text = UTF8_FATAL.decode(raw);
     } catch {
       brokenLinks.push({
         file: `docs/${name}`,
@@ -324,8 +379,16 @@ function walkFilesRelative(baseDir, curDir = baseDir, out = []) {
 }
 
 function isCommentOnlyDiff(platBuf, replBuf) {
-  const platLines = platBuf.toString('utf8').split('\n');
-  const replLines = replBuf.toString('utf8').split('\n');
+  let platText;
+  let replText;
+  try {
+    platText = UTF8_FATAL.decode(platBuf);
+    replText = UTF8_FATAL.decode(replBuf);
+  } catch {
+    return false;
+  }
+  const platLines = platText.split('\n');
+  const replLines = replText.split('\n');
   if (platLines.length !== replLines.length) return false;
   for (let i = 0; i < platLines.length; i += 1) {
     if (platLines[i] === replLines[i]) continue;
@@ -342,6 +405,46 @@ export function scanMirrorPairs(rootDir) {
   const replacementPresent = isDirectory(replDir);
 
   if (!platformPresent || !replacementPresent) {
+    return {
+      present: false,
+      platformPresent,
+      replacementPresent,
+      count: 0,
+      identicalCount: 0,
+      commentOnlyCount: 0,
+      driftedCount: 0,
+      missingPlatformCount: 0,
+      valid: false,
+      pairs: [],
+      drifted: [],
+      missingPlatform: [],
+    };
+  }
+
+  let realRoot = rootDir;
+  try {
+    realRoot = realpathSync(rootDir);
+  } catch {
+    realRoot = rootDir;
+  }
+  try {
+    if (escapesBase(realRoot, realpathSync(platDir)) || escapesBase(realRoot, realpathSync(replDir))) {
+      return {
+        present: false,
+        platformPresent,
+        replacementPresent,
+        count: 0,
+        identicalCount: 0,
+        commentOnlyCount: 0,
+        driftedCount: 0,
+        missingPlatformCount: 0,
+        valid: false,
+        pairs: [],
+        drifted: [],
+        missingPlatform: [],
+      };
+    }
+  } catch {
     return {
       present: false,
       platformPresent,
@@ -390,8 +493,8 @@ export function scanMirrorPairs(rootDir) {
   let commentOnlyCount = 0;
 
   for (const item of candidates) {
-    const platBuf = readFileSync(join(rootDir, item.platform));
-    const replBuf = readFileSync(join(rootDir, item.replacement));
+    const platBuf = readRegularBuffer(join(rootDir, item.platform));
+    const replBuf = readRegularBuffer(join(rootDir, item.replacement));
     const platSha = sha256Hex(platBuf);
     const replSha = sha256Hex(replBuf);
     let status;
@@ -530,7 +633,30 @@ export function scanOwnRoutes(rootDir) {
       missingTargets: [],
     };
   }
-  const text = UTF8_FATAL.decode(readFileSync(fileAbs));
+  let realRoot = rootDir;
+  try {
+    realRoot = realpathSync(rootDir);
+  } catch {
+    realRoot = rootDir;
+  }
+  try {
+    if (escapesBase(realRoot, realpathSync(fileAbs))) {
+      return {
+        present: false,
+        count: 0,
+        routes: [],
+        missingTargets: [],
+      };
+    }
+  } catch {
+    return {
+      present: false,
+      count: 0,
+      routes: [],
+      missingTargets: [],
+    };
+  }
+  const text = UTF8_FATAL.decode(readRegularBuffer(fileAbs));
   const parsed = parseOwnRoutes(text);
   const publicDir = resolve(rootDir, 'public');
   let realPublicDir = publicDir;

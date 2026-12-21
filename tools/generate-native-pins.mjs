@@ -2,14 +2,17 @@
 // Generate verified 64-bit HD Remaster pin manifests (indices.json and loose.json)
 // strictly validated against lib/native-app.js parsePins() and validateLoose().
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkLooseProgram, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 
 const INT_MAX = 2147483647;
 const MAX_INDEX = 8 * 1024 * 1024;
+const MAX_PIN_FILE = 512 * 1024;
+const MAX_CFG_FILE = 1024 * 1024;
 const HEAD_BYTES = 36;
 const MAGIC_TRE5 = Buffer.from('EERT5000', 'ascii');
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 
@@ -30,10 +33,37 @@ function parseArgs(argv) {
   return out;
 }
 
-function readSlice(path, offset, length) {
+function readRegularText(path, maxBytes, label) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    if (!fstatSync(fd).isFile()) throw Error(`Not a regular file: ${path}`);
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile()) throw Error(`${label} is not a regular file: ${path}`);
+    if (st.size > BigInt(maxBytes)) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${path}`);
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total <= maxBytes) {
+      const got = readSync(fd, buf, total, buf.length - total, total);
+      if (got <= 0) break;
+      total += got;
+    }
+    if (total > maxBytes) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${path}`);
+    return UTF8_FATAL.decode(buf.subarray(0, total));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readSlice(path, offset, length) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
+    throw Error(`Invalid read bounds for ${path}`);
+  }
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile()) throw Error(`Not a regular file: ${path}`);
+    if (BigInt(offset) + BigInt(length) > st.size) {
+      throw Error(`Short read on ${path} at offset ${offset}`);
+    }
     const buf = Buffer.allocUnsafe(length);
     for (let n = 0; n < length;) {
       const got = readSync(fd, buf, n, length - n, offset + n);
@@ -69,7 +99,7 @@ function nativePriority(name) {
 function mountMap(file) {
   const trees = new Map();
   let shared = false, max;
-  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
+  for (const raw of readRegularText(file, MAX_CFG_FILE, 'Mount configuration').split(/\r?\n/)) {
     const line = raw.replace(/[#;].*$/, '').trim();
     if (!line) continue;
     if (line.startsWith('.')) throw Error('Expected a flat mount configuration');
@@ -152,7 +182,7 @@ function main() {
     const existingNames = new Set();
     const mounts = args['mount-cfg'] && mountMap(args['mount-cfg']);
     if (args['base-indices']) {
-      const base = parsePins(readFileSync(args['base-indices'], 'utf8'));
+      const base = parsePins(readRegularText(args['base-indices'], MAX_PIN_FILE, 'Base indices'));
       // The old 26th texture and the first PBR map can both be at 85.
       // Use published archive names first, legacy custom slots otherwise.
       // Refreshing one group must retain the other and its original pins.
@@ -194,7 +224,7 @@ function main() {
     // Start from reviewed names, never a recursive walk of the install.
     const sizes = new Map(looseRootSizes);
     if (args['base-loose']) {
-      const rows = validateLoose(JSON.parse(readFileSync(args['base-loose'], 'utf8')), 'hd');
+      const rows = validateLoose(JSON.parse(readRegularText(args['base-loose'], MAX_PIN_FILE, 'Base loose')), 'hd');
       for (const { name } of rows) {
         if (!sizes.has(name)) sizes.set(name, looseProgramSizes.get(name));
       }
@@ -221,6 +251,8 @@ function main() {
   // Validate both selections before changing either list.
   for (const [kind, bytes, count] of outputs) {
     const path = args['out-' + kind];
+    const existing = lstatSync(path, { throwIfNoEntry: false });
+    if (existing?.isSymbolicLink()) throw Error(`Refusing to write through symlink: ${path}`);
     writeFileSync(path, bytes, 'utf8');
     console.log(`${kind}: wrote ${count} validated rows -> ${path}`);
   }

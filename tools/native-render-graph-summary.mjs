@@ -4,12 +4,13 @@
 // or JSON summaries of passes, texture units, UBO slots, VRAM tiers
 // (1080p/1440p/4k), and validateGraphV4() status.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const GRAPH_MODULE_REL = 'public/native/render-graph-v4.mjs';
+const MAX_MODULE_BYTES = 4 * 1024 * 1024;
 export const VALID_PRESETS = Object.freeze(['1080p', '1440p', '4k']);
 const TIER_ORDER = Object.freeze([
   'core',
@@ -149,6 +150,27 @@ function escapesBase(baseDir, targetPath) {
   return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
 }
 
+function readRegularBuffer(filePath, maxBytes = MAX_MODULE_BYTES) {
+  const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${filePath}'`), { code: 'EISDIR' });
+    if (!st.isFile()) throw new Error(`Not a regular file: ${filePath}`);
+    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total <= maxBytes) {
+      const got = readSync(fd, buf, total, buf.length - total, total);
+      if (got <= 0) break;
+      total += got;
+    }
+    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    return buf.subarray(0, total);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function normalizeIssueList(list) {
   if (!Array.isArray(list)) return [];
   return list.map((item) => {
@@ -175,7 +197,7 @@ function summarizeVramTier(preset, budget) {
       throw new Error(`Invalid vram target entry at index ${idx} for preset "${preset}" in ${GRAPH_MODULE_REL} (expected object)`);
     }
     const tier = typeof t.tier === 'string' ? t.tier : 'unknown';
-    const bytes = Number.isInteger(t.bytes) ? t.bytes : 0;
+    const bytes = Number.isInteger(t.bytes) && t.bytes >= 0 ? t.bytes : 0;
     if (!byTier[tier]) {
       byTier[tier] = { count: 0, bytes: 0, mib: 0 };
     }
@@ -267,7 +289,7 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
   const topologicalOrder = Array.isArray(validationRaw?.topologicalOrder)
     ? [...validationRaw.topologicalOrder]
     : [];
-  const validationStats = validationRaw?.stats && typeof validationRaw.stats === 'object'
+  const validationStats = validationRaw?.stats && typeof validationRaw.stats === 'object' && !Array.isArray(validationRaw.stats)
     ? Object.fromEntries(
         Object.keys(validationRaw.stats)
           .sort(compareStrings)
@@ -414,7 +436,8 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
   }
 
   // VRAM tiers ordered canonically: 1080p, 1440p, 4k, then any extras sorted.
-  const allPresetKeys = Object.keys(rawVram).sort((a, b) => {
+  const vramMap = rawVram && typeof rawVram === 'object' && !Array.isArray(rawVram) ? rawVram : {};
+  const allPresetKeys = Object.keys(vramMap).sort((a, b) => {
     const ia = VALID_PRESETS.indexOf(a);
     const ib = VALID_PRESETS.indexOf(b);
     if (ia !== -1 && ib !== -1) return ia - ib;
@@ -425,13 +448,13 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
 
   let selectedKeys = allPresetKeys;
   if (preset !== null) {
-    if (!Object.prototype.hasOwnProperty.call(rawVram, preset)) {
+    if (!Object.prototype.hasOwnProperty.call(vramMap, preset)) {
       throw new Error(`VRAM preset "${preset}" not found in ${GRAPH_MODULE_REL}`);
     }
     selectedKeys = [preset];
   }
 
-  const vramTiers = selectedKeys.map((key) => summarizeVramTier(key, rawVram[key] ?? {}));
+  const vramTiers = selectedKeys.map((key) => summarizeVramTier(key, vramMap[key] ?? {}));
   const requiredPasses = passes.filter((p) => !p.optional).length;
   const optionalPasses = passes.length - requiredPasses;
   const passLocalTexUnits = textureUnits.filter((t) => t.scope === 'pass_local').length;
@@ -502,7 +525,11 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
   };
 }
 
-export async function summarizeRenderGraph({ root = DEFAULT_ROOT, preset = null, check = false } = {}) {
+export async function summarizeRenderGraph(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new Error('Options must be an object');
+  }
+  const { root = DEFAULT_ROOT, preset = null, check = false } = options;
   const resolvedRoot = resolve(root);
   const fullPath = join(resolvedRoot, GRAPH_MODULE_REL);
   if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
@@ -513,7 +540,7 @@ export async function summarizeRenderGraph({ root = DEFAULT_ROOT, preset = null,
   if (escapesBase(realRoot, realFull)) {
     throw new Error(`${GRAPH_MODULE_REL} escapes repository root ${resolvedRoot}`);
   }
-  const raw = readFileSync(realFull);
+  const raw = readRegularBuffer(realFull, MAX_MODULE_BYTES);
   const mod = await import(pathToFileURL(realFull).href);
   const exportCount = Object.keys(mod).length;
   return buildSummaryFromModule(

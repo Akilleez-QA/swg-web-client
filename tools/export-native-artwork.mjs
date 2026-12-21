@@ -60,7 +60,7 @@ function read(path, limit) {
 
 function manifest(path) {
   const data = read(path, 524288);
-  return parseArtwork(new TextDecoder('utf-8', { fatal: true }).decode(data));
+  return parseArtwork(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data));
 }
 
 function blob(dir, hash) {
@@ -116,13 +116,16 @@ function write(path, data, replace) {
   }
 }
 
-export function exportArtwork({ app, to }) {
+export function exportArtwork(options) {
+  check(options && typeof options === 'object' && !Array.isArray(options), 'Missing directory');
+  const { app, to } = options;
   const source = directory(app), target = directory(to, true);
   for (const path of [relative(source, target), relative(target, source)]) {
     check(isAbsolute(path) || path === '..' || path.startsWith('..' + sep), 'App and target must be separate');
   }
   const index = statusArtwork({ app: source });
   const input = join(source, '.swg-artwork'), current = join(input, 'active.json');
+  directory(input);
   // A missing source is not an instruction to clear the published feed.
   check(isDeepStrictEqual(index, manifest(current)), 'Source selection changed');
   if (!stat(target)) mkdirSync(target, { mode: 0o755 });
@@ -135,10 +138,12 @@ export function exportArtwork({ app, to }) {
     verifyTarget(target, store, lockName);
     if (!stat(store)) mkdirSync(store, { mode: 0o755 });
     directory(store);
+    const inputBlobs = join(input, 'blobs');
+    if (index.files.length) directory(inputBlobs);
     const seen = new Set();
     for (const { name, bytes, sha256 } of index.files) {
       if (seen.has(sha256)) continue;
-      const data = blob(join(input, 'blobs'), sha256);
+      const data = blob(inputBlobs, sha256);
       check(data.length === bytes, 'Incorrect artwork size');
       checkArtwork(name, data);
       const path = join(store, sha256);
@@ -146,6 +151,7 @@ export function exportArtwork({ app, to }) {
       else write(path, data, false);
       seen.add(sha256);
     }
+    directory(input);
     check(isDeepStrictEqual(index, manifest(current)), 'Source selection changed');
     check(previous ? same(previous, stat(active)) : !stat(active), 'Target selection changed');
     write(active, JSON.stringify(index), true);

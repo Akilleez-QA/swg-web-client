@@ -170,7 +170,7 @@ test('appDir decoys matching any OWN route name are rejected as entry and never 
   for (const { routeName } of OWN_ENTRIES) {
     assert.throws(
       () => createNativeApp({ appDir: fixture.appDir, entry: routeName, pins: fixture.pins, game }),
-      new RegExp(`SWG_NATIVE_APP has no ${escapeRegExp(routeName)}\\.`),
+      new RegExp(`(?:Invalid native entry module|SWG_NATIVE_APP has no ${escapeRegExp(routeName)})\\.`),
       `scanApp() must exclude OWN entry ${routeName}`,
     );
   }

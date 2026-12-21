@@ -54,10 +54,11 @@ export const pilotFragment=/* glsl */`
 // Keep cutouts and transparent materials off the solid depth path.
 export function pilotShadow(THREE,renderer,player,sun,receiver,profile){
   const caps=renderer?.capabilities;
-  if(!player || !profile?.hd || !profile.directionalShadows || (profile.shadowSize??2048)<1536 ||
+  const shadowSize=profile?.shadowSize??2048;
+  if(!player || !profile?.hd || !profile.directionalShadows || !Number.isFinite(shadowSize) || shadowSize<1536 ||
      !caps?.isWebGL2 || !(caps.maxTextures>=12) || caps.precision!=='highp' ||
-     receiver?.name!=='Rori HD layers' || !receiver.defines?.OFEN_FANS)return;
-  const size=(profile.shadowSize??2048)>=2048?192:128;
+     receiver?.name!=='Rori HD layers' || !receiver.defines?.OFEN_FANS || !receiver.uniforms)return;
+  const size=shadowSize>=2048?192:128;
   const depth=new THREE.DepthTexture(size,size,THREE.UnsignedShortType);
   depth.minFilter=depth.magFilter=THREE.LinearFilter;
   depth.compareFunction=THREE.LessEqualCompare;
@@ -76,7 +77,8 @@ export function pilotShadow(THREE,renderer,player,sun,receiver,profile){
     scene.clear();
     draws.length=0;
     body=player.body;
-    body?.traverse(mesh=>{
+    if(typeof body?.traverse!=='function')return;
+    body.traverse(mesh=>{
       const m=mesh.material;
       if(!mesh.isSkinnedMesh || !mesh.skeleton || !m?.visible || m.transparent ||
          m.alphaTest>0 || !m.depthWrite || mesh.bindMode!==THREE.AttachedBindMode)return;
@@ -92,7 +94,7 @@ export function pilotShadow(THREE,renderer,player,sun,receiver,profile){
     if(closed)return;
     center.w=0;
     if(body!==player.body)bind();
-    if(!draws.length || !player.visible || !body.visible)return;
+    if(!draws.length || !player.visible || !body?.visible || !sun?.position || !sun?.target?.position)return;
     toSun.subVectors(sun.position,sun.target.position).normalize();
     if(!(toSun.y>.12))return;
     player.updateMatrixWorld(true);
@@ -111,15 +113,15 @@ export function pilotShadow(THREE,renderer,player,sun,receiver,profile){
     camera.updateMatrixWorld(true);
     view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     const previous=renderer.getRenderTarget(),face=renderer.getActiveCubeFace(),level=renderer.getActiveMipmapLevel();
-    const enabled=renderer.shadowMap.enabled;
+    const enabled=renderer.shadowMap?.enabled;
     try{
-      renderer.shadowMap.enabled=false;
+      if(renderer.shadowMap)renderer.shadowMap.enabled=false;
       renderer.setRenderTarget(target);
       if(!renderer.autoClear || !renderer.autoClearDepth)renderer.clearDepth();
       renderer.render(scene,camera);
     }finally{
       renderer.setRenderTarget(previous,face,level);
-      renderer.shadowMap.enabled=enabled;
+      if(renderer.shadowMap)renderer.shadowMap.enabled=enabled;
     }
     center.set(focus.x,focus.y,focus.z,1/size);
     uniforms.pilotDepth.value=depth;
@@ -132,7 +134,9 @@ export function pilotShadow(THREE,renderer,player,sun,receiver,profile){
     body=undefined;
     center.w=0;
     uniforms.pilotDepth.value=null;
+    delete receiver.defines?.RORI_PILOT;
     depthOnly.dispose();
+    depth.dispose();
     target.dispose();
   }
   return {update,dispose};

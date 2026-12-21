@@ -48,6 +48,12 @@ function hasUnsafePathValue(line) {
   return false;
 }
 
+function trimBomEdge(value) {
+  return value
+    .replace(/^(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)+/, '')
+    .replace(/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)+$/, '');
+}
+
 export function filterStockConfig(name, text, overridden) {
   // Strip UTF-16 BOM or raw UTF-8 BOM bytes decoded as Latin-1 before first-line rules.
   const body = text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '');
@@ -65,13 +71,13 @@ export function filterStockConfig(name, text, overridden) {
     // or assignments in the native parser. Track slash-prefixed headers and
     // trigger filtering on dangerous slash lines without breaking plain notes.
     if (/^\/\//.test(line)) {
-      const slashHeader = /^\/\/[^\S\r\n]*\[([^\]\0]*)\]/.exec(line);
+      const slashHeader = /^\/\/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)*\[([^\]\0]*)\]/.exec(line);
       if (slashHeader) {
-        section = slashHeader[1].trim();
+        section = trimBomEdge(slashHeader[1]);
         corruptSection = false;
         changed = true;
-      } else if (/^\/\/[^\S\r\n]*[[.]/.test(line) || line.includes('=') || line.includes('\0') || line.includes('\xef\xbb\xbf')) {
-        if (/^\/\/[^\S\r\n]*\[/.test(line)) {
+      } else if (/^\/\/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)*[[.]/.test(line) || line.includes('=') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf')) {
+        if (/^\/\/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)*\[/.test(line)) {
           section = '';
           corruptSection = true;
         }
@@ -90,7 +96,7 @@ export function filterStockConfig(name, text, overridden) {
     // The native parser stops at the first ']', including in a mixed login file.
     const header = /^\[([^\]\0]*)\]/.exec(line);
     if (header) {
-      section = header[1].trim();
+      section = trimBomEdge(header[1]);
       corruptSection = false;
     } else if (line.startsWith('[')) {
       // Never leave the previous section active after a malformed or unclosed header.

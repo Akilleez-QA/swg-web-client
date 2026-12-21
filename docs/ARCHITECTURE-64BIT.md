@@ -79,7 +79,7 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 | `/native/materials.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain + 23 materials/lighting switches (≤ 1 KiB); requires matching `X-SWG-Boot` and material shader program. |
 | `/native/cfg/<name>` | `lib/native-app.js`, `lib/native-historical.js` | Loose cfgs from the selected folder (max `1 MiB`), plus synthetic `historical.cfg`. Supports optional `Range` and `X-Swg-Boot`. |
 | `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs; rejects `Range` with `416`. |
-| `/native/archive/<id>` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` and a single explicit `Range: bytes=a-b` (`b - a < 524288`, max `512 KiB`). Returns `206`, `416`, `409`, or `404`. |
+| `/native/archive/<id>` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` and a single explicit `Range: bytes=a-b` (`b - a < 524288`, max `512 KiB`). Returns `206`, `416`, `409`, `403`, or `404`. |
 | `/native/<file>` | `SWG_NATIVE_APP` | One-level startup allow-list for regular files matching `*.mjs`, `*.js`, or `*.wasm`. `OWN` entries always take precedence. |
 | `/udp` | `lib/udp-relay.js` | Same-origin WebSocket-to-UDP bridge (`1` WebSocket = `1` UDP socket, 6-byte IPv4 + uint16 BE port header per binary datagram frame). |
 
@@ -178,7 +178,7 @@ total) and audited by `npm run native:modules`.
 | `public/native/boot.mjs` | `/native/native-boot.mjs` | 34,080 B | 10 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 34,654 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 8,881 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
-| `public/native/stock.mjs` | `/native/native-stock.mjs` | 7,519 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
+| `public/native/stock.mjs` | `/native/native-stock.mjs` | 7,791 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 25,211 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 23,738 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 80,247 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
@@ -225,7 +225,7 @@ excluded proprietary SDKs and held files).
   `engine/` (`8,587`: `engine/shared` 3,998, `engine/client/library` 2,775, `engine/client/application` 1,814),
   `game/` (`1,548`), `nextgen/` (`264`, HD Remaster source), and `external/` (`1,523`: `external/ours`
   and open-source `external/3rd` libraries).
-- **`native/platform/` (`384` files):** Win32 emulation (`wasm/win32`: 35), WebSocket-backed
+- **`native/platform/` (`383` files):** Win32 emulation (`wasm/win32`: 35), WebSocket-backed
   Winsock (`wasm/winsock`: 13), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
   (`wasm/wchar`: 2), IndexedDB-backed user filesystem (`wasm/userfs`: 1), plus engine/external/game/SDK
   platform counterparts (`engine/client`: 132, `engine/shared`: 78, `external/3rd`: 98,
@@ -291,7 +291,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run pins` | `node tools/generate-native-pins.mjs` | Writes sidecars | Generate and validate `indices.json` and `loose.json` matching `parsePins()` / `validateLoose()`. |
 | `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` with strict loopback URL checks. |
 | `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark status, UDP stats, and `512 KiB` archive range reads (reference baseline: `246.120 MB/s`, `1.353 ms` p50). |
-| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `10` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()`. |
+| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `10` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()` / `validateGraphV4()`. |
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
 | `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only | Report counts across `public/native/*.mjs`, `test/*.test.js`, `docs/*.md`, `tools/*.mjs`, mirror pairs, and `OWN` routes. |
 

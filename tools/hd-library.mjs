@@ -87,8 +87,9 @@ async function receive(temp, row, url, fetcher, log) {
     if (status === 206 && headers.get('content-range') !== 'bytes '+start+'-'+(row.bytes-1)+'/'+row.bytes)
       throw Error('Invalid resume offset.');
     const length = headers.get('content-length');
-    if ((length !== null && Number(length) !== row.bytes-start) ||
+    if ((length !== null && (!/^\d+$/.test(length) || Number(length) !== row.bytes-start)) ||
         ![null,'identity'].includes(headers.get('content-encoding'))) throw Error('Unexpected archive size or encoding.');
+    if (!response.body) throw Error('Empty download body.');
     handle = await open(temp, writeHandle | (prior ? 0 : fs.O_EXCL),0o600);
     const target = await handle.stat({bigint:true});
     if (!target.isFile() || target.nlink !== 1n || (prior && stamp(target)!==stamp(prior)))
@@ -127,16 +128,21 @@ const noLink = code => ['EXDEV','EPERM','EACCES','ENOTSUP','EOPNOTSUPP','ENOSYS'
 async function supportsLinks(root) {
   const source = join(root,'.swg-link-'+randomUUID());
   const target = source+'.tmp';
+  let linked = false;
   await writeFile(source,'',{flag:'wx',mode:0o600});
   try {
-    try { await link(source,target); }
+    try { await link(source,target); linked = true; }
     catch (error) {
       if (noLink(error.code)) return false;
       throw error;
     }
     await unlink(target);
+    linked = false;
     return true;
-  } finally { await unlink(source); }
+  } finally {
+    if (linked) await unlink(target).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await unlink(source).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  }
 }
 
 // A completed partial costs no bandwidth but may still need a second slot
@@ -219,9 +225,21 @@ async function readRegularFile(file, max, errorMessage, optional = false) {
     handle = await open(file, fs.O_RDONLY | fs.O_NOFOLLOW | (fs.O_NONBLOCK ?? 0));
     const current = await handle.stat({bigint:true});
     if (!regular(current, max) || stamp(current) !== stamp(prior)) throw Error(errorMessage);
-    const data = await handle.readFile();
-    if (data.length > max) throw Error(errorMessage);
-    return {text:data.toString('utf8'), identity:stamp(current)};
+    const buf = Buffer.allocUnsafe(max + 1);
+    let total = 0;
+    while (total <= max) {
+      const { bytesRead } = await handle.read(buf, total, buf.length - total, total);
+      if (!bytesRead) break;
+      total += bytesRead;
+    }
+    if (total > max) throw Error(errorMessage);
+    let text;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf.subarray(0, total));
+    } catch {
+      throw Error(errorMessage);
+    }
+    return {text, identity:stamp(current)};
   } catch (error) {
     if (optional && error.code === 'ENOENT') return;
     if (['ELOOP','EISDIR','EINVAL'].includes(error.code)) throw Error(errorMessage);
@@ -260,8 +278,11 @@ async function activate(file,receipt,catalog,previous) {
   }
 }
 
-export async function install({tier, root, file = libraryFile, local = false, mirror, links,
-    fetcher = fetch, log = console.log, retry = delay, catalog = release}) {
+export async function install(options) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error('Use absolute local paths.');
+  const {tier, root: rawRoot, file = libraryFile, local = false, mirror, links,
+    fetcher = fetch, log = console.log, retry = delay, catalog = release} = options;
+  let root = rawRoot;
   const {rows, bytes, files, id} = selection(tier,catalog);
   if (!isAbsolute(file) || !isAbsolute(root)) throw Error('Use absolute local paths.');
   if (Number(local)+Number(mirror!==undefined)+Number(links!==undefined)>1)
@@ -269,8 +290,11 @@ export async function install({tier, root, file = libraryFile, local = false, mi
   // Check the intended destination and settings directory before spending bandwidth.
   const previous = (await readSettings(file))?.identity;
   const probe = file+'.'+randomUUID()+'.tmp';
-  await writeFile(probe,'',{flag:'wx',mode:0o600});
-  await unlink(probe);
+  try {
+    await writeFile(probe,'',{flag:'wx',mode:0o600});
+  } finally {
+    await unlink(probe).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  }
   if (!local && !await stat(root)) await mkdir(root,{recursive:true,mode:0o700});
   root = await realpath(root);
   if (!(await stat(root))?.isDirectory()) throw Error('Library folder not found.');
@@ -397,7 +421,13 @@ async function main(args) {
       console.log('No managed HD library selected.');
       return;
     }
-    const {data} = await readSettings(file);
+    const loaded = await readSettings(file);
+    if (!loaded) {
+      if (action === 'verify') throw Error('Install an HD library first.');
+      console.log('No managed HD library selected.');
+      return;
+    }
+    const {data} = loaded;
     if (action === 'detach') {
       await unlink(file);
       console.log('HD library detached. The archives remain in '+data.root);
@@ -405,6 +435,7 @@ async function main(args) {
     }
     if (action === 'status') {
       const current = openLibrary(file);
+      if (!current) throw Error('Install an HD library first.');
       const {library,project,visuals,bytes} = current.status;
       console.log(library+' · '+formatArchives(project)+' · '+visuals+' items · '+formatSize(bytes)+'\n'+data.root);
       try {

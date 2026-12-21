@@ -21,7 +21,7 @@ export function isFixtureBC3(map){
 // This exception belongs only to the original cell shader's raw .rg
 // masks. Never accept an actor or color map just because the layout fits.
 export function isRoomORM(map,THREE){
-  return materialBlocks.get(map)==='cellORM' && map.isCompressedTexture &&
+  return Boolean(THREE) && materialBlocks.get(map)==='cellORM' && map.isCompressedTexture &&
     map.format===THREE.RGBA_S3TC_DXT5_Format &&
     (map.image?.width===1024 || isReducedRoomMap(map,'cellORM')) &&
     map.image.height===map.image.width && !map.flipY && !map.premultiplyAlpha;
@@ -31,8 +31,10 @@ export function sourceSize(map) {
 }
 
 function imageData(bytes, remastered, normal, stockCard=false, limit, reduced=false) {
+  if (!(bytes instanceof ArrayBuffer) && !ArrayBuffer.isView(bytes)) return;
   const h=ArrayBuffer.isView(bytes)
     ? new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength) : new DataView(bytes);
+  if (h.byteLength < 128) return;
   const u=i=>h.getUint32(i,true);
   // Rori landscape shaders use signed RGB even for their DXT3/5 normals.
   // Never infer this layout from compression alone for other material roles.
@@ -409,6 +411,7 @@ export function textureCache(THREE, resource, remastered, anisotropy, selected, 
 // A reflected basis needs matching winding. Only touch the private geometry
 // after both the normal texture and the complete authored frame have arrived.
 export function applyBasis(THREE,geo,part) {
+  if(!part || typeof part.basis!=='string' || !geo?.attributes?.position || !geo.index?.array || geo.index.array.length%3)return false;
   let packed;
   try { packed=Int8Array.from(atob(part.basis), ch=>ch.charCodeAt(0)); } catch { return false; }
   const count=geo.attributes.position.count;
@@ -497,7 +500,7 @@ export function screenTracks(texture) {
   let closed=false;
   // Some switchers drive a raw shader uniform, not a color-managed map.
   function add(material,{keys,seconds},rank,sheet,role='hdEncoded'){
-    if(closed || tracks.has(material))return;
+    if(closed || !material || tracks.has(material) || !Array.isArray(keys) || !keys.length || !Number.isFinite(seconds) || seconds<=0)return;
     const track={index:0,time:0,seconds,sheet,frames:[sheet ? sheet.value : material.map]};
     tracks.set(material,track);
     Promise.all(keys.map(key=>sheet ? texture(key,rank,role) : texture(key,rank))).then(frames=>{
@@ -505,13 +508,18 @@ export function screenTracks(texture) {
     }).catch(()=>{}); // Keep the authored first frame on incomplete transfers.
   }
   function advance(dt){
+    if(!Number.isFinite(dt) || dt<=0)return false;
     let changed=false;
     for(const [material,t]of tracks){
       if(t.frames.length<2)continue;
-      t.time+=dt;
-      const steps=Math.floor(t.time/t.seconds);
-      if(!steps)continue;
-      t.time-=steps*t.seconds;
+      const nextTime=t.time+dt;
+      if(!Number.isFinite(nextTime))continue;
+      const steps=Math.floor(nextTime/t.seconds);
+      if(!Number.isSafeInteger(steps) || steps<=0){
+        if(!steps)t.time=nextTime;
+        continue;
+      }
+      t.time=nextTime-steps*t.seconds;
       t.index=(t.index+steps)%t.frames.length;
       if(t.sheet)t.sheet.value=t.frames[t.index];
       else material.map=t.frames[t.index];

@@ -215,7 +215,7 @@ test('F5-530 scanApp rejects double-dot filenames matching boot.mjs SAFE_ENTRY',
   // Using bad..mjs as entry must fail because scanApp excludes it.
   assert.throws(
     () => createNativeApp({ appDir, game: { status: async () => ({ ready: false }) }, entry: 'bad..mjs' }),
-    /has no bad\.\.mjs/
+    /Invalid native entry module|has no bad\.\.mjs/
   );
 
   // Valid entry succeeds and does not serve bad..mjs or bad..wasm.

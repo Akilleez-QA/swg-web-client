@@ -4,13 +4,15 @@
 // import/global restrictions, dynamic ESM import health, and optional
 // validateGraphV3() / validateGraphV4() self-verification.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const NATIVE_DIR_REL = 'public/native';
 const OWN_MAP_REL = 'lib/native-app.js';
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const USAGE = `Usage: node tools/native-modules-check.mjs [options]
 
@@ -71,16 +73,54 @@ export function parseArgs(argv) {
   return out;
 }
 
+function escapesBase(baseDir, targetPath) {
+  const rel = relative(baseDir, targetPath);
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
+function readRegularBuffer(filePath, maxBytes = MAX_FILE_BYTES) {
+  const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${filePath}'`), { code: 'EISDIR' });
+    if (!st.isFile()) throw new Error(`Not a regular file: ${filePath}`);
+    if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total <= maxBytes) {
+      const got = readSync(fd, buf, total, buf.length - total, total);
+      if (got <= 0) break;
+      total += got;
+    }
+    if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${filePath}`);
+    return buf.subarray(0, total);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function safeFormatIssue(value) {
+  if (typeof value === 'string') return value;
+  if (value?.message !== undefined) return String(value.message);
+  if (value?.code !== undefined) return String(value.code);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
 // Parse `const OWN = new Map([ [route, [relPath, mimeType]], ... ])` from lib/native-app.js.
 export function parseOwnMap(sourceText) {
   if (typeof sourceText !== 'string') {
     throw new Error('OWN map source must be a string');
   }
-  const blockMatch = /const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[([\s\S]*?)\]\s*\)\s*;/.exec(sourceText);
+  const stripped = stripComments(sourceText);
+  const blockMatch = /(?:export\s+)?const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[([\s\S]*?)\]\s*\)\s*;/.exec(stripped);
   if (!blockMatch) {
     throw new Error('Could not locate OWN Map declaration in lib/native-app.js');
   }
-  const body = stripComments(blockMatch[1]);
+  const body = blockMatch[1];
   const entries = [];
   const byTarget = new Map();
   const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*\]\s*\]/g;
@@ -322,7 +362,11 @@ function compareStrings(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export async function auditNativeModules({ root = DEFAULT_ROOT, strict = false } = {}) {
+export async function auditNativeModules(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new Error('Options must be an object');
+  }
+  const { root = DEFAULT_ROOT, strict = false } = options;
   const resolvedRoot = resolve(root);
   const nativeDir = join(resolvedRoot, NATIVE_DIR_REL);
   const ownMapPath = join(resolvedRoot, OWN_MAP_REL);
@@ -335,8 +379,12 @@ export async function auditNativeModules({ root = DEFAULT_ROOT, strict = false }
   if (!existsSync(nativeDir) || !statSync(nativeDir).isDirectory()) {
     throw new Error(`Missing ${NATIVE_DIR_REL}/ directory under ${resolvedRoot}`);
   }
+  const realRoot = realpathSync(resolvedRoot);
+  if (escapesBase(realRoot, realpathSync(ownMapPath))) {
+    throw new Error(`${OWN_MAP_REL} escapes repository root ${resolvedRoot}`);
+  }
 
-  const ownSource = readFileSync(ownMapPath, 'utf8');
+  const ownSource = UTF8_FATAL.decode(readRegularBuffer(ownMapPath));
   const ownMap = parseOwnMap(ownSource);
 
   const files = readdirSync(nativeDir, { withFileTypes: true })
@@ -369,12 +417,44 @@ export async function auditNativeModules({ root = DEFAULT_ROOT, strict = false }
     const fullPath = join(nativeDir, file);
     const relPath = `${NATIVE_DIR_REL}/${file}`;
     const ownTarget = `native/${file}`;
-    const raw = readFileSync(fullPath);
-    const source = raw.toString('utf8');
-    const bytes = raw.byteLength;
-    const sha256 = sha256Hex(raw);
     const errors = [];
     const warnings = [];
+    let raw;
+    try {
+      raw = readRegularBuffer(fullPath);
+    } catch (err) {
+      errors.push(`Unreadable module: ${err instanceof Error ? err.message : String(err)}`);
+      modules.push({
+        file,
+        path: relPath,
+        route: null,
+        mimeType: null,
+        registered: false,
+        bytes: 0,
+        sha256: sha256Hex(Buffer.alloc(0)),
+        nodeOnlyFindings: [],
+        imported: false,
+        importError: null,
+        exportCount: 0,
+        exports: [],
+        graphValidation: null,
+        errors,
+        warnings,
+        ok: false,
+      });
+      continue;
+    }
+    let source;
+    let validUtf8 = true;
+    try {
+      source = UTF8_FATAL.decode(raw);
+    } catch {
+      validUtf8 = false;
+      source = '';
+      errors.push('Invalid UTF-8 encoding');
+    }
+    const bytes = raw.byteLength;
+    const sha256 = sha256Hex(raw);
 
     const matches = ownMap.byTarget.get(ownTarget) ?? [];
     const primary = matches[0] ?? null;
@@ -392,7 +472,7 @@ export async function auditNativeModules({ root = DEFAULT_ROOT, strict = false }
       else warnings.push(msg);
     }
 
-    const nodeOnlyFindings = scanNodeOnlyUsage(source);
+    const nodeOnlyFindings = validUtf8 ? scanNodeOnlyUsage(source) : [];
     if (nodeOnlyFindings.length > 0) {
       for (const finding of nodeOnlyFindings) {
         errors.push(`Node-only usage (${finding.rule}) at line ${finding.line}: "${finding.match}"`);
@@ -428,8 +508,7 @@ export async function auditNativeModules({ root = DEFAULT_ROOT, strict = false }
           errors.push(`${name}() failed (${gvErrors.length} error(s))`);
         }
         for (const w of gvWarnings) {
-          const text = typeof w === 'string' ? w : (w?.message ?? w?.code ?? JSON.stringify(w));
-          warnings.push(`${name} warning: ${text}`);
+          warnings.push(`${name} warning: ${safeFormatIssue(w)}`);
         }
       }
     } catch (err) {

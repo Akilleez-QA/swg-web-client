@@ -104,7 +104,7 @@ All three JSON status/config endpoints enforce exact key sets (zero extra fields
 
 ### `GET /native/config.json`
 
-Commits the current launch snapshot and mints a new 128-bit hex `bootId` whenever the snapshot fingerprint changes (`sha256(JSON.stringify([profileNamespace, args, memory64, cfgs.map(k => [k, sha256(bytes)])]))`).
+Commits the current launch snapshot and mints a new 128-bit hex `bootId` whenever the snapshot fingerprint changes (`sha256(JSON.stringify([profileNamespace, args, wasmStamp, cfgs.map(k => [k, sha256(bytes)])]))`).
 
 **Pre-boot (`ready: false`) — exact 3 keys (`200`):**
 

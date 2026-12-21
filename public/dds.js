@@ -1,6 +1,7 @@
 // Decode straight RGBA bytes. Semantic interpretation (sRGB color vs linear
 // masks, normal vectors and alpha coverage) belongs to the material binding.
 function header(bytes,cube=false) {
+  if (!(bytes instanceof ArrayBuffer) && !ArrayBuffer.isView(bytes)) throw Error('Invalid DDS');
   const data = ArrayBuffer.isView(bytes)
     ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     : new DataView(bytes);

@@ -260,7 +260,7 @@ export async function hdActorMaterial(THREE,controller,part,geo,texture,rank){
   const material=a.envmask ? controller.environment(part,main,geo)
     : controller.material(part,main,nrm,geo);
   if(!material)return;
-  if(finish){
+  if(finish && material.defines && material.uniforms){
     material.defines.AK_PLATE_ORM=1;
     if(a.plate.dyeFloor===128 && a.plate.size===256)
       material.defines.AK_PLATE_MID_DYE=1;
@@ -271,6 +271,8 @@ export async function hdActorMaterial(THREE,controller,part,geo,texture,rank){
 }
 
 function exteriorShadows(THREE,material){
+  material.defines??={};
+  material.userData??={};
   material.defines.AK_HD_ACTOR=1;
   material.vertexShader=shadowVertexPars+material.vertexShader;
   material.fragmentShader=shadowFragmentPars+material.fragmentShader;

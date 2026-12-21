@@ -178,8 +178,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     res.setHeader('Cache-Control', 'no-store');
     const json = (status, data) => {
       if (res.destroyed || res.headersSent || res.writableEnded) return;
-      res.writeHead(status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(data));
+      const body = Buffer.from(JSON.stringify(data));
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': body.length });
+      res.end(body);
     };
     const reqPath = (req.url ?? '').split('?')[0];
     const applyNativeHeaders = () => {

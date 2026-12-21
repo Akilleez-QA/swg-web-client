@@ -263,7 +263,12 @@ export async function fetchLoopbackJson(originInput, path, { timeoutMs = DEFAULT
       res => {
         const httpStatus = res.statusCode ?? null;
         responseStatus = httpStatus;
-        res.on('close', clearDeadline);
+        res.on('close', () => {
+          clearDeadline();
+          if (!res.complete) {
+            finish({ ok: false, httpStatus, error: 'connection closed' });
+          }
+        });
         if (httpStatus !== null && httpStatus >= 300 && httpStatus < 400) {
           res.resume();
           finish({ ok: false, httpStatus, error: 'redirect' });

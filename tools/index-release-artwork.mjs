@@ -14,15 +14,18 @@ const maxFile = 4 * 1024 * 1024, maxTotal = 32 * 1024 * 1024;
 const usage = 'Use --library ABSOLUTE_RECEIPT FILE [FILE ...]';
 
 // A test may supply a miniature catalog. The CLI always uses the shipped one.
-export function indexReleaseArtwork({ library, names }, catalog = release) {
+export function indexReleaseArtwork(options, catalog = release) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error(usage);
+  const { library, names } = options;
   if (typeof library !== 'string' || !isAbsolute(library) ||
       !Array.isArray(names) || !names.length || names.length > 1024) throw Error(usage);
+  if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) throw Error('Unexpected release tag.');
   if (new Set(names).size !== names.length ||
       Array.from(names).some(name => typeof name !== 'string' || name.length >= 260 || !member.test(name)))
     throw Error('Use unique lowercase texture DDS or appearance MSH paths.');
   const source = openLibrary(library, catalog);
   if (!source) throw Error('Missing HD library receipt.');
-  const key = source.status.library === 'starter' ? 'starterTag' : 'tag';
+  const key = source.status?.library === 'starter' ? 'starterTag' : 'tag';
   const tag = catalog[key];
   if (tag !== release[key]) throw Error('Unexpected release tag.');
 
@@ -31,7 +34,9 @@ export function indexReleaseArtwork({ library, names }, catalog = release) {
     const info = source.memberInfo(name);
     if (!info) throw Error('Missing from the installed HD library: ' + name);
     const { archive, length: bytes, offset, packed, method } = info;
-    if (bytes < 36 || bytes > maxFile || packed < 1 || packed > maxFile ||
+    if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(packed) ||
+        !Number.isSafeInteger(offset) || offset < 0 ||
+        bytes < 36 || bytes > maxFile || packed < 1 || packed > maxFile ||
         (total += bytes) > maxTotal || (stored += packed) > maxTotal)
       throw Error('Artwork budget exceeded at ' + name);
     const hit = source.read(name);

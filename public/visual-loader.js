@@ -6,9 +6,11 @@ export const priority = { room: 0, player: 1, adjacent: 2, actor: 3, prop: 4 };
 export function visualLoader(signal, request = fetch) {
   const waiting = [];
   let active = 0;
-  signal.addEventListener('abort', () => {
-    for (const job of waiting.splice(0)) job.reject(signal.reason);
-  }, { once: true });
+  if (!signal.aborted) {
+    signal.addEventListener('abort', () => {
+      for (const job of waiting.splice(0)) job.reject(signal.reason);
+    }, { once: true });
+  }
 
   async function read({ key, format }) {
     // Start the deadline when dispatched, and keep the slot until the body
@@ -59,6 +61,7 @@ export function visualLoader(signal, request = fetch) {
 // Offline HD interiors can become walkable before nearby models are present.
 // Count each scene node independently, even when two guards share one asset.
 export function previewSubjects(signal, anchor, player, actors) {
+  if (signal.aborted) return { refresh() {}, start: () => () => {} };
   const note = anchor.ownerDocument.createElement('span');
   note.setAttribute('role', 'status');
   anchor.after(note);
@@ -69,13 +72,16 @@ export function previewSubjects(signal, anchor, player, actors) {
     visible = show;
     let pending = 0, unavailable = 0;
     function count(node) {
+      if (!node || (typeof node !== 'object' && typeof node !== 'function')) return;
       const state = states.get(node);
       if (state?.pending) pending++;
       else if (state?.failed) unavailable++;
     }
     if (show) {
       count(player);
-      for (const actor of actors.values()) count(actor);
+      if (actors?.values) {
+        for (const actor of actors.values()) count(actor);
+      }
     }
     const parts = [];
     if (pending) parts.push('Loading ' + pending + ' nearby model' + (pending === 1 ? '' : 's') + '…');
@@ -87,6 +93,7 @@ export function previewSubjects(signal, anchor, player, actors) {
   return {
     refresh,
     start(node) {
+      if (!node || (typeof node !== 'object' && typeof node !== 'function')) return () => {};
       const state = { pending: true };
       states.set(node, state);
       refresh();

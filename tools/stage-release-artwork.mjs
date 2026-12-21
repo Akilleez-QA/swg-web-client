@@ -14,7 +14,9 @@ const maxFile = 4 * 1024 * 1024, maxTotal = 32 * 1024 * 1024;
 const usage = 'Use --app DIR --library ABSOLUTE_RECEIPT FILE [FILE ...]';
 
 // The CLI always uses the shipped release catalog. A test may supply a miniature catalog.
-export async function stageReleaseArtwork({ app, library, names }, catalog) {
+export async function stageReleaseArtwork(options, catalog) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error(usage);
+  const { app, library, names } = options;
   if (!app || typeof library !== 'string' || !isAbsolute(library) ||
       !Array.isArray(names) || !names.length || names.length > 1024) throw Error(usage);
   if (new Set(names).size !== names.length ||
@@ -35,7 +37,8 @@ export async function stageReleaseArtwork({ app, library, names }, catalog) {
       const info = source.memberInfo(name);
       if (!info) throw Error('Missing from the installed HD library: ' + name);
       const { archive, length: bytes, packed } = info;
-      if (bytes < 36 || bytes > maxFile || packed < 1 || packed > maxFile ||
+      if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(packed) ||
+          bytes < 36 || bytes > maxFile || packed < 1 || packed > maxFile ||
           (total += bytes) > maxTotal || (stored += packed) > maxTotal)
         throw Error('Artwork budget exceeded at ' + name);
       const hit = source.read(name);
