@@ -5,10 +5,11 @@ the Win32 emulation layer, the patched engine files, the replacement subsystems,
 tooling. The web client in the rest of this repository (`public/native/boot.mjs`, `lib/native-app.js`) loads the
 `SwgClient.wasm` this produces.
 
-**Not everything is here yet.** Files that are, or derive from, SOE-owned SWG client source (copyright notices,
-whole-file copies of engine files, diffs and project files with upstream content) are held back; `HELD.md` lists each
-one and why. Without them the overlay does not build; what is here is the platform layer, replacement subsystems,
-tests, and the build, gate and parity tooling.
+**What is here.** The code, published whole with its original notices: `source/` holds the engine, game, HD Remaster
+(`nextgen/`) and library source as the port builds it (the HD release cut with our layers on top), and `platform/`,
+`patches/` and `replacement/` hold the port's own layers. Not here: game assets (your client supplies stock data,
+the HD Remaster releases supply ours), proprietary third-party SDKs, binaries, files over 5 MB, and a few files
+that wire in lab-only QA controls the owner has not ruled on. `HELD.md` lists every held file and excluded SDK.
 
 It is not a standalone tree. The port is an **overlay**: `overlay.sh` builds a source tree from an SWG client
 source tree you must already have, then lays `platform/` and `patches/` over it. Nothing here builds without that
@@ -19,7 +20,8 @@ tree.
 | Path | What it is |
 |---|---|
 | `platform/` | Our files: Win32 API emulation (`wasm/win32`), winsock over WebSocket relay (`wasm/winsock`), 16-bit wchar CRT (`wasm/wchar`), user file system (`wasm/userfs`), SSE/intrin shims (`wasm/include`), and Linux/wasm counterparts of engine platform files (`engine/`, `external/`, `game/`). |
-| `patches/` | **Held (not published yet).** Whole-file replacements of upstream engine files, laid over the upstream tree; each is a compile fix that must not change native behaviour. They are SOE-derived, so they and every other SOE-derived file are listed in `HELD.md` and stay in the lab until the owner decides. |
+| `source/` | The engine (`engine/`), game (`game/`), HD Remaster (`nextgen/`) and library (`external/ours`, open-source `external/3rd`) source of the frozen tree the build uses: the HD release cut with `platform/` and `patches/` already laid over it. |
+| `patches/` | Whole-file replacements of upstream engine files, laid over the upstream tree; each is a compile fix that must not change native behaviour (original notices kept). |
 | `replacement/` | Replacement subsystems: `clientAudio` (miniaudio/WebAudio in place of Miles), `clientGraphics` Bink movie path (FFmpeg), their tests and parity rigs, and the overlay script that lays them in. |
 | `flags.sh` | Every compiler and linker flag, with the reason for each. Pinned into each freeze as `FLAGS.sh`. |
 | `overlay.sh`, `freeze64.sh`, `build.sh`, `build-all.sh`, `build3rd.sh`, `check.sh` | Overlay, freeze, per-library and whole-set builds. |
@@ -47,6 +49,40 @@ This repository is code only. It ships no game assets.
 - **HD Remaster assets:** these come from this fork's GitHub releases, not from the repository tree:
   `akilleez-hd-starter.1` (Starter), `akilleez-hd-web-preview.1` (Core and Full) and `akilleez-hd-web-preview.2`
   (Windows web client preview). See the repository's Releases page.
+
+## Third-party SDKs and their replacements
+
+The native client was built against vendor SDKs. The wasm64 build replaces them, and the target is zero proprietary
+SDK dependencies. Open-source SDK content is used and published with its licence; proprietary SDK files are never
+published.
+
+| SDK (excluded) | What the wasm64 build uses instead |
+|---|---|
+| Miles Sound System (RAD) | `replacement/clientAudio` on miniaudio, rendered through a Web Audio worklet (Heron's work, see Credits) |
+| Bink video (RAD) | FFmpeg (`third_party/build-ffmpeg8.sh`) behind the Bink API in `replacement/clientGraphics` |
+| DirectX 9, Win32, ATL/MFC, DbgHelp (Microsoft) | `platform/` Win32 emulation and the WebGL renderer |
+| STLport, libxml2, PCRE, zlib (open source) | Built from source: `stlport/`, and `third_party/fetch-third-party.sh` for the pinned releases |
+| Vivox voice | Not available on native x64 either; the wrapper compiles, no voice service |
+| EverQuest TCG launcher, Qt, Mozilla/Gecko | Not shipped with the native client |
+| Maya, Oracle, Perforce, alienbrain | Tools and server only; not part of the client build |
+| dPVS, Logitech LCD, TrackIR, VTune, DejaInsight | Unused at run time; their remaining headers are listed below |
+
+### Still to be replaced
+
+Measured by preprocessing every translation unit the wasm64 build compiles (`em++ -M`, 2,038 TUs, freeze
+wasm64-20261221-124137): the proprietary SDK files the build still includes. Each is **to be replaced** by our own
+clean header that declares only what the port uses, written from documented APIs (no vendor text). The lab tracks
+this list as a census that must reach 0.
+
+- `dpvs` (4): `dpvsDefs.hpp`, `dpvsModel.hpp`, `dpvsObject.hpp`, `dpvsReferenceCount.hpp`
+- `lcdui` (1): `lglcd.h`
+- `lcdui_src` (34): `EZ_LCD.cpp`, `EZ_LCD_Defines.h`, `EZ_LCD.h`, `EZ_LCD_Page.cpp`, `EZ_LCD_Page.h`, `LCDAnimatedBitmap.cpp`, `LCDAnimatedBitmap.h`, `LCDBase.cpp` …
+- `trackIR` (1): `NPClient.h`
+- `vivox` (5): `VxcEvents.h`, `VxcExports.h`, `Vxc.h`, `VxcRequests.h`, `VxcResponses.h`
+
+Also open: `libMozilla` (2 SOE wrapper headers, `libMozilla.h`, inside a Gecko SDK directory): licence to be classified.
+
+Link level: the app also links Codex's `dpvs.a` helper from the graphics set; it is outside this header census.
 
 ## Prerequisites
 
@@ -128,5 +164,6 @@ The miniaudio/WebAudio replacement for Miles (`replacement/clientAudio`, includi
 ## Licences
 
 `stlport/` keeps its licence (in `stlport/README`, "LEGALESE") and the original notices in every file. The third-party
-releases fetched by `fetch-third-party.sh` keep their own licences. Files under `patches/` and `replacement/` derived
+releases fetched by `fetch-third-party.sh` keep their own licences, as do the open-source libraries under
+`source/external/3rd` and `source/nextgen/**/third_party`. Files under `source/`, `patches/` and `replacement/` derived
 from the SWG client source keep their original headers.
