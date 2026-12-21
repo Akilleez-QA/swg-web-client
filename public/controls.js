@@ -129,7 +129,7 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
       if (!e.repeat && targeting.escape()) { e.preventDefault(); focus(); }
       return;
     }
-    if (targeting.open || (e.target.closest('button,#comms') && !e.target.closest('#conversation-bubbles'))) return;
+    if (targeting.open || (e.target?.closest?.('button,#comms') && !e.target?.closest?.('#conversation-bubbles'))) return;
     if (e.code==='AltLeft' || e.code==='AltRight') {
       e.preventDefault();
       if (!e.repeat) {
@@ -152,7 +152,7 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
     switch (e.code) {
       case 'KeyV': switchCamera(); break;
       case 'Tab':
-        if (e.target !== canvas && e.target.id !== 'player') return;
+        if (e.target !== canvas && e.target?.id !== 'player') return;
         targeting.cycle(e.shiftKey ? -1 : 1);
         break;
       case 'KeyN': targeting.names(); break;
@@ -171,7 +171,7 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
   ui(document,'visibilitychange',reset);
   ui(document,'focusin',e => {
     if (e.target !== canvas) reset();
-    if (e.target.closest('#comms')) targeting.dismiss();
+    if (e.target?.closest?.('#comms')) targeting.dismiss();
   });
   for (const btn of world.querySelectorAll('#walk-pad button')) {
     ui(btn,'pointerdown',e => {

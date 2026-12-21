@@ -128,7 +128,7 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
     menu.show(item,anchor || { x:innerWidth/2, y:innerHeight/2 });
     request.run('menu',item,{},result=>{
       if (result.status === 'expired') { choose(); focus(); return; }
-      const entries=result.entries || [{ item:1, parent:0, action:'examine', label:'Examine' }];
+      const entries=Array.isArray(result?.entries) ? result.entries : [{ item:1, parent:0, action:'examine', label:'Examine' }];
       disabled=!entries.some(e=>e.action === 'examine');
       describe();
       menu.update({...result,entries},tracking);

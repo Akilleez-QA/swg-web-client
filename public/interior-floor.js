@@ -318,7 +318,7 @@ export function floorQueue(T,quality,signal,start=()=>new Worker(
         if(!worker){
           const instance=worker=start();
           instance.onmessage=({data})=>{
-            if(instance===worker && data.id===active?.id)complete(data.output);
+            if(instance===worker && data && typeof data==='object' && data.id===active?.id)complete(data.output);
           };
           instance.onerror=event=>{
             event.preventDefault();

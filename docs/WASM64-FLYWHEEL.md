@@ -59,7 +59,7 @@ All scripts are defined in `package.json` and target Node `>=24`:
 The evaluator forces CPU-only execution (`CUDA_VISIBLE_DEVICES=""`, `HIP_VISIBLE_DEVICES=""`,
 `LIBGL_ALWAYS_SOFTWARE=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa`) and executes four gates:
 
-1. `tests` — runs `test/*.test.js` with `node --test --test-isolation=none`.
+1. `tests` — runs `test/*.test.js` with `node --test --test-concurrency=8` (capped to `min(8, files.length)`).
 2. `nativeProbe` — starts `gateway()` on loopback with synthetic HD fixtures (`present: 'draw'`)
    and verifies `/native/` (`200`, COOP/COEP headers), `/native/native-boot.mjs` (`userfs+idbfs`),
    `/native/native.css` (`#stage` uses `height: 100vh`), `/native/config.json` (`edition: 'hd'`,
@@ -242,7 +242,7 @@ and `udp-relay-metrics.test.js`.
 
 Run `npm run native:modules` to audit all `public/native/*.mjs` modules, `npm run native:graph` to
 validate and summarize `public/native/render-graph-v4.mjs`, and see
-[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 170-suite command index.
+[TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for the full 328-suite command index.
 
 For headless 4K layout verification of `/native/`, see `tools/check-native-viewport.mjs` as
 documented in [NATIVE.md](NATIVE.md).

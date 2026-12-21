@@ -1,6 +1,6 @@
 # `tools/*.mjs` CLI Reference
 
-Contributor-facing reference for all 14 scripts under `tools/` in `Akilleez-QA/swg-web-client`.
+Contributor-facing reference for all 24 scripts under `tools/` in `Akilleez-QA/swg-web-client`.
 Covers each script's purpose, `package.json` alias (when wired), CLI flags, exit codes, and
 read-only vs. mutation guarantee.
 
@@ -28,7 +28,12 @@ four variables into child processes they spawn.
 
 | Script | `npm` Alias | Exit Codes | Mutation Guarantee | Purpose |
 | --- | --- | --- | --- | --- |
+| `tools/activity-graphic.mjs` | *(none — library)* | N/A | Read-only | Offline SVG report renderer used by `flywheel-activity.mjs`. |
+| `tools/check-native-refresh.mjs` | *(none)* | `0`, `1` | Temp-only | Opt-in headless browser refresh/Memory64 boot check. |
 | `tools/check-native-viewport.mjs` | *(none)* | `0`, `1` | Temp-only | Headless Chromium layout/viewport regression for `/native/`. |
+| `tools/check-release-artwork.mjs` | *(none)* | `0`, `1` | Temp-only | Opt-in integration check against pinned public Theed members. |
+| `tools/export-native-artwork.mjs` | *(none)* | `0`, `1` | Writes `--to` | Export local artwork selection for static hosting (no network). |
+| `tools/flywheel-activity.mjs` | *(none)* | `0`, `1` | Read-only | Offline git activity timeline report (aggregate counters only). |
 | `tools/flywheel-doctor.mjs` | `npm run flywheel:doctor` | `0`, `1` | Read-only | 7-check fork health probe (Node, remotes, `OWN`, tokens, tracked files, syntax). |
 | `tools/flywheel-eval.mjs` | `npm run flywheel` | `0`, `1` | Writes report | 4-gate CPU-only evaluator; writes scorecard JSON and appends `history.jsonl`. |
 | `tools/flywheel-remotes.mjs` | *(none — library)* | N/A | Read-only | Internal ESM helper exporting `runGateRemotes(repoRoot)`. |
@@ -36,16 +41,21 @@ four variables into child processes they spawn.
 | `tools/flywheel-summary.mjs` | `npm run flywheel:summary` | `0`, `1` | Read-only | Markdown summary table of `history.jsonl` and `origin=no_push` guard status. |
 | `tools/generate-native-pins.mjs` | `npm run pins` | `0`, `1` | Writes `--out-*` only | Generate and validate `indices.json` and `loose.json` pin sidecars. |
 | `tools/hd-library.mjs` | `npm run hd` | `0`, `1` | Mixed (see details) | Offline/HTTPS installer, verifier, status, and detach CLI for HD packs. |
+| `tools/index-release-artwork.mjs` | *(none)* | `0`, `1` | Read-only | Print metadata-only selection from an installed HD release. |
+| `tools/native-artwork.mjs` | *(none)* | `0`, `1` | Mutating (`--app`) | Local artwork publisher (`stage`, `status`, `clear`). |
 | `tools/native-bench.mjs` | `npm run native:bench` | `0`, `1`, `2` | Temp-only | Synthetic loopback micro-benchmark for `/native/` routes and range reads. |
+| `tools/native-browser.mjs` | *(none — library)* | N/A | Read-only | Private Chromium control-pipe helper (no debugging port). |
 | `tools/native-diag.mjs` | `npm run native:diag` | `0`, `1`, `2` | Read-only | Loopback probe for `GET /native/status.json` and `GET /native/udp-stats.json`. |
+| `tools/native-environment-fixture.mjs` | *(none — library)* | N/A | Read-only | Synthetic capability marker fixture shared by module and Chromium tests. |
 | `tools/native-modules-check.mjs` | `npm run native:modules` (`--strict`) | `0`, `1`, `2` | Read-only | Audit `public/native/*.mjs` against `OWN`, browser safety, imports, and graph checks. |
 | `tools/native-render-graph-summary.mjs` | `npm run native:graph` (`--check`) | `0`, `1`, `2` | Read-only | Deterministic summary and `validateGraphV4()` gate for `render-graph-v4.mjs`. |
 | `tools/native-repo-summary.mjs` | `npm run native:summary` (`--check`) | `0`, `1`, `2` | Read-only | Deterministic repository counts, doc link check, mirror parity, and `OWN` summary. |
 | `tools/seal-rock-trees.mjs` | *(none)* | `0`, `1` | Creates new receipt | Offline SHA-256 verification and `0400` receipt sealer for HD rock ORM archives. |
+| `tools/stage-release-artwork.mjs` | *(none)* | `0`, `1` | Mutating (`--app`) | Replace local artwork selection from installed HD release names. |
 
-**Alias count:** 11 of 14 scripts are wired in [package.json](../package.json). The remaining 3
-are `check-native-viewport.mjs` (opt-in browser regression), `flywheel-remotes.mjs` (imported
-library helper), and `seal-rock-trees.mjs` (offline archive sealer).
+**Alias count:** 11 of 24 scripts are wired in [package.json](../package.json). The remaining 13
+are standalone artwork/activity CLIs, opt-in browser checks, and imported library helpers listed
+above.
 
 ### Exit Code Conventions
 
@@ -83,7 +93,7 @@ library helper), and `seal-rock-trees.mjs` (offline archive sealer).
 
 - **Alias:** `npm run flywheel`
 - **Purpose:** Four-gate CPU-only evaluator for the fork:
-  1. `tests` — Runs all `test/*.test.js` files via `node --test --test-isolation=none`.
+  1. `tests` — Runs all `test/*.test.js` files via `node --test --test-concurrency=8` (capped to `min(8, files.length)`).
   2. `nativeProbe` — Starts a temporary loopback `gateway()` with synthetic HD and historical fixtures (`present: 'draw'`) and verifies `/native/` (`200`, COOP/COEP headers), `/native/native-boot.mjs` (`userfs+idbfs`), `/native/native.css` (`#stage { height: 100vh; }`), `/native/config.json`, `/native/archive/manifest`, range reads, and bidirectional edition switching isolation (retired boot ID returns `409`, retired handle returns `404`).
   3. `remotes` — Calls `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
   4. `pins` — Validates `--indices` and/or `--loose` via `parsePins()` and `validateLoose()` from `lib/native-app.js` when supplied.

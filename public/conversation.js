@@ -149,10 +149,11 @@ export function conversationBubbles({signal,reply,end,leaveRange}) {
     if (state.final && !options.length) {
       // The server has finished. Only retire the local farewell, never pick
       // an answer by timeout, and never close the next speaker's bubble.
-      expiry=setTimeout(()=>{ if (active===state) end(); },clamp(state.prompt.length*70,8500,30000));
+      expiry=setTimeout(()=>{ if (active===state) end(); },clamp((state.prompt?.length || 0)*70,8500,30000));
     }
   }
 
+  signal.addEventListener('abort',()=>clearTimeout(expiry),{once:true});
   close.addEventListener('click',()=>end(),{signal});
   window.addEventListener('keydown',e=>{
     if (!active || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing ||

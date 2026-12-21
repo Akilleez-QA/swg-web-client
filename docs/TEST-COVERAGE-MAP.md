@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **312** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **320** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -35,7 +35,8 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | [Flywheel & Tooling](#flywheel-tooling) | 26 | Evaluator (`--test-concurrency=8`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
 | [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 52 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
-| **Total** | **312** | **All `test/*.test.js` suites verified present** |
+| [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 16 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
+| **Total** | **320** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway & Security
 
@@ -282,6 +283,12 @@ Existing WebGL 2 client UI, offline preview, interiors/portals, terrain/Rori, ma
 ### Actors, Props & Original/HD Parity (24)
 
 `test/bacta-order.test.js`, `test/brush-depth.test.js`, `test/captive.test.js`, `test/characters.test.js`, `test/chase.test.js`, `test/container-decal.test.js`, `test/crown.test.js`, `test/display-props.test.js`, `test/droid-shell.test.js`, `test/moncal-eye.test.js`, `test/original-actor.test.js`, `test/original-cell.test.js`, `test/original-field.test.js`, `test/original-office.test.js`, `test/original-opaque.test.js`, `test/original-props.test.js`, `test/original-wall.test.js`, `test/pillar.test.js`, `test/pilot-shadow.test.js`, `test/pods.test.js`, `test/portable-props.test.js`, `test/radar.test.js`, `test/reflective-eye.test.js`, `test/windswept.test.js`
+
+## Wave 5 Audit & Fuzz Suites
+
+Deep fuzz, residual hardening, display counter, and roundtrip property suites added in Wave 5. (**16** suites)
+
+`test/f5-466-chromium-graphics-audit.test.js`, `test/f5-468-public-native-modules-fuzz.test.js`, `test/f5-469-core-parsers-fuzz.test.js`, `test/f5-470-lib-rori-and-width-fuzz.test.js`, `test/f5-471-public-app-js-deep-fuzz.test.js`, `test/f5-478-network-hd-residual-audit.test.js`, `test/f5-481-activity-audit.test.js`, `test/f5-482-viewport-browser-fixture.test.js`, `test/f5-483-flywheel-cli-residual-audit.test.js`, `test/f5-486-terrain-deep-fuzz.test.js`, `test/f5-489-parity-roundtrip-properties.test.js`, `test/f5-490-parity-social-world-deep-fuzz.test.js`, `test/f5-492-boot-stock-env-residual-audit.test.js`, `test/f5-493-parity-objects-econ-deep-fuzz.test.js`, `test/f5-498-display-counters-audit.test.js`, `test/native-screen-stats.test.js`
 
 ## Adding a New Suite
 

@@ -8,11 +8,13 @@ export const terrainFamilies=Object.freeze(['grass','harddirt','mud','rock']);
 // shared 2 m lattice, so a height and diagonal bit suffice per walking cell.
 // Decode only the original walking square. Distant sectors stay visual.
 function fanFloor(packet){
-  const {v,count,bytes,data}=packet;
   function requireFan(ok){if(!ok)throw new RangeError('Invalid field triangles')}
+  requireFan(packet&&typeof packet==='object');
+  const {v,count,bytes,data}=packet;
   requireFan(v===1&&Number.isInteger(count)&&count>0&&count<=65536&&Number.isInteger(bytes)&&
     bytes>=count*116&&bytes<=count*188&&typeof data==='string'&&data.length===Math.ceil(bytes/3)*4);
-  const raw=atob(data);
+  let raw;
+  try{raw=atob(data);}catch{throw new RangeError('Invalid field triangles');}
   requireFan(raw.length===bytes);
   const unpacked=new Uint8Array(bytes);
   for(let j=0;j<bytes;j++)unpacked[j]=raw.charCodeAt(j);

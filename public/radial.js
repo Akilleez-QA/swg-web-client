@@ -5,7 +5,8 @@ const glyphs = { converse:'bubble', use:'console-icon', examine:'inspect', look:
 export function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
   const use = document.createElementNS(svg.namespaceURI,'use');
-  use.setAttribute('href','#'+name);
+  const symbol = typeof name === 'string' && /^[a-z0-9-]+$/i.test(name) ? name : 'more';
+  use.setAttribute('href','#'+symbol);
   svg.setAttribute('aria-hidden','true');
   svg.append(use);
   return svg;
@@ -65,7 +66,7 @@ export function radial({ ui, dispatch }) {
       button.title = reason ? label + ' · ' + reason : label;
       const span = document.createElement('span');
       span.textContent = label;
-      button.append(icon(reason ? 'locked' : glyphs[action] || 'more'), span);
+      button.append(icon(reason ? 'locked' : Object.hasOwn(glyphs, action) ? glyphs[action] : 'more'), span);
       button.dataset.action = action || '';
       button.tabIndex = -1;
       const angle = 2*Math.PI*i / actions.length;
@@ -128,7 +129,8 @@ export function radial({ ui, dispatch }) {
       status = result.status === 'live' ? 'Live menu' :
         result.status === 'preview' ? 'Offline preview' : 'Local actions only';
       ticket = result.menu;
-      entries = [...result.entries, local('Center view','look'),
+      const incoming = Array.isArray(result?.entries) ? result.entries : [];
+      entries = [...incoming, local('Center view','look'),
         local(tracking ? 'Stop tracking' : 'Track','track'), local('Clear target','clear')];
       draw();
     },
