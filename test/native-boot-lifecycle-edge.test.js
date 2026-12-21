@@ -74,6 +74,7 @@ function makeDom({ onStatusText = null } = {}) {
 function installEnv(t, { isolated = true } = {}) {
   const savedIso = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
   const savedTelemetry = Object.getOwnPropertyDescriptor(globalThis, '__swgBootTelemetry');
+  const savedSnapshot = Object.getOwnPropertyDescriptor(globalThis, '__swgScreenSnapshot');
   const savedAddListener = Object.getOwnPropertyDescriptor(globalThis, 'addEventListener');
   const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const savedPerformance = Object.getOwnPropertyDescriptor(globalThis, 'performance');
@@ -85,6 +86,9 @@ function installEnv(t, { isolated = true } = {}) {
 
     if (savedTelemetry) Object.defineProperty(globalThis, '__swgBootTelemetry', savedTelemetry);
     else delete globalThis.__swgBootTelemetry;
+
+    if (savedSnapshot) Object.defineProperty(globalThis, '__swgScreenSnapshot', savedSnapshot);
+    else delete globalThis.__swgScreenSnapshot;
 
     if (savedAddListener) Object.defineProperty(globalThis, 'addEventListener', savedAddListener);
     else delete globalThis.addEventListener;

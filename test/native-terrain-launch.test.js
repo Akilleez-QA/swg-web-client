@@ -5,7 +5,7 @@ import { keys } from '../tools/native-environment-fixture.mjs';
 import { boot } from '../public/native/boot.mjs';
 
 test('the graphics link stages a one-launch profile after all installed configs', async t => {
-  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__terrainModule']
+  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot', '__terrainModule']
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   t.after(() => {
     for (const [key, descriptor] of saved) {

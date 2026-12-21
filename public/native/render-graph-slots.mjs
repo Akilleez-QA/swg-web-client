@@ -153,7 +153,9 @@ function sameTypeSet(a, b) {
  * @returns {{ ok: boolean, passId: string | null, errors: object[], warnings: object[] }}
  */
 export function validatePassBindings(passDef, options = {}) {
-  const { strictReservedUbos = false } = options ?? {};
+  const strictReservedUbos = isPlainObject(options) && Object.hasOwn(options, 'strictReservedUbos')
+    ? Boolean(options.strictReservedUbos)
+    : false;
   const errors = [];
   const warnings = [];
 

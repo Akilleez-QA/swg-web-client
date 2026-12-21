@@ -301,7 +301,7 @@ test('F5-450-4: gateway isolates Historical, unmounted HD pins, custom entry, sy
 });
 
 test('F5-450-5: boot.mjs enforces status 200, bounded streaming read, NUL rejection, stale note reset, and showModal cleanup', async t => {
-  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__f5450Module']
+  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot', '__f5450Module']
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   t.after(() => {
     for (const [key, descriptor] of saved) {

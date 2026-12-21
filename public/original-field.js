@@ -49,11 +49,12 @@ const fragmentShader=/* glsl */`
 
 export function originalFieldMesh(THREE,controller,part,map,detail,geo){
   const role=part?.fieldSurface,blend=part?.blend;
-  if(!role || !part.foliage || role.bump!==false || typeof blend!=='boolean' ||
+  if(!THREE || !role || !part.foliage || role.bump!==false || typeof blend!=='boolean' ||
      role.family!==(blend?'a_alpha':'a_simple') || part.cutout || part.actor || part.prop ||
      part.wall || part.cellProp || part.normal || detail || !map?.isTexture ||
-     map.colorSpace!==THREE.NoColorSpace || !geo?.index || !geo.hasAttribute('position') ||
-     !geo.hasAttribute('uv') || geo.hasAttribute('normal') || geo.hasAttribute('tangent'))return;
+     map.colorSpace!==THREE.NoColorSpace || !geo?.index || typeof geo.hasAttribute!=='function' ||
+     !geo.hasAttribute('position') || !geo.hasAttribute('uv') ||
+     geo.hasAttribute('normal') || geo.hasAttribute('tangent'))return;
   const state=controller?.fieldLighting?.();
   if(!state || !applyBasis(THREE,geo,part))return;
   // L0 leaves already contain a triangle pair with opposing windings.

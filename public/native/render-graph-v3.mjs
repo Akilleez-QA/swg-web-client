@@ -380,9 +380,13 @@ function safeStr(value) {
   }
 }
 
+function ownProp(obj, key) {
+  return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
 function pickField(obj, primary, fallback) {
-  if (obj[primary] !== undefined) return obj[primary];
-  return obj[fallback];
+  if (Object.hasOwn(obj, primary) && obj[primary] !== undefined) return obj[primary];
+  return Object.hasOwn(obj, fallback) ? obj[fallback] : undefined;
 }
 
 function parseSamplerTypes(raw) {
@@ -394,58 +398,58 @@ function parseSamplerTypes(raw) {
 function normalizeTextureEntry(entry) {
   if (!isPlainObject(entry)) return entry;
   return {
-    unit: entry.unit,
-    scope: entry.scope,
-    canonicalResource: entry.canonicalResource ?? entry.canonical_resource,
-    samplerTypes: entry.samplerTypes ?? entry.sampler_types,
+    unit: ownProp(entry, 'unit'),
+    scope: ownProp(entry, 'scope'),
+    canonicalResource: pickField(entry, 'canonicalResource', 'canonical_resource'),
+    samplerTypes: pickField(entry, 'samplerTypes', 'sampler_types'),
   };
 }
 
 function normalizeUboEntry(entry) {
   if (!isPlainObject(entry)) return entry;
   return {
-    binding: entry.binding,
-    blockName: entry.blockName ?? entry.block_name,
-    ownerModule: entry.ownerModule ?? entry.owner_module,
-    status: entry.status ?? 'active',
-    aliasingMode: entry.aliasingMode ?? entry.aliasing_mode ?? 'dedicated',
-    layout: entry.layout ?? 'std140',
-    sizeBytes: entry.sizeBytes ?? entry.size_bytes,
-    vec4Slots: entry.vec4Slots ?? entry.vec4_slots,
-    passes: entry.passes ?? null,
+    binding: ownProp(entry, 'binding'),
+    blockName: pickField(entry, 'blockName', 'block_name'),
+    ownerModule: pickField(entry, 'ownerModule', 'owner_module'),
+    status: ownProp(entry, 'status') ?? 'active',
+    aliasingMode: pickField(entry, 'aliasingMode', 'aliasing_mode') ?? 'dedicated',
+    layout: ownProp(entry, 'layout') ?? 'std140',
+    sizeBytes: pickField(entry, 'sizeBytes', 'size_bytes'),
+    vec4Slots: pickField(entry, 'vec4Slots', 'vec4_slots'),
+    passes: ownProp(entry, 'passes') ?? null,
   };
 }
 
 function normalizePassEntry(pass) {
   if (!isPlainObject(pass)) return pass;
   return {
-    id: pass.id,
-    order: pass.order,
-    optional: pass.optional,
-    modules: pass.modules,
-    dependsOn: pass.dependsOn ?? pass.depends_on,
-    inputs: pass.inputs,
-    outputs: pass.outputs,
-    ubos: pass.ubos,
-    uboBlocks: pass.uboBlocks ?? pass.ubo_blocks,
-    reservedUbos: pass.reservedUbos ?? pass.reserved_ubos,
-    textures: pass.textures,
-    samplers: pass.samplers,
+    id: ownProp(pass, 'id'),
+    order: ownProp(pass, 'order'),
+    optional: ownProp(pass, 'optional'),
+    modules: ownProp(pass, 'modules'),
+    dependsOn: pickField(pass, 'dependsOn', 'depends_on'),
+    inputs: ownProp(pass, 'inputs'),
+    outputs: ownProp(pass, 'outputs'),
+    ubos: ownProp(pass, 'ubos'),
+    uboBlocks: pickField(pass, 'uboBlocks', 'ubo_blocks'),
+    reservedUbos: pickField(pass, 'reservedUbos', 'reserved_ubos'),
+    textures: ownProp(pass, 'textures'),
+    samplers: ownProp(pass, 'samplers'),
   };
 }
 
 function normalizeVramBudgetEntry(info) {
   if (!isPlainObject(info)) return info;
   return {
-    width: info.width,
-    height: info.height,
-    coreHdrBytes: info.coreHdrBytes ?? info.core_hdr_bytes,
-    optionalV2NextgenBytes: info.optionalV2NextgenBytes ?? info.optional_v2_nextgen_bytes,
-    optionalV3RtBytes: info.optionalV3RtBytes ?? info.optional_v3_rt_bytes,
-    optionalV3AssetBytes: info.optionalV3AssetBytes ?? info.optional_v3_asset_bytes,
-    totalV3RtBytes: info.totalV3RtBytes ?? info.total_v3_rt_bytes,
-    totalFullV3Bytes: info.totalFullV3Bytes ?? info.total_full_v3_bytes,
-    targets: info.targets,
+    width: ownProp(info, 'width'),
+    height: ownProp(info, 'height'),
+    coreHdrBytes: pickField(info, 'coreHdrBytes', 'core_hdr_bytes'),
+    optionalV2NextgenBytes: pickField(info, 'optionalV2NextgenBytes', 'optional_v2_nextgen_bytes'),
+    optionalV3RtBytes: pickField(info, 'optionalV3RtBytes', 'optional_v3_rt_bytes'),
+    optionalV3AssetBytes: pickField(info, 'optionalV3AssetBytes', 'optional_v3_asset_bytes'),
+    totalV3RtBytes: pickField(info, 'totalV3RtBytes', 'total_v3_rt_bytes'),
+    totalFullV3Bytes: pickField(info, 'totalFullV3Bytes', 'total_full_v3_bytes'),
+    targets: ownProp(info, 'targets'),
   };
 }
 
@@ -468,9 +472,9 @@ function normalizeGraphInput(graph) {
 
   const hardwareLimits = rawHw === undefined ? HARDWARE_LIMITS_V3 : (
     isPlainObject(rawHw) ? {
-      maxTextureImageUnitsGuaranteed: rawHw.maxTextureImageUnitsGuaranteed ?? rawHw.max_texture_image_units_guaranteed,
-      maxUboBindingsWebgl2Min: rawHw.maxUboBindingsWebgl2Min ?? rawHw.max_ubo_bindings_webgl2_min,
-      es3LayoutBindingQualifiersAllowed: rawHw.es3LayoutBindingQualifiersAllowed ?? rawHw.es3_layout_binding_qualifiers_allowed,
+      maxTextureImageUnitsGuaranteed: pickField(rawHw, 'maxTextureImageUnitsGuaranteed', 'max_texture_image_units_guaranteed'),
+      maxUboBindingsWebgl2Min: pickField(rawHw, 'maxUboBindingsWebgl2Min', 'max_ubo_bindings_webgl2_min'),
+      es3LayoutBindingQualifiersAllowed: pickField(rawHw, 'es3LayoutBindingQualifiersAllowed', 'es3_layout_binding_qualifiers_allowed'),
     } : rawHw
   );
 
@@ -511,7 +515,10 @@ export function validateGraphV3(
   graph = RENDER_GRAPH_V3,
   options = {},
 ) {
-  const { checkOrder = true, strictReservedUbos = false, validateVram = true } = options ?? {};
+  const opts = isPlainObject(options) ? options : {};
+  const checkOrder = ownProp(opts, 'checkOrder') !== undefined ? opts.checkOrder : true;
+  const strictReservedUbos = ownProp(opts, 'strictReservedUbos') !== undefined ? opts.strictReservedUbos : false;
+  const validateVram = ownProp(opts, 'validateVram') !== undefined ? opts.validateVram : true;
   const errors = [];
   const warnings = [];
   const normalized = normalizeGraphInput(graph);
@@ -541,8 +548,8 @@ export function validateGraphV3(
   if (!isPlainObject(hardwareLimits)) {
     errors.push({ code: 'invalid-hardware-limits', message: 'hardwareLimits must be a plain object' });
   } else {
-    maxTexUnits = hardwareLimits.maxTextureImageUnitsGuaranteed;
-    maxUboBindings = hardwareLimits.maxUboBindingsWebgl2Min;
+    maxTexUnits = ownProp(hardwareLimits, 'maxTextureImageUnitsGuaranteed');
+    maxUboBindings = ownProp(hardwareLimits, 'maxUboBindingsWebgl2Min');
     if (!Number.isInteger(maxTexUnits) || maxTexUnits <= 0 || maxTexUnits > MAX_TEXTURE_UNITS) {
       errors.push({
         code: 'hardware-limit-exceeded',
@@ -563,7 +570,7 @@ export function validateGraphV3(
       });
       maxUboBindings = MAX_UBO_BINDINGS;
     }
-    if (hardwareLimits.es3LayoutBindingQualifiersAllowed === true) {
+    if (ownProp(hardwareLimits, 'es3LayoutBindingQualifiersAllowed') === true) {
       errors.push({
         code: 'invalid-es3-layout-binding',
         message: 'GLSL ES 3.00 layout(binding=...) qualifiers are not allowed in WebGL2',
@@ -649,7 +656,14 @@ export function validateGraphV3(
         errors.push({ code: 'invalid-ubo-entry', index: i, message: `uboBindings[${i}] must be a plain object` });
         continue;
       }
-      const { binding, blockName, sizeBytes, vec4Slots, layout, status, aliasingMode } = entry;
+      const rawEntry = entry;
+      const binding = ownProp(rawEntry, 'binding');
+      const blockName = ownProp(rawEntry, 'blockName');
+      const sizeBytes = ownProp(rawEntry, 'sizeBytes');
+      const vec4Slots = ownProp(rawEntry, 'vec4Slots');
+      const layout = ownProp(rawEntry, 'layout');
+      const status = ownProp(rawEntry, 'status');
+      const aliasingMode = ownProp(rawEntry, 'aliasingMode');
       if (!Number.isInteger(binding) || binding < 0 || binding >= maxUboBindings) {
         errors.push({
           code: 'ubo-binding-out-of-range',
@@ -770,15 +784,16 @@ export function validateGraphV3(
     }
 
     for (const [id, pass] of passById.entries()) {
-      if (pass.order !== undefined && !Number.isSafeInteger(pass.order)) {
+      const passOrder = ownProp(pass, 'order');
+      if (passOrder !== undefined && !Number.isSafeInteger(passOrder)) {
         errors.push({
           code: 'invalid-pass-order',
           passId: id,
-          order: pass.order,
-          message: `Pass "${id}" order must be an integer, got ${safeStr(pass.order)}`,
+          order: passOrder,
+          message: `Pass "${id}" order must be an integer, got ${safeStr(passOrder)}`,
         });
       }
-      const deps = pass.dependsOn ?? [];
+      const deps = ownProp(pass, 'dependsOn') ?? [];
       if (!Array.isArray(deps)) {
         errors.push({
           code: 'invalid-depends-on',
@@ -855,15 +870,15 @@ export function validateGraphV3(
         if (samplerTypes !== null && slotDef && Array.isArray(slotDef.samplerTypes)) {
           const bad = samplerTypes.filter((t) => !slotDef.samplerTypes.includes(t));
           if (samplerTypes.length === 0 || bad.length > 0) {
-            errors.push({
-              code: 'sampler-type-conflict',
-              passId: id,
-              unit,
-              samplerType: rawSamplerType,
-              allowedTypes: slotDef.samplerTypes,
-              source,
-              message: `Pass "${id}" unit ${unit} expects ${slotDef.samplerTypes.join('|')}, got ${safeStr(rawSamplerType)}`,
-            });
+              errors.push({
+                code: 'sampler-type-conflict',
+                passId: id,
+                unit,
+                samplerType: rawSamplerType,
+                allowedTypes: [...slotDef.samplerTypes],
+                source,
+                message: `Pass "${id}" unit ${unit} expects ${slotDef.samplerTypes.join('|')}, got ${safeStr(rawSamplerType)}`,
+              });
           }
         }
         if (seenUnits.has(unit)) {
@@ -889,11 +904,12 @@ export function validateGraphV3(
         }
       };
 
-      if (pass.inputs !== undefined) {
-        if (!isPlainObject(pass.inputs)) {
+      const passInputs = ownProp(pass, 'inputs');
+      if (passInputs !== undefined) {
+        if (!isPlainObject(passInputs)) {
           errors.push({ code: 'invalid-field', passId: id, field: 'inputs', message: `Pass "${id}" inputs must be a plain object` });
         } else {
-          for (const [key, value] of Object.entries(pass.inputs)) {
+          for (const [key, value] of Object.entries(passInputs)) {
             if (!UINT_KEY_RE.test(key)) {
               errors.push({
                 code: 'texture-unit-out-of-range',
@@ -906,7 +922,7 @@ export function validateGraphV3(
             }
             const unit = Number(key);
             if (isPlainObject(value)) {
-              checkTex(unit, 'inputs', value.resource, value.samplerType ?? value.glsl_type);
+              checkTex(unit, 'inputs', ownProp(value, 'resource'), pickField(value, 'samplerType', 'glsl_type'));
             } else {
               checkTex(unit, 'inputs', value, undefined);
             }
@@ -914,32 +930,34 @@ export function validateGraphV3(
         }
       }
 
-      if (pass.textures !== undefined) {
-        if (!Array.isArray(pass.textures)) {
+      const passTextures = ownProp(pass, 'textures');
+      if (passTextures !== undefined) {
+        if (!Array.isArray(passTextures)) {
           errors.push({ code: 'invalid-field', passId: id, field: 'textures', message: `Pass "${id}" textures must be an array` });
         } else {
-          for (let idx = 0; idx < pass.textures.length; idx++) {
-            const t = pass.textures[idx];
+          for (let idx = 0; idx < passTextures.length; idx++) {
+            const t = passTextures[idx];
             if (!isPlainObject(t)) checkTex(t, `textures[${idx}]`, null, undefined);
-            else checkTex(t.unit, `textures[${idx}]`, t.resource, t.samplerType ?? t.glsl_type);
+            else checkTex(ownProp(t, 'unit'), `textures[${idx}]`, ownProp(t, 'resource'), pickField(t, 'samplerType', 'glsl_type'));
           }
         }
       }
 
-      if (pass.samplers !== undefined) {
-        if (!Array.isArray(pass.samplers)) {
+      const passSamplers = ownProp(pass, 'samplers');
+      if (passSamplers !== undefined) {
+        if (!Array.isArray(passSamplers)) {
           errors.push({ code: 'invalid-field', passId: id, field: 'samplers', message: `Pass "${id}" samplers must be an array` });
         } else {
-          for (let idx = 0; idx < pass.samplers.length; idx++) {
-            const s = pass.samplers[idx];
+          for (let idx = 0; idx < passSamplers.length; idx++) {
+            const s = passSamplers[idx];
             if (!isPlainObject(s)) checkTex(s, `samplers[${idx}]`, null, undefined);
-            else checkTex(s.unit ?? s.composite_unit, `samplers[${idx}]`, s.resource ?? s.shared_resource, s.samplerType ?? s.glsl_type);
+            else checkTex(pickField(s, 'unit', 'composite_unit'), `samplers[${idx}]`, pickField(s, 'resource', 'shared_resource'), pickField(s, 'samplerType', 'glsl_type'));
           }
         }
       }
 
-      const ubos = pass.ubos ?? [];
-      const uboBlocks = pass.uboBlocks;
+      const ubos = ownProp(pass, 'ubos') ?? [];
+      const uboBlocks = ownProp(pass, 'uboBlocks');
       if (!Array.isArray(ubos)) {
         errors.push({ code: 'invalid-field', passId: id, field: 'ubos', message: `Pass "${id}" ubos must be an array` });
       } else {
@@ -957,9 +975,9 @@ export function validateGraphV3(
         const seenUbos = new Set();
         for (let idx = 0; idx < ubos.length; idx++) {
           const rawEntry = ubos[idx];
-          const binding = isPlainObject(rawEntry) ? rawEntry.binding : rawEntry;
+          const binding = isPlainObject(rawEntry) ? ownProp(rawEntry, 'binding') : rawEntry;
           const blockName = isPlainObject(rawEntry)
-            ? (rawEntry.blockName ?? rawEntry.block_name ?? null)
+            ? (pickField(rawEntry, 'blockName', 'block_name') ?? null)
             : (Array.isArray(uboBlocks) && typeof uboBlocks[idx] === 'string' ? uboBlocks[idx] : null);
 
           if (!Number.isInteger(binding) || binding < 0 || binding >= maxUboBindings) {
@@ -1018,7 +1036,7 @@ export function validateGraphV3(
                 passId: id,
                 binding,
                 blockName,
-                allowedPasses: match.passes,
+                allowedPasses: [...match.passes],
                 message: `Stage-disjoint UBO "${blockName}" (slot ${binding}) is not assigned to pass "${id}"`,
               });
             }
@@ -1102,19 +1120,21 @@ export function validateGraphV3(
           return next;
         };
         for (const t of budget.targets) {
-          if (!isPlainObject(t) || !Number.isSafeInteger(t.bytes) || t.bytes < 0) {
+          const tBytes = isPlainObject(t) ? ownProp(t, 'bytes') : undefined;
+          if (!isPlainObject(t) || !Number.isSafeInteger(tBytes) || tBytes < 0) {
             errors.push({
               code: 'invalid-vram-target',
               preset,
-              target: isPlainObject(t) ? t.name : null,
+              target: isPlainObject(t) ? ownProp(t, 'name') : null,
               message: `VRAM preset "${preset}" contains invalid target byte count`,
             });
             continue;
           }
-          if (t.tier === 'core') coreSum = addSafe(coreSum, t.bytes);
-          else if (t.tier === 'optional') optV2Sum = addSafe(optV2Sum, t.bytes);
-          else if (t.tier === 'optional_v3') optV3RtSum = addSafe(optV3RtSum, t.bytes);
-          else if (t.tier === 'optional_v3_asset') optV3AssetSum = addSafe(optV3AssetSum, t.bytes);
+          const tTier = ownProp(t, 'tier');
+          if (tTier === 'core') coreSum = addSafe(coreSum, tBytes);
+          else if (tTier === 'optional') optV2Sum = addSafe(optV2Sum, tBytes);
+          else if (tTier === 'optional_v3') optV3RtSum = addSafe(optV3RtSum, tBytes);
+          else if (tTier === 'optional_v3_asset') optV3AssetSum = addSafe(optV3AssetSum, tBytes);
         }
         const rtTotal = addSafe(addSafe(coreSum, optV2Sum), optV3RtSum);
         const fullTotal = addSafe(rtTotal, optV3AssetSum);

@@ -101,7 +101,8 @@ function makeDom() {
 
 function installBootEnv(t, { isolated = true } = {}) {
   const savedIso = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
-  const savedTelemetry = globalThis.__swgBootTelemetry;
+  const savedTelemetry = Object.getOwnPropertyDescriptor(globalThis, '__swgBootTelemetry');
+  const savedSnapshot = Object.getOwnPropertyDescriptor(globalThis, '__swgScreenSnapshot');
   const savedAddListener = Object.getOwnPropertyDescriptor(globalThis, 'addEventListener');
   const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const listeners = new Map();
@@ -110,8 +111,11 @@ function installBootEnv(t, { isolated = true } = {}) {
     if (savedIso) Object.defineProperty(globalThis, 'crossOriginIsolated', savedIso);
     else delete globalThis.crossOriginIsolated;
 
-    if (savedTelemetry === undefined) delete globalThis.__swgBootTelemetry;
-    else globalThis.__swgBootTelemetry = savedTelemetry;
+    if (savedTelemetry) Object.defineProperty(globalThis, '__swgBootTelemetry', savedTelemetry);
+    else delete globalThis.__swgBootTelemetry;
+
+    if (savedSnapshot) Object.defineProperty(globalThis, '__swgScreenSnapshot', savedSnapshot);
+    else delete globalThis.__swgScreenSnapshot;
 
     if (savedAddListener) Object.defineProperty(globalThis, 'addEventListener', savedAddListener);
     else delete globalThis.addEventListener;

@@ -4,10 +4,13 @@ import { registerHooks } from 'node:module';
 import { boot } from '../public/native/boot.mjs';
 
 test('boot-only mode identifies missing archives and rejects broken bindings', async t => {
-  const old = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
+  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot']
+    .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   t.after(() => {
-    if (old) Object.defineProperty(globalThis, 'crossOriginIsolated', old);
-    else delete globalThis.crossOriginIsolated;
+    for (const [k, d] of saved) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
   });
   globalThis.crossOriginIsolated = true;
   const entry = 'adapter-fixture.mjs';

@@ -402,10 +402,11 @@ const fragmentShader=(hd,tree,rock,opaque)=>/* glsl */`
 `;
 
 function prepareFrame(THREE,geo,frame,bump,detail,baked){
-  const count=geo.attributes.position?.count;
+  const count=geo?.attributes?.position?.count;
   const width=3+(bump?4:0)+(detail?2:0)+(baked?3:0);
-  if(!count||!geo.index||geo.index.count%3||geo.attributes.uv?.count!==count||
-     geo.attributes.normal||!frame||frame.length!==Math.ceil(count*width*4/3)*4)return false;
+  if(!count||!geo.index?.array||geo.index.count%3||geo.index.array.length<geo.index.count||
+     geo.index.array.length%3||geo.attributes.uv?.count!==count||
+     geo.attributes.normal||typeof frame!=='string'||!frame||frame.length!==Math.ceil(count*width*4/3)*4)return false;
   let raw;
   try{raw=new Float32Array(Uint8Array.from(atob(frame),c=>c.charCodeAt(0)).buffer);}
   catch{return false;}
@@ -430,8 +431,8 @@ function prepareFrame(THREE,geo,frame,bump,detail,baked){
 // program instead adds that mask to lighting before saturation. Keep fog
 // and output conversion in the regular renderer, without color-key alpha.
 export async function exteriorWindowMesh(THREE,part,geo,map,texture,rank){
-  const f=part.exteriorWindow,bump=f?.family==='a_emismap_bump';
-  if(!f || !(bump || f.family==='a_emismap') || bump!==!!f.normal ||
+  const f=part?.exteriorWindow,bump=f?.family==='a_emismap_bump';
+  if(!THREE || !part || !f || !(bump || f.family==='a_emismap') || bump!==!!f.normal ||
      part.cutout || part.blend || part.light || part.skin || part.lit ||
      part.screen || part.prop || part.basis || part.normal ||
      !map?.isTexture || map.colorSpace!==THREE.SRGBColorSpace)return;
@@ -468,15 +469,17 @@ export async function exteriorWindowMesh(THREE,part,geo,map,texture,rank){
 // Metal details and tangents occupy separate slots. Light with the prop's
 // owner, even when the player views it through a door.
 export async function portalPanelMesh(THREE,lights,part,geo,texture,rank){
-  const f=part.panel||part.metalPanel;
-  if(!lights?.wardrobeLighting('portal') || f?.family!=='a_specmap_bump_detail' ||
+  const f=part?.panel||part?.metalPanel;
+  if(!THREE || !part || !lights?.wardrobeLighting('portal') || f?.family!=='a_specmap_bump_detail' ||
      f.bump!==true || f.detail!==true || f.gloss || f.hue ||
      part.actor || part.fixture || part.wall || part.cellProp || part.foliage ||
      part.blend || part.cutout || part.light || part.skin ||
      !Array.isArray(f.emission) || f.emission.length!==3 || f.emission.some(x=>x!==0))return;
   const ids=[part.texture,f.normal,f.layer];
   if(!ids.every(id=>typeof id==='string'&&/^[0-9a-f]{24}$/.test(id)) || new Set(ids).size!==3)return;
-  const [base,normal,detail]=await Promise.all(ids.map((id,i)=>texture(id,rank,i===1?true:'hdEncoded')));
+  let base,normal,detail;
+  try{[base,normal,detail]=await Promise.all(ids.map((id,i)=>texture(id,rank,i===1?true:'hdEncoded')));}
+  catch{return;}
   if(!base || !normal || !detail || !prepareFrame(THREE,geo,f.frame,true,true,false))return;
   geo.setAttribute('tangent',geo.getAttribute('fixtureTangent'));
   geo.deleteAttribute('fixtureTangent');
@@ -487,8 +490,8 @@ export async function portalPanelMesh(THREE,lights,part,geo,texture,rank){
 // A punched plate uses MAIN.a for coverage, never as a gloss mask.
 // Isolate both samplers so edge filtering cannot borrow the far side.
 export async function punchedPlateMesh(THREE,lights,part,geo,texture,rank){
-  const f=part.plate;
-  if(!lights?.wardrobeLighting('portal') || f?.family!=='a_punchout_bump' ||
+  const f=part?.plate;
+  if(!THREE || !part || !lights?.wardrobeLighting('portal') || f?.family!=='a_punchout_bump' ||
      !f.bump || f.detail || f.layer || part.blend || !part.cutout || part.light ||
      part.punchout?.alpha!==128 || part.punchout.clamp!=='clampUV' ||
      !f.normal || !part.texture || f.normal===part.texture)return;
@@ -544,7 +547,7 @@ export async function originalFixtureMesh(THREE,controller,part,geo,texture,rank
     if(!Number.isInteger(f.kind)||f.kind<0||f.kind>4||f.family!==expected||
        part.blend!==!opaque||part.cutout||f.layer||f.gloss)return;
   }
-  if(!f || (part.foliage&&!tree) || part.actor || part.wall || part.cellProp || part.prop ||
+  if(!THREE || !f || (part.foliage&&!tree) || part.actor || part.wall || part.cellProp || part.prop ||
      !Object.hasOwn(roles,f.family) || !controller?.fieldLighting?.())return;
   const flags=roles[f.family],has=n=>flags.includes(n);
   const rgb=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
@@ -553,7 +556,7 @@ export async function originalFixtureMesh(THREE,controller,part,geo,texture,rank
   if(f.bump!==has('BUMP')||f.detail!==has('DETAIL')||!!f.normal!==f.bump||!!f.layer!==layer||
      !!f.gloss!==has('MASK')||!rgb(f.emission)||!rgb(f.shine)||
      (has('SHINE')&&!(f.power>0&&f.power<=1024))||
-     (has('HUE')&&!(f.hue?.length===2&&f.hue.every(Number.isInteger))))return;
+     (has('HUE')&&!(Array.isArray(f.hue)&&f.hue.length===2&&f.hue.every(Number.isInteger))))return;
   const pigmentRole=hd?'hdEncoded':'encoded',normalRole=hd?true:'actor';
   const foliage=hd && (tree||brush===true) && (has('PUNCH')||has('ALPHA'));
   const [base,nrm,detail,mask]=await Promise.all([part.texture,f.normal,f.layer,f.gloss]

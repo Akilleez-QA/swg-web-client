@@ -267,7 +267,7 @@ function reedEdges(sets){
     }
   }
   return (x,z)=>{
-    if(x*x+z*z>56*56)return 0;
+    if(!Number.isFinite(x)||!Number.isFinite(z)||x*x+z*z>56*56)return 0;
     const i=Math.floor(x*.5),j=Math.floor(z*.5),k=i+32+64*(j+32);
     const u=x-2*i,v=z-2*j;
     const d=Math.min(occupied[k-1]?2:u,occupied[k+1]?2:2-u,
@@ -329,9 +329,9 @@ function depthOrder(cards,target,reach,crowns,pairs=false){
       const at=i*32,x=rows[at],y=rows[at+1],z=rows[at+2];
       const disk=(x-player.x)**2+(z-player.z)**2;
       const r=rows[at+18],min=rows[at+17];
-      if(disk>r*r+.001)continue;
+      if(!(disk<=r*r+.001))continue;
       const d2=(x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2;
-      if(d2<=min*min||d2>=r*r)continue;
+      if(!(d2>min*min&&d2<r*r))continue;
       const d=Math.sqrt(d2);
       if(min){
         rows[at+30]=crowns?crownFade(d,disk,sectors[i],rows[at+31]===outerStem):
@@ -453,9 +453,9 @@ function batch(cards,maps,uniforms,under,hd,reach,waterline,crowns,pairs){
       const [x,y,z]=card.values;
       // Source residency is a horizontal disk around the reference object.
       // Opacity instead uses full 3D distance from the current camera.
-      if((x-player.x)**2+(z-player.z)**2>card.max2+.001)continue;
+      if(!((x-player.x)**2+(z-player.z)**2<=card.max2+.001))continue;
       card.d=(x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2;
-      if(card.d<=card.min2||card.d>=card.max2)continue;
+      if(!(card.d>card.min2&&card.d<card.max2))continue;
       visible.push(card);
     }
     visible.sort((a,b)=>b.d-a.d);
@@ -719,16 +719,16 @@ function podStand(cards,parts,group,stem){
 
 export async function buildRadial({field,surface,camera,group,texture,profile,signal,nearReach=64,farCards=true,canopyEntrance=true,model,meshCrowns=true,terrainFans,stemHost}){
   const survey=field?.survey?.radial;
-  if(!survey||signal.aborted)return;
+  if(!survey||signal?.aborted)return;
   const hd=survey.version===2;
   if(hd&&(!profile?.hd||!Number.isFinite(nearReach)||nearReach<1||nearReach>64||
       !radialCountsMatch(survey)))throw Error('Invalid HD radial survey');
-  if((!hd&&survey.version!==1)||!survey.sets.length)throw new Error('Unsupported radial capture');
+  if((!hd&&survey.version!==1)||!Array.isArray(survey.sets)||!survey.sets.length)throw new Error('Unsupported radial capture');
   const lights=(hd||profile?.hd===false)&&field.survey.layers?.lights;
-  const stock=lights&&field.sky?.phases&&Object.values(field.sky.phases).every(p=>lights[p.x]);
+  const stock=lights&&field.sky?.phases&&Object.values(field.sky.phases).every(p=>p&&Object.hasOwn(lights,p.x));
   if(hd&&!stock)throw Error('Missing HD radial lighting');
   const maps=await Promise.all(survey.sets.map(s=>texture(s.texture,priority.room,hd?'hdCard':stock?'stockCard':false)));
-  if(signal.aborted)return;
+  if(signal?.aborted)return;
   if(maps.some(map=>!map))throw new Error('Rori card texture unavailable');
   const vec=(v=0)=>({value:new THREE.Vector3(v,v,v)});
   const uniforms={seconds:{value:0},keyLight:vec(),sunlight:vec(),ambientLight:vec(1),lowerLight:vec(),upperLight:vec()};
@@ -736,8 +736,8 @@ export async function buildRadial({field,surface,camera,group,texture,profile,si
   if(hd)uniforms.airSurvey={value:0};
   const support=hd&&field.survey.layers?.horizon&&surface?.reversed&&surface.step===2&&
     surface.half===192&&surface.water===0&&typeof surface.height==='function';
-  const [near,far]=survey.layers;
-  const bank=hd && near.min===0 && near.max===64 && far.min===100 && far.max===512;
+  const [near,far]=Array.isArray(survey.layers)?survey.layers:[];
+  const bank=hd && near?.min===0 && near.max===64 && far?.min===100 && far.max===512;
   // lib/radial.js admits only MKpod as the far survey family. Keep
   // unmeasured captures and other cutout contracts on the original curve.
   const crowns=bank && support && canopyEntrance===true &&
@@ -752,15 +752,19 @@ export async function buildRadial({field,surface,camera,group,texture,profile,si
     profile.canopyNormals && field.sky?.planet==='rori' && field.sky.family==='mainswamp' &&
     field.survey.origin?.join(',')==='6328,75,6422' && far.count===194 &&
     await podSource(field,model,signal);
-  if(signal.aborted)return;
+  if(signal?.aborted)return;
   let pods;
   const batches=[];
   // Eight or fewer samplers per shader. Depth-sort different materials together
   // within a batch and separate underwater stems before the water pass.
+  try{
   for(let base=0;base<survey.sets.length;base+=8){
     const above=[],under=[];
     for(const [slot,set] of survey.sets.slice(base,base+8).entries()){
-      const {min,max,angle}=survey.layers[set.index];
+      const layer=Array.isArray(survey.layers)&&Number.isInteger(set?.index)&&set.index>=0&&set.index<survey.layers.length
+        ?survey.layers[set.index]:undefined;
+      if(!layer)throw new Error('Unsupported radial capture');
+      const {min,max,angle}=layer;
       if(hd&&set.index&&!farCards)continue;
       const input=hd?(records?.get(set)??decodeCards(set)):set.rows;
       for(let j=0;j<input.length;j+=hd?20:1){
@@ -814,29 +818,43 @@ export async function buildRadial({field,surface,camera,group,texture,profile,si
       group.add(entry.mesh);
     }
   }
+  }catch(err){
+    pods?.dispose();
+    batches.forEach(b=>b.dispose());
+    batches.length=0;
+    throw err;
+  }
   records?.clear();
   let closed=false;
   const prev=new THREE.Vector3(Infinity,0,0),center=new THREE.Vector3();
-  const [rx,ry,rz]=field.brush?.reference??[-.0137,.61339,-.2944];
+  const [rx,ry,rz]=Array.isArray(field.brush?.reference)&&field.brush.reference.length===3
+    ?field.brush.reference:[-.0137,.61339,-.2944];
   const anchor=new THREE.Vector3(rx,ry,-rz);
   function setLight(phase,sun){
     if(!phase||closed)return;
     if(stock){
+      if(!lights||!Object.hasOwn(lights,phase.x))return;
       if(hd)uniforms.airSurvey.value=surveyAir(field,profile,phase);
       const authored=lights[phase.x];
       const [ambient,key,,fill,bounce,back,tangent]=(hd&&roriHDLights(authored,phase.raw))||authored;
       for(const [name,color] of Object.entries({ambient,key,upper:fill,lower:bounce,back,tangent}))
         uniforms[name+'Light'].value.fromArray(color);
-      uniforms.skyFog.value.fromArray(new THREE.Color(...phase.fog).convertLinearToSRGB().toArray());
-    }else for(const name of ['ambient','lower','upper','key'])uniforms[name+'Light'].value.fromArray(phase[name]);
-    if(phase.keyDirection)uniforms.sunlight.value.fromArray(phase.keyDirection);
+      if(Array.isArray(phase.fog)&&phase.fog.length===3&&phase.fog.every(Number.isFinite))
+        uniforms.skyFog.value.fromArray(new THREE.Color(...phase.fog).convertLinearToSRGB().toArray());
+    }else for(const name of ['ambient','lower','upper','key']){
+      if(Array.isArray(phase[name])&&phase[name].length===3)
+        uniforms[name+'Light'].value.fromArray(phase[name]);
+    }
+    if(Array.isArray(phase.keyDirection)&&phase.keyDirection.length===3)uniforms.sunlight.value.fromArray(phase.keyDirection);
     else if(sun)uniforms.sunlight.value.copy(sun);
     uniforms.sunlight.value.normalize();
   }
   function update(view=camera,here=anchor,seconds=0){
     if(closed)return;
     uniforms.seconds.value=Number.isFinite(seconds)?seconds:0;
-    const eye=view.position;
+    const eye=view?.position;
+    if(!eye||!here||!Number.isFinite(eye.x)||!Number.isFinite(eye.y)||!Number.isFinite(eye.z)||
+       !Number.isFinite(here.x)||!Number.isFinite(here.z))return;
     if(prev.equals(eye)&&center.x===here.x&&center.z===here.z)return;
     prev.copy(eye);
     center.copy(here);
@@ -853,6 +871,7 @@ export async function buildRadial({field,surface,camera,group,texture,profile,si
   // Restrict only these two batches while drawing a fresh reflection.
   // Keep the main pass and submerged color resolve at the full count.
   function reflectCards(draw){
+    if(typeof draw!=='function')return;
     const saved=[];
     try{
       for(const batch of batches){

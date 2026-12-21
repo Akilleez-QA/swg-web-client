@@ -78,6 +78,8 @@ function makeBootDoc({ hash = '', panelOverrides = {} } = {}) {
 function withBootGlobals(t, { fetchImpl, clientFactory }) {
   const saved = {
     crossOriginIsolated: Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated'),
+    __swgBootTelemetry: Object.getOwnPropertyDescriptor(globalThis, '__swgBootTelemetry'),
+    __swgScreenSnapshot: Object.getOwnPropertyDescriptor(globalThis, '__swgScreenSnapshot'),
     fetch: Object.getOwnPropertyDescriptor(globalThis, 'fetch'),
     addEventListener: Object.getOwnPropertyDescriptor(globalThis, 'addEventListener'),
     removeEventListener: Object.getOwnPropertyDescriptor(globalThis, 'removeEventListener'),

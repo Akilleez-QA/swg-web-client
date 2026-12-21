@@ -15,6 +15,8 @@ import {stockWater} from './stock-water.js';
 
 function groundGeometry(surface,surveyed=false){
   const {size,step,half,at}=surface;
+  if(!Number.isInteger(size)||size<2||!Number.isFinite(step)||step<=0)
+    throw Error('Invalid ground surface');
   const p=[],uv=[],weights=[],indices=[];
   const clamp=THREE.MathUtils.clamp;
   for(let j=0;j<size;j++)for(let i=0;i<size;i++){
@@ -152,14 +154,16 @@ export function treeMesh(geo,part,map,profile,msaa){
     // Smooth leaf-card lighting in a canopy. Preserve the original positions,
     // material masks and branch geometry. Trunks retain their mesh normals.
     geo.computeBoundingSphere();
-    const c=geo.boundingSphere.center;
     const pos=geo.attributes.position,n=geo.attributes.normal;
-    const dir=new THREE.Vector3();
-    for(let i=0;i<pos.count;i++){
-      dir.fromBufferAttribute(pos,i).sub(c);
-      dir.y=Math.abs(dir.y)+1.2;
-      dir.normalize();
-      n.setXYZ(i,dir.x,dir.y,dir.z);
+    if(geo.boundingSphere && pos && n){
+      const c=geo.boundingSphere.center;
+      const dir=new THREE.Vector3();
+      for(let i=0;i<pos.count;i++){
+        dir.fromBufferAttribute(pos,i).sub(c);
+        dir.y=Math.abs(dir.y)+1.2;
+        dir.normalize();
+        n.setXYZ(i,dir.x,dir.y,dir.z);
+      }
     }
   }
   const covered=Boolean(part.blend&&profile.alphaCoverage&&msaa);
@@ -197,6 +201,7 @@ function groundCover(surface,maps,profile){
   // Native terrain tiles are one metre apart. The lab's density override
   // and extended falloff are exclusive to the remaster.
   const {radialSpacing:spacing,radialStart,radialEnd,radialClip}=profile;
+  if(!Number.isFinite(spacing)||spacing<=0)return group;
   const rng=randomSeries(0),limit=Math.min(half-1,80);
   const cells=Math.ceil(limit/spacing);
   const clamp=x=>Math.max(0,Math.min(1,x));
@@ -227,7 +232,7 @@ function groundCover(surface,maps,profile){
     const path=soil ? 1 : clamp((Math.abs(x)-.58)*1.1);
     if(accept>=density*path*clamp((.84-slope)*3)*clamp((limit-radius)/10))continue;
     let target=choice*(family===shore?3:family===tall?1:2.2);
-    const [type,width,rise]=family.find(row=>(target-=row[3])<0);
+    const [type,width,rise]=family.find(row=>(target-=row[3])<0)??family[family.length-1];
     if(!maps[type])continue;
     if(!sets.has(type))sets.set(type,[]);
     sets.get(type).push({x,y,z,gx,gz,width,rise});
@@ -285,14 +290,16 @@ function treeStand({models, placements, fixtures, surface, signal, model, redraw
   const sources=new Map(),waiting=new Set(),failed=new Set();
   const nodes=[],springs=[];
   const entries=placements||grove(surface);
-  for(const t of (fixtures ? entries.concat(fixtures.items,fixtures.attachments||[]) : entries)){
-    const profile=t.levels ? t : models[t.kind];
+  const extra=fixtures ? (Array.isArray(fixtures.items)?fixtures.items:[]).concat(Array.isArray(fixtures.attachments)?fixtures.attachments:[]) : [];
+  for(const t of (extra.length ? entries.concat(extra) : entries)){
+    if(!t)continue;
+    const profile=t.levels ? t : (models && Object.hasOwn(models,t.kind) ? models[t.kind] : undefined);
     if(!profile)continue;
     const levels=treeBands(profile.levels);
     if(!levels.length)continue;
     const frame=new THREE.Group();
     frame.position.set(t.x,t.y,-t.z);
-    if(t.up){
+    if(Array.isArray(t.up) && t.up.length===3 && t.up.every(Number.isFinite) && t.up[1]!==0){
       const [x,y,z]=t.up;
       const up=new THREE.Vector3(x,y,-z).normalize();
       const a=Math.sin(t.yaw),b=Math.cos(t.yaw);
@@ -304,7 +311,7 @@ function treeStand({models, placements, fixtures, surface, signal, model, redraw
     frame.scale.setScalar(t.scale??1);
     frame.updateMatrix();
     const centre=new THREE.Vector3();
-    if(!profile.pivot){
+    if(!profile.pivot && Array.isArray(profile.center)){
       centre.fromArray(profile.center);
       centre.z*=-1;
     }
@@ -326,14 +333,21 @@ function treeStand({models, placements, fixtures, surface, signal, model, redraw
       else failed.add(key);
       waiting.delete(key);
       redraw();
+    }).catch(()=>{
+      if(signal.aborted)return;
+      failed.add(key);
+      waiting.delete(key);
+      redraw();
     });
   }
   let start;
   function update(camera,now){
-    start ??= now;
+    const validNow=Number.isFinite(now);
+    if(validNow)start ??= now;
     const ready=level=>sources.has(level.model);
     let changed=false;
-    for(const p of springs){
+    if(validNow)for(const p of springs){
+      if(!Number.isFinite(p.stroke)||!Number.isFinite(p.rate)||!Number.isFinite(p.y)||!Number.isFinite(p.base))continue;
       // SpringDynamics::realAlter starts with a random time offset and
       // multiplies the elapsed seconds by the CDF rate times eight.
       const dy=p.stroke*Math.sin(p.rate*(p.phase+(now-start)*.001));
@@ -343,6 +357,7 @@ function treeStand({models, placements, fixtures, surface, signal, model, redraw
     for(const item of nodes){
       const {centre,levels,frame}=item;
       const distance=centre.distanceTo(camera.position);
+      if(!Number.isFinite(distance))continue;
       const desired=item.desired=item.force?0:treeLevel(levels,distance,item.desired);
       if(desired<0)continue;
       request(levels[desired].model,distance<32?priority.adjacent:priority.prop);
@@ -384,7 +399,7 @@ export async function fieldZone({field,room,scene,player,camera,renderer,hemi,am
   const sheets=['cloudBottom','cloudTop','cloudBottomDetail','cloudTopDetail'];
   const tiled=measured && profile.cloudRelief && profile.cloudSeams!==false &&
     field.sky?.family==='mainswamp' && sheets.every(tag=>field.maps[tag]);
-  await Promise.all(Object.entries(field.maps).map(async([tag,id])=>{
+  await Promise.all(Object.entries(field.maps||{}).map(async([tag,id])=>{
     if(measured && !/^(cloud|water|wave)/.test(tag))return;
     if(tiled && sheets.includes(tag)){
       maps[tag]=await texture(id,priority.room,tag.endsWith('Detail')?'hdEncoded':false,'cloudSheet');
@@ -416,8 +431,9 @@ export async function fieldZone({field,room,scene,player,camera,renderer,hemi,am
   if(!remastered){
     const expected=['cloudBottom','cloudTop','cloudBottomDetail','cloudTopDetail',
       'waterBase','waterDetail','waterDay','waterNight'];
-    if(!expected.every(tag=>maps[tag]) || !field.sky?.phases ||
-        !Object.values(field.sky.phases).every(p=>field.survey.layers.lights?.[p.x]))
+    const lightTable=field.survey.layers.lights;
+    if(!expected.every(tag=>maps[tag]) || !field.sky?.phases || !lightTable ||
+        !Object.values(field.sky.phases).every(p=>p&&Object.hasOwn(lightTable,p.x)))
       throw Error('Historical sky, water, or light data unavailable');
   }
   const sky=createRoriSky(THREE,{scene,hemi,ambient,sun,far:camera.far,maps,profile,lights:field.survey?.layers?.lights},field.sky);
@@ -471,7 +487,7 @@ export async function fieldZone({field,room,scene,player,camera,renderer,hemi,am
     renderer.shadowMap.autoUpdate=false;
     renderer.shadowMap.needsUpdate=true;
     sun.castShadow=true;
-    const shadowSize=profile.shadowSize??2048;
+    const shadowSize=Number.isInteger(profile.shadowSize)&&profile.shadowSize>0?profile.shadowSize:2048;
     sun.shadow.mapSize.set(shadowSize,shadowSize);
     Object.assign(sun.shadow.camera,{left:-46,right:46,top:46,bottom:-46,near:.4,far:250});
     sun.shadow.camera.updateProjectionMatrix();
@@ -535,7 +551,13 @@ export async function fieldZone({field,room,scene,player,camera,renderer,hemi,am
     layers?.dispose();
     water.dispose();
     sky.dispose();
-    for(const set of plants.children)set.dispose();
+    for(const set of plants.children){
+      set.geometry?.dispose?.();
+      set.material?.dispose?.();
+      set.dispose?.();
+    }
+    ground.geometry?.dispose?.();
+    ground.material?.dispose?.();
     if(profile.directionalShadows){
       sun.shadow.dispose();
       scene.remove(sun.target);

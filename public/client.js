@@ -15,6 +15,7 @@ const useLocal = $('use-local');
 let preset;
 let signedIn;
 let sessionEpoch = 0;
+let checkRequest;
 let checking = false;
 
 const errors = {
@@ -437,20 +438,28 @@ server.onclick = () => {
 async function checkConnection() {
   if (checking) return;
   checking = true;
+  const controller = new AbortController();
+  checkRequest = controller;
+  const epoch = sessionEpoch;
   setServerBusy(true);
   $('check').textContent = 'Checking…';
   $('server-label').textContent = 'Checking…';
   $('status').textContent = '';
   try {
-    const { latencyMs } = await api('check', { target: signedIn?.target ?? formTarget() });
+    const { latencyMs } = await api('check', { target: signedIn?.target ?? formTarget() }, controller.signal);
+    if (controller.signal.aborted || epoch !== sessionEpoch) return;
     connectionStatus(true, latencyMs);
   } catch (error) {
+    if (controller.signal.aborted || epoch !== sessionEpoch) return;
     connectionStatus(false);
     if (!$('check').hidden) $('status').textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : errors.internal;
   } finally {
-    checking = false;
-    setServerBusy(false);
-    $('check').textContent = 'Check connection';
+    if (checkRequest === controller) {
+      checkRequest = undefined;
+      checking = false;
+      setServerBusy(false);
+      $('check').textContent = 'Check connection';
+    }
   }
 }
 $('check').onclick = checkConnection;
@@ -576,6 +585,13 @@ function showRoster(data, preview) {
 
 function reset() {
   sessionEpoch += 1;
+  if (checkRequest) {
+    checkRequest.abort();
+    checkRequest = undefined;
+    checking = false;
+    setServerBusy(false);
+    $('check').textContent = 'Check connection';
+  }
   stopFolderRequest();
   if (folderDialog.open) folderDialog.close();
   panel.close();

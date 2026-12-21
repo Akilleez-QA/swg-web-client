@@ -70,7 +70,7 @@ test('the gateway binds the hint to the current standard launcher and companion 
 });
 
 test('a Number-returning allocator cannot erase a confirmed 64-bit launch or change its JS ABI', async t => {
-  const saved = ['crossOriginIsolated', '__swgBootTelemetry'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   t.after(() => { for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } });
   globalThis.crossOriginIsolated = true;
   const source = `

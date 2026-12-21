@@ -118,10 +118,14 @@ function installRuntimeEnv(t, { pads = [] } = {}) {
   const listeners = new Map();
   const timers = new Map();
   const rejections = [];
-  const origAdd = globalThis.addEventListener;
-  const origRem = globalThis.removeEventListener;
+  const origAddDesc = Object.getOwnPropertyDescriptor(globalThis, 'addEventListener');
+  const origRemDesc = Object.getOwnPropertyDescriptor(globalThis, 'removeEventListener');
+  const origSetTDesc = Object.getOwnPropertyDescriptor(globalThis, 'setTimeout');
+  const origClrTDesc = Object.getOwnPropertyDescriptor(globalThis, 'clearTimeout');
   const origSetT = globalThis.setTimeout;
   const origClrT = globalThis.clearTimeout;
+  const origTelemetry = Object.getOwnPropertyDescriptor(globalThis, '__swgBootTelemetry');
+  const origSnapshot = Object.getOwnPropertyDescriptor(globalThis, '__swgScreenSnapshot');
   const origIso = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
   const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const origDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -160,10 +164,18 @@ function installRuntimeEnv(t, { pads = [] } = {}) {
 
   t.after(() => {
     process.off('unhandledRejection', onRejection);
-    globalThis.addEventListener = origAdd;
-    globalThis.removeEventListener = origRem;
-    globalThis.setTimeout = origSetT;
-    globalThis.clearTimeout = origClrT;
+    if (origAddDesc) Object.defineProperty(globalThis, 'addEventListener', origAddDesc);
+    else delete globalThis.addEventListener;
+    if (origRemDesc) Object.defineProperty(globalThis, 'removeEventListener', origRemDesc);
+    else delete globalThis.removeEventListener;
+    if (origSetTDesc) Object.defineProperty(globalThis, 'setTimeout', origSetTDesc);
+    else delete globalThis.setTimeout;
+    if (origClrTDesc) Object.defineProperty(globalThis, 'clearTimeout', origClrTDesc);
+    else delete globalThis.clearTimeout;
+    if (origTelemetry) Object.defineProperty(globalThis, '__swgBootTelemetry', origTelemetry);
+    else delete globalThis.__swgBootTelemetry;
+    if (origSnapshot) Object.defineProperty(globalThis, '__swgScreenSnapshot', origSnapshot);
+    else delete globalThis.__swgScreenSnapshot;
     for (const id of timers.keys()) origClrT(id);
     if (origIso) Object.defineProperty(globalThis, 'crossOriginIsolated', origIso);
     else delete globalThis.crossOriginIsolated;

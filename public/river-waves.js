@@ -90,11 +90,12 @@ const fragmentShader=/* glsl */`
 // every frame. A complete default canvas is not the requested framebuffer.
 // Never hide a scene render error or publish a partially rendered target.
 export function riverTarget(renderer,target){
+  if(!renderer || !target)return;
   let ready=false,disabled=false;
   function invalidate(){ready=false;}
   const canvas=renderer.domElement;
-  canvas?.addEventListener('webglcontextrestored',invalidate);
-  target.addEventListener('dispose',invalidate);
+  canvas?.addEventListener?.('webglcontextrestored',invalidate);
+  target.addEventListener?.('dispose',invalidate);
   return {
     ready:()=>ready,
     bind(){
@@ -119,16 +120,17 @@ export function riverTarget(renderer,target){
         ready=true;
         return true;
       }catch(error){
-        console.warn('River offscreen target unavailable',target.texture.name,error);
+        console.warn('River offscreen target unavailable',target.texture?.name,error);
         disabled=true;
         return false;
       }
     },
     dispose(){
-      canvas?.removeEventListener('webglcontextrestored',invalidate);
-      target.removeEventListener('dispose',invalidate);
+      disabled=true;
+      canvas?.removeEventListener?.('webglcontextrestored',invalidate);
+      target.removeEventListener?.('dispose',invalidate);
       ready=false;
-      target.dispose();
+      target.dispose?.();
     }
   };
 }
@@ -137,6 +139,7 @@ export function riverTarget(renderer,target){
 // Phase always travels at its own angular frequency. Missing or rejected
 // wind retains the unforced spectrum, exactly as in the native path.
 export function makeRiverWaves(renderer,THREE){
+  if(!renderer || !THREE)return;
   const target=new THREE.WebGLRenderTarget(side,side,{
     depthBuffer:false,stencilBuffer:false,generateMipmaps:false,
     minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,

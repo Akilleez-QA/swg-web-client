@@ -43,7 +43,7 @@ function makeBaseLaunch(edition = 'historical', overrides = {}) {
 }
 
 function installBootGlobals(t) {
-  const saved = ['crossOriginIsolated', '__swgBootTelemetry', 'addEventListener', 'removeEventListener']
+  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot', 'addEventListener', 'removeEventListener']
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   const listeners = new Map();
   t.after(() => {

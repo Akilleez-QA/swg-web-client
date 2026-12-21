@@ -78,10 +78,8 @@ function makeFakeEl(tag = 'div', id = '') {
 }
 
 function withFakeDom(fn) {
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  const prevInnerWidth = globalThis.innerWidth;
-  const prevInnerHeight = globalThis.innerHeight;
+  const saved = ['document', 'window', 'innerWidth', 'innerHeight']
+    .map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   const elements = new Map();
   const winListeners = new Map();
   const docListeners = new Map();
@@ -121,10 +119,10 @@ function withFakeDom(fn) {
   return Promise.resolve()
     .then(() => fn(doc, win))
     .finally(() => {
-      globalThis.document = prevDoc;
-      globalThis.window = prevWin;
-      globalThis.innerWidth = prevInnerWidth;
-      globalThis.innerHeight = prevInnerHeight;
+      for (const [k, desc] of saved) {
+        if (desc) Object.defineProperty(globalThis, k, desc);
+        else delete globalThis[k];
+      }
     });
 }
 

@@ -15,10 +15,13 @@ test('native page keeps the input canvas and stage in one viewport', () => {
 });
 
 test('status leaves layout before focus and startup, returns on exit and abort', async t => {
-  const saved = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
+  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot']
+    .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   t.after(() => {
-    if (saved) Object.defineProperty(globalThis, 'crossOriginIsolated', saved);
-    else delete globalThis.crossOriginIsolated;
+    for (const [k, d] of saved) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
   });
   globalThis.crossOriginIsolated = true;
   const entry = 'viewport-fixture.mjs';

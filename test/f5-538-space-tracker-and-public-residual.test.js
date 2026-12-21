@@ -21,20 +21,27 @@ const THREE_STUB_URL = 'data:text/javascript,' + encodeURIComponent(
   'export const MathUtils = { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) }; export default {};',
 );
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === './viewport.js' && context.parentURL?.endsWith('/public/world.js')) {
-      return { url: VIEWPORT_STUB_URL, shortCircuit: true };
-    }
-    if (specifier === './portrait.js' || specifier === './three.module.js') {
-      return {
-        url: specifier === './portrait.js' ? PORTRAIT_STUB_URL : THREE_STUB_URL,
-        shortCircuit: true,
-      };
-    }
-    return nextResolve(specifier, context);
-  },
-});
+async function importWithPublicStubs(specifier) {
+  const hooks = registerHooks({
+    resolve(spec, context, nextResolve) {
+      if (spec === './viewport.js' && context.parentURL?.endsWith('/public/world.js')) {
+        return { url: VIEWPORT_STUB_URL, shortCircuit: true };
+      }
+      if (spec === './portrait.js' || spec === './three.module.js') {
+        return {
+          url: spec === './portrait.js' ? PORTRAIT_STUB_URL : THREE_STUB_URL,
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(spec, context);
+    },
+  });
+  try {
+    return await import(specifier);
+  } finally {
+    hooks.deregister();
+  }
+}
 
 const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
 const i32 = (n) => { const b = Buffer.alloc(4); b.writeInt32LE(n | 0); return b; };
@@ -541,13 +548,8 @@ test('public/client.js: reset() aborts openFolder, stale loadRoster cannot resur
   let pendingLoginResolve;
   let pendingFolderSignal;
   let pendingFolderReject;
-  const orig = {
-    document: globalThis.document,
-    window: globalThis.window,
-    location: globalThis.location,
-    history: globalThis.history,
-    fetch: globalThis.fetch,
-  };
+  const savedGlobals = ['document', 'window', 'location', 'history', 'fetch']
+    .map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   globalThis.document = doc;
   globalThis.window = win;
   globalThis.location = { hash: '', pathname: '/' };
@@ -584,7 +586,7 @@ test('public/client.js: reset() aborts openFolder, stale loadRoster cannot resur
   };
 
   try {
-    await import('../public/client.js?f5538=' + Date.now());
+    await importWithPublicStubs('../public/client.js?f5538=' + Date.now());
     await new Promise((r) => setTimeout(r, 10));
 
     // explainPreview must not display NaN dimensions.
@@ -621,19 +623,17 @@ test('public/client.js: reset() aborts openFolder, stale loadRoster cannot resur
     assert.equal(get('roster').hidden, true, 'stale login response must not open roster after reset');
     assert.equal(get('login').hidden, false, 'login screen must remain visible after reset');
   } finally {
-    Object.assign(globalThis, orig);
+    for (const [k, desc] of savedGlobals) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
   }
 });
 
 test('public/world.js: slash command ignores post-abort resolution and stream cancels on abort', async () => {
   const { doc, win, get } = createDomHarness();
-  const orig = {
-    document: globalThis.document,
-    window: globalThis.window,
-    fetch: globalThis.fetch,
-    cancelAnimationFrame: globalThis.cancelAnimationFrame,
-    requestAnimationFrame: globalThis.requestAnimationFrame,
-  };
+  const savedGlobals = ['document', 'window', 'fetch', 'cancelAnimationFrame', 'requestAnimationFrame']
+    .map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   let resolveCommand;
   let streamCancelled = false;
   globalThis.document = doc;
@@ -673,8 +673,9 @@ test('public/world.js: slash command ignores post-abort resolution and stream ca
     throw new Error('unexpected fetch ' + url);
   };
 
-  const { enterWorld } = await import('../public/world.js');
+  let enterWorld;
   try {
+    ({ enterWorld } = await importWithPublicStubs('../public/world.js'));
     let returned = false;
     const enterPromise = enterWorld({
       character: { id: '1', name: 'Pilot', galaxyId: 1 },
@@ -712,7 +713,10 @@ test('public/world.js: slash command ignores post-abort resolution and stream ca
     assert.equal(get('chat-log').children.length, 0, 'late slash command must not write into cleared chat log');
     assert.equal(returned, false);
   } finally {
-    Object.assign(globalThis, orig);
+    for (const [k, desc] of savedGlobals) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
   }
 });
 

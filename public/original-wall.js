@@ -234,6 +234,7 @@ const paneFragment=`
 `;
 
 export function createOriginalWalls(THREE,cell,contacts=false){
+  if(!THREE)return;
   const floor=contacts && {
     floorVisibility:{value:null}, floorRect:{value:new THREE.Vector4(0,0,0,0)}, floorY:{value:0},floorSpan:{value:0}
   };
@@ -241,7 +242,7 @@ export function createOriginalWalls(THREE,cell,contacts=false){
     if(!floor)return;
     floor.floorVisibility.value?.dispose();
     floor.floorVisibility.value=data?.map??null;
-    if(data){
+    if(data?.rect && Number.isFinite(data.y) && Number.isFinite(data.range??0)){
       floor.floorRect.value.copy(data.rect);
       floor.floorY.value=data.y;
       floor.floorSpan.value=data.range||0;
@@ -255,8 +256,9 @@ export function createOriginalWalls(THREE,cell,contacts=false){
   let walk,low=Infinity,high=-Infinity;
   function receives(geo,prelit){
     if(!floor || low>high)return false;
-    const pos=geo.attributes.position,idx=geo.index.array,n=geo.attributes.normal;
-    for(let i=0;i<idx.length;i+=3){
+    const pos=geo.attributes?.position,idx=geo.index?.array,n=geo.attributes?.normal;
+    if(!pos || !idx)return false;
+    for(let i=0;i+2<idx.length;i+=3){
       const a=idx[i],b=idx[i+1],c=idx[i+2];
       const y=pos.getY(a),s=pos.getY(b),t=pos.getY(c);
       if(Math.max(y,s,t)<low || Math.min(y,s,t)>high)continue;
@@ -286,7 +288,7 @@ export function createOriginalWalls(THREE,cell,contacts=false){
         low=band[0]-.086;
         high=band[1]+.086;
       }
-      if(room?.props?.length && room.triangles)for(const tri of room.triangles){
+      if(room?.props?.length && Array.isArray(room.triangles))for(const tri of room.triangles){
         low=Math.min(low,tri[1]-.086,tri[4]-.086,tri[7]-.086);
         high=Math.max(high,tri[1]+.086,tri[4]+.086,tri[7]+.086);
       }
@@ -294,7 +296,7 @@ export function createOriginalWalls(THREE,cell,contacts=false){
     if(cell===10 || cell===42)paneRoom=room?.index===cell && room.environment ? room : undefined;
     if(cell)lights=room?.index===cell ? cellUniforms(THREE,room) : undefined;
     const fog=room?.fog;
-    if(fog?.enabled && Number.isFinite(fog.density) && fog.density>0 && fog.color?.length===3 && fog.color.every(Number.isFinite)){
+    if(fog?.enabled && Number.isFinite(fog.density) && fog.density>0 && Array.isArray(fog.color) && fog.color.length===3 && fog.color.every(Number.isFinite)){
       wallFogColor.value.fromArray(fog.color);
       wallFogDensity.value=fog.density;
     }else{
@@ -303,12 +305,12 @@ export function createOriginalWalls(THREE,cell,contacts=false){
     }
   }
   function material(wall,geo,map,detail,relief){
-    if(!wall || !map?.isTexture || map.colorSpace!==THREE.NoColorSpace || !geo.index ||
-       !geo.hasAttribute('color') || !geo.hasAttribute('uv'))return;
+    if(!wall || !map?.isTexture || map.colorSpace!==THREE.NoColorSpace || !geo?.index ||
+       typeof geo.hasAttribute!=='function' || !geo.hasAttribute('color') || !geo.hasAttribute('uv'))return;
     const blend=wall.kind==='alpha';
     const defines={},uniforms={wallFogColor,wallFogDensity,wallTexture:{value:map}};
     if(wall.kind==='detail'){
-      if(!detail?.isTexture || detail.colorSpace!==THREE.NoColorSpace || !wall.uv)return;
+      if(!detail?.isTexture || detail.colorSpace!==THREE.NoColorSpace || typeof wall.uv!=='string' || !wall.uv || !geo.attributes?.position)return;
       let values;
       try{values=new Float32Array(Uint8Array.from(atob(wall.uv),c=>c.charCodeAt(0)).buffer);}catch{return;}
       if(values.length!==geo.attributes.position.count*2 || !values.every(Number.isFinite))return;
@@ -345,7 +347,8 @@ export function createOriginalWalls(THREE,cell,contacts=false){
         vertexColors:true,side:THREE.FrontSide,depthWrite:true,toneMapped:false});
     }
     const indices=geo.index.array;
-    for(let i=0;i<indices.length;i+=3){
+    if(!indices)return;
+    for(let i=0;i+2<indices.length;i+=3){
       const j=indices[i+1];indices[i+1]=indices[i+2];indices[i+2]=j;
     }
     // C-only rooms have a real bake but no normal map. Keep their
@@ -366,7 +369,8 @@ export function createOriginalWalls(THREE,cell,contacts=false){
     const wall=part?.wall, room=paneRoom;
     if(!room || !lights || !lights.cellFalloff || wall?.kind!=='pane' || wall.cell!==cell ||
        wall.water!==(cell===10) || !part.cutout || part.punchout || part.blend || part.light ||
-       part.skin || part.normal || !geo.index || !geo.hasAttribute('color') || !geo.hasAttribute('uv'))return;
+       part.skin || part.normal || !geo?.index || typeof geo.hasAttribute!=='function' ||
+       !geo.hasAttribute('color') || !geo.hasAttribute('uv'))return;
     const uniforms={wallFogColor,wallFogDensity};
     if(wall.water){
       // CellObject duplicates the authored specular lights with black

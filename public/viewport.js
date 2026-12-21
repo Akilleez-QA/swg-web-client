@@ -1067,6 +1067,8 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     if(preview){
       const next=walk(walkRooms,pose,input,dt,field?undefined:clearance);
       if(next.room!==pose.room){
+        const version=sequence;
+        let expected=version;
         walking=false;
         subjects?.refresh(false);
         fetch('/api/preview',{
@@ -1086,8 +1088,14 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
               throw Error('Preview room unavailable');
             }
             const data=await res.json();
-            if(!signal.aborted)await view({...data,pose:next});
-          }).catch(()=>{walking=true;status('Could not load the next room.');});
+            if(signal.aborted || sequence!==version || phase!=='ready')return;
+            expected=version+1;
+            await view({...data,pose:next});
+          }).catch(()=>{
+            if(signal.aborted || phase!=='ready' || (sequence!==version && sequence!==expected))return;
+            walking=true;
+            status('Could not load the next room.');
+          });
       }
       setPose(next);
       return;
@@ -1252,11 +1260,22 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     receive(event) {
       if(signal.aborted)return;
       if(!event || typeof event!=='object')return;
-      if(event.type==='view')view(event).catch(()=>status('Could not load this room. Check the local client data.'));
+      if(event.type==='view'){
+        const before=sequence;
+        view(event).catch(()=>{
+          if(!signal.aborted && (sequence===before || sequence===before+1))
+            status('Could not load this room. Check the local client data.');
+        });
+      }
       if(event.type==='nearby')nearby(event.objects,event.player);
       if(event.type==='pose'){
         setPose(event.pose,event.world);
-        if(landscape && pose?.room===0)landscape.step(pose.position)?.catch(()=>status('Could not refresh outdoor terrain.'));
+        if(landscape && pose?.room===0){
+          const current=landscape;
+          current.step(pose.position)?.catch(()=>{
+            if(!signal.aborted && landscape===current)status('Could not refresh outdoor terrain.');
+          });
+        }
       }
     },
   };

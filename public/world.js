@@ -477,7 +477,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       // The server can confirm logout on the stream even if the action
       // response times out. Keep listening until that stream actually ends.
       if (signal.aborted || phase !== 'ready') return;
-      if (['session', 'closed'].includes(error.message)) return finish(error.message);
+      if (['session', 'closed'].includes(error?.message)) return finish(error.message);
       $('leave').disabled = false;
       $('scene-notice').textContent = 'Logout request unconfirmed. Select Leave world to try again.';
     }
@@ -498,8 +498,9 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       const data = await (await post('preview', field ? {scene} : {}, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).json();
       if (!signal.aborted) { view.receive(data); inventory.receive(data); }
     } catch (error) {
-      if (error.message === 'gameFiles') return finish('gameFiles');
-      if (!signal.aborted) $('scene-notice').textContent = field ? 'Rori needs the complete ground terrain and tree assets. Check the selected game folder.' : 'Preview room unavailable. Check the local client data folder.';
+      if (signal.aborted) return;
+      if (error?.message === 'gameFiles') return finish('gameFiles');
+      $('scene-notice').textContent = field ? 'Rori needs the complete ground terrain and tree assets. Check the selected game folder.' : 'Preview room unavailable. Check the local client data folder.';
     }
     return;
   }

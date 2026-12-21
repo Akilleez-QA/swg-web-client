@@ -283,7 +283,7 @@ test('gateway rejects /native/terrain.cfg and /native/cfg/hd_environment.cfg in 
 });
 
 test('boot.mjs never fetches terrain.cfg or stages hd_environment.cfg in Historical mode even on #graphics', async t => {
-  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__f5444Module']
+  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot', '__f5444Module']
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   t.after(() => {
     for (const [key, desc] of saved) {

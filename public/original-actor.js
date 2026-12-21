@@ -414,7 +414,7 @@ function dye(THREE,value) {
 // Phase.key and the Three lamps use a different, display-linear convention.
 export function exteriorActorData(field,phase=field?.sky?.phases?.noon,far=280,remastered=false){
   const layers=field?.survey?.layers;
-  const data=layers?.lights?.[phase?.x];
+  const data=layers?.lights&&phase&&Object.hasOwn(layers.lights,phase.x)?layers.lights[phase.x]:undefined;
   if(layers?.v!==(remastered?2:1)||field?.sky?.planet!=='rori'||field?.sky?.family!=='mainswamp'||
       !Array.isArray(data)||data.length!==7||!data.every(rgb)||
       !rgb(phase?.keyDirection)||Math.abs(Math.hypot(...phase.keyDirection)-1)>.001||
@@ -488,6 +488,7 @@ const tableFragment=/* glsl */`
     `);
 
 export function createOriginalActorLighting(THREE,remastered=false) {
+  if(!THREE?.Vector3)return;
   const vec=()=>({value:new THREE.Vector3()});
   const array=n=>({value:Array.from({length:n},()=>new THREE.Vector3())});
   const roomState={roomAmbient:vec(),roomKeyShine:vec(),roomShine:vec(),
@@ -579,7 +580,7 @@ export function createOriginalActorLighting(THREE,remastered=false) {
     const a=part?.actor;
     if(!active || !a || (!outside&&a.exteriorOnly) || !part.lit || part.light || part.blend || part.cutout || part.foliage ||
         !map?.isTexture || map.colorSpace!==THREE.NoColorSpace || !detail?.isTexture || detail.colorSpace!==THREE.NoColorSpace ||
-        !geo?.hasAttribute('tangent') || !geo.hasAttribute('normal') ||
+        !geo?.hasAttribute || !geo.hasAttribute('tangent') || !geo.hasAttribute('normal') ||
         !slots.has(a.mask) || !rgb(a.specular) || !rgb(a.emissive) || !Number.isFinite(a.power))return null;
     if(a.mask==='separate' && (!separateSpec?.isTexture || separateSpec.colorSpace!==THREE.NoColorSpace))return null;
     return new THREE.ShaderMaterial({
@@ -599,9 +600,9 @@ export function createOriginalActorLighting(THREE,remastered=false) {
     const portal=remastered && active && !outside && a?.wardrobe==='portal' && !flight;
     if((!outside&&!portal) || !a?.plain || !a.exteriorOnly || (!flight&&!layered && a.family!=='a_specmap') ||
        !part.lit || part.blend || part.cutout || part.light || part.foliage || part.normal ||
-       !encoded(map)|| (!flight&&(!encoded(gloss)||!a.specMap)) || !geo?.hasAttribute('normal') ||
+       !encoded(map)|| (!flight&&(!encoded(gloss)||!a.specMap)) || !geo?.hasAttribute || !geo.hasAttribute('normal') ||
        geo.hasAttribute('tangent') || !geo.hasAttribute('skinIndex') || !geo.hasAttribute('skinWeight') ||
-       !rgb(a.specular) || !(a.power>0 && a.power<=1024) ||
+       !rgb(a.specular) || (flight&&!rgb(a.emissive)) || !(a.power>0 && a.power<=1024) ||
        (layered && (!a.hueMap || !encoded(hue) || !Number.isInteger(part.color) ||
                     !Number.isInteger(part.secondary))))return null;
     const white=new THREE.Vector3(1,1,1);
@@ -627,7 +628,7 @@ export function createOriginalActorLighting(THREE,remastered=false) {
     if((!outside&&!portal&&!iris)||!a?.envmask||(!cornea&&!iris && (a.family!=='a_envmask_specmap'||a.mask!=='main'))||
        !part.lit||part.light||part.blend||part.cutout||part.foliage||
        !map?.isTexture||map.colorSpace!==THREE.NoColorSpace||
-       !geo?.hasAttribute('normal')||geo.hasAttribute('tangent')||
+       !geo?.hasAttribute || !geo.hasAttribute('normal')||geo.hasAttribute('tangent')||
        !rgb(a.specular)||!rgb(a.emissive)||!Number.isFinite(a.power)||a.power<=0)return null;
     return new THREE.ShaderMaterial({
       name:'Historical actor '+a.family,vertexShader,fragmentShader,side:THREE.DoubleSide,toneMapped:false,
@@ -643,9 +644,10 @@ export function createOriginalActorLighting(THREE,remastered=false) {
   const authoredProp={AK_AUTHORED_PROP:1};
   const linearProp={AK_CELL_LINEAR:1};
   function panel(f,base,normal,detail,geo){
-    if(!remastered || !active || outside || f.family!=='a_specmap_bump_detail' ||
+    if(!remastered || !active || outside || !f || f.family!=='a_specmap_bump_detail' ||
        !rgb(f.shine) || !(f.power>0 && f.power<=128) ||
        ![base,normal,detail].every(t=>t?.isTexture && t.colorSpace===THREE.NoColorSpace) ||
+       typeof geo?.hasAttribute!=='function' ||
        !['normal','tangent','fixtureDetail'].every(k=>geo.hasAttribute(k)))return;
     return new THREE.ShaderMaterial({
       name:'HD two-layer metal',side:THREE.FrontSide,toneMapped:false,
@@ -686,10 +688,11 @@ export function createOriginalActorLighting(THREE,remastered=false) {
     });
   }
   function sectional(part,map,normal,geo){
-    const a=remastered?part.sectional:part.originalSectional;
+    const a=remastered?part?.sectional:part?.originalSectional;
     if(!active || outside || !a || ![10,25].includes(a.cell) ||
        !rgb(a.specular) || !(a.power>0 && a.power<=128) ||
        ![map,normal].every(t=>t?.isTexture && t.colorSpace===THREE.NoColorSpace) ||
+       typeof geo?.hasAttribute!=='function' ||
        !geo.hasAttribute('normal') || !geo.hasAttribute('tangent'))return;
     return new THREE.ShaderMaterial({
       name:remastered?'HD sectional console':'Original sectional console',vertexShader,side:THREE.FrontSide,toneMapped:false,
@@ -1033,6 +1036,7 @@ export function createOriginalActorLighting(THREE,remastered=false) {
   function portable(map,normal,cube,geo,plate=false,finish=null){
     const bump=!!normal;
     if(!remastered || !active || outside || !map?.isTexture || map.colorSpace!==THREE.NoColorSpace ||
+       typeof geo?.hasAttribute!=='function' ||
        !geo.hasAttribute('normal') || geo.hasAttribute('tangent')!==bump ||
        (bump ? !normal.isTexture || normal.colorSpace!==THREE.NoColorSpace || !!cube
          : !cube?.isCubeTexture || cube.colorSpace!==THREE.SRGBColorSpace))return;
@@ -1098,44 +1102,50 @@ export function createOriginalActorLighting(THREE,remastered=false) {
 // bound and clone gel first. Three breaks depth ties by object id.
 // Keep other transparent objects in the normal scene-wide depth sort.
 export function orderBactaSheets(meshes) {
+  if(!Array.isArray(meshes))return false;
   const jar=meshes.length===4;
   if(!jar && meshes.length!==3)return false;
-  let gel=meshes.findIndex(m=>m.material?.defines?.AK_CELL_GEL===1);
-  let glass=meshes.findIndex(m=>m.material?.defines?.AK_CELL_GLASS===1);
+  let gel=meshes.findIndex(m=>m?.material?.defines?.AK_CELL_GEL===1);
+  let glass=meshes.findIndex(m=>m?.material?.defines?.AK_CELL_GLASS===1);
   const tall=!jar&&gel<0&&glass<0;
   if(jar){
     // The specimen's glass and contents also have unequal heights.
-    gel=meshes.findIndex(m=>m.material?.userData?.jar==='inner');
-    if(glass<0 || meshes[glass].material.userData?.jar!=='outer')return false;
+    gel=meshes.findIndex(m=>m?.material?.userData?.jar==='inner');
+    if(glass<0 || meshes[glass]?.material?.userData?.jar!=='outer')return false;
   }else if(tall){
-    gel=meshes.findIndex(m=>m.material?.userData?.tube==='liquid');
-    glass=meshes.findIndex(m=>m.material?.userData?.tube==='window');
+    gel=meshes.findIndex(m=>m?.material?.userData?.tube==='liquid');
+    glass=meshes.findIndex(m=>m?.material?.userData?.tube==='window');
   }
   if(gel<0||glass<0||gel===glass)return false;
   const inner=meshes[gel],outer=meshes[glass];
+  if(!inner?.material||!outer?.material)return false;
   const a=inner.geometry?.index?.count,b=outer.geometry?.index?.count;
   const paint=inner.material.uniforms?.mainSheet?.value;
   if(!paint?.isTexture)return false;
   if(jar){
     const shell=outer.material.uniforms?.mainSheet?.value;
-    if(a!==1344 || b!==5184 || inner.geometry.attributes.position?.count!==420 ||
-       outer.geometry.attributes.position?.count!==1620 ||
+    if(a!==1344 || b!==5184 || inner.geometry.attributes?.position?.count!==420 ||
+       outer.geometry.attributes?.position?.count!==1620 ||
        inner.material.name!=='HD room a_alpha_bump' || outer.material.name!=='HD room a_alpha_envmask_spec' ||
-       !shell?.isTexture || shell===paint || outer.material.uniforms.specSheet?.value!==shell ||
-       !inner.material.uniforms.normalSheet?.value?.isTexture ||
-       meshes.filter(m=>m.material?.transparent).length!==2)return false;
+       !shell?.isTexture || shell===paint || outer.material.uniforms?.specSheet?.value!==shell ||
+       !inner.material.uniforms?.normalSheet?.value?.isTexture ||
+       meshes.filter(m=>m?.material?.transparent).length!==2)return false;
   }else if(tall){
     const other=outer.material.uniforms?.mainSheet?.value;
-    if(a!==72 || b!==72 || inner.geometry.attributes.position?.count!==36 ||
-       outer.geometry.attributes.position?.count!==26 || !other?.isTexture || other===paint ||
+    if(a!==72 || b!==72 || inner.geometry.attributes?.position?.count!==36 ||
+       outer.geometry.attributes?.position?.count!==26 || !other?.isTexture || other===paint ||
        ![inner,outer].every(m=>m.material.name==='HD room a_alpha'))return false;
   }else if(!(a===87&&b===42 || a===792&&b===192) ||
            outer.material.uniforms?.mainSheet?.value!==paint ||
            outer.material.uniforms?.specSheet?.value!==paint)return false;
   if(![inner,outer].every(m=>m.isMesh&&m.material.transparent&&
-      !m.material.depthWrite&&m.material.defines.AK_CELL_BLEND===1))return false;
+      !m.material.depthWrite&&m.material.defines?.AK_CELL_BLEND===1))return false;
   const inside=inner.geometry,outside=outer.geometry;
-  for(const g of [inside,outside])if(!g.boundingSphere)g.computeBoundingSphere();
+  for(const g of [inside,outside]){
+    if(!g||typeof g.computeBoundingSphere!=='function')return false;
+    if(!g.boundingSphere)g.computeBoundingSphere();
+    if(!g.boundingSphere?.clone)return false;
+  }
   const common=outside.boundingSphere.clone().union(inside.boundingSphere);
   if(!(common.radius>0&&Number.isFinite(common.radius)))return false;
   inside.boundingSphere.copy(common);

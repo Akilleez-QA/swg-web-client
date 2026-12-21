@@ -302,8 +302,9 @@ test('attachUserProfile tolerates missing SWGUSERFS.flush and IDBFS callback err
 
 test('boot flushes profile in order on onExit, onAbort, and pagehide with IDBFS error isolation', async t => {
   const savedIso = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
-  const savedAddEventListener = globalThis.addEventListener;
-  const savedTelemetry = globalThis.__swgBootTelemetry;
+  const savedAddEventListener = Object.getOwnPropertyDescriptor(globalThis, 'addEventListener');
+  const savedTelemetry = Object.getOwnPropertyDescriptor(globalThis, '__swgBootTelemetry');
+  const savedSnapshot = Object.getOwnPropertyDescriptor(globalThis, '__swgScreenSnapshot');
   const listeners = new Map();
 
   globalThis.crossOriginIsolated = true;
@@ -318,10 +319,12 @@ test('boot flushes profile in order on onExit, onAbort, and pagehide with IDBFS 
   t.after(() => {
     if (savedIso) Object.defineProperty(globalThis, 'crossOriginIsolated', savedIso);
     else delete globalThis.crossOriginIsolated;
-    if (savedAddEventListener === undefined) delete globalThis.addEventListener;
-    else globalThis.addEventListener = savedAddEventListener;
-    if (savedTelemetry === undefined) delete globalThis.__swgBootTelemetry;
-    else globalThis.__swgBootTelemetry = savedTelemetry;
+    if (savedAddEventListener) Object.defineProperty(globalThis, 'addEventListener', savedAddEventListener);
+    else delete globalThis.addEventListener;
+    if (savedTelemetry) Object.defineProperty(globalThis, '__swgBootTelemetry', savedTelemetry);
+    else delete globalThis.__swgBootTelemetry;
+    if (savedSnapshot) Object.defineProperty(globalThis, '__swgScreenSnapshot', savedSnapshot);
+    else delete globalThis.__swgScreenSnapshot;
   });
 
   const entry = 'profile-lifecycle-fixture.mjs';

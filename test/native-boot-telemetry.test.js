@@ -196,12 +196,15 @@ test('bindArchives reports Memory64 pointer mode and total sealed archive + loos
 
 test('boot() publishes globalThis.__swgBootTelemetry with stage timings and zero sensitive tokens', async t => {
   const savedIso = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
-  const savedTelemetry = globalThis.__swgBootTelemetry;
+  const savedTelemetry = Object.getOwnPropertyDescriptor(globalThis, '__swgBootTelemetry');
+  const savedSnapshot = Object.getOwnPropertyDescriptor(globalThis, '__swgScreenSnapshot');
   t.after(() => {
     if (savedIso) Object.defineProperty(globalThis, 'crossOriginIsolated', savedIso);
     else delete globalThis.crossOriginIsolated;
-    if (savedTelemetry === undefined) delete globalThis.__swgBootTelemetry;
-    else globalThis.__swgBootTelemetry = savedTelemetry;
+    if (savedTelemetry) Object.defineProperty(globalThis, '__swgBootTelemetry', savedTelemetry);
+    else delete globalThis.__swgBootTelemetry;
+    if (savedSnapshot) Object.defineProperty(globalThis, '__swgScreenSnapshot', savedSnapshot);
+    else delete globalThis.__swgScreenSnapshot;
   });
   globalThis.crossOriginIsolated = true;
 
@@ -314,12 +317,15 @@ test('boot() publishes globalThis.__swgBootTelemetry with stage timings and zero
 
 test('boot() publishes partial telemetry on early error without leaking error text', async t => {
   const savedIso = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
-  const savedTelemetry = globalThis.__swgBootTelemetry;
+  const savedTelemetry = Object.getOwnPropertyDescriptor(globalThis, '__swgBootTelemetry');
+  const savedSnapshot = Object.getOwnPropertyDescriptor(globalThis, '__swgScreenSnapshot');
   t.after(() => {
     if (savedIso) Object.defineProperty(globalThis, 'crossOriginIsolated', savedIso);
     else delete globalThis.crossOriginIsolated;
-    if (savedTelemetry === undefined) delete globalThis.__swgBootTelemetry;
-    else globalThis.__swgBootTelemetry = savedTelemetry;
+    if (savedTelemetry) Object.defineProperty(globalThis, '__swgBootTelemetry', savedTelemetry);
+    else delete globalThis.__swgBootTelemetry;
+    if (savedSnapshot) Object.defineProperty(globalThis, '__swgScreenSnapshot', savedSnapshot);
+    else delete globalThis.__swgScreenSnapshot;
   });
   globalThis.crossOriginIsolated = false;
 

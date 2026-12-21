@@ -343,11 +343,17 @@ test('native-app serves /native/native-haptics.mjs from OWN map with isolation h
 test('boot attaches Module.SWGHAPTICS before Module.callMain and stops on exit/abort', async t => {
   const savedIso = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
   const savedNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const savedTelemetry = Object.getOwnPropertyDescriptor(globalThis, '__swgBootTelemetry');
+  const savedSnapshot = Object.getOwnPropertyDescriptor(globalThis, '__swgScreenSnapshot');
   t.after(() => {
     if (savedIso) Object.defineProperty(globalThis, 'crossOriginIsolated', savedIso);
     else delete globalThis.crossOriginIsolated;
     if (savedNav) Object.defineProperty(globalThis, 'navigator', savedNav);
     else delete globalThis.navigator;
+    if (savedTelemetry) Object.defineProperty(globalThis, '__swgBootTelemetry', savedTelemetry);
+    else delete globalThis.__swgBootTelemetry;
+    if (savedSnapshot) Object.defineProperty(globalThis, '__swgScreenSnapshot', savedSnapshot);
+    else delete globalThis.__swgScreenSnapshot;
   });
   globalThis.crossOriginIsolated = true;
   const { pad, calls } = makePad();

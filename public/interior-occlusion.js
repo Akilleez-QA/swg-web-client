@@ -94,9 +94,10 @@ const compose=shared+`
 `;
 
 export function createInteriorOcclusion(T,renderer,profile) {
-  if(!renderer || !profile.hd || !profile.lines || ![5,8].includes(profile.contactRays))return;
+  if(!T || !renderer || !profile?.hd || !profile.lines || ![5,8].includes(profile.contactRays))return;
   if(T.REVISION!=='180'||renderer.outputColorSpace!==T.SRGBColorSpace||renderer.xr?.isPresenting)return;
-  const gl=renderer.getContext();
+  const gl=renderer.getContext?.();
+  if(!gl || gl.isContextLost?.())return;
   // Preserve native edge coverage. On hardware without matching RGBA8
   // and depth samples, leave the ordinary direct renderer in control.
   const supported=format=>gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES);
@@ -124,6 +125,7 @@ export function createInteriorOcclusion(T,renderer,profile) {
   const lens=new T.Camera();
   let sceneTarget,lightTarget,disabled=false;
   function release(){
+    sceneTarget?.depthTexture?.dispose?.();
     sceneTarget?.dispose();
     lightTarget?.dispose();
     sceneTarget=lightTarget=undefined;
@@ -178,11 +180,15 @@ export function createInteriorOcclusion(T,renderer,profile) {
       if(disabled || renderer.getRenderTarget() || gl.isContextLost())return false;
       renderer.getDrawingBufferSize(extent);
       const {x:w,y:h}=extent;
-      if(w<8 || h<8 || w*h>profile.pixelLimit ||
+      if(!Number.isFinite(w) || !Number.isFinite(h) || w<8 || h<8 || w*h>profile.pixelLimit ||
          Math.max(w,h)>Math.min(renderer.capabilities.maxTextureSize,renderLimit)){
         release();
         return false;
       }
+      const m=camera?.projectionMatrix?.elements;
+      if(!Number.isFinite(camera?.near) || !Number.isFinite(camera?.far) || camera.near<=0 ||
+         camera.far<=camera.near || !m || !Number.isFinite(m[0]) || !Number.isFinite(m[5]) ||
+         m[0]===0 || m[5]===0)return false;
       try{
         if(sceneTarget?.width!==w || sceneTarget.height!==h){
           try{
@@ -194,7 +200,6 @@ export function createInteriorOcclusion(T,renderer,profile) {
           if(disabled)return false;
         }
         clipping.set(camera.near,camera.far);
-        const m=camera.projectionMatrix.elements;
         slope.set(1/m[0],1/m[5]);
         renderer.setRenderTarget(sceneTarget);
         renderer.render(scene,camera);

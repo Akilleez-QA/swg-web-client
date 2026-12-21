@@ -16,7 +16,16 @@ function isFiniteNum(v) {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function ownProp(obj, key) {
+  return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
 function readFinite(obj, key, fallback) {
+  if (!Object.hasOwn(obj, key)) return fallback;
   const v = obj[key];
   return isFiniteNum(v) ? v : fallback;
 }
@@ -28,11 +37,45 @@ function clamp(v, lo, hi) {
 }
 
 function safeString(value) {
+  if (typeof value === 'symbol') return '';
   try {
     return String(value ?? '');
   } catch {
     return '';
   }
+}
+
+function cloneStringArray(val) {
+  if (!Array.isArray(val)) return Object.freeze([]);
+  const out = [];
+  for (let i = 0; i < val.length; i++) {
+    if (Object.hasOwn(val, i) && typeof val[i] === 'string') out.push(val[i]);
+  }
+  return Object.freeze(out);
+}
+
+function snapshotSurfaceClass(cls) {
+  if (!isPlainObject(cls)) return cls;
+  const out = Object.create(null);
+  for (const key of ['acoustic_class', 'swg_sample_token', 'steam_audio_material', 'swg_sample_wav_count']) {
+    if (Object.hasOwn(cls, key)) out[key] = cls[key];
+  }
+  if (Object.hasOwn(cls, 'exclude_substrings')) out.exclude_substrings = cloneStringArray(cls.exclude_substrings);
+  if (Object.hasOwn(cls, 'texture_prefixes')) out.texture_prefixes = cloneStringArray(cls.texture_prefixes);
+  if (Object.hasOwn(cls, 'token_patterns')) out.token_patterns = cloneStringArray(cls.token_patterns);
+  if (Object.hasOwn(cls, 'acoustic_material')) {
+    const rawMat = cls.acoustic_material;
+    if (isPlainObject(rawMat)) {
+      const mat = Object.create(null);
+      for (const key of ['pitch_jitter', 'impact_gain', 'lowpass_hz']) {
+        if (Object.hasOwn(rawMat, key)) mat[key] = rawMat[key];
+      }
+      out.acoustic_material = Object.freeze(mat);
+    } else {
+      out.acoustic_material = rawMat;
+    }
+  }
+  return Object.freeze(out);
 }
 
 /**
@@ -64,7 +107,7 @@ export function mapEfxToWebAudio(
   presetGain = DEFAULT_PRESET_GAIN,
   wetBusCap = DEFAULT_WET_BUS_CAP
 ) {
-  const src = efx && typeof efx === 'object' ? efx : {};
+  const src = isPlainObject(efx) ? efx : {};
   const g = isFiniteNum(presetGain) ? clamp(presetGain, 0.0, 1.0) : DEFAULT_PRESET_GAIN;
   const cap = isFiniteNum(wetBusCap) ? Math.max(0.0, wetBusCap) : DEFAULT_WET_BUS_CAP;
 
@@ -106,19 +149,32 @@ export function mapEfxToWebAudio(
  * @param {object} footstepMap
  */
 export function createFootstepResolver(footstepMap) {
-  const fm = footstepMap && typeof footstepMap === 'object' ? footstepMap : {};
-  const priority = Array.isArray(fm.match_priority) ? fm.match_priority : [];
-  const classes = fm.surface_classes && typeof fm.surface_classes === 'object' ? fm.surface_classes : {};
-  const fallback = typeof fm.fallback_surface === 'string' ? fm.fallback_surface : 'stone';
-  const aliases = fm.interior_iff_surface_aliases && typeof fm.interior_iff_surface_aliases === 'object'
-    ? fm.interior_iff_surface_aliases
-    : {};
-  const prefixLookup = fm.prefix_lookup && typeof fm.prefix_lookup === 'object' && !Array.isArray(fm.prefix_lookup)
-    ? fm.prefix_lookup
-    : {};
-  const prefixEntries = Object.entries(prefixLookup).sort(
-    (a, b) => b[0].length - a[0].length
-  );
+  const fm = isPlainObject(footstepMap) ? footstepMap : {};
+  const rawPriority = ownProp(fm, 'match_priority');
+  const priority = cloneStringArray(rawPriority);
+  const rawClasses = ownProp(fm, 'surface_classes');
+  const classes = Object.create(null);
+  if (isPlainObject(rawClasses)) {
+    for (const [clsName, clsVal] of Object.entries(rawClasses)) {
+      classes[clsName] = snapshotSurfaceClass(clsVal);
+    }
+  }
+  Object.freeze(classes);
+  const rawFallback = ownProp(fm, 'fallback_surface');
+  const fallback = typeof rawFallback === 'string' ? rawFallback : 'stone';
+  const rawAliases = ownProp(fm, 'interior_iff_surface_aliases');
+  const aliases = Object.create(null);
+  if (isPlainObject(rawAliases)) {
+    for (const [k, v] of Object.entries(rawAliases)) {
+      if (typeof v === 'string') aliases[k] = v;
+    }
+  }
+  Object.freeze(aliases);
+  const rawPrefixLookup = ownProp(fm, 'prefix_lookup');
+  const prefixLookup = isPlainObject(rawPrefixLookup) ? rawPrefixLookup : {};
+  const prefixEntries = Object.entries(prefixLookup)
+    .filter(([pfx]) => pfx.length > 0)
+    .sort((a, b) => b[0].length - a[0].length);
 
   function resolveTexture(texturePath) {
     const base = normalizeTextureBasename(texturePath);
@@ -128,14 +184,14 @@ export function createFootstepResolver(footstepMap) {
     for (const clsName of priority) {
       if (typeof clsName !== 'string' || !Object.hasOwn(classes, clsName)) continue;
       const cls = classes[clsName];
-      if (!cls || typeof cls !== 'object') continue;
-      const excludes = Array.isArray(cls.exclude_substrings) ? cls.exclude_substrings : [];
+      if (!isPlainObject(cls)) continue;
+      const excludes = Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
       if (excludes.some((ex) => typeof ex === 'string' && base.includes(ex))) continue;
-      const prefixes = Array.isArray(cls.texture_prefixes) ? cls.texture_prefixes : [];
+      const prefixes = Array.isArray(ownProp(cls, 'texture_prefixes')) ? cls.texture_prefixes : [];
       for (const pfx of prefixes) {
         if (typeof pfx === 'string' && base.startsWith(pfx)) return { surface: clsName, matchedBy: `prefix:${pfx}` };
       }
-      const tokens = Array.isArray(cls.token_patterns) ? cls.token_patterns : [];
+      const tokens = Array.isArray(ownProp(cls, 'token_patterns')) ? cls.token_patterns : [];
       for (const tok of tokens) {
         if (typeof tok === 'string' && base.includes(tok)) return { surface: clsName, matchedBy: `token:${tok}` };
       }
@@ -145,7 +201,7 @@ export function createFootstepResolver(footstepMap) {
     for (const [pfx, clsName] of prefixEntries) {
       if (base.startsWith(pfx)) {
         const cls = typeof clsName === 'string' && Object.hasOwn(classes, clsName) ? classes[clsName] : null;
-        const excludes = cls && Array.isArray(cls.exclude_substrings) ? cls.exclude_substrings : [];
+        const excludes = cls && Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
         const excluded = excludes.some((ex) => typeof ex === 'string' && base.includes(ex));
         if (!excluded) return { surface: clsName, matchedBy: `prefix-fallback:${pfx}` };
       }
@@ -169,10 +225,10 @@ export function createFootstepResolver(footstepMap) {
   ) {
     const cls = typeof surfaceName === 'string' && Object.hasOwn(classes, surfaceName) ? classes[surfaceName]
       : (Object.hasOwn(classes, fallback) ? classes[fallback] : null);
-    if (!cls || typeof cls !== 'object' || !cls.acoustic_material || typeof cls.acoustic_material !== 'object') {
+    const mat = isPlainObject(cls) ? ownProp(cls, 'acoustic_material') : undefined;
+    if (!isPlainObject(cls) || !isPlainObject(mat)) {
       throw new Error(`Unknown footstep surface class: ${safeString(surfaceName)}`);
     }
-    const mat = cls.acoustic_material;
     const v = isFiniteNum(velocityNorm) ? clamp(velocityNorm, 0.0, 1.0) : 0.0;
     const headroom = isFiniteNum(busHeadroom) ? Math.max(0.0, busHeadroom) : FOOTSTEP_BUS_HEADROOM;
 
@@ -191,15 +247,15 @@ export function createFootstepResolver(footstepMap) {
     const rawVolume = impactGain * v * volJitter;
     const scaledVolume = headroom === 0.0 ? 0.0 : rawVolume * headroom;
     const volume = clamp(scaledVolume, 0.0, 1.0);
-    const rawWavCount = cls.swg_sample_wav_count;
+    const rawWavCount = ownProp(cls, 'swg_sample_wav_count');
     const wavCountNum = typeof rawWavCount === 'number' && Number.isFinite(rawWavCount) ? rawWavCount : 1;
-    const wavCount = Math.max(1, wavCountNum | 0);
+    const wavCount = Math.max(1, Math.floor(wavCountNum));
     const variantIndex = 1 + Math.min(Math.max(0, Math.floor(unitRng() * wavCount)), wavCount - 1);
 
     return {
-      surface: cls.acoustic_class,
-      sampleToken: cls.swg_sample_token,
-      steamAudioMaterial: cls.steam_audio_material,
+      surface: ownProp(cls, 'acoustic_class'),
+      sampleToken: ownProp(cls, 'swg_sample_token'),
+      steamAudioMaterial: ownProp(cls, 'steam_audio_material'),
       variantIndex,
       pitch,
       volume,

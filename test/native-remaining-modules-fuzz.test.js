@@ -122,7 +122,7 @@ test('boot.mjs checkLaunch and sameLaunch reject sparse arrays, BigInts, circula
 });
 
 test('boot() survives throwing Module.memory64 getter and preserves confirmed i64 wasmMemory.type', async t => {
-  const saved = ['crossOriginIsolated', '__swgBootTelemetry'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   t.after(() => {
     for (const [k, d] of saved) {
       if (d) Object.defineProperty(globalThis, k, d);

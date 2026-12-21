@@ -563,11 +563,21 @@ test('F5-516: mergeAutoDelta* and ObjectDeltaAccumulator enforce idempotency, st
 });
 
 test('F5-516: deterministic parity engines never call Math.random, Date.now, or performance.now', () => {
-  const origRandom = Math.random;
-  const origDateNow = Date.now;
-  const origPerfNow = globalThis.performance?.now;
-  Math.random = () => { throw new Error('Math.random forbidden'); };
-  Date.now = () => { throw new Error('Date.now forbidden'); };
+  const origRandomDesc = Object.getOwnPropertyDescriptor(Math, 'random');
+  const origDateNowDesc = Object.getOwnPropertyDescriptor(Date, 'now');
+  const origPerfNowDesc = globalThis.performance
+    ? Object.getOwnPropertyDescriptor(globalThis.performance, 'now')
+    : undefined;
+  Object.defineProperty(Math, 'random', {
+    configurable: true,
+    writable: true,
+    value: () => { throw new Error('Math.random forbidden'); },
+  });
+  Object.defineProperty(Date, 'now', {
+    configurable: true,
+    writable: true,
+    value: () => { throw new Error('Date.now forbidden'); },
+  });
   if (globalThis.performance) {
     Object.defineProperty(globalThis.performance, 'now', {
       configurable: true,
@@ -610,10 +620,13 @@ test('F5-516: deterministic parity engines never call Math.random, Date.now, or 
     bf.getDisplay({ now: 100 });
     bf.prune(2000);
   } finally {
-    Math.random = origRandom;
-    Date.now = origDateNow;
-    if (globalThis.performance && origPerfNow) {
-      Object.defineProperty(globalThis.performance, 'now', { configurable: true, value: origPerfNow });
+    if (origRandomDesc) Object.defineProperty(Math, 'random', origRandomDesc);
+    else delete Math.random;
+    if (origDateNowDesc) Object.defineProperty(Date, 'now', origDateNowDesc);
+    else delete Date.now;
+    if (globalThis.performance) {
+      if (origPerfNowDesc) Object.defineProperty(globalThis.performance, 'now', origPerfNowDesc);
+      else delete globalThis.performance.now;
     }
   }
 });
