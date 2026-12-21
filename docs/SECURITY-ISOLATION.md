@@ -1,0 +1,345 @@
+# Security & Isolation Reference
+
+This reference summarizes every verified security and isolation guarantee enforced by
+`Akilleez-QA/swg-web-client` across the local HTTP gateway, the `/native/` WebAssembly client
+route, the `/udp` WebSocket-to-UDP bridge, archive/config loading, offline preview mode, and
+repository push tooling.
+
+The gateway is a **local loopback lab host** — never an internet-facing web server or an open
+UDP proxy. Every boundary below fails closed.
+
+Companion documents:
+- [NATIVE.md](NATIVE.md) — `/native/` route setup, boot sequence, and archive protocol overview.
+- [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md) — full gateway, module, and native overlay topology.
+- [NATIVE-MODULES.md](NATIVE-MODULES.md) — browser-safe `public/native/*.mjs` module contracts.
+- [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) — fork workflow, pin generation, and `origin=no_push` setup.
+- [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) — test suites, diagnostics, and loopback benchmarks.
+
+---
+
+## Enforcement Flow
+
+```mermaid
+flowchart TD
+    Req["Incoming HTTP request"] --> Base["server.js baseline headers<br/>(CSP default-src 'self', nosniff, CORP, no-store)"]
+    Base --> Loop["remoteAddress === 127.0.0.1<br/>AND Host === 127.0.0.1:&lt;port&gt;"]
+    Loop -- "Fail" --> NatErr{"nativeRoute active AND<br/>/native or /native/*?"}
+    NatErr -- "Yes" --> NatHdrErr["Apply nativeHeaders(port)<br/>403 { error: 'origin' }"]
+    NatErr -- "No" --> BaseErr["403 { error: 'origin' }"]
+    Loop -- "Pass" --> Dispatch{"Path starts with<br/>/native or /native/?"}
+
+    Dispatch -- "Yes (and !previewOnly)" --> NH["nativeHeaders(port)<br/>COOP / COEP / CORP / strict CSP"]
+    NH --> NOrigin["remote/local === 127.0.0.1, Host exact,<br/>optional Origin exact, Sec-Fetch-Site"]
+    NOrigin -- "Fail" --> E403["403 { error: 'origin' }"]
+    NOrigin -- "Pass" --> NMethod{"Method === GET?"}
+    NMethod -- "No" --> E405["405 { error: 'method' }"]
+    NMethod -- "Yes" --> NRoute["/native 308 | /native/ HTML | OWN map<br/>meta JSON | scanApp O_NOFOLLOW<br/>cfg/ boot+Range | archive/ range-v1+TOCTOU"]
+
+    Dispatch -- "No" --> Legacy{"previewOnly?"}
+    Legacy -- "Yes" --> PrevGate["Allow only static files, GET /api/target,<br/>POST /api/game-files, /api/preview, /api/visual<br/>(else 404 { error: 'missing' })"]
+    Legacy -- "No" --> LegPost["GET static / /api/target, or POST /api/*<br/>Required Origin + application/json<br/>Body limit (2 KiB; 12 KiB /api/action)"]
+
+    WS["HTTP Upgrade"] --> WSEn{"previewOnly?"}
+    WSEn -- "Yes" --> WS404["No relay attached<br/>404 { error: 'missing' }"]
+    WSEn -- "No" --> WSPath{"pathname === /udp?"}
+    WSPath -- "No" --> WSRej404["404"]
+    WSPath -- "Yes" --> WSAuth["Loopback + exact Host + required Origin<br/>else 403 & rejectedOrigins++"]
+    WSAuth --> WSKey["sec-websocket-key & upgrade: websocket<br/>else 400"]
+    WSKey --> Relay["RFC 6455 masked FrameReader<br/>relayAllowed() RFC 1918 + port &gt; 0"]
+```
+
+---
+
+## 1. Cross-Origin Isolation & Security Headers (`nativeHeaders()`)
+
+`nativeHeaders(port)` in `lib/native-app.js` emits the full isolation header set on **every**
+`/native` and `/native/*` response — `200`, `206`, `308`, `403`, `404`, `405`, `409`, `416`, and
+`503` — supporting `SharedArrayBuffer`, `WASM_WORKERS`, and `AudioWorklet` without widening CSP.
+
+| Header | `/native` & `/native/*` (`nativeHeaders(port)`) | Legacy routes (`server.js`) |
+| --- | --- | --- |
+| `Cross-Origin-Opener-Policy` | `same-origin` | *(omitted)* |
+| `Cross-Origin-Embedder-Policy` | `require-corp` | *(omitted)* |
+| `Cross-Origin-Resource-Policy` | `same-origin` | `same-origin` |
+| `X-Content-Type-Options` | `nosniff` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` | `no-referrer` |
+| `Cache-Control` | `private, no-store` | `no-store` |
+| `Content-Security-Policy` | Strict policy below (`default-src 'none'`) | `default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'` |
+
+Exact `/native` CSP directives from `nativeHeaders(port)`:
+
+| Directive | Value | Notes |
+| --- | --- | --- |
+| `default-src` | `'none'` | Deny-by-default for every unlisted fetch class. |
+| `script-src` | `'self' 'wasm-unsafe-eval'` | Permits WebAssembly compilation without `'unsafe-eval'` or `'unsafe-inline'`. |
+| `worker-src` | `'self'` | Restricts Web Workers and AudioWorklet processors to same-origin scripts. |
+| `connect-src` | `'self' ws://127.0.0.1:<port> wss://127.0.0.1:<port>` | Scoped strictly to the bound loopback port. |
+| `style-src` | `'self'` | Disallows inline styles and external stylesheets. |
+| `base-uri` | `'none'` | Prevents `<base>` URL hijacking. |
+| `form-action` | `'none'` | Blocks form submissions. |
+| `frame-ancestors` | `'none'` | Prevents clickjacking / framing. |
+| `object-src` | `'none'` | Blocks plugin embeds (`<object>`, `<embed>`). |
+
+No `'unsafe-eval'`, `'unsafe-inline'`, `unsafe-hashes`, wildcards (`*`), `data:`, or `blob:`
+sources appear anywhere in `nativeHeaders(port)`.
+
+Outer-guard parity: when `server.js` rejects a `/native` or `/native/*` request at its initial
+`remoteAddress` / `Host` gate (before `nativeRoute()` executes), it explicitly copies
+`nativeHeaders(server.address().port)` onto the response before returning `403 { error: 'origin' }`.
+Legacy routes never emit COOP or COEP and never carry `'wasm-unsafe-eval'`.
+
+---
+
+## 2. Loopback, DNS-Rebinding `Host`, `Origin`, `Sec-Fetch-Site` & `405` Guards
+
+All request-origin checks run **before** routing and **before** the HTTP method check (`403`
+always takes precedence over `405`).
+
+| Guard | Where enforced | Allowed | Rejected examples | Response |
+| --- | --- | --- | --- | --- |
+| Socket loopback | `server.js`, `lib/native-app.js`, `lib/udp-relay.js` | `req.socket.remoteAddress === '127.0.0.1'` (and `localAddress === '127.0.0.1'` in `nativeRoute`) | `::1`, `::ffff:127.0.0.1`, `0.0.0.0`, LAN IPv4 | `403 { error: 'origin' }` |
+| DNS-rebinding `Host` | `server.js`, `lib/native-app.js`, `lib/udp-relay.js` | Exact `'127.0.0.1:' + port` | `evil.example:<port>`, `127.0.0.1.evil.example:<port>`, `127.0.0.1:<port>.evil.example`, `localhost:<port>`, `[::1]:<port>`, bare `127.0.0.1`, wrong port, trailing whitespace, missing `Host` | `403 { error: 'origin' }` (missing `Host` may return HTTP `400` from parser or `403`) |
+| `Origin` (`/native*`) | `lib/native-app.js` | Absent, or exact `'http://127.0.0.1:' + port` | `https://127.0.0.1:<port>`, `http://localhost:<port>`, wrong port, suffix spoof, `'null'`, `''`, foreign origin | `403 { error: 'origin' }` |
+| `Origin` (legacy `POST /api/*`) | `server.js` | **Required**; exact `'http://127.0.0.1:' + port` plus `Content-Type: application/json` (media type before `;`) | Missing, foreign, non-JSON content type | `403 { error: 'origin' }` |
+| `Origin` (`/udp` WS upgrade) | `lib/udp-relay.js` | **Required**; exact `'http://127.0.0.1:' + port` | Missing or mismatched origin | `403` and increments `rejectedOrigins` |
+| `Sec-Fetch-Site` (`/native*`) | `lib/native-app.js` | Absent (non-browser CLI probes), `'same-origin'` on any `/native*` route, or `'none'` **solely** on `/native/` HTML page | `'cross-site'`, `'same-site'`, `''`, unknown values, whitespace-padded values (exact untrimmed compare), `'none'` on `/native` or any subresource | `403 { error: 'origin' }` |
+| HTTP method (`405`) | `lib/native-app.js` | `GET` only on `/native` and `/native/*` | `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`, `HEAD` | `405 { error: 'method' }` with `nativeHeaders(port)` (`HEAD` has empty body) |
+
+Additional legacy API guards in `server.js` and `lib/destination.js`:
+- Body limits: `2048` bytes default for `POST /api/*`; `12288` bytes for `POST /api/action`.
+- Malformed or non-object JSON bodies return `400 { error: 'invalid' }`.
+- `POST /api/action` requires an active world session matching `X-World-Session` (`403 { error: 'session' }`).
+- Scene endpoints validate `X-Visual-Edition` against the active installation edition (`409 { error: 'gameFiles' }`).
+- `destination()` and `validHost()` (`public/endpoint.js`) accept a single numeric IPv4 destination (`1..223`, excluding `169.254.*` and `.255`) and integer port `1..65535`; galaxy-advertised hosts are never trusted.
+
+---
+
+## 3. Path & Asset Isolation (`OWN` Anti-Shadowing)
+
+No client-supplied filesystem path is ever opened. Everything served under `/native/` comes from
+either built-in repository assets (`public/native/`), the operator's `SWG_NATIVE_APP` directory,
+or the installation currently selected by `GameFiles`.
+
+### `OWN` built-in route map (`lib/native-app.js`)
+
+The `OWN` map reserves 10 routes served exclusively from `public/native/`:
+
+| Route | Backing file | `Content-Type` |
+| --- | --- | --- |
+| `/native/native-audio-zones.mjs` | `public/native/audio-zones.mjs` | `text/javascript` |
+| `/native/native-boot.mjs` | `public/native/boot.mjs` | `text/javascript` |
+| `/native/native-frustum-hiz-cull.mjs` | `public/native/frustum-hiz-cull.mjs` | `text/javascript` |
+| `/native/native-haptics.mjs` | `public/native/haptics.mjs` | `text/javascript` |
+| `/native/native-pbr-profile.mjs` | `public/native/pbr-profile.mjs` | `text/javascript` |
+| `/native/native-render-graph-slots.mjs` | `public/native/render-graph-slots.mjs` | `text/javascript` |
+| `/native/native-render-graph-v3.mjs` | `public/native/render-graph-v3.mjs` | `text/javascript` |
+| `/native/native-render-graph-v4.mjs` | `public/native/render-graph-v4.mjs` | `text/javascript` |
+| `/native/native-screenshots.mjs` | `public/native/screenshots.mjs` | `text/javascript` |
+| `/native/native.css` | `public/native/native.css` | `text/css` |
+
+`scanApp(dir)` performs a **one-level** scan of `SWG_NATIVE_APP` at startup and admits only entries
+where:
+1. `entry.isFile()` is true (rejects symlinks, directories, FIFOs).
+2. The name matches `/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(mjs|js|wasm)$/`.
+3. `!OWN.has(entry.name)` — preventing any decoy file in `SWG_NATIVE_APP` from shadowing built-in
+   routes or being selected as `entry`.
+
+Sidecars (`indices.json`, `loose.json`), dotfiles (`.hidden.js`), backups (`*.bak`), text notes,
+nested subdirectories, mixed-case routes, traversal sequences (`..`, `%2e%2e`, `%2f`, `%5c`),
+double slashes, trailing slashes, backslashes, and NUL bytes all return `404` (or `400` from the
+raw HTTP parser) with full `nativeHeaders(port)`. Traversal beginning with `/native/` stays trapped
+inside `nativeRoute()` and never falls through to legacy routes such as `/api/target`.
+
+---
+
+## 4. Symlink, `O_NOFOLLOW` & Identity-Stamp TOCTOU Protection
+
+Every file identity check computes a `bigint` stamp after asserting `stat.isFile()`:
+
+```js
+const identity = stat => {
+  check(stat.isFile());
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+};
+```
+
+| Path / Helper | Module | Protection |
+| --- | --- | --- |
+| `readHead(path, stamp, bytes, offset)` | `lib/native-app.js` | Sync admission for `indices.json`, `loose.json`, archive heads, index blocks, and loose files: `lstatSync` == stamp → `openSync(O_RDONLY \| O_NOFOLLOW)` → `fstatSync` == stamp → read loop (`got > 0`) → `fstatSync` == stamp **and** `lstatSync` == stamp → `closeSync` in `finally`. |
+| `readAt({ path, stamp }, offset, bytes)` | `lib/native-app.js` | Async reads for cfgs and `/native/archive/<id>` chunks: `lstat` == stamp → `open(O_RDONLY \| O_NOFOLLOW)` → `file.stat()` == stamp → read loop (`bytesRead > 0`) → `file.stat()` == stamp **and** `lstat` == stamp → `file.close()` in `finally`. |
+| `app.has(name)` streaming | `lib/native-app.js` | `lstat` regular-file check followed by `createReadStream(file, { flags: O_RDONLY \| O_NOFOLLOW, end: Math.max(0, info.size - 1) })`. |
+| `realpathSync.native(path) === path` | `lib/native-app.js` | Enforced on `indices.json`, `loose.json`, every pinned archive in `buildCatalog()`, every loose file in `bindLoose()`, and the selected folder inside `readLaunch()`. |
+| `loadPins()` / `loadLoosePins()` | `lib/native-app.js` | Requires regular file, `0 < size <= 524288` (512 KiB), and matching `realpathSync.native`. Rejects live/dangling symlinks, directories, empty files, oversized files, and FIFOs without blocking. Missing `indices.json` disables archives (`503 { error: 'noCatalog' }`); invalid or symlinked `indices.json` throws at startup. Non-`hd` editions ignore `loose.json`. |
+| Post-read selection check | `lib/native-app.js` | `readLaunch()` re-checks `chosen === await selection()` and canonical folder path; `/native/archive/<id>` re-checks `chosen === current` before emitting `206`. |
+| `directory()` / `coverageCLI()` | `lib/native-coverage.js` | Optional `--native-coverage` diagnostic opens verified records with `O_RDONLY \| O_NOFOLLOW`, checks the 5-tuple `fstatSync` stamp before and after reading directories, and validates the CLI watch list with `lstatSync` (`isFile()`, `<= 256 KiB`). |
+
+On any mismatch — in-place same-size overwrite, unlink + symlink swap, truncation, deletion, or
+directory replacement — the read aborts in `finally` (closing the handle), returns `409` with zero
+partial bytes, and leaves sibling archives intact.
+
+### Historical config stripping (`lib/native-historical.js`)
+
+In `historical` edition, `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` are never served
+directly. `historicalFiles()` synthesizes `historical.cfg` from pinned `stock` mounts plus
+strictly validated display overrides, and strips from stock cfgs:
+- Mount/path keys: `searchPath`, `searchTree`, `searchTOC`, `searchAbsolute`, `searchCache`, `maxSearchPriority`.
+- Sections: `[NextGen*]`, `[Remaster*]`.
+- Filesystem paths: drive letters (`C:`), leading slashes (`/` or `\`), parent segments (`..`).
+- Remaster keys: `sceneGrade`, `sceneContact`, `shadowMapTier`, `cloudHorizon`, and `[ClientAudio]` `host`/`dll`/`uploadBudget`.
+- Parser escape hatches: dot-directives (except allow-listed stock `.include` lines in `client.cfg`), unquoted chained `&` assignments, and NUL bytes (`\0`).
+
+---
+
+## 5. Pin, Loose-File & Range Protocol Bounds
+
+### `parsePins(text)` & `buildCatalog()` (`lib/native-app.js`)
+
+| Field / Limit | Constraint |
+| --- | --- |
+| Array length | `1..512` rows (non-empty array; JSON syntax errors throw). |
+| `name` | Unique lowercase string matching `/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre\|toc)$/`, no `..`. |
+| `role` | Strictly one of `'stock'`, `'source'`, `'hd'`. |
+| `priority` | `null` or integer `0..99`. |
+| `bytes` | Integer `36..2147483647` (`INT_MAX`). |
+| `head` | Integer `1..min(bytes, 16777216)` (`MAX_HEAD` = 16 MiB). |
+| `sha256` | Lowercase 64-hex string covering the first `head` bytes. |
+| `indexHash` | Optional (`null` / omitted) or lowercase 64-hex string; requires `head >= 32`, `offset + size <= bytes`, and `size <= 8388608` (`MAX_INDEX` = 8 MiB). |
+| Manifest projection | Exposes only `{ name, id, bytes, priority }` with random opaque 32-hex `randomBytes(16)` IDs; extra pin fields never leak. |
+
+### `validateLoose(rows, edition)` & `bindLoose()` (`lib/native-app.js`)
+
+| Field / Limit | Constraint |
+| --- | --- |
+| Edition gate | `undefined` returns `[]` on any edition; any defined list requires `edition === 'hd'`. |
+| Array length & order | `1..1024` rows, strictly increasing UTF-16 order (`name > last`), rejecting duplicates and unsorted entries. |
+| `name` length | `< 260` characters. |
+| Total bytes | Sum of all `bytes` `<= 33554432` (32 MiB). |
+| Fixed root allow-list (`looseRootSizes`) | Exact case-sensitive name and byte length: `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`). |
+| Typed path allow-list (`looseTypes`) | 8 lowercase regexes (`ui/*.{ui,inc}`, `{object,datatables}/**/*.iff`, `string/**/*.stf`, `appearance/**/*.{apt,flr,lod,msh,swh}`, `clientdata/**/*.cdf`, `{customization,misc}/*.iff`, `shader/*.sht`, `texture/*.dds`) with `36 <= bytes <= 4194304` (4 MiB). |
+| Digest check (`bindLoose`) | Enforces lowercase 64-hex `sha256` (not checked by `validateLoose()` alone) and verifies the full file digest before issuing an opaque 32-hex ID. |
+
+### Range, header & diagnostic bounds
+
+- **Archive protocol header:** `GET /native/archive/manifest` and `GET /native/archive/<id>` require exact untrimmed `X-SWG-Archive: range-v1` (else empty `403 application/octet-stream`).
+- **Archive `Range`:** `/native/archive/manifest` rejects any `Range` with `416`. `/native/archive/<id>` requires one explicit closed range `bytes=a-b` (`/^bytes=(\d{1,10})-(\d{1,10})$/`) with `a <= b < length` and `b - a < MAX_RANGE` (`524288` B / 512 KiB); otherwise returns `416` with `Content-Range: bytes */<length>`.
+- **Config files (`cfg/`):** `MAX_CFG = 1048576` B (1 MiB) — larger files are excluded from `config.json`, `args`, and return `404`. `parseRange()` supports `bytes=a-b`, `bytes=a-`, and `bytes=-n` (clamping end to EOF; rejecting multi-ranges, `bytes=-0`, `bytes=-`, reversed, or >15-digit bounds with `416`).
+- **Launch snapshot (`X-SWG-Boot`):** Mismatched or stale `X-SWG-Boot` returns `409` on both `/native/cfg/<name>` and `/native/archive/manifest`.
+- **Optional coverage (`lib/native-coverage.js`):** `--native-coverage` accepts `1..512` distinct lowercase virtual keys (no `..`), caps recorded ranges at `65536`, prints aggregate status to `stderr` only on `SIGINT`/`SIGTERM`, and exposes no HTTP endpoint, paths, IDs, or payloads.
+
+---
+
+## 6. Offline `previewOnly` Gate (`/native/`, `/udp` & Connection APIs)
+
+When `gateway(..., { previewOnly: true })` or `node server.js --preview-only` is active:
+
+| Surface | Normal mode | `previewOnly` mode |
+| --- | --- | --- |
+| `/native` & `/native/*` | Active when `SWG_NATIVE_APP` / `--native-app` is set | `nativeRoute` is `null` (`createNativeApp()` is never called; invalid `appDir` is skipped); returns `404 { error: 'missing' }` with legacy headers |
+| `/udp` WebSocket relay | `attachUdpRelay(server)` upgrades valid requests to `101` | `relay` is `null` (no `upgrade` listener attached); requests do not upgrade and return `404 { error: 'missing' }` |
+| `POST /api/check`, `/api/login`, `/api/enter`, `/api/action` | Enabled | Blocked with `404 { error: 'missing' }` |
+| `GET /api/target` | Configured target defaults | `{ host: '', port: '', previewOnly: true, survey, ... }` |
+| `POST /api/game-files`, `/api/preview`, `/api/visual` | Enabled | Enabled (unverified local surveys remain disabled and private) |
+| `--native-coverage` CLI flag | Allowed with `--native-app` | Throws at startup (`server.js`) |
+
+Legacy routes (`/`, `/client.js`, `/api/target`, `/api/visual`, and `404` responses) never leak
+`SWG_NATIVE_APP` files, `indices.json`, `loose.json`, `bootId`, `profileNamespace`, or local paths.
+
+---
+
+## 7. RFC 1918 UDP Relay Confinement (`lib/udp-relay.js`)
+
+The `/udp` bridge relays raw datagrams for the native client's SOE UDP stack (`1` WebSocket = `1`
+UDP socket; 6-byte header `[IPv4(4)][port uint16 BE]` + payload) and refuses to act as an open
+proxy.
+
+- **Strict IPv4 grammar:** `STRICT_IPV4_RE = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/`
+  with every octet `<= 255`. Rejects whitespace, newlines, empty octets, hex (`0x...`), octal /
+  leading zeros (`0177.0.0.1`), signed/scientific notation, IPv6 (`::1`, `::ffff:127.0.0.1`),
+  integer coercions, and non-string inputs.
+- **Address allow-list (`relayAllowed(ip)`):**
+
+| Range | Decision | Purpose |
+| --- | --- | --- |
+| `127.0.0.0/8` | Allowed | Loopback lab servers |
+| `10.0.0.0/8` | Allowed | RFC 1918 private network |
+| `172.16.0.0/12` (`172.16.0.0`–`172.31.255.255`) | Allowed | RFC 1918 private network |
+| `192.168.0.0/16` | Allowed | RFC 1918 private network |
+| Public IPv4, `0.0.0.0`, `100.64.0.0/10`, `169.254.0.0/16`, `224.0.0.0/4`, `255.255.255.255` | Dropped (`droppedPackets++`) | Prevents external/link-local/CGNAT/multicast/broadcast egress |
+
+- **Upgrade & framing guards:**
+  - Exact pathname `/udp` (else `404`).
+  - `remoteAddress === '127.0.0.1'`, `host === '127.0.0.1:<port>'`, `origin === 'http://127.0.0.1:<port>'` (else `403` and `rejectedOrigins++`).
+  - Requires `sec-websocket-key` and `upgrade: websocket` (else `400`).
+  - Drops port `0` and binary frames shorter than `6` bytes (`droppedPackets++`).
+  - `FrameReader` (RFC 6455) rejects unmasked client frames (`unmasked` closes socket) and bounds both 64-bit extended lengths and fragmented reassembly at `MAX_DATAGRAM + 6` (`65513` bytes, `MAX_DATAGRAM = 65507`).
+  - Outbound backpressure drops datagrams when `socket.writableLength > 4 MiB` (`droppedPackets++`).
+  - Closes both UDP socket and WebSocket on close, error, or RFC 6455 Close frame.
+- **Metrics isolation (`/native/udp-stats.json`):** `readUdpStats()` returns a detached object of
+  non-negative safe-integer counters only (`activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`,
+  `bytesOut`, `droppedPackets`, `rejectedOrigins`) — no paths, IPs, or session tokens.
+
+---
+
+## 8. Upstream Push Safety (`origin=no_push`) & Tracked-File Hygiene
+
+The upstream remote (`origin`) is strictly read-only: its push URL must remain locked to the
+literal `no_push`, while all development pushes target `fork` (`Akilleez-QA/swg-web-client`).
+
+| Tool | Enforcement |
+| --- | --- |
+| `tools/flywheel-remotes.mjs` (`runGateRemotes`) | Inspects every effective push URL (`git remote get-url --push --all -- <name>`), resolving `pushInsteadOf`/`insteadOf` rewrites. Rejects multi-`pushurl` configs, unborn repos, detached `HEAD`, non-fork push targets, and missing `fork`. Returns only redacted classifications (`ok`, `targets`, `head`, `branch`). |
+| `tools/flywheel-doctor.mjs` (`checkOriginRemote`, `checkForkRemote`) | Fails if `origin` is missing, has multiple push URLs, or is not strictly `no_push`; fails if `fork` does not match `Akilleez-QA/swg-web-client`. |
+| `tools/flywheel-ship.mjs` (`checkDestinations`) | Aborts before committing/rebasing **and** re-checks immediately before `git push fork` if `origin` (when present) is not strictly `['no_push']` or `fork` is not a single HTTPS URL for `Akilleez-QA/swg-web-client`. |
+| `tools/flywheel-summary.mjs` | Reports read-only `origin=no_push` vs. `origin=exposed` / `origin=unknown` status alongside recent flywheel history. |
+
+`tools/flywheel-doctor.mjs` (`TRACKED_FORBIDDEN_RULES`) also blocks committing forbidden local or
+secret files:
+- Game archives: `*.tre`, `*.toc`
+- Keys & certificates: `*.pem`, `*.key`, `*.pfx`, `*.p12`, `*.jks`, `*.keystore`
+- Environment files: `.env`, `.env.*` (excluding `.example`, `.sample`, `.template`)
+- SSH private keys: `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa` (excluding `*.pub`)
+- Local config/secrets: `game-folders.json`, `hd-library.json`, `server-address.json`, `credentials.json`, `secrets.json`, `.netrc`, `.npmrc`
+
+---
+
+## Verification Matrix
+
+| Security Area | Verified Test Suite(s) |
+| --- | --- |
+| `nativeHeaders()` & AudioWorklet / `WASM_WORKERS` CSP | `test/native-gateway-headers-matrix.test.js`, `test/native-audioworklet-headers.test.js` |
+| `Sec-Fetch-Site`, DNS-rebinding `Host`, `Origin`, `405` methods | `test/native-route-security.test.js`, `test/native-gateway-headers-matrix.test.js` |
+| `OWN` anti-shadowing & `scanApp` isolation | `test/native-own-assets.test.js`, `test/native-route-security.test.js` |
+| Symlinks, `O_NOFOLLOW`, sidecars & identity-stamp TOCTOU | `test/native-archive-protocol-edge.test.js`, `test/native-route-security.test.js`, `test/native-cfg-and-args-edge.test.js`, `test/native-coverage.test.js` |
+| `parsePins`, `validateLoose`, `buildCatalog` & range bounds | `test/native-pins-security.test.js`, `test/native-archive-ranges.test.js`, `test/native-archive-protocol-edge.test.js`, `test/generate-native-pins.test.js` |
+| Historical config stripping (`historicalFiles()`) | `test/native-historical.test.js` |
+| Legacy boundary & `previewOnly` `/native/` + `/udp` gate | `test/native-server-isolation.test.js`, `test/preview-only.test.js` |
+| RFC 1918 UDP confinement, RFC 6455 fuzzing & stats counters | `test/udp-relay.test.js`, `test/udp-relay-strict-ip.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-metrics.test.js`, `test/native-udp-stats.test.js` |
+| `origin=no_push` & tracked-file hygiene | `test/flywheel-remotes.test.js`, `test/flywheel-doctor.test.js`, `test/flywheel-ship.test.js`, `test/flywheel-summary.test.js` |
+
+### Quick CPU-only verification commands
+
+```bash
+# 1. Read-only health check (Node, origin=no_push, fork, OWN files, forbidden tokens/files, syntax)
+CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa \
+  npm run flywheel:doctor
+
+# 2. Targeted security suites
+CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa \
+  node --test --test-isolation=none \
+  test/native-route-security.test.js \
+  test/native-gateway-headers-matrix.test.js \
+  test/native-audioworklet-headers.test.js \
+  test/native-own-assets.test.js \
+  test/native-pins-security.test.js \
+  test/native-archive-protocol-edge.test.js \
+  test/native-server-isolation.test.js \
+  test/preview-only.test.js \
+  test/udp-relay.test.js \
+  test/udp-relay-strict-ip.test.js \
+  test/udp-relay-fuzz.test.js \
+  test/flywheel-remotes.test.js
+
+# 3. Full suite + flywheel gates
+CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa \
+  npm run flywheel
+```
