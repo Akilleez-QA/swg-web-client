@@ -309,6 +309,10 @@ Additional standalone utilities in `tools/`:
 2. When adding or modifying a module in `public/native/*.mjs`, keep it zero-dependency and
    browser/Node-safe, register its `native-<name>.mjs` route in `OWN` of `lib/native-app.js`, add
    unit + route tests, and run `npm run native:modules`.
+   For an optimized client build, run `npm run native:modules -- --glue path/to/SwgClient.mjs`.
+   This also checks each generated `ASM_CONSTS` arrow for positional arguments missing from
+   its own signature. The check reads the wrapper without launching it. A successful check
+   still requires an in-game test of frame delivery.
 3. When updating `public/native/render-graph-v4.mjs`, verify `0` errors and `0` warnings via
    `npm run native:graph`.
 4. When modifying any mirrored file under `native/platform/` or `native/replacement/`, keep both

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   auditNativeModules,
+  checkAsmConsts,
   formatReport,
   parseArgs,
   parseOwnMap,
@@ -347,4 +348,55 @@ test('detects failing validateGraphV4() alongside validateGraphV3()', async t =>
   assert.match(text, /validateGraphV4: ok=false, passes=\?, errors=1, warnings=1/);
   assert.match(text, /PASS ok-graph-v4\.mjs/);
   assert.match(text, /validateGraphV4: ok=true, passes=1, errors=0, warnings=0/);
+});
+
+test('EM_ASM guard validates each emitted signature, including minified expression bodies', () => {
+  const args = Array.from({ length: 16 }, (_, i) => '$' + i).join(',');
+  const table = `var ASM_CONSTS = {
+    100: (${args}) => { const note = "$18 }"; return invoke($0, $15, /$19,}/); },
+    205: $0 => Math.min($0, 1),
+    211: () => ({ text: '$92', nested: [1, 2] }), // $20
+  };`;
+  assert.deepEqual(checkAsmConsts(table), { entries: 3, maxArgs: 16, error: null });
+  const broken = table.replace('invoke($0, $15', 'invoke($0, $16, $24');
+  assert.match(checkAsmConsts(broken).error, /entry 1.*\$16/);
+  assert.match(checkAsmConsts(table.replace('Math.min($0', 'Math.min($1')).error, /entry 2.*\$1/);
+  assert.match(checkAsmConsts('const ASM_CONSTS={3:()=>`text ${$3}`}').error, /entry 1.*\$3/);
+  const more = table.replace('$14,$15)', '$14,$15,$16)').replace('invoke($0, $15', 'invoke($0, $16');
+  assert.deepEqual(checkAsmConsts(more), { entries: 3, maxArgs: 17, error: null });
+});
+
+test('EM_ASM guard rejects missing, ambiguous and truncated tables', () => {
+  const table = 'var ASM_CONSTS={1:()=>0};';
+  for (const bad of [
+    'const m = "ASM_CONSTS={1:()=>0}";', table + table, 'ASM_CONSTS={}',
+    'ASM_CONSTS={1:()=>{', 'ASM_CONSTS={1:($0,$0)=>$0}', 'ASM_CONSTS={1:()=>0,1:()=>1}', 'ASM_CONSTS={1:($0)=>[1)}',
+  ]) assert.throws(() => checkAsmConsts(bad), /ASM_CONSTS/);
+  assert.throws(() => parseArgs(['--glue', '--json']), /--glue/);
+  assert.throws(() => parseArgs(['--glue=a', '--glue=b']), /--glue/);
+});
+
+test('native:modules --glue fails before launch without running generated code', async t => {
+  const root = makeSyntheticRepo(t, {
+    ownEntries: [['/native/test.mjs', 'native/test.mjs']],
+    modules: { 'test.mjs': 'export const version = 1;' },
+  });
+  const path = join(root, 'SwgClient.mjs');
+  const prefix = 'throw new Error("WRAPPER_MUST_NOT_RUN"); var ASM_CONSTS=';
+  writeFileSync(path, prefix + '{42:($0,$1)=>$0+$1}');
+  const args = ['--json', '--root', root, '--glue', path];
+  const ok = await runCli(args, root);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.deepEqual(JSON.parse(ok.stdout).glue, { entries: 1, maxArgs: 2, error: null });
+  writeFileSync(path, prefix + '{42:($0,$1)=>$0+$2}');
+  const fail = await runCli(args, root);
+  assert.equal(fail.status, 1);
+  const report = JSON.parse(fail.stdout);
+  assert.equal(report.ok, false);
+  assert.match(report.glue.error, /undeclared \$2/);
+  assert.doesNotMatch(fail.stdout + fail.stderr, /WRAPPER_MUST_NOT_RUN/);
+  writeFileSync(path, Buffer.from([0xff]));
+  const malformed = await runCli(args, root);
+  assert.equal(malformed.status, 1);
+  assert.match(JSON.parse(malformed.stdout).error, /UTF-8/);
 });

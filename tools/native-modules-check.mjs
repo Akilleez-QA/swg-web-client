@@ -47,6 +47,7 @@ validateGraphV3() / validateGraphV4() when exported.
 Options:
   --json         Print structured JSON report to stdout
   --strict       Treat strict invariants (empty dir, orphan OWN routes, MIME mismatch) as failures
+  --glue <file>  Check generated SwgClient.mjs EM_ASM arguments without running the client
   --root <dir>   Override repository root directory (default: parent of tools/)
   -h, --help     Show this help message
 `;
@@ -77,6 +78,14 @@ export function parseArgs(argv) {
     }
     if (raw === '--strict') {
       out.strict = true;
+      continue;
+    }
+    if (raw === '--glue' || raw.startsWith('--glue=')) {
+      const value = raw === '--glue' ? argv[++i] : raw.slice('--glue='.length);
+      if (out.glue || typeof value !== 'string' || !value.trim() || value.includes('\0') || (raw === '--glue' && value.startsWith('-'))) {
+        throw new UsageError('Expected one file for --glue');
+      }
+      out.glue = resolve(value);
       continue;
     }
     if (raw === '--root' || raw.startsWith('--root=')) {
@@ -411,6 +420,59 @@ function stripSource(source) {
   };
 }
 
+// An optimized Emscripten wrapper can compile and still throw in a rarely
+// reached EM_ASM callback. Compare positional references with each emitted
+// arrow's own signature. This is a read-only check of that generated syntax,
+// never an import of the application or an assumption about the SDK's limit.
+export function checkAsmConsts(source) {
+  const { codeOnly } = stripSource(source);
+  const table = /(?<![\w$.])ASM_CONSTS\s*=\s*\{/g;
+  const match = table.exec(codeOnly);
+  if (!match || table.test(codeOnly)) throw new Error('Expected one generated ASM_CONSTS table');
+  const head = /(\d+)\s*:\s*(?:\(([^()]*)\)|(\$\d+))\s*=>/y;
+  const end = { '(': ')', '[': ']', '{': '}' };
+  const ids = new Set();
+  let index = match.index + match[0].length;
+  let maxArgs = 0;
+  let firstError;
+  const space = () => { while (index < codeOnly.length && /\s/.test(codeOnly[index])) index++; };
+  space();
+  while (index < codeOnly.length && codeOnly[index] !== '}') {
+    head.lastIndex = index;
+    const signature = head.exec(codeOnly);
+    if (!signature || ids.has(signature[1])) throw new Error('Unsupported or repeated ASM_CONSTS entry');
+    ids.add(signature[1]);
+    const args = (signature[2] ?? signature[3]).trim();
+    const params = args ? args.split(',').map(name => name.trim()) : [];
+    const names = new Set(params);
+    if (names.size !== params.length) throw new Error('Repeated ASM_CONSTS parameter');
+    for (const name of names) {
+      if (!/^\$\d+$/.test(name)) throw new Error('Unsupported ASM_CONSTS signature');
+    }
+    maxArgs = Math.max(maxArgs, names.size);
+    const from = head.lastIndex;
+    index = from;
+    const stack = [];
+    for (; index < codeOnly.length; index++) {
+      const ch = codeOnly[index];
+      if (stack.length === 0 && (ch === ',' || ch === '}')) break;
+      if (end[ch]) stack.push(end[ch]);
+      else if (')]}'.includes(ch) && stack.pop() !== ch) throw new Error('Invalid ASM_CONSTS nesting');
+    }
+    if (stack.length || index >= codeOnly.length) throw new Error('Incomplete ASM_CONSTS entry');
+    for (const [name] of codeOnly.slice(from, index).matchAll(/(?<![\w$.])\$\d+(?![\w$])/g)) {
+      if (!names.has(name)) {
+        firstError ??= 'ASM_CONSTS entry ' + ids.size + ' refers to undeclared ' + name.slice(0, 12);
+        break;
+      }
+    }
+    if (codeOnly[index] === ',') index++;
+    space();
+  }
+  if (!ids.size || codeOnly[index] !== '}') throw new Error('Empty or incomplete ASM_CONSTS table');
+  return { entries: ids.size, maxArgs, error: firstError ?? null };
+}
+
 const NODE_ONLY_RULES = [
   { rule: 'node-specifier', regex: /\bnode:[a-z][a-z0-9_/-]*/gi, scan: 'withoutComments' },
   { rule: 'require-call', regex: /(?<![\w$.])require\s*\(/g, scan: 'codeOnly' },
@@ -673,6 +735,9 @@ export function formatReport(report) {
       lines.push(`     WARN:  ${warn}`);
     }
   }
+  if (report.glue) {
+    lines.push(`EM_ASM checked ${report.glue.entries} callbacks, maximum ${report.glue.maxArgs} parameters`);
+  }
   for (const err of report.errors) {
     lines.push(`ERROR: ${err}`);
   }
@@ -700,6 +765,19 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   let report;
   try {
     report = await auditNativeModules({ root: opts.root, strict: opts.strict });
+    if (opts.glue) {
+      let source;
+      try {
+        source = UTF8_FATAL.decode(readRegularBuffer(opts.glue));
+      } catch {
+        throw new Error('Cannot read generated wrapper as a regular UTF-8 file of at most 4 MiB');
+      }
+      report.glue = checkAsmConsts(source);
+      if (report.glue.error) {
+        report.errors.push(report.glue.error);
+        report.ok = false;
+      }
+    }
   } catch (err) {
     const message = redactSecrets(err instanceof Error ? err.message : err);
     if (opts.json) {
