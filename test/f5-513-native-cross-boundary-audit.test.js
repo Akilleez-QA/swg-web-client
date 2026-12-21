@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -390,15 +390,18 @@ test('F5-513/5: docs/ARCHITECTURE-64BIT.md and docs/NATIVE-HTTP-API.md match act
 
   // Every public/native/*.mjs size in docs/ARCHITECTURE-64BIT.md matches the file on disk.
   const rowRe = /^\|\s*`(public\/native\/[^`]+\.mjs)`\s*\|\s*`\/native\/native-[^`]+\.mjs`\s*\|\s*([0-9,]+)\s*B\s*\|/gm;
-  let checked = 0;
+  const checked = [];
   for (let m; (m = rowRe.exec(arch)) !== null; ) {
     const rel = m[1];
     const docBytes = Number(m[2].replaceAll(',', ''));
     const actualBytes = readFileSync(join(repoRoot, rel)).byteLength;
     assert.equal(docBytes, actualBytes, `${rel}: doc=${docBytes} actual=${actualBytes}`);
-    checked++;
+    checked.push(rel);
   }
-  assert.equal(checked, 10);
+  const shipped = readdirSync(join(repoRoot, 'public/native'))
+    .filter(name => name.endsWith('.mjs')).map(name => 'public/native/' + name);
+  assert.ok(shipped.includes('public/native/opfs-import.mjs'));
+  assert.deepEqual(checked.sort(), shipped.sort());
 
   // /native/archive/<id> row documents 403 as well as 206/416/409/404.
   const archiveRow = arch.split('\n').find(l => l.startsWith('| `/native/archive/<id>` |'));

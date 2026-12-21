@@ -169,16 +169,17 @@ test('package.json, package-lock.json, and examples/theed/active.json satisfy in
   assert.equal(parsed.selection.files.length, 1);
 });
 
-test('WASM64-FLYWHEEL.md and TESTING-AND-BENCH.md reflect current 10-module count, validators, flags, and OWN helpers', () => {
+test('WASM64-FLYWHEEL.md and TESTING-AND-BENCH.md reflect current module count, validators, flags, and OWN helpers', () => {
   const nativeModules = readdirSync(join(repoRoot, 'public/native')).filter((f) => f.endsWith('.mjs'));
-  assert.equal(nativeModules.length, 10);
+  assert.ok(nativeModules.includes('opfs-import.mjs'));
 
   const fw = readUtf8('docs/WASM64-FLYWHEEL.md');
-  assert.match(fw, /audits all 10\s+`public\/native\/\*\.mjs` modules/);
+  assert.equal(Number(/audits all (\d+)\s+`public\/native\/\*\.mjs` modules/.exec(fw)?.[1]), nativeModules.length);
   assert.doesNotMatch(fw, /audits all 9\b/);
   assert.match(fw, /validateGraphV3\(\)` \/ `validateGraphV4\(\)/);
   assert.match(fw, /`--base-loose`/);
   assert.match(fw, /`native-stock\.mjs`/);
+  assert.ok(fw.includes('`/native/native-opfs-import.mjs`'));
 
   const tb = readUtf8('docs/TESTING-AND-BENCH.md');
   assert.match(tb, /`validateGraphV3\(\)` \/ `validateGraphV4\(\)`/);

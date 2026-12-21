@@ -125,7 +125,7 @@ or the installation currently selected by `GameFiles`.
 
 ### `OWN` built-in route map (`lib/native-app.js`)
 
-The `OWN` map reserves 11 routes served exclusively from `public/native/`:
+The `OWN` map reserves 12 routes served exclusively from `public/native/`:
 
 | Route | Backing file | `Content-Type` |
 | --- | --- | --- |
