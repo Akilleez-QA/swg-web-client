@@ -10,6 +10,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <windows.h>
+
+extern "C" int swg_win32_path_to_unix(const char *win32Path, char *unixPath, int unixPathSize);
 
 extern "C" int fopen_s(FILE **file, const char *name, const char *mode);
 
@@ -80,6 +83,44 @@ int main()
 	errno = 0; CHECK(!fopen(0, "r") && errno == EINVAL);
 	CHECK(!literalBackslashIn(".") && !literalBackslashIn("dirA"));
 
+	// E5-587: open() without O_CREAT/O_TMPFILE has no mode argument. musl opendir opens O_RDONLY|O_DIRECTORY, and
+	// O_TMPFILE contains O_DIRECTORY, so a wrapper testing (flags & O_TMPFILE) read a missing vararg.
+	{
+		DIR *d = opendir("/");
+		CHECK(d != 0 && readdir(d) != 0 && closedir(d) == 0);
+		d = opendir("\\tmp\\crtpath");
+		CHECK(d != 0 && closedir(d) == 0);
+		int const dfd = open("/tmp", O_RDONLY | O_DIRECTORY);
+		CHECK(dfd >= 0 && close(dfd) == 0);
+		int const dfd2 = open("dirA", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		CHECK(dfd2 >= 0 && close(dfd2) == 0);
+	}
+	// E5-587: toUnixPath with a buffer too small for "/drive_c" refuses instead of writing past it.
+	{
+		char small[8]; memset(small, 0x5a, sizeof(small));
+		struct { char buf[4]; char guard[4]; } g; memset(&g, 0x5a, sizeof(g));
+		CHECK(swg_win32_path_to_unix("C:\\x", g.buf, sizeof(g.buf)) == 0);
+		CHECK(g.guard[0] == 0x5a && g.guard[1] == 0x5a && g.guard[2] == 0x5a && g.guard[3] == 0x5a);
+		CHECK(swg_win32_path_to_unix("C:\\x", small, sizeof(small)) == 0);
+		char ok[16];
+		CHECK(swg_win32_path_to_unix("Z:\\tmp", ok, sizeof(ok)) == 1 && strcmp(ok, "/tmp") == 0);
+	}
+	// E5-587: SetFilePointer with a high part: the low LONG is the unsigned low half (native x64 LLP64).
+	{
+		HANDLE h = CreateFileA("dirA\\seek.bin", GENERIC_READ | GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+		CHECK(h != INVALID_HANDLE_VALUE);
+		LONG high = 0;
+		SetLastError(1);
+		DWORD const lo = SetFilePointer(h, static_cast<LONG>(0x80000000u), &high, FILE_BEGIN);
+		CHECK(lo == 0x80000000u && high == 0 && GetLastError() == NO_ERROR);
+		high = 0;
+		DWORD const lo2 = SetFilePointer(h, static_cast<LONG>(0xFFFFFFF0u), &high, FILE_BEGIN);
+		CHECK(lo2 == 0xFFFFFFF0u && high == 0);
+		high = 0;
+		CHECK(SetFilePointer(h, 16, &high, FILE_BEGIN) == 16 && high == 0);
+		CHECK(SetFilePointer(h, -4, 0, FILE_CURRENT) == 12);   // no high part: a signed 32-bit distance
+		CHECK(CloseHandle(h) != 0);
+	}
 	printf("crtpath_test: %d checks, %d failures\n", checks, fails);
 	return fails ? 1 : 0;
 }

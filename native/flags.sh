@@ -45,7 +45,7 @@ SWG_APP_LINK="-sAUDIO_WORKLET=1 -sWASM_WORKERS=1 -Wl,--undefined=swg_gameaudio_w
 # P12: the user-files layer under OsFile (folder rows): every link that takes sharedFile.a needs its JS library.
 SWG_USERFS_LINK="--js-library $R/wasm/userfs/library_swg_userfs.js -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=\$SWGUSERFS"
 SWG_APP_LINK="$SWG_APP_LINK $SWG_USERFS_LINK"
-[ "${SWG_WASM64:-0}" = 1 ] && SWG_CRT_WRAP="-Wl,--wrap=vfprintf -Wl,--wrap=vfiprintf -Wl,--wrap=__small_vfprintf -Wl,--wrap=vfscanf -Wl,--wrap=fopen -Wl,--wrap=freopen -Wl,--wrap=remove -Wl,--wrap=rename -Wl,--wrap=open -Wl,--wrap=access -Wl,--wrap=unlink -Wl,--wrap=mkdir -Wl,--wrap=rmdir" || SWG_CRT_WRAP=""
+[ "${SWG_WASM64:-0}" = 1 ] && SWG_CRT_WRAP="-Wl,--wrap=vfprintf -Wl,--wrap=vfiprintf -Wl,--wrap=__small_vfprintf -Wl,--wrap=vfscanf" || SWG_CRT_WRAP=""
 WASMFLAGS="-pthread -fwasm-exceptions -msimd128 -msse -msse2 ${SWG_W64FLAGS:+$SWG_W64FLAGS }$WCHARFLAGS"
 CXXFLAGS="-std=gnu++14 $WASMFLAGS -fdelayed-template-parsing -fms-extensions -fno-operator-names -Wno-everything $STLP $DEFS"
 CFLAGS="-std=gnu99 $WASMFLAGS -Wno-everything $DEFS"
@@ -104,11 +104,12 @@ for d in (m.group(1).split(';') if m else []):
     d = d.strip().replace('\\', '/')
     if not d or d.startswith('%(') or re.match(r'^[A-Za-z]:', d) or 'stlport' in d.lower() or '$(' in d: continue
     p = os.path.normpath(os.path.join(b, d))
-    # A vcxproj src/win32 include dir means this platform's directory (as the native Linux build used src/linux).
-    if p.endswith('/src/win32'): p = p[:-len('win32')] + 'linux'
     # SDK burn-down: drop vcxproj include dirs of SDKs that sdk-replacements/ now covers (vivox, lcdui, trackIR,
     # libMozilla), so a header we did not write fails to compile instead of being read from the vendor tree.
+    # Checked before the src/win32 -> src/linux rewrite, so lcdui_src's own win32 dir is dropped too.
     if re.search(r'/external/3rd/library/(vivox|lcdui|lcdui_src/src/win32|libMozilla|trackIR)(/|$)', p, re.I): continue
+    # A vcxproj src/win32 include dir means this platform's directory (as the native Linux build used src/linux).
+    if p.endswith('/src/win32'): p = p[:-len('win32')] + 'linux'
     if os.path.isdir(p): out.append('-I' + p)
 print(' '.join(out))
 PY

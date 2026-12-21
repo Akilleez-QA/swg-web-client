@@ -86,7 +86,8 @@ extern "C" int __wrap_rename(const char *from, const char *to)
 extern "C" int __wrap_open(const char *name, int flags, ...)
 {
 	mode_t mode = 0;
-	if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); mode = static_cast<mode_t>(va_arg(a, int)); va_end(a); }
+	// O_TMPFILE includes O_DIRECTORY: test the whole value, or open(dir, O_DIRECTORY) (musl opendir) would read a missing mode.
+	if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) { va_list a; va_start(a, flags); mode = static_cast<mode_t>(va_arg(a, int)); va_end(a); }
 	char p[PATH_MAX];
 	if (!crtPath(name, p, sizeof(p))) return -1;
 	return __real_open(p, flags, mode);

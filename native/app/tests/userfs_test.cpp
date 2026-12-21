@@ -17,6 +17,7 @@
 #include "ArchiveVfs.h"
 #include <string>
 #include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -157,6 +158,25 @@ int main()
 	CHECK(rename("profiles/Acct/Galaxy/x.tmp", "profiles/Acct/Galaxy/MACROS.IFF") == 0);   // replaces the case variant
 	CHECK(countEntries("profiles/Acct/Galaxy") == 2 && readOs("profiles/acct/galaxy/macros.iff") == "new");
 	CHECK(unlink("profiles/acct/galaxy/MACROS.iff") == 0 && !OsFile::exists("profiles/acct/galaxy/macros.iff"));
+	// E5-587 (SYS sweep): a case-variant target of the other type is refused before anything is deleted, as on
+	// NTFS (MoveFileEx file -> existing directory: ERROR_ACCESS_DENIED; rename(): EISDIR / ENOTDIR via musl), and
+	// the target survives. FS.rename's mayDelete looks the target up through the case-insensitive dirOps.lookup.
+	CHECK(mkdir("profiles/Acct/Galaxy/Keep", 0777) == 0 && writeText("profiles/Acct/Galaxy/Keep/a.txt", "a"));
+	CHECK(writeText("profiles/Acct/Galaxy/f.tmp", "f"));
+	errno = 0;
+	CHECK(rename("profiles/Acct/Galaxy/f.tmp", "profiles/Acct/Galaxy/KEEP") == -1 && errno == EISDIR);
+	CHECK(readOs("profiles/acct/galaxy/keep/a.txt") == "a" && readOs("profiles/acct/galaxy/f.tmp") == "f");
+	CHECK(mkdir("profiles/Acct/Galaxy/emptydir", 0777) == 0 && writeText("profiles/Acct/Galaxy/Target.txt", "t"));
+	errno = 0;
+	CHECK(rename("profiles/Acct/Galaxy/emptydir", "profiles/Acct/Galaxy/TARGET.TXT") == -1 && errno == ENOTDIR);
+	CHECK(readOs("profiles/acct/galaxy/target.txt") == "t");
+	CHECK(mkdir("profiles/Acct/Galaxy/EmptyToo", 0777) == 0);
+	errno = 0;
+	CHECK(rename("profiles/Acct/Galaxy/f.tmp", "profiles/Acct/Galaxy/emptytoo") == -1 && errno == EISDIR);
+	struct stat est;
+	CHECK(stat("profiles/Acct/Galaxy/EmptyToo", &est) == 0 && S_ISDIR(est.st_mode));
+	CHECK(unlink("profiles/Acct/Galaxy/f.tmp") == 0 && unlink("profiles/Acct/Galaxy/Target.txt") == 0 && unlink("profiles/Acct/Galaxy/Keep/a.txt") == 0);
+	CHECK(rmdir("profiles/Acct/Galaxy/Keep") == 0 && rmdir("profiles/Acct/Galaxy/emptydir") == 0 && rmdir("profiles/Acct/Galaxy/EmptyToo") == 0);
 
 	// The real reader path: Iff::write (Os::writeFile) then TreeFile SearchAbsolute -> OsFile -> Iff::open,
 	// as OptionManager::save/load does for local_machine_options.iff.

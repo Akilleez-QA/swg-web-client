@@ -238,7 +238,11 @@ def test_ok(log, pat, tree_stamp=True):
     return True, os.path.relpath(log, M)
 
 
-P3S_TEST = test_ok(os.path.join(H, "p3s_port_test.log"), r"^p3s_port_test: \d+ checks, 0 failures$")
+P3S_LOG = os.path.join(H, "p3s_port_test.log")
+P3S_A = test_ok(P3S_LOG, r"^p3s_port_test\[A npos\]: \d+ checks, 0 failures$")
+P3S_B = test_ok(P3S_LOG, r"^p3s_port_test\[B fmt\]: \d+ checks, 0 failures$")
+P3S_SB = test_ok(P3S_LOG, r"^p3s_port_test\[C stdio_streambuf\]: \d+ checks, 0 failures$")
+P3S_TEST = test_ok(P3S_LOG, r"^p3s_port_test\[C num_put_float\]: \d+ checks, 0 failures$")
 
 
 def check_tu(rid, path):
@@ -270,9 +274,9 @@ def check_tu(rid, path):
         if uses == 0:
             return res("ok", rid, "tu-include-only", f"{base}: only the SWG_W64_FMT macro block is added and nothing uses it "
                        f"(native text otherwise byte-identical); linked={'Y' if linked else 'N'}")
-        if not P3S_TEST[0]: return res("FAIL", rid, "tu-fmt", P3S_TEST[1])
+        if not P3S_B[0]: return res("FAIL", rid, "tu-fmt", P3S_B[1])
         return res("ok", rid, "tu-fmt", f"{base}: native text except {uses} SWG_W64_FMT* argument narrowings (unwrapped == native); "
-                   f"the narrowing prints MSVC x64's low-32-bit read of the 64-bit vararg slot ({P3S_TEST[1]} B); linked={'Y' if linked else 'N'}")
+                   f"the narrowing prints MSVC x64's low-32-bit read of the 64-bit vararg slot ({P3S_B[1]} [B fmt]); linked={'Y' if linked else 'N'}")
     # ---- SWG_NPOS32
     if any("SWG_NPOS32" in l for l in added):
         stripped = strip_macro_block(tl, r"#(ifndef SWG_NPOS32|if defined\(__wasm64__\))")
@@ -300,10 +304,10 @@ def check_tu(rid, path):
         stl = rd(UP + "/external/3rd/library/stlport453/stlport/config/stl_msvc.h")
         if not re.search(r"_STLP_MSVC >= 1310\)\s*\n(.*\n){0,5}#  define _STLP_STATIC_CONST_INIT_BUG", stl):
             return res("FAIL", rid, "tu-npos", "native stl_msvc.h no longer sets _STLP_STATIC_CONST_INIT_BUG for MSVC >= 1310")
-        if not P3S_TEST[0]: return res("FAIL", rid, "tu-npos", P3S_TEST[1])
+        if not P3S_A[0]: return res("FAIL", rid, "tu-npos", P3S_A[1])
         return res("ok", rid, "tu-npos", f"{base}: native text except {sites} `uint32 != npos` sites -> SWG_NPOS32 (unwrapped == native); "
                    f"native STLport (MSVC 12, stl_msvc.h _STLP_STATIC_CONST_INIT_BUG) npos is enum -1 == 0xFFFFFFFF against a uint32, "
-                   f"SWG_NPOS32 is that value and type ({P3S_TEST[1]} A); linked={'Y' if linked else 'N'}")
+                   f"SWG_NPOS32 is that value and type ({P3S_A[1]} [A npos]); linked={'Y' if linked else 'N'}")
     # ---- hunks proven by another lane
     proven = {
         "Game.cpp": ([("#if DEBUG=0", "#if DEBUG")], [(HP + "/rows/UNOWNED2/check.log", r"^ok div-patch-logic-053b711e808c ", False)],
@@ -337,6 +341,15 @@ def check_tu(rid, path):
             if not ok: return res("FAIL", rid, "tu-proven", w)
         return res("ok", rid, "tu-proven", f"{base}: {why}; linked={'Y' if linked else 'N'}")
     if base == "SwgCuiToolbar.cpp" and len(ops) == 1 and "getToolbarItem (static_cast<int>(m_draggingPane), static_cast<int>(m_draggingSlot))" in tl[ops[0][3]]:
+        # shipped x64 exe, the :1531 call site (located by the ds9 swarm via a same-GUID PDB; re-read here from the exe):
+        # rcx=this, edx=[r14+0x98] m_draggingPane, r8d=[r14+0x9c] m_draggingSlot, r9d=0 (pet=false) -> (int pane, int slot, bool)
+        dis = sh(LLVM + "/llvm-objdump", "-d", "--start-address=0x140f6dc7d", "--stop-address=0x140f6dc96", EXES[0])
+        seq = ["xorl\t%r9d, %r9d", "movl\t0x9c(%r14), %r8d", "movl\t0x98(%r14), %edx", "movq\t%rbx, %rcx", "callq"]
+        got = [l.split("\t", 1)[-1] for l in dis.splitlines() if re.match(r"^\s*140f6dc", l)]
+        if len(got) == 5 and all(g.startswith(w) for g, w in zip(got, seq)):
+            return res("ok", rid, "tu-overload", "SwgCuiToolbar.cpp:1531: the shipped x64 exe at 0x140f6dc7d..91 passes edx=m_draggingPane "
+                       "(+0x98), r8d=m_draggingSlot (+0x9c), r9d=0 (pet=false) to the 3-argument member: MSVC picked "
+                       "(int pane, int slot, bool) - the overload the wasm static_cast<int> pair selects; rest of the TU == native")
         return res("open", rid, "tu-overload", "SwgCuiToolbar.cpp:1531 getToolbarItem(long, long) is ambiguous by the standard between "
                    "(int pane, int slot, bool) and (int slot, bool) (clang, also in -fms-compatibility mode); wasm casts to int and takes "
                    "(pane, slot). MSVC's pick (NOTES.md:180 says int) is not proven from the shipped exe: needs a native disassembly or "
@@ -485,13 +498,20 @@ def check_wasm_only(rid, path, sev):
             return res("ok", rid, "wasm-lib", f"libstlport.a(streambuf.o): only FILE_CAST becomes a reinterpret_cast to FILE* (musl's opaque "
                        f"FILE, as STLport's __hpux branch) - a type spelling with no code effect; same 33-object list as native; {hdr}")
         if obj == "stdio_streambuf":
-            if not P3S_TEST[0]: return res("FAIL", rid, "wasm-lib", P3S_TEST[1])
+            if not P3S_SB[0]: return res("FAIL", rid, "wasm-lib", P3S_SB[1])
             return res("ok", rid, "wasm-lib", f"libstlport.a(stdio_streambuf.o): wasm-gated seekoff/seekpos use fseek+ftello / fseeko on the "
-                       f"byte offset, which is what MSVC's fgetpos/fsetpos fpos_t is; {P3S_TEST[1]} C: beg/cur/end/seekpos/failure "
+                       f"byte offset, which is what MSVC's fgetpos/fsetpos fpos_t is; {P3S_SB[1]} [C stdio_streambuf]: beg/cur/end/seekpos/failure "
                        f"offsets as native; {hdr}")
         if obj == "num_put_float":
-            note = [l for l in rd(os.path.join(H, "p3s_port_test.log")).splitlines() if l.startswith("note tie")] if P3S_TEST[0] else []
-            return res("open", rid, "wasm-lib", f"libstlport.a(num_put_float.o): classification and non-tie digits proven ({P3S_TEST[1]} C); "
+            if not P3S_TEST[0]:
+                last = [l for l in rd(P3S_LOG).splitlines() if l.strip()][-1][:80] if os.path.exists(P3S_LOG) else "?"
+                return res("open", rid, "wasm-lib", f"libstlport.a(num_put_float.o): LATENT BUG - `ostringstream << double` against the "
+                           f"published libstlport.a does not complete in p3s_port_test (log ends at `{last}`; an earlier build without "
+                           f"<iostream> trapped 'memory access out of bounds'). Suspect the wasm-gated _Stl_ecvtR/_Stl_fcvtR (static "
+                           f"mutex + musl ecvt). No live client TU streams floating point (ObjectAttributeManager streams ints only), "
+                           f"so not player-visible; tie rounding vs msvcr120 also unmeasured. STLport-CRT lane")
+            note = [l for l in rd(P3S_LOG).splitlines() if l.startswith("note tie")]
+            return res("open", rid, "wasm-lib", f"libstlport.a(num_put_float.o): classification and non-tie digits proven ({P3S_TEST[1]}); "
                        f"_ecvt/_fcvt on an exact decimal tie is unproven: musl gives {note[0][9:] if note else '?'}; msvcr120 (VS2013) "
                        f"tie rounding needs one native measurement (STLport-CRT lane)")
         return res("FAIL", rid, "wasm-lib", f"{obj}: source differs from stlport453 and no rule covers it")
