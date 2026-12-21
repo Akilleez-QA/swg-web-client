@@ -337,18 +337,13 @@ test('capture rejects empty, null, malformed, spoofed-view, and detached-buffer 
     assert.equal(exporter.capture('/swg/screenshots/bad.jpg', data), null);
   }
 
-  // Detached Uint8Array view has byteLength === 0 so capture() returns null safely,
-  // whereas a raw detached ArrayBuffer throws TypeError inside toBytes() -> new Uint8Array(data)
-  // (isolated when invoked through attachToUserFs). Current HEAD behavior documented here.
+  // Both a detached Uint8Array view and a raw detached ArrayBuffer return null safely.
   const detached = new ArrayBuffer(8);
   const detachedView = new Uint8Array(detached);
   detachedView.fill(0xaa);
   detached.transfer();
   assert.equal(exporter.capture('/swg/screenshots/detached_view.jpg', detachedView), null);
-  assert.throws(
-    () => exporter.capture('/swg/screenshots/detached_buf.jpg', detached),
-    TypeError,
-  );
+  assert.equal(exporter.capture('/swg/screenshots/detached_buf.jpg', detached), null);
   const detachedFs = { onFileWritten: () => 'ok' };
   exporter.attachToUserFs(detachedFs);
   assert.equal(detachedFs.onFileWritten('/swg/screenshots/detached_buf.jpg', detached), 'ok');
@@ -569,7 +564,7 @@ test('createScreenshotExporter validates degenerate options and tolerates absent
   }
 });
 
-test('browser API throws produce zero unhandled rejections and document pre-try URL leak', async (t) => {
+test('browser API throws produce zero unhandled rejections and revoke URLs on createElement throw', async (t) => {
   const tracker = trackUnhandledRejections();
   try {
     await t.test('Blob constructor throw propagates directly and is isolated via attachToUserFs', () => {
@@ -593,9 +588,10 @@ test('browser API throws produce zero unhandled rejections and document pre-try 
       exp.attachToUserFs(userFs);
       assert.equal(userFs.onFileWritten('/swg/screenshots/url2.jpg', new Uint8Array([1])), 'saved');
       assert.equal(exp.getHistory().length, 0);
+      assert.deepEqual(dom.revoked, []);
     });
 
-    await t.test('document.createElement throw leaks the just-created object URL (current HEAD behavior)', async () => {
+    await t.test('document.createElement throw still revokes the just-created object URL', async () => {
       const dom = makeFakeDom({ onCreateElement() { throw new Error('createElement failed'); } });
       const exp = createScreenshotExporter({ document: dom.doc, url: dom.url, Blob: dom.Blob });
       assert.throws(() => exp.capture('/swg/screenshots/el.jpg', new Uint8Array([1])), /createElement failed/);
@@ -607,8 +603,8 @@ test('browser API throws produce zero unhandled rejections and document pre-try 
       assert.equal(dom.blobs.length, 2);
 
       await flushTimers();
-      // createObjectURL runs before try/finally in triggerDownload, so neither URL is revoked.
-      assert.deepEqual(dom.revoked, []);
+      // createObjectURL runs inside try/finally in triggerDownload, so both URLs are revoked.
+      assert.deepEqual(dom.revoked, ['blob:edge/0', 'blob:edge/1']);
     });
 
     await t.test('anchor.click throw revokes URL and is isolated via attachToUserFs', async () => {

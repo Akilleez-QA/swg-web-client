@@ -52,7 +52,14 @@ function toBytes(data) {
   if (ArrayBuffer.isView(data)) {
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }
-  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (data instanceof ArrayBuffer) {
+    if (data.detached) return null;
+    try {
+      return new Uint8Array(data);
+    } catch {
+      return null;
+    }
+  }
   if (typeof SharedArrayBuffer === 'function' && data instanceof SharedArrayBuffer) {
     return new Uint8Array(data);
   }
@@ -65,19 +72,20 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const blob = new BlobCtor([copy], { type: mimeType });
-  const url = urlApi.createObjectURL(blob);
-  const anchor = doc.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener noreferrer';
-  anchor.hidden = true;
-  if (anchor.style) anchor.style.display = 'none';
+  let url;
   try {
+    url = urlApi.createObjectURL(blob);
+    const anchor = doc.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.rel = 'noopener noreferrer';
+    anchor.hidden = true;
+    if (anchor.style) anchor.style.display = 'none';
     // Detached anchor click avoids inserting any DOM overlay over #canvas.
     anchor.click();
     return true;
   } finally {
-    if (typeof urlApi.revokeObjectURL === 'function') {
+    if (url && typeof urlApi.revokeObjectURL === 'function') {
       const timer = setTimeout(() => {
         try { urlApi.revokeObjectURL(url); } catch {}
       }, revokeDelayMs);
