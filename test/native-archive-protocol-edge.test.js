@@ -613,8 +613,8 @@ test('modified-file mid-read detection returns 409 empty body with zero partial 
   let activeHook = null;
   const hookId = 'swg-midread-hook';
   const mockFsUrl = 'data:text/javascript,' + encodeURIComponent(`
-    import { lstat, open as realOpen, readFile } from 'node:fs/promises';
-    export { lstat, readFile };
+    import { lstat, open as realOpen, readFile, realpath } from 'node:fs/promises';
+    export { lstat, readFile, realpath };
     export async function open(path, flags) {
       const fh = await realOpen(path, flags);
       const hook = globalThis.__swgMidReadHook;
