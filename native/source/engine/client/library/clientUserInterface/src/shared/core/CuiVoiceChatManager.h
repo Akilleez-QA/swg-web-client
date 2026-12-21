@@ -16,6 +16,17 @@
 #include <map>
 #include <list>
 #include <vector>
+// wasm64 (LP64) parity: native x64 STLport (MSVC config) has enum { npos = -1 }, equal to a uint32 -1; ours is a 64-bit
+// size_t, so `uint32 pos != s.npos` was always true and substr(pos + 1 wrapped) threw out_of_range for a name without
+// '.'. SWG_NPOS32 is the native 32-bit comparison value (see sharedGame TextManager.cpp).
+#ifndef SWG_NPOS32
+#if defined(__wasm64__)
+#define SWG_NPOS32(S) static_cast<unsigned int>(S::npos)
+#else
+#define SWG_NPOS32(S) S::npos
+#endif
+#endif
+#line 19
 
 class CreatureObject;
 
@@ -46,7 +57,7 @@ public:
 		{
 			//@TODO: the display name really aught to be passed down from the server properly
 			uint32 pos = displayName.find_last_of('.');
-			if(pos != displayName.npos && pos + 1 < displayName.size())
+			if(pos != SWG_NPOS32(std::string) && pos + 1 < displayName.size())
 			{
 				displayName = displayName.substr(pos + 1);
 			}

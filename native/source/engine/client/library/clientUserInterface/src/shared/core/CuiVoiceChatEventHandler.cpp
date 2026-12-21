@@ -10,6 +10,17 @@
 #include "sharedMessageDispatch/Transceiver.h"
 
 #include <sstream>
+// wasm64 (LP64) parity: native x64 STLport (MSVC config) has enum { npos = -1 }, equal to a uint32 -1; ours is a 64-bit
+// size_t, so `uint32 pos != s.npos` was always true and substr(pos + 1 wrapped) threw out_of_range for a name without
+// '.'. SWG_NPOS32 is the native 32-bit comparison value (see sharedGame TextManager.cpp).
+#ifndef SWG_NPOS32
+#if defined(__wasm64__)
+#define SWG_NPOS32(S) static_cast<unsigned int>(S::npos)
+#else
+#define SWG_NPOS32(S) S::npos
+#endif
+#endif
+#line 13
 
 
 namespace CuiVoiceChatEventHandlerNamespace
@@ -72,7 +83,7 @@ namespace VivoxUtils
 		// and ask the server for the proper name if we don't know it already
 		speaker.displayName = participant.sAccount;
 		uint32 pos = speaker.displayName.find_last_of('.');
-		if(pos != speaker.displayName.npos && pos + 1 < speaker.displayName.size())
+		if(pos != SWG_NPOS32(std::string) && pos + 1 < speaker.displayName.size())
 		{
 			speaker.displayName = speaker.displayName.substr(pos + 1);
 		}
