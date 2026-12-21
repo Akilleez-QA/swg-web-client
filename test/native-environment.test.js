@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createNativeApp } from '../lib/native-app.js';
-import { environmentPreset, ENVIRONMENT_TAIL } from '../lib/native-environment.js';
+import { environmentPreset, environmentProfiles, ENVIRONMENT_TAIL } from '../lib/native-environment.js';
 
 const names = [
   'ClientTerrain', 'distanceFogPercent', 'outdoorSkyFillPercent', 'outdoorKeySeparationPercent',
@@ -44,7 +44,7 @@ function gateway(t, { stockOnly = false, flags = 7, extra } = {}) {
   const wasm = join(folder, 'SwgClient.wasm');
   writeFileSync(join(folder, 'SwgClient.mjs'), '');
   writeFileSync(wasm, fixture(flags, extra));
-  writeFileSync(join(folder, 'terrain.cfg'), 'foreign');
+  for (const path of ['terrain.cfg', 'materials.cfg']) writeFileSync(join(folder, path), 'foreign');
   writeFileSync(join(folder, 'client.cfg'), '[SharedFile]\nsearchTree_00_0=stock.tre\n');
   const file = Buffer.alloc(64);
   const pins = (stockOnly ? ['stock'] : ['stock', 'hd']).map((role, priority) => {
@@ -60,7 +60,10 @@ function gateway(t, { stockOnly = false, flags = 7, extra } = {}) {
     const req = { method: 'GET', headers, url: '/native/' + path,
       socket: { localPort: 41121, remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' } };
     const response = {};
-    await route(req, { writeHead(status) { response.status = status; }, end(body) { response.body = String(body); } });
+    await route(req, { writeHead(status, headers) {
+      response.status = status;
+      if (headers['X-SWG-Materials']) response.materials = headers['X-SWG-Materials'];
+    }, end(body) { response.body = String(body); } });
     return response;
   }
   const launch = async () => JSON.parse((await get('config.json')).body);
@@ -97,5 +100,61 @@ test('an older client and a stock-only install never advertise enhanced terrain'
     const { bootId } = await launch();
     assert.equal((await get('archive/manifest', bootId)).status, 200);
     assert.equal((await get('terrain.cfg', bootId)).status, 404);
+  }
+});
+
+const keys = [
+  'remasterBump', 'remasterBrdf', 'remasterLighting', 'sceneRadiance',
+  'farProgramLighting', 'leafTransmission', 'leafContinuity', 'surfaceResponse',
+  'canopyLighting', 'leafProjectedLobe', 'stockMaterialFeatures', 'mipRoughness',
+  'surfaceMaskFiltering', 'masonryIrradiance', 'masonryFilter', 'masonryInteriors',
+  'windowIrradiance', 'signedMasonrySky', 'masonryRelief', 'masonryLedgeGuard',
+  'masonryDistrictTrim', 'masonryDistricts', 'lampEmissionShoulder',
+];
+const shaderParts = ['AK_MASONRY_IRRADIANCE', 'AK_SCENE_RADIANCE', 'float surfaceRoughness(',
+  'vec3 surfaceSpecular(', 'AK_MIP_ROUGHNESS', 'defined(AK_LEAF_CONTINUITY)'];
+const both = (settings = keys, shader = shaderParts.join(' ')) =>
+  Buffer.concat([bytes, Buffer.from([...settings, shader, ''].join('\0'))]);
+
+test('the material option requires all 23 switches and one complete program', () => {
+  const { materials, terrain } = environmentProfiles(both());
+  assert.equal(terrain, environmentPreset(bytes));
+  assert.equal(materials, terrain + keys.map(key => key + '=1\n').join(''));
+  assert.ok(materials.length <= 1024);
+  assert.ok(terrain.endsWith('[NextGen/Materials]\ngroundIrradiance=1\ngroundFilter=1\ngroundFilterMode=4\n'));
+  for (const missing of keys) assert.equal(environmentProfiles(both(keys.filter(k => k !== missing))).materials, null);
+  for (const missing of shaderParts)
+    assert.equal(environmentProfiles(both(keys, shaderParts.filter(k => k !== missing).join(' '))).materials, null);
+  const older = { terrain, materials: null };
+  for (const invalid of [bytes, both(keys, shaderParts.join('\0')), both().subarray(0, -1)])
+    assert.deepEqual(environmentProfiles(invalid), older);
+  assert.deepEqual(environmentProfiles(both().subarray(bytes.length)), { terrain: null, materials: null });
+});
+
+test('the material preset is generated only for this boot and never accepts a cfg from disk', async t => {
+  const { get, launch, state, wasm } = gateway(t, { extra: both() });
+  const { bootId } = await launch();
+  assert.equal((await get('materials.cfg', bootId)).status, 404);
+  assert.equal((await get('archive/manifest', bootId)).status, 200);
+  assert.equal((await get('materials.cfg')).status, 409);
+  assert.equal((await get('cfg/materials.cfg', bootId)).status, 404);
+  const { terrain, materials } = environmentProfiles(both());
+  const replies = await Promise.all(['terrain.cfg', 'materials.cfg'].map(k => get(k, bootId)));
+  assert.deepEqual(replies, [terrain, materials].map(body => ({ status: 200, materials: '1', body })));
+  writeFileSync(wasm, fixture());
+  assert.equal((await get('materials.cfg', bootId)).status, 409);
+  const original = await launch();
+  assert.deepEqual(await get('terrain.cfg', original.bootId), { status: 200, body: terrain });
+  assert.equal((await get('materials.cfg', original.bootId)).status, 404);
+  writeFileSync(wasm, fixture(7, both()));
+  state.edition = 'historical';
+  const stock = await launch();
+  assert.equal((await get('archive/manifest', stock.bootId)).status, 200);
+  assert.equal((await get('materials.cfg', stock.bootId)).status, 404);
+  for (const option of [{ stockOnly: true }, { flags: 3 }]) {
+    const g = gateway(t, { ...option, extra: both() });
+    const id = (await g.launch()).bootId;
+    assert.equal((await g.get('archive/manifest', id)).status, 200);
+    assert.equal((await g.get('materials.cfg', id)).status, 404);
   }
 });

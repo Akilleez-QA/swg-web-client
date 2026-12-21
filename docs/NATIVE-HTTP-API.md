@@ -163,6 +163,24 @@ Always returns `200` with exact 7 non-negative safe integer keys (`Number.isSafe
 
 Reading `udp-stats.json` never touches game selection or rotates `bootId`.
 
+## One-launch graphics settings
+
+`GET /native/terrain.cfg` and `GET /native/materials.cfg` require the
+current `X-SWG-Boot` header, a loaded HD archive catalog and a compatible
+Memory64 client. Both return generated text. Neither endpoint reads a
+same-named file from the game folder.
+
+The terrain response advertises `X-SWG-Materials: 1` when the gateway
+finds all 23 additional material settings and a matching shader. In that
+case the materials endpoint returns the complete terrain profile plus
+lighting, foliage and building settings. Each response fits in 1 KiB.
+The gateway checks the final 4 MiB of the module once per launch. These
+checks identify candidates for testing. They cannot prove which programs
+the GPU will use.
+
+A stale or missing boot ID yields 409. A launch without the required
+features, including Historical Preservation, receives 404.
+
 ## Config Snapshot Endpoint (`/native/cfg/<name>`)
 
 Serves approved loose config files captured into the launch snapshot (`MAX_CFG = 1048576` bytes / 1 MiB per file).
