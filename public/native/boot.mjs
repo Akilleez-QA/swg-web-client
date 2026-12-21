@@ -910,7 +910,7 @@ export async function boot(doc = document) {
         telemetry.setArchiveCount(info.archiveCount);
       }));
       const mode = new URLSearchParams(globalThis.location?.search ?? '').get('opfs');
-      if ((mode === '1' || mode === 'import') && globalThis.navigator?.storage?.getDirectory &&
+      if ((mode === '1' || mode === 'import' || mode === 'fit') && globalThis.navigator?.storage?.getDirectory &&
           typeof Module._swg_archive_opfs_pin === 'function' && typeof Module._swg_archive_opfs_enable === 'function' &&
           catalog.files.some(row => row.sha256)) {
         assertCurrent();
@@ -923,8 +923,13 @@ export async function boot(doc = document) {
             mode, signal: bootSignal, beforeEnable: confirmSelection,
             consent: bytes => globalThis.confirm?.(
               `Cache up to ${(bytes / 1073741824).toFixed(2)} GiB of game archives in this browser? ` +
+              (mode === 'fit' ? 'Files that do not fit will load from the installation. ' : '') +
               'Cancel to play from the installed files.'
             ),
+            onSelection: ({ selected, eligible }) => {
+              if (mode === 'fit' && selected < eligible)
+                notice += ` Cached ${selected} of ${eligible} archives. Others will load from installed files.`;
+            },
             progress: ({ phase, number, total, at, size }) => say(
               `${phase === 'copy' ? 'Copying' : 'Checking'} archive ${number} of ${total} · ${Math.floor(at * 100 / size)}%`
             ),

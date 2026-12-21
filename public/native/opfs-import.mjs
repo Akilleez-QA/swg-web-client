@@ -94,6 +94,8 @@ function verify(handle, row, report) {
   return handle.getSize() === row.bytes && digest.hex() === row.sha256;
 }
 
+const noSpace = () => Object.assign(Error('Insufficient browser storage'), { name: 'QuotaExceededError' });
+
 async function copyOne(dir, storage, request, row, report) {
   const key = 'v1-' + row.sha256;
   let existing;
@@ -106,7 +108,20 @@ async function copyOne(dir, storage, request, row, report) {
     } finally { reader.close(); }
   }
 
-  const part = await dir.getFileHandle(key + '.part', { create: true });
+  const checkRoom = async remaining => {
+    if (!remaining || !storage.estimate) return;
+    const { quota, usage } = await storage.estimate();
+    if (Number.isFinite(quota) && Number.isFinite(usage) && quota - usage < remaining)
+      throw noSpace();
+  };
+  let part;
+  try { part = await dir.getFileHandle(key + '.part'); }
+  catch (error) {
+    if (error?.name !== 'NotFoundError') throw error;
+    // Don't create empty partials for entries that cannot fit.
+    await checkRoom(row.bytes);
+    part = await dir.getFileHandle(key + '.part', { create: true });
+  }
   if (typeof part.move !== 'function') throw Error('Atomic archive rename unavailable');
   const writer = await part.createSyncAccessHandle();
   try {
@@ -116,11 +131,7 @@ async function copyOne(dir, storage, request, row, report) {
       writer.truncate(0);
       at = 0;
     }
-    if (at < row.bytes && storage.estimate) {
-      const { quota, usage } = await storage.estimate();
-      if (Number.isFinite(quota) && Number.isFinite(usage) && quota - usage < row.bytes - at)
-        throw Error('Insufficient browser storage');
-    }
+    await checkRoom(row.bytes - at);
     while (at < row.bytes) {
       const chunk = await fetchChunk(request, row, at, Math.min(at + RANGE, row.bytes));
       for (let used = 0; used < chunk.length;) {
@@ -141,20 +152,28 @@ async function copyOne(dir, storage, request, row, report) {
   await part.move(key);
 }
 
-// The gateway serves only the current selection. Abort on its first failure.
-// Already published digests can be reused on the next boot.
-export async function importArchives(files, storage, request, progress = () => {}) {
+// Only the optional fit mode may skip storage failures. A changed selection,
+// an invalid response or an integrity error still stops the entire import.
+export async function importArchives(files, storage, request, progress = () => {}, { fit = false, verified } = {}) {
   const rows = eligible(files);
   if (!rows.length) return 0;
   const root = await storage.getDirectory();
   const dir = await root.getDirectoryHandle('swg-archives', { create: true });
   const seen = new Set();
   const unique = rows.filter(r => !seen.has(r.sha256) && seen.add(r.sha256));
+  const ready = [];
   for (const [i, row] of unique.entries()) {
-    await copyOne(dir, storage, request, row, (phase, at) =>
-      progress({ phase, number: i + 1, total: unique.length, at, size: row.bytes }));
+    try {
+      await copyOne(dir, storage, request, row, (phase, at) =>
+        progress({ phase, number: i + 1, total: unique.length, at, size: row.bytes }));
+    } catch (error) {
+      if (fit !== true || error?.name !== 'QuotaExceededError') throw error;
+      continue;
+    }
+    ready.push(row.sha256);
   }
-  return unique.length;
+  verified?.(ready.slice());
+  return ready.length;
 }
 
 if (typeof DedicatedWorkerGlobalScope === 'function' && globalThis instanceof DedicatedWorkerGlobalScope &&
@@ -168,20 +187,23 @@ if (typeof DedicatedWorkerGlobalScope === 'function' && globalThis instanceof De
       globalThis.postMessage({ type: 'progress', ...info });
     };
     try {
-      const copy = () => importArchives(data, navigator.storage, globalThis.fetch.bind(globalThis), progress);
+      const fit = data?.mode === 'fit';
+      let verified;
+      const copy = () => importArchives(fit ? data.rows : data, navigator.storage,
+        globalThis.fetch.bind(globalThis), progress, { fit, verified: values => { verified = values; } });
       // Keep a second tab from reopening a closed part before publication.
       await navigator.locks.request('native-archive-import-v1', { ifAvailable: true }, async lock => {
         if (!lock) throw Error('Archive import busy');
         await copy();
       });
-      globalThis.postMessage({ type: 'ready' });
+      globalThis.postMessage({ type: 'ready', verified });
     } catch {
       globalThis.postMessage({ type: 'error' });
     }
   }, { once: true });
 }
 
-function importInWorker(rows, signal, progress, WorkerClass) {
+function importInWorker(rows, signal, progress, WorkerClass, fit) {
   return new Promise((resolve, reject) => {
     const worker = new WorkerClass(import.meta.url, { type: 'module', name: WORKER });
     let timer, settled = false;
@@ -191,7 +213,7 @@ function importInWorker(rows, signal, progress, WorkerClass) {
       clearTimeout(timer);
       signal?.removeEventListener('abort', fail);
       worker.terminate();
-      if (ok) resolve();
+      if (ok) resolve(ok);
       else reject(Error('Archive copy interrupted'));
     };
     const fail = () => finish(false);
@@ -203,7 +225,15 @@ function importInWorker(rows, signal, progress, WorkerClass) {
       worker.onerror = worker.onmessageerror = fail;
       worker.onmessage = ({ data }) => {
         if (settled) return;
-        if (data?.type === 'ready') return finish(true);
+        if (data?.type === 'ready') {
+          if (!fit) return finish(rows);
+          const hashes = data.verified;
+          if (!Array.isArray(hashes) || hashes.length > rows.length) return fail();
+          const expected = new Set(rows.map(row => row.sha256));
+          const active = new Set(hashes);
+          if (active.size !== hashes.length || [...active].some(hash => !expected.has(hash))) return fail();
+          return finish(rows.filter(row => active.has(row.sha256)));
+        }
         if (data?.type !== 'progress' || !['copy', 'verify'].includes(data.phase) ||
             ![data.number, data.total, data.at, data.size].every(Number.isSafeInteger) ||
             data.number < 1 || data.number > data.total || data.total > rows.length ||
@@ -214,7 +244,7 @@ function importInWorker(rows, signal, progress, WorkerClass) {
       signal?.addEventListener('abort', fail, { once: true });
       if (signal?.aborted) return fail();
       watch();
-      worker.postMessage(rows);
+      worker.postMessage(fit ? { mode: 'fit', rows } : rows);
     } catch { fail(); }
   });
 }
@@ -244,20 +274,24 @@ function enableReader(m, rows) {
 // A true result means the reader was started. Individual missing or evicted
 // copies still fall back to the existing local Range adapter inside the VFS.
 export async function attachArchiveCache(m, files, {
-  mode, signal, progress, beforeEnable, consent, WorkerClass = globalThis.Worker,
+  mode, signal, progress, beforeEnable, consent, onSelection, WorkerClass = globalThis.Worker,
 } = {}) {
-  if ((mode !== '1' && mode !== 'import') || signal?.aborted ||
+  if ((mode !== '1' && mode !== 'import' && mode !== 'fit') || signal?.aborted ||
       typeof m?._swg_archive_opfs_pin !== 'function' || typeof m?._swg_archive_opfs_enable !== 'function')
     return false;
   const rows = eligible(files);
   if (!rows.length) return false;
-  if (mode === 'import') {
+  let selected = rows;
+  if (mode === 'import' || mode === 'fit') {
     const sizes = new Map(rows.map(r => [r.sha256, r.bytes]));
     const bytes = [...sizes.values()].reduce((sum, n) => sum + n, 0);
     if (!WorkerClass || consent?.(bytes) !== true) return false;
-    await importInWorker(rows, signal, progress, WorkerClass);
+    selected = await importInWorker(rows, signal, progress, WorkerClass, mode === 'fit');
   }
   if (signal?.aborted) return false;
   await beforeEnable?.();
-  return !signal?.aborted && enableReader(m, rows);
+  if (signal?.aborted) return false;
+  const enabled = selected.length > 0 && enableReader(m, selected);
+  onSelection?.({ eligible: rows.length, selected: enabled ? selected.length : 0 });
+  return enabled;
 }

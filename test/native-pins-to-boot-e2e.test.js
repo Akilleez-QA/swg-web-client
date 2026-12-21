@@ -812,3 +812,82 @@ test('Memory64 cache pins preserve catalog indices across heap growth, cancellat
   assert.equal(freed, 3);
   assert.equal(writes.length, 6);
 });
+
+test('fit skips over-budget archives, resumes partials and reuses verified copies without a fresh quota', async () => {
+  const store = browserStore();
+  const files = [100, 200, 80, 42].map((size, i) => {
+    const source = archiveSource(Buffer.alloc(size, 8 + i));
+    source.row.id = String(i).repeat(32);
+    source.row.name = 'disk' + i + '.tre';
+    return source;
+  });
+  store.files.set(files[1].key, Buffer.alloc(200, 9));
+  store.files.set(files[2].key + '.part', Buffer.alloc(60, 10));
+  store.storage.estimate = async () => ({
+    quota: 322, usage: [...store.files.values()].reduce((s, f) => s + f.length, 0),
+  });
+  const seen = [], rows = files.map(f => f.row);
+  const request = (url, opts) => {
+    const file = files.find(f => url.endsWith('/' + f.row.id));
+    seen.push([file.row.name, opts.headers.Range]);
+    return file.request(url, opts);
+  };
+  let ready;
+  const options = { fit: true, verified: hashes => { ready = hashes; } };
+  assert.equal(await importArchives(rows, store.storage, request, undefined, options), 3);
+  assert.deepEqual(seen, [['disk2.tre', 'bytes=60-79'], ['disk3.tre', 'bytes=0-41']]);
+  assert.deepEqual(ready, rows.slice(1).map(row => row.sha256));
+  assert.equal(store.active.size, 0);
+  assert.equal(store.files.size, 3);
+  assert.equal(await importArchives(rows, store.storage, assert.fail, undefined, options), 3);
+  await assert.rejects(importArchives(rows, store.storage, assert.fail), /Insufficient/);
+  assert.equal(store.files.size, 3);
+  // A wrong digest is never downgraded to a capacity issue.
+  const other = browserStore();
+  const wrong = { ...rows[0], sha256: '0'.repeat(64) };
+  await assert.rejects(importArchives([wrong], other.storage, request, undefined,
+    { fit: true, verified: assert.fail }), /did not match/);
+  assert.deepEqual(other.published, []);
+  assert.equal(other.active.size, 0);
+});
+
+test('fit preserves native slots, requires consent and rejects unauthenticated worker selections', async () => {
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  const files = [a, undefined, b, a].map((sha256, i) => ({
+    id: String(i).repeat(32), name: 'archive' + i + '.tre', bytes: 512, sha256,
+  }));
+  const calls = [], selection = [];
+  const m = {
+    HEAPU8: new Uint8Array(100), _malloc: () => 1n, _free() {},
+    _swg_archive_opfs_pin(i) { calls.push(i); return 1; },
+    _swg_archive_opfs_enable() { calls.push('start'); return 1; },
+  };
+  let reply, end = 0;
+  class Worker {
+    postMessage({ mode, rows }) {
+      assert.equal(mode, 'fit');
+      assert.deepEqual(rows.map(r => r.index), [0, 2, 3]);
+      this.onmessage({ data: { type: 'ready', verified: reply } });
+    }
+    terminate() { end++; }
+  }
+  const opts = { mode: 'fit', WorkerClass: Worker, onSelection: s => selection.push(s) };
+  assert.equal(await attachArchiveCache(m, files, opts), false);
+  assert.equal(end, 0);
+  opts.consent = bytes => bytes === 1024;
+  for (reply of [null, undefined, [a, a], [a, 'X'], { 0: b }, [b, , a]]) {
+    await assert.rejects(attachArchiveCache(m, files, opts), /interrupted/);
+  }
+  assert.equal(end, 6);
+  reply = [];
+  assert.equal(await attachArchiveCache(m, files, opts), false);
+  assert.deepEqual(calls, []);
+  reply = [a];
+  assert.equal(await attachArchiveCache(m, files, opts), true);
+  assert.deepEqual(calls, [0, 3, 'start']);
+  assert.deepEqual(selection, [{ eligible: 3, selected: 0 }, { eligible: 3, selected: 2 }]);
+  const ctl = new AbortController();
+  assert.equal(await attachArchiveCache(m, files, { ...opts, signal: ctl.signal,
+    beforeEnable: () => ctl.abort() }), false);
+  assert.deepEqual(calls, [0, 3, 'start']);
+});

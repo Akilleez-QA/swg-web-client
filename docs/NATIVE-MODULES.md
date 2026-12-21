@@ -59,6 +59,12 @@ can opt in to a second copy in browser storage. Open `/native/?opfs=import` and 
 storage estimate to copy the selected edition. Each file resumes from its partial length.
 The worker reads back the entire copy and checks its digest before publishing it under
 `swg-archives/v1-<digest>`. Cancel or reload to play without starting a new import.
+If browser storage is limited, open `/native/?opfs=fit` and confirm the estimate. This tries
+archives in catalog order. When a file exceeds the space available, the worker continues
+to smaller files and existing copies. It checks each completed file before enabling its
+original mount slot. A partial copy stays available for a later retry. An integrity failure
+or change of installation cancels the import for this launch.
+
 Use `/native/?opfs=1` to open previously verified copies without copying or rescanning.
 Missing and evicted files still use local Range reads. A new digest requires a new import.
 Origin storage can retain older copies until cleared. Clearing site data also removes saved
