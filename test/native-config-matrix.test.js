@@ -221,6 +221,10 @@ test('full edition x present x archives matrix maintains config.json and status.
 
         const expectedCfgs = edition === 'hd' ? [...CFG_NAMES] : [...STOCK_CFG_NAMES];
         const expectedArgs = edition === 'hd' ? [...NATIVE_ARGS, '@nextgen.cfg'] : [...NATIVE_ARGS_HISTORICAL];
+        if (edition === 'historical' && withPins) {
+          expectedCfgs.push('historical.cfg');
+          expectedArgs.push('@historical.cfg');
+        }
         assertReadyParity(cfgRes.json, statusRes.json, {
           edition,
           entry: 'CustomEntry.mjs',
@@ -248,8 +252,8 @@ test('non-hd edition values normalize to historical for config, args, namespace,
       edition: 'historical',
       entry: 'SwgClient.mjs',
       present: 'canvas',
-      cfgs: [...STOCK_CFG_NAMES],
-      args: [...NATIVE_ARGS_HISTORICAL],
+      cfgs: [...STOCK_CFG_NAMES, 'historical.cfg'],
+      args: [...NATIVE_ARGS_HISTORICAL, '@historical.cfg'],
       profileNamespace: nsHist,
       archives: true,
     });
@@ -278,7 +282,8 @@ test('leave-one-in and leave-one-out matrix covers every cfg in STOCK_CFG_NAMES 
         const expectedCfgs = (edition === 'hd' ? CFG_NAMES : STOCK_CFG_NAMES).filter(n => tc.present.includes(n));
         const expectedArgs = edition === 'hd'
           ? (tc.present.includes('nextgen.cfg') ? [...NATIVE_ARGS, '@nextgen.cfg'] : [...NATIVE_ARGS])
-          : [...NATIVE_ARGS_HISTORICAL];
+          : [...NATIVE_ARGS_HISTORICAL, '@historical.cfg'];
+        if (edition === 'historical') expectedCfgs.push('historical.cfg');
 
         const cfg = await h.getJson('config.json');
         const status = await h.getJson('status.json');
@@ -292,6 +297,11 @@ test('leave-one-in and leave-one-out matrix covers every cfg in STOCK_CFG_NAMES 
           archives: true,
         });
 
+        const generated = await h.request('cfg/historical.cfg', { 'X-SWG-Boot': cfg.json.bootId });
+        if (edition === 'historical') {
+          assert.equal(generated.status, 200);
+          assert.equal(generated.body, '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0_client.toc\n');
+        } else assert.equal(generated.status, 404);
         for (const name of CFG_NAMES) {
           const res = await h.request(`cfg/${name}`, { 'X-SWG-Boot': cfg.json.bootId });
           if (expectedCfgs.includes(name)) {
@@ -363,9 +373,9 @@ test('@nextgen.cfg inclusion rules depend strictly on hd edition and valid regul
   writeFileSync(join(ws.gameDir, 'nextgen.cfg'), '[NextGen]\n');
   h.state.edition = 'historical';
   const hist = (await h.getJson('config.json')).json;
-  assert.deepEqual(hist.cfgs, []);
-  assert.deepEqual(hist.args, NATIVE_ARGS_HISTORICAL);
-  assert.deepEqual((await h.getJson('status.json')).json.args, NATIVE_ARGS_HISTORICAL);
+  assert.deepEqual(hist.cfgs, ['historical.cfg']);
+  assert.deepEqual(hist.args, [...NATIVE_ARGS_HISTORICAL, '@historical.cfg']);
+  assert.deepEqual((await h.getJson('status.json')).json.args, [...NATIVE_ARGS_HISTORICAL, '@historical.cfg']);
 });
 
 test('non-regular or oversized stock cfg is omitted while regular siblings remain served', async t => {
@@ -385,8 +395,8 @@ test('non-regular or oversized stock cfg is omitted while regular siblings remai
     edition: 'historical',
     entry: 'SwgClient.mjs',
     present: 'canvas',
-    cfgs: ['client.cfg', 'login.cfg', 'live.cfg'],
-    args: NATIVE_ARGS_HISTORICAL,
+    cfgs: ['client.cfg', 'login.cfg', 'live.cfg', 'historical.cfg'],
+    args: [...NATIVE_ARGS_HISTORICAL, '@historical.cfg'],
     profileNamespace: expectedNamespace(ws.gameDir, 'historical'),
     archives: true,
   });

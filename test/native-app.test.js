@@ -130,7 +130,7 @@ test('config names the allowed cfgs, the launcher arguments and the same-origin 
   assert.equal(config.profileNamespace.includes(f.root), false);
   assert.match(config.bootId, /^[a-f0-9]{32}$/);
   assert.deepEqual(config, { ready: true, bootId: config.bootId, edition: 'historical', entry: 'SwgClient.mjs', present: 'draw',
-    cfgs: ['client.cfg'], args: ['--'],
+    cfgs: ['client.cfg', 'historical.cfg'], args: ['--', '@historical.cfg'],
     profileNamespace: config.profileNamespace,
     udp: `ws://127.0.0.1:${port}/udp`, archives: true });
   state.ready = false;
@@ -144,10 +144,13 @@ test('historical edition isolates HD cfgs while hd edition includes them', async
   writeFileSync(join(f.game, 'nextgen.cfg'), '[NextGen]\n');
   const { get, state } = await start(t, { native: { appDir: f.app }, folder: f.game, edition: 'historical' });
   const histCfg = await (await get('/native/config.json')).json();
-  assert.deepEqual(histCfg.cfgs, ['client.cfg']);
-  assert.deepEqual(histCfg.args, ['--']);
+  assert.deepEqual(histCfg.cfgs, ['client.cfg', 'historical.cfg']);
+  assert.deepEqual(histCfg.args, ['--', '@historical.cfg']);
   assert.match(histCfg.profileNamespace, /^swg-v1-historical-[0-9a-f]{12}$/);
   assert.equal(histCfg.profileNamespace.includes(f.root), false);
+  const generated = await get('/native/cfg/historical.cfg');
+  assert.equal(generated.status, 200);
+  assert.equal(await generated.text(), '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0_client.toc\n');
   assert.equal((await get('/native/cfg/custom.cfg')).status, 404);
   assert.equal((await get('/native/cfg/remaster_gfx.cfg')).status, 404);
   assert.equal((await get('/native/cfg/nextgen.cfg')).status, 404);
@@ -158,6 +161,7 @@ test('historical edition isolates HD cfgs while hd edition includes them', async
   assert.match(hdCfg.profileNamespace, /^swg-v1-hd-[0-9a-f]{12}$/);
   assert.notEqual(hdCfg.profileNamespace, histCfg.profileNamespace);
   assert.equal(hdCfg.profileNamespace.includes(f.root), false);
+  assert.equal((await get('/native/cfg/historical.cfg')).status, 404);
   assert.equal((await get('/native/cfg/custom.cfg')).status, 200);
   assert.equal((await get('/native/cfg/remaster_gfx.cfg')).status, 200);
   assert.equal((await get('/native/cfg/nextgen.cfg')).status, 200);
@@ -187,7 +191,7 @@ test('symlinked cfgs and archives are refused', async t => {
   symlinkSync(join(f.game, 'secret.txt'), join(f.game, 'user.cfg'));
   const { get } = await start(t, { native: { appDir: f.app }, folder: f.game });
   assert.equal((await get('/native/cfg/user.cfg')).status, 404);
-  assert.deepEqual((await (await get('/native/config.json')).json()).cfgs, ['client.cfg']);
+  assert.deepEqual((await (await get('/native/config.json')).json()).cfgs, ['client.cfg', 'historical.cfg']);
 });
 
 test('archive manifest and byte ranges match a synthetic archive', async t => {

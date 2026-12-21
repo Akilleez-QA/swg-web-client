@@ -79,3 +79,20 @@ test('the optional HD nextgen argument comes from the same cfg snapshot', async 
   const c = await launch();
   assert.ok(!c.cfgs.includes('nextgen.cfg') && !c.args.includes('@nextgen.cfg'));
 });
+
+test('a Historical launch synthesizes stock mounts without serving raw overrides', async t => {
+  const { folder, launch, get, state } = setup(t);
+  state.edition = 'historical';
+  writeFileSync(join(folder, 'historical.cfg'), 'ignored');
+  writeFileSync(join(folder, 'custom.cfg'), '[SharedFile]\nsearchTree_00_9=more.tre\n');
+  writeFileSync(join(folder, 'remaster_gfx.cfg'), '[ClientGraphics]\nwindowed=1\n');
+  const { bootId, args, cfgs } = await launch();
+  assert.deepEqual(args, ['--', '@historical.cfg']);
+  assert.deepEqual(cfgs, ['historical.cfg']);
+  const generated = await get('cfg/historical.cfg', bootId);
+  assert.equal(generated.body, '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0.toc\n[ClientGraphics]\nwindowed=1\n');
+  for (const file of ['custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'])
+    assert.equal((await get('cfg/' + file, bootId)).status, 404);
+  state.edition = 'hd';
+  assert.equal((await get('cfg/historical.cfg', (await launch()).bootId)).status, 404);
+});

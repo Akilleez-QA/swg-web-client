@@ -157,7 +157,9 @@ export function checkLaunch(config) {
   const hd = edition === 'hd';
   const allowed = ['client.cfg', 'login.cfg', 'live.cfg', 'preload.cfg', 'options.cfg', 'user.cfg'];
   if (hd) allowed.push('custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg');
+  else allowed.push('historical.cfg');
   const expected = hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'];
+  if (!hd && Array.isArray(cfgs) && cfgs.includes('historical.cfg')) expected.push('@historical.cfg');
   if (hd && Array.isArray(cfgs) && cfgs.includes('nextgen.cfg')) expected.push('@nextgen.cfg');
   if (!config?.ready || !/^[0-9a-f]{32}$/.test(config.bootId) || (!hd && edition !== 'historical') ||
       !new RegExp('^swg-v1-' + edition + '-[0-9a-f]{12}$').test(profileNamespace) ||
