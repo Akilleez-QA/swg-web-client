@@ -18,6 +18,17 @@ export SWG_SRC_TREE=$tree; fail=0
 source ./flags.sh
 ONLY=""; [ -n "$W" ] && ONLY=${SWG_ONLY_LIBS:-}
 want() { [ -z "$ONLY" ] || [[ " $ONLY " == *" $1 "* ]]; }
+# SWG_REPUBLISH=1 (wasm64): the archives in build64/lib were built from this same tree by the last build-all and are
+# unchanged since (build64/lib/.built: tree + archive shas); skip compiling and rerun only the gates and publish.
+# Used after a gate needed a board-justified RATCHET_ACCEPT. Anything else fails.
+REPUB=0
+if [ -n "$W" ] && [ "${SWG_REPUBLISH:-0}" = 1 ]; then
+  [ -z "$ONLY" ] && [ "$(head -1 $SWG_BLD/lib/.built 2>/dev/null)" = "tree=$tree" ] && \
+    [ "$(tail -n +2 $SWG_BLD/lib/.built)" = "$( (cd $SWG_BLD/lib && sha256sum *.a; sha256sum < $SWG_STLPORT_LIB) )" ] || \
+    { echo "republish: build64/lib is not the unchanged build of $tree; not publishing"; exit 1; }
+  REPUB=1; echo "republish: reusing build64/lib built from $(basename $tree)"
+fi
+if [ $REPUB = 0 ]; then
 [ -n "$W" ] && want stlport && { bash stlport/build.sh || fail=1; }
 for l in sharedCollision sharedCommandParser sharedCompression sharedDebug sharedFile sharedFoundation sharedFractal sharedGame sharedImage sharedInputMap sharedIoWin sharedLog sharedMath sharedMemoryManager sharedMessageDispatch sharedNetwork sharedNetworkMessages sharedObject sharedPathfinding sharedRandom sharedRegex sharedRemoteDebugServer sharedSkillSystem sharedSwitcher sharedSynchronization sharedTemplate sharedTemplateDefinition sharedThread sharedUtility sharedXml; do want $l || continue; ./build.sh $l shared || fail=1; done
 for l in archive crypto fileInterface localization localizationArchive unicode unicodeArchive; do want $l || continue; ./build.sh $l ours || fail=1; done
@@ -29,7 +40,9 @@ want swgClientUserInterface && { ./build.sh swgClientUserInterface game-client |
 for l in ui lcdui_src blat194 libEverQuestTCG vivoxSharedWrapper; do want $l || continue; ./build.sh $l 3rd || fail=1; done
 fi
 want clientAudio && { bash replacement/clientAudio/build-wasm.sh || fail=1; }
+fi
 [ $fail = 0 ] || { echo "build failures; not publishing"; exit 1; }
+[ -n "$W" ] && [ $REPUB = 0 ] && [ -z "$ONLY" ] && { echo "tree=$tree"; (cd $SWG_BLD/lib && sha256sum *.a; sha256sum < $SWG_STLPORT_LIB); } > $SWG_BLD/lib/.built
 partial=""
 if [ -n "$ONLY" ]; then
   prev=$(readlink -f build/current$W); partial="partial: rebuilt [$ONLY]; others identical to $(basename $prev)"
@@ -40,7 +53,8 @@ if [ -n "$ONLY" ]; then
 fi
 gate="format gate: skipped (SWG_FORMAT_GATE=0)"
 if [ -n "$W" ] && [ "${SWG_FORMAT_GATE:-1}" != 0 ]; then
-  ./check-format64.sh "$tree" || { echo "format gate failed; not publishing"; exit 1; }; gate="format gate: passed"
+  if [ $REPUB = 1 ] && [ -f "$SWG_BLD/lib/.format-pass" ] && [ "$(cat $SWG_BLD/lib/.format-pass)" = "$tree" ]; then gate="format gate: passed (this tree, earlier run)"
+  else ./check-format64.sh "$tree" || { echo "format gate failed; not publishing"; exit 1; }; gate="format gate: passed"; echo "$tree" > $SWG_BLD/lib/.format-pass; fi
 fi
 # P17 parity ratchet (wasm64 only): census the frozen tree once the build and format gate have passed. Recorded in
 # BUILDINFO; it blocks publishing only with SWG_PARITY_GATE=1 (exit 2 = a census generator is missing or failed).

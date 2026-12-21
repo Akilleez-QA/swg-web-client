@@ -21,6 +21,17 @@
 
 #include <map>
 #include <vector>
+// wasm64 (LP64) parity: native x64 builds STLport 4.5.3 with MSVC, whose config (stl_msvc.h, _MSC_VER >= 1310) sets
+// _STLP_STATIC_CONST_INIT_BUG, so basic_string::npos is enum { npos = -1 } and compares equal to a 32-bit unsigned -1.
+// Our STLport (clang) has static const size_t npos = 2^64-1: a 32-bit unsigned index never equals it, filterText then
+// called checkText(-1, ...) -> substr out_of_range -> abort on the first persistent message (online connect crash,
+// 21 Dec 2026), and getAppropriateWord wrote text[0xFFFFFFFF + i]. SWG_NPOS32 is the native 32-bit comparison value.
+#if defined(__wasm64__)
+#define SWG_NPOS32(S) static_cast<unsigned int>(S::npos)
+#else
+#define SWG_NPOS32(S) S::npos
+#endif
+#line 24
 
 // ============================================================================
 //
@@ -139,7 +150,7 @@ void TextManagerNamespace::getAppropriateWord(Unicode::String &text)
 
 					unsigned int index = lowerText.find(cussWord, findStartPosition);
 
-					if (index != Unicode::String::npos)
+					if (index != SWG_NPOS32(Unicode::String))
 					{
 						findStartPosition = index;
 
@@ -309,12 +320,12 @@ Unicode::String TextManager::filterText(Unicode::String const &text)
 		{
 			Unicode::unicode_char_t const character = (*iterText);
 
-			if (   (static_cast<unsigned>(startIndex) == Unicode::String::npos)
+			if (   (static_cast<unsigned>(startIndex) == SWG_NPOS32(Unicode::String))
 			    && isAlpha(character))
 			{
 				startIndex = currentIndex;
 			}
-			else if (   (static_cast<unsigned>(startIndex) != Unicode::String::npos)
+			else if (   (static_cast<unsigned>(startIndex) != SWG_NPOS32(Unicode::String))
 				     && !isAlpha(character))
 			{
 				checkText(result, startIndex, currentIndex);
@@ -327,7 +338,7 @@ Unicode::String TextManager::filterText(Unicode::String const &text)
 
 		// Possibly check the last word
 
-		if (static_cast<unsigned>(startIndex) != Unicode::String::npos)
+		if (static_cast<unsigned>(startIndex) != SWG_NPOS32(Unicode::String))
 		{
 			checkText(result, startIndex, currentIndex);
 		}
@@ -346,12 +357,12 @@ Unicode::String TextManager::filterText(Unicode::String const &text)
 		{
 			Unicode::unicode_char_t const character = (*iterText);
 
-			if (   (static_cast<unsigned>(startIndex) == Unicode::String::npos)
+			if (   (static_cast<unsigned>(startIndex) == SWG_NPOS32(Unicode::String))
 			    && character != static_cast<Unicode::unicode_char_t>(' '))
 			{
 				startIndex = currentIndex;
 			}
-			else if (   (static_cast<unsigned>(startIndex) != Unicode::String::npos)
+			else if (   (static_cast<unsigned>(startIndex) != SWG_NPOS32(Unicode::String))
 			         && character == static_cast<Unicode::unicode_char_t>(' '))
 			{
 				checkText(result, startIndex, currentIndex);
@@ -364,7 +375,7 @@ Unicode::String TextManager::filterText(Unicode::String const &text)
 
 		// Possibly check the last word
 
-		if (static_cast<unsigned>(startIndex) != Unicode::String::npos)
+		if (static_cast<unsigned>(startIndex) != SWG_NPOS32(Unicode::String))
 		{
 			checkText(result, startIndex, currentIndex);
 		}

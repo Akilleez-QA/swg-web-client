@@ -16,6 +16,15 @@
 #include <map>
 #include <cstdio>
 #include <cstdarg>
+// wasm64 (LP64) parity: native x64 STLport (MSVC config, _STLP_STATIC_CONST_INIT_BUG) has enum { npos = -1 }, so a
+// uint32 index holding find()'s truncated npos compares equal to it; on wasm64 npos is 2^64-1 and never does (the loops
+// below would substr past the end). SWG_NPOS32 is the native 32-bit comparison value. See sharedGame TextManager.cpp.
+#if defined(__wasm64__)
+#define SWG_NPOS32(S) static_cast<unsigned int>(S::npos)
+#else
+#define SWG_NPOS32(S) S::npos
+#endif
+#line 19
 
 // ----------------------------------------------------------------------
 
@@ -153,7 +162,7 @@ uint32 RemoteDebug::registerStream(const std::string& streamName)
 	//look for subchannels with a double backslash
 	uint32 baseIndex = 0;
 	uint32 restIndex = streamName.find('\\');
-	while(restIndex != std::string::npos)
+	while(restIndex != SWG_NPOS32(std::string))
 	{
 		//pass the '\'
 		++restIndex;
@@ -181,7 +190,7 @@ uint32 RemoteDebug::registerStream(const std::string& streamName)
 		uint32 oldRestIndex = restIndex;
 		baseIndex = restIndex;
 		restIndex = rest.find('\\');
-		if (restIndex != std::string::npos)
+		if (restIndex != SWG_NPOS32(std::string))
 			restIndex += oldRestIndex;
 	}
 	//no more sub channels, add this channel
@@ -209,7 +218,7 @@ uint32 RemoteDebug::registerStaticView(const std::string& channelName)
 	//look for subchannels with a double backslash
 	uint32 baseIndex = 0;
 	uint32 restIndex = channelName.find('\\');
-	while(restIndex != std::string::npos)
+	while(restIndex != SWG_NPOS32(std::string))
 	{
 		//pass the '\'
 		++restIndex;
@@ -237,7 +246,7 @@ uint32 RemoteDebug::registerStaticView(const std::string& channelName)
 		uint32 oldRestIndex = restIndex;
 		baseIndex = restIndex;
 		restIndex = rest.find('\\');
-		if (restIndex != std::string::npos)
+		if (restIndex != SWG_NPOS32(std::string))
 			restIndex += oldRestIndex;
 	}
 		//no more sub channels, add this channel
@@ -362,7 +371,7 @@ uint32 RemoteDebug::registerVariable(const char* variableName, void *memLoc, VAR
 	//look for subchannels with a double backslash
 	uint32 baseIndex = 0;
 	uint32 restIndex = variable.find('\\');
-	while(restIndex != std::string::npos)
+	while(restIndex != SWG_NPOS32(std::string))
 	{
 		//pass the '\'
 		++restIndex;
@@ -381,7 +390,7 @@ uint32 RemoteDebug::registerVariable(const char* variableName, void *memLoc, VAR
 		uint32 oldRestIndex = restIndex;
 		baseIndex = restIndex;
 		restIndex = rest.find('\\');
-		if (restIndex != std::string::npos)
+		if (restIndex != SWG_NPOS32(std::string))
 			restIndex += oldRestIndex;
 	}
 	//don't register duplicates

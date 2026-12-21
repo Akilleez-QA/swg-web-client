@@ -1,3 +1,4 @@
+#define SWG_CRT_C99_SNPRINTF 1  // platform emulation written for C99 snprintf results (win32api/WasmCrtSnprintf.h)
 // ======================================================================
 //
 // Win32Gdi.cpp  (Win32 emulation layer, gdi32 subset; author: gap-audit worker, 2026-12-21)

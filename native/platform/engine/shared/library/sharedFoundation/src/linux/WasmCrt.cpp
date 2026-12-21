@@ -1,3 +1,4 @@
+#define SWG_CRT_C99_SNPRINTF 1  // platform emulation written for C99 snprintf results (win32api/WasmCrtSnprintf.h)
 // ======================================================================
 // WasmCrt.cpp - MSVC CRT functions with MSVC x64 semantics (win32 worker).
 // ======================================================================
@@ -298,9 +299,12 @@ extern "C" int _vsnprintf(char *buffer, size_t count, const char *format, va_lis
 	char *const temp = static_cast<char *>(malloc(static_cast<size_t>(needed) + 1));
 	if (!temp)
 		return -1;
-	vsnprintf(temp, static_cast<size_t>(needed) + 1, format, args);
-	memcpy(buffer, temp, count);
+	int const written = vsnprintf(temp, static_cast<size_t>(needed) + 1, format, args);
+	if (written >= 0 && count)
+		memcpy(buffer, temp, count);
 	free(temp);
+	if (written < 0)
+		return -1;
 	return static_cast<size_t>(needed) == count ? needed : -1;
 }
 

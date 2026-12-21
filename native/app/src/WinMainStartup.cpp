@@ -39,7 +39,9 @@ namespace
 				++backslashes;
 			else if (*p == '"')
 			{
-				out.append(backslashes * 2 + 1, '\\');
+				// the n backslashes are already in out: n more plus one make 2n+1, which the CRT reads back as n
+				// backslashes and a literal quote
+				out.append(backslashes + 1, '\\');
 				out += '"';
 				backslashes = 0;
 				continue;

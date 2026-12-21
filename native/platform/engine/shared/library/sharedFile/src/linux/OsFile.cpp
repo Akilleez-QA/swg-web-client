@@ -1,3 +1,4 @@
+#define SWG_CRT_C99_SNPRINTF 1  // platform emulation written for C99 snprintf results (win32api/WasmCrtSnprintf.h)
 // Single-binary client: replace src/linux/OsFile.cpp only. Native TreeFile,
 // SearchTOC, SearchTree, FileStreamer, compression and member cursors remain.
 // Native win32/OsFile.cpp includes FirstSharedFile.h: FATAL/WARNING (sharedFoundation Fatal.h) and the engine allocator.

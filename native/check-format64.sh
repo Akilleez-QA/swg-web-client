@@ -9,6 +9,11 @@
 #    (format64-guarded.txt: the files with wasm64 format fixes) unless listed in format64-allow.txt: -Wformat as an
 #    error, wasm64 only, for the touched files. Output: build64/format-gate/{warnings.txt,mismatch.txt,guarded.txt}.
 # 5. Fails on any -Wabsolute-value warning in any TU (abs-family overload/type mismatch; build64/format-gate/absval.txt).
+# 6. Fails on any 32-bit (or narrower) value compared with the 64-bit all-ones constant (npos / size_t(-1)) in any TU
+#    (-Wtautological-constant-out-of-range-compare; build64/format-gate/npos32.txt). Native x64 STLport (MSVC config,
+#    _STLP_STATIC_CONST_INIT_BUG) has enum { npos = -1 }, equal to a 32-bit unsigned -1; ours has size_t npos 2^64-1,
+#    so `unsigned idx = s.find(..); idx != npos` is always true on wasm64 (21 Dec 2026 online-connect abort in
+#    TextManager::filterText). Fix with SWG_NPOS32 (patches/ TextManager.cpp, RemoteDebug.cpp).
 # 4. Fails on any %l integer conversion given a type that is 8 bytes on native x64 too (size_t, ptrdiff_t, *_PTR,
 #    time_t, sizeof, pointer difference, size()): native prints its low 32 bits, wasm64 the full value. clang -Wformat
 #    cannot see these (types match on wasm64); logs/wasm64-audit/printf-long64.sh finds them with libclang.
@@ -19,10 +24,11 @@ T=$(readlink -f "${1:-$M/src}"); G=$M/build64/format-gate
 mkdir -p $M/build64; exec 7>$M/build64/.format-gate.lock; flock 7   # one gate at a time: it owns $G
 rm -rf $G; mkdir -p $G
 python3 $A/mktree.py "$T" $G/tree >/dev/null || exit 2
-( cd $G && SWG_SRC_TREE=$G/tree bash $A/scan.sh 64 $G/scan "-Wformat -Wabsolute-value" > $G/scan.out 2>&1 ) || exit 2
+( cd $G && SWG_SRC_TREE=$G/tree bash $A/scan.sh 64 $G/scan "-Wformat -Wabsolute-value -Wtautological-constant-out-of-range-compare" > $G/scan.out 2>&1 ) || exit 2
 grep -q "failed=0 " $G/scan.out || { echo "format gate: syntax pass had failures ($(tail -1 $G/scan.out))"; exit 2; }
 grep -F -- '[-Wabsolute-value]' $G/scan/warnings.txt | grep -vF -f <(grep -v '^#' $M/format64-abs-allow.txt | cut -d'|' -f1) > $G/absval.txt
-grep -vF -- '[-Wabsolute-value]' $G/scan/warnings.txt > $G/warnings.txt
+grep -F -- '[-Wtautological-constant-out-of-range-compare]' $G/scan/warnings.txt | grep -F 'constant 18446744073709551615 with expression of type' > $G/npos32.txt
+grep -vF -e '[-Wabsolute-value]' -e '[-Wtautological-constant-out-of-range-compare]' $G/scan/warnings.txt > $G/warnings.txt
 python3 $A/classify.py $G/warnings.txt $G/tree | sort -u > $G/mismatch.txt
 python3 - $G $M <<'PY'
 import os, re, sys
@@ -51,3 +57,11 @@ echo "format gate: $n size/value mismatches, $g unallowed warnings in $(wc -l < 
 a=$(wc -l < $G/absval.txt)
 echo "abs gate: $a -Wabsolute-value warnings in all TUs"
 [ "$a" = 0 ] || { head -20 $G/absval.txt; exit 1; }
+# 6. 32-bit index vs 64-bit npos (see the header): native compares equal, wasm64 never does. clang's warning misses the
+#    member spellings (s.npos, p->npos: CuiVoiceChat*), so a libclang pass (logs/wasm64-audit/npos32.py) adds every
+#    npos comparison whose other operand is an unsigned type of <= 4 bytes, any spelling (build64/format-gate/npos32-ast/).
+JOBS=24 bash $A/npos32.sh "$T" $G/npos32-ast > $G/npos32-ast.out 2>&1 || exit 2
+[ -s $G/npos32-ast/hits.txt.errors ] && { echo "npos gate: libclang could not parse $(wc -l < $G/npos32-ast/hits.txt.errors) TUs"; head -3 $G/npos32-ast/hits.txt.errors; exit 2; }
+q=$(wc -l < $G/npos32.txt); qa=$(wc -l < $G/npos32-ast/hits.txt)
+echo "npos gate: $q clang + $qa libclang 32-bit comparisons with the 64-bit npos in all TUs ($(tail -1 $G/npos32-ast.out))"
+[ "$q" = 0 ] && [ "$qa" = 0 ] || { head -20 $G/npos32.txt $G/npos32-ast/hits.txt; exit 1; }

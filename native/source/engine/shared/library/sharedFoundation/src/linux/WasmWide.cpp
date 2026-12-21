@@ -1,3 +1,4 @@
+#define SWG_CRT_C99_SNPRINTF 1  // platform emulation written for C99 snprintf results (win32api/WasmCrtSnprintf.h)
 // ======================================================================
 // WasmWide.cpp - MSVC (msvcr120, x64) wide-character CRT on 16-bit wchar_t
 // (win32 worker). See platform/wasm/win32/include/win32api/WasmWide.h for
@@ -410,7 +411,17 @@ namespace
 		size_t total;   // units produced
 		void put(wchar_t c) { if (total < cap) buf[total] = c; ++total; }
 		void put(const wchar_t *s, size_t n) { for (size_t i = 0; i < n; ++i) put(s[i]); }
-		void pad(wchar_t c, int n) { while (n-- > 0) put(c); }
+		void pad(wchar_t c, int n)
+		{
+			if (n <= 0) return;
+			if (total < cap)
+			{
+				size_t const room = cap - total;
+				size_t const write = static_cast<size_t>(n) < room ? static_cast<size_t>(n) : room;
+				for (size_t i = 0; i < write; ++i) buf[total + i] = c;
+			}
+			total += static_cast<size_t>(n);
+		}
 		void putAscii(const char *s, size_t n) { for (size_t i = 0; i < n; ++i) put(static_cast<wchar_t>(static_cast<unsigned char>(s[i]))); }
 	};
 
@@ -463,13 +474,13 @@ static int formatWide(Sink &out, const wchar_t *fmt, va_list args)
 			else if (*f == '#') alt = true; else if (*f == '0') zero = true; else break;
 		}
 		int width = -1, precision = -1;
-		if (*f == '*') { width = va_arg(ap, int); if (width < 0) { left = true; width = -width; } ++f; }
-		else if (*f >= '0' && *f <= '9') { width = 0; while (*f >= '0' && *f <= '9') width = width * 10 + (*f++ - '0'); }
+		if (*f == '*') { width = va_arg(ap, int); if (width < 0) { left = true; width = (width == INT_MIN) ? INT_MAX : -width; } ++f; }
+		else if (*f >= '0' && *f <= '9') { width = 0; while (*f >= '0' && *f <= '9') { int const d = *f++ - '0'; width = width <= (INT_MAX - d) / 10 ? width * 10 + d : INT_MAX; } }
 		if (*f == '.')
 		{
 			++f; precision = 0;
 			if (*f == '*') { precision = va_arg(ap, int); if (precision < 0) precision = -1; ++f; }
-			else while (*f >= '0' && *f <= '9') precision = precision * 10 + (*f++ - '0');
+			else while (*f >= '0' && *f <= '9') { int const d = *f++ - '0'; precision = precision <= (INT_MAX - d) / 10 ? precision * 10 + d : INT_MAX; }
 		}
 		// size: 0 int, 'h' short, 'H' char, 'l' long, 'q' 64-bit, 'z' size_t, 'L' long double, 'w' wide
 		char size = 0;
@@ -517,6 +528,8 @@ static int formatWide(Sink &out, const wchar_t *fmt, va_list args)
 					default:  v = isSigned ? static_cast<long long>(va_arg(ap, int)) : static_cast<long long>(va_arg(ap, unsigned int)); break;
 				}
 				n = snprintf(tmp, sizeof(tmp), spec, v);
+				if (n < 0) n = 0;
+				if (n >= static_cast<int>(sizeof(tmp))) n = sizeof(tmp) - 1;
 				emitPadded(out, tmp, static_cast<size_t>(n), width, left, zero && precision < 0);
 				break;
 			}
@@ -612,7 +625,7 @@ extern "C" int _vscwprintf(const wchar_t *fmt, va_list args)
 	if (!fmt) { errno = EINVAL; return -1; }
 	Sink out = {0, 0, 0};
 	if (formatWide(out, fmt, args) < 0) return -1;
-	return static_cast<int>(out.total);
+	return out.total > static_cast<size_t>(INT_MAX) ? -1 : static_cast<int>(out.total);
 }
 extern "C" int _scwprintf(const wchar_t *fmt, ...)
 {

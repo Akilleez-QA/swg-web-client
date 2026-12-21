@@ -1,3 +1,4 @@
+#define SWG_CRT_C99_SNPRINTF 1  // platform emulation written for C99 snprintf results (win32api/WasmCrtSnprintf.h)
 // ======================================================================
 //
 // Win32User.cpp  (Win32 emulation layer for the WASM port; owner: win32 worker)

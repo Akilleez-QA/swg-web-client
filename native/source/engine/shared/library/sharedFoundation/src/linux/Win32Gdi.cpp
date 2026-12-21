@@ -1,3 +1,4 @@
+#define SWG_CRT_C99_SNPRINTF 1  // platform emulation written for C99 snprintf results (win32api/WasmCrtSnprintf.h)
 // ======================================================================
 //
 // Win32Gdi.cpp  (Win32 emulation layer, gdi32 subset; author: gap-audit worker, 2026-12-21)
@@ -394,7 +395,7 @@ namespace
 			g = globalThis.__swgGdiText = { canvas: canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }) };
 		}
 		if (!g.ctx) return 0;
-		var font = UTF8ToString(css), s = UTF8ToString(text);
+		var font = UTF8ToString(Number(css)), s = UTF8ToString(Number(text));
 		g.ctx.font = font;
 		var m = g.ctx.measureText(s);
 		var ascent = Math.ceil(m.fontBoundingBoxAscent !== undefined ? m.fontBoundingBoxAscent : m.actualBoundingBoxAscent);

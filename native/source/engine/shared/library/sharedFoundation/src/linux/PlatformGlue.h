@@ -43,6 +43,8 @@
 #define NOMINMAX
 #endif
 #include "../../../../../../wasm/win32/include/win32api/WasmCrt.h"   // MSVC CRT names (_stat, _access, _MAX_PATH, ...)
+// Native PlatformGlue.h declares snprintf (implemented as _vsnprintf); msvcr120 vsnprintf is _vsnprintf too.
+#include "../../../../../../wasm/win32/include/win32api/WasmCrtSnprintf.h"
 
 // ----------------------------------------------------------------------
 // Strings: the MSVC CRT names (_stricmp, _strnicmp, _itoa, _vsnprintf,

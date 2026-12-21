@@ -38,11 +38,14 @@
 //   - while the WebSocket connects, sends are queued in JS (up to 4 MiB);
 //     after it closed or failed, sendto fails with WSAENETDOWN and an empty
 //     recvfrom with WSAENETDOWN.
-//   - no TCP: SOCK_STREAM sockets fail with WSAESOCKTNOSUPPORT (Windows' answer
-//     when AF_INET has no stream provider); the Winsock 2 stream/overlapped
-//     entry points and I/O completion ports (winsock2.h, mswsock.h) have their
-//     SDK signatures and fail with the error Windows gives for the arguments
-//     they then receive (invalid socket, no port). See NOTES.md (TCP).
+//   - no TCP transport (network lane, 2026-12-21): SOCK_STREAM sockets exist with
+//     Windows' local semantics (bind, listen, options, WSAEventSelect,
+//     WSAEnumNetworkEvents, I/O completion ports, AcceptEx pending), but no
+//     segment ever leaves the page: WSAConnect fails as Windows does for its
+//     arguments (non-NULL lpGQOS -> WSAEINVAL, which is what the native win32
+//     TcpClient always passes), otherwise the attempt completes as "nothing
+//     listens there" (WSAECONNREFUSED / FD_CONNECT error); no inbound connection
+//     ever arrives. See NOTES.md (TCP).
 //   - name resolution: dotted IPv4, "localhost" and the local host name only
 //     (a browser page has no resolver); gethostname returns "localhost".
 //   - a blocking wait cannot run on the browser main thread (the WebSocket
@@ -144,7 +147,24 @@ namespace
 		int       broadcast;
 		int       sndbuf;
 		int       ttl;
+
+		// network lane: socket kind and connection state (s_lock)
+		int       stream;      // SOCK_STREAM: no ring, no WebSocket (no TCP transport)
+		int       listening;
+		int       connState;   // ConnState
+		int       soError;     // SO_ERROR (read-and-clear)
+		int       hasPeer;     // datagram socket with a default destination (WSAConnect)
+		unsigned  peerIp;      // network order
+		unsigned short peerPort; // network order
+		WSAEVENT  event;       // WSAEventSelect association
+		int       eventMask;
+		int       events;      // recorded network events (FD_*), cleared by WSAEnumNetworkEvents
+		int       eventErrors[FD_MAX_EVENTS];
 	};
+
+	// Stream connection attempt. A non-blocking attempt completes at the next observation point
+	// (WSAEventSelect, WSAEnumNetworkEvents, select, SO_ERROR), i.e. after WSAConnect returned, as on Windows.
+	enum ConnState { C_NONE = 0, C_PENDING = 1, C_FAILED = 2 };
 
 	Socket          s_sockets[cs_maxSockets];
 	int             s_startupCount;    // s_lock
@@ -386,7 +406,8 @@ namespace
 		for (int i = 0; i < cs_maxSockets; ++i)
 		{
 			Socket const &o = s_sockets[i];
-			if (&o != except && aload(&o.inUse) && o.bound && o.localPort == port)
+			// TCP and UDP have separate port spaces.
+			if (&o != except && aload(&o.inUse) && o.bound && o.localPort == port && (!except || o.stream == except->stream))
 				return true;
 		}
 		return false;
@@ -429,8 +450,48 @@ namespace
 		waitProducerOut(k);
 		freeRing(k);
 		k.bound = 0;
-		swg_winsock_js_close(slot, gen);
+		k.event = 0;     // closesocket cancels the WSAEventSelect association (the event object stays open)
+		k.eventMask = 0;
+		k.events = 0;
+		if (!k.stream)
+			swg_winsock_js_close(slot, gen);
 		wakeAll();
+	}
+
+	// s_lock held. Records network events and signals the selected event object (WSAEventSelect).
+	void recordEvents(Socket &k, int fd, int bit, int error)
+	{
+		k.events |= fd;
+		k.eventErrors[bit] = error;
+		if (k.event && (k.eventMask & fd))
+			SetEvent(k.event);
+	}
+
+	// s_lock held. A pending stream connection attempt completes: no TCP leaves the page, so the
+	// peer is reached by nothing, which Windows reports as a refused connection.
+	void settleConnect(Socket &k)
+	{
+		if (!k.stream || k.connState != C_PENDING)
+			return;
+		k.connState = C_FAILED;
+		k.soError = WSAECONNREFUSED;
+		recordEvents(k, FD_CONNECT, FD_CONNECT_BIT, WSAECONNREFUSED);
+	}
+
+	// I/O completion ports. A port is a kernel event handle (so CloseHandle works on it) remembered here.
+	// Nothing can ever complete: no stream socket carries data and PostQueuedCompletionStatus is not used.
+	int const cs_maxPorts = 256;
+	HANDLE    s_ports[cs_maxPorts];  // s_lock; ring, oldest entry reused when full
+	int       s_nextPort;            // s_lock
+
+	bool isPort(HANDLE h)
+	{
+		if (!h || h == INVALID_HANDLE_VALUE)
+			return false;
+		for (int i = 0; i < cs_maxPorts; ++i)
+			if (s_ports[i] == h)
+				return true;
+		return false;
 	}
 
 	bool relayAllowed(unsigned ipNet)
@@ -735,14 +796,16 @@ SOCKET PASCAL swg_ws_socket(int af, int type, int protocol)
 		fail(WSAEAFNOSUPPORT);
 		return INVALID_SOCKET;
 	}
-	if (type != SOCK_DGRAM)
+	if (type != SOCK_DGRAM && type != SOCK_STREAM)
 	{
 		fail(WSAESOCKTNOSUPPORT);
 		return INVALID_SOCKET;
 	}
-	if (protocol != 0 && protocol != IPPROTO_UDP)
+	bool const stream = type == SOCK_STREAM;
+	if (protocol != 0 && protocol != (stream ? IPPROTO_TCP : IPPROTO_UDP))
 	{
-		fail(WSAEPROTONOSUPPORT);
+		// the other transport's protocol: wrong type for this socket; anything else: no such protocol
+		fail(protocol == IPPROTO_TCP || protocol == IPPROTO_UDP ? WSAEPROTOTYPE : WSAEPROTONOSUPPORT);
 		return INVALID_SOCKET;
 	}
 	int slot = 0;
@@ -754,12 +817,23 @@ SOCKET PASCAL swg_ws_socket(int af, int type, int protocol)
 		fail(WSAEMFILE);
 		return INVALID_SOCKET;
 	}
-	if (!ensureOutQueue())
+	if (!stream && !ensureOutQueue())
 	{
 		fail(WSAENOBUFS);
 		return INVALID_SOCKET;
 	}
 	Socket &k = s_sockets[slot];
+	k.stream = stream ? 1 : 0;
+	k.listening = 0;
+	k.connState = C_NONE;
+	k.soError = 0;
+	k.hasPeer = 0;
+	k.peerIp = 0;
+	k.peerPort = 0;
+	k.event = 0;
+	k.eventMask = 0;
+	k.events = 0;
+	memset(k.eventErrors, 0, sizeof(k.eventErrors));
 	k.nonBlocking = 0;
 	k.bound = 0;
 	k.localIp = 0;
@@ -775,6 +849,14 @@ SOCKET PASCAL swg_ws_socket(int af, int type, int protocol)
 	k.capacity = 0;
 	k.head = k.tail = 0;
 	k.queuedBytes = k.queuedCount = 0;
+	if (stream)
+	{
+		// No transport behind a stream socket: no ring, no WebSocket.
+		astore(&k.rcvbuf, cs_defaultBuffer);
+		astore(&k.net, static_cast<int>(N_OPEN));
+		astore(&k.inUse, 1);
+		return handleOf(slot);
+	}
 	if (!resizeRing(k, cs_defaultBuffer))
 	{
 		fail(WSAENOBUFS);
@@ -813,7 +895,7 @@ int PASCAL swg_ws_bind(SOCKET s, const struct sockaddr *addr, int namelen)
 	struct sockaddr_in a;
 	memcpy(&a, addr, sizeof(a));
 	if (a.sin_family != AF_INET)
-		return fail(WSAEAFNOSUPPORT);
+		return fail(WSAEFAULT); // Windows bind: family not the socket's (every socket here is AF_INET)
 	if (k->bound)
 		return fail(WSAEINVAL);
 	unsigned const ip = a.sin_addr.s_addr;
@@ -875,6 +957,8 @@ int PASCAL swg_ws_setsockopt(SOCKET s, int level, int optname, const char *optva
 				int const v = *reinterpret_cast<const int *>(optval);
 				if (optname == SO_SNDBUF)
 					k->sndbuf = v;
+				else if (k->stream)
+					astore(&k->rcvbuf, v);
 				else if (!resizeRing(*k, v))
 					return fail(WSAENOBUFS);
 				return 0;
@@ -883,6 +967,8 @@ int PASCAL swg_ws_setsockopt(SOCKET s, int level, int optname, const char *optva
 			return fail(WSAENOPROTOOPT);
 		}
 	}
+	if (level == IPPROTO_TCP && optname == TCP_NODELAY)
+		return k->stream ? 0 : fail(WSAENOPROTOOPT); // stored nowhere: no segment is ever sent
 	if (level == IPPROTO_IP && (optname == IP_TTL || optname == 4 /* ws2tcpip IP_TTL */))
 	{
 		if (optlen < static_cast<int>(sizeof(int)))
@@ -913,8 +999,9 @@ int PASCAL swg_ws_getsockopt(SOCKET s, int level, int optname, char *optval, int
 		case SO_BROADCAST: v = k->broadcast; break;
 		case SO_SNDBUF:    v = k->sndbuf; break;
 		case SO_RCVBUF:    v = aload(&k->rcvbuf); break;
-		case SO_TYPE:      v = SOCK_DGRAM; break;
-		case SO_ERROR:     v = 0; break;
+		case SO_TYPE:      v = k->stream ? SOCK_STREAM : SOCK_DGRAM; break;
+		case SO_ERROR:     settleConnect(*k); v = k->soError; k->soError = 0; break; // read and clear
+		case SO_ACCEPTCONN: v = k->listening; break;
 		default:           return fail(WSAENOPROTOOPT);
 		}
 	}
@@ -950,15 +1037,27 @@ int PASCAL swg_ws_getsockname(SOCKET s, struct sockaddr *name, int *namelen)
 	return 0;
 }
 
-int PASCAL swg_ws_getpeername(SOCKET s, struct sockaddr *, int *)
+int PASCAL swg_ws_getpeername(SOCKET s, struct sockaddr *name, int *namelen)
 {
 	Lock lock;
 	if (!started())
 		return fail(WSANOTINITIALISED);
 	int slot;
-	if (!lookup(s, slot))
+	Socket *k = lookup(s, slot);
+	if (!k)
 		return fail(WSAENOTSOCK);
-	return fail(WSAENOTCONN); // connect() is not part of the subset
+	if (!k->hasPeer)
+		return fail(WSAENOTCONN); // no stream socket ever connects; a datagram socket needs WSAConnect
+	if (!name || !namelen || *namelen < static_cast<int>(sizeof(struct sockaddr_in)))
+		return fail(WSAEFAULT);
+	struct sockaddr_in a;
+	memset(&a, 0, sizeof(a));
+	a.sin_family = AF_INET;
+	a.sin_port = k->peerPort;
+	a.sin_addr.s_addr = k->peerIp;
+	memcpy(name, &a, sizeof(a));
+	*namelen = sizeof(a);
+	return 0;
 }
 
 int PASCAL swg_ws_sendto(SOCKET s, const char *buf, int len, int flags, const struct sockaddr *to, int tolen)
@@ -970,6 +1069,8 @@ int PASCAL swg_ws_sendto(SOCKET s, const char *buf, int len, int flags, const st
 	Socket *k = lookup(s, slot);
 	if (!k)
 		return fail(WSAENOTSOCK);
+	if (k->stream)
+		return fail(WSAENOTCONN); // connection-oriented: `to` is ignored and the socket is never connected
 	if (flags & ~MSG_DONTROUTE)
 		return fail(WSAEOPNOTSUPP);
 	if (!to)
@@ -1027,6 +1128,8 @@ int PASCAL swg_ws_recvfrom(SOCKET s, char *buf, int len, int flags, struct socka
 	Socket *k = lookup(s, slot);
 	if (!k)
 		return fail(WSAENOTSOCK);
+	if (k->stream)
+		return fail(WSAENOTCONN);
 	if (flags & ~MSG_PEEK)
 		return fail(WSAEOPNOTSUPP);
 	if ((from && (!fromlen || *fromlen < static_cast<int>(sizeof(struct sockaddr_in)))) || len < 0 || (len > 0 && !buf))
@@ -1042,6 +1145,11 @@ int PASCAL swg_ws_recvfrom(SOCKET s, char *buf, int len, int flags, struct socka
 		unsigned char *payload;
 		if (peekRecord(*k, tail, h, payload))
 		{
+			if (k->hasPeer && (h.ip != k->peerIp || h.port != k->peerPort))
+			{
+				popRecord(*k, tail, h); // WSAConnect: datagrams from other sources are discarded
+				continue;
+			}
 			int const n = static_cast<int>(h.len) < len ? static_cast<int>(h.len) : len;
 			if (n > 0)
 				memcpy(buf, payload, n);
@@ -1093,13 +1201,41 @@ int PASCAL swg_ws_select(int, fd_set *readfds, fd_set *writefds, fd_set *exceptf
 	if (timeout && (timeout->tv_sec < 0 || timeout->tv_usec < 0))
 		return fail(WSAEINVAL);
 	double const deadline = timeout ? emscripten_get_now() + timeout->tv_sec * 1000.0 + timeout->tv_usec / 1000.0 : -1;
-	fd_set readIn;
+	fd_set readIn, writeIn, exceptIn;
 	if (readfds)
 		readIn = *readfds;
+	if (writefds)
+		writeIn = *writefds;
+	if (exceptfds)
+		exceptIn = *exceptfds;
 	for (;;)
 	{
 		int const seen = aload(&s_wake);
 		u_int ready = 0;
+		// writefds: a datagram socket is always writable; a stream socket never connects, so never is.
+		// exceptfds: a failed non-blocking connect (Windows reports connect failure there).
+		u_int writable = 0, excepted = 0;
+		if (writefds)
+			for (u_int i = 0; i < writeIn.fd_count; ++i)
+			{
+				int slot;
+				Socket *k = lookup(writeIn.fd_array[i], slot);
+				if (!k)
+					return fail(WSAENOTSOCK);
+				if (!k->stream)
+					writefds->fd_array[writable++] = writeIn.fd_array[i];
+			}
+		if (exceptfds)
+			for (u_int i = 0; i < exceptIn.fd_count; ++i)
+			{
+				int slot;
+				Socket *k = lookup(exceptIn.fd_array[i], slot);
+				if (!k)
+					return fail(WSAENOTSOCK);
+				settleConnect(*k);
+				if (k->stream && k->connState == C_FAILED)
+					exceptfds->fd_array[excepted++] = exceptIn.fd_array[i];
+			}
 		if (readfds)
 		{
 			u_int out = 0;
@@ -1115,17 +1251,22 @@ int PASCAL swg_ws_select(int, fd_set *readfds, fd_set *writefds, fd_set *exceptf
 			readfds->fd_count = out;
 			ready += out;
 		}
-		u_int const writable = nw; // a datagram socket is always writable
-		if (ready + writable > 0 || remainingMs(deadline) == 0 || !canWait())
+		if (ready + writable + excepted > 0 || remainingMs(deadline) == 0 || !canWait())
 		{
 			if (readfds && ready == 0)
 				readfds->fd_count = 0;
+			if (writefds)
+				writefds->fd_count = writable;
 			if (exceptfds)
-				exceptfds->fd_count = 0;
-			return static_cast<int>(ready + writable);
+				exceptfds->fd_count = excepted;
+			return static_cast<int>(ready + writable + excepted);
 		}
 		if (readfds)
 			*readfds = readIn;
+		if (writefds)
+			*writefds = writeIn;
+		if (exceptfds)
+			*exceptfds = exceptIn;
 		waitChange(seen, deadline);
 	}
 }
@@ -1196,7 +1337,7 @@ char *PASCAL swg_ws_inet_ntoa(struct in_addr in)
 // ======================================================================
 
 // ======================================================================
-// Winsock 2 / TCP / I/O completion ports: no TCP provider (see winsock2.h)
+// Winsock 2 / TCP / I/O completion ports: stream sockets without a transport (see the file header)
 
 struct protoent *PASCAL swg_ws_getprotobyname(const char *name)
 {
@@ -1224,29 +1365,81 @@ struct protoent *PASCAL swg_ws_getprotobyname(const char *name)
 
 namespace
 {
-	// Calls that need a stream socket: WSAENOTSOCK for anything that is not a socket,
-	// otherwise `onDatagram` (the datagram sockets are the only sockets that exist).
-	int streamOnly(SOCKET s, int onDatagram)
+	// Calls that apply to one kind of socket: WSAENOTSOCK for anything that is not a socket, otherwise
+	// `onOtherKind` when the socket is not of the kind the call needs. Returns the socket (s_lock held by caller).
+	Socket *lookupKind(SOCKET s, bool wantStream, int onOtherKind, int &err)
 	{
-		Lock lock;
+		err = 0;
 		if (!started())
-			return fail(WSANOTINITIALISED);
+		{
+			err = WSANOTINITIALISED;
+			return 0;
+		}
 		int slot;
-		if (!lookup(s, slot))
-			return fail(WSAENOTSOCK);
-		return fail(onDatagram);
+		Socket *k = lookup(s, slot);
+		if (!k)
+			err = WSAENOTSOCK;
+		else if ((k->stream != 0) != wantStream)
+		{
+			err = onOtherKind;
+			k = 0;
+		}
+		return k;
+	}
+
+	bool validOrAll(struct sockaddr_in const &a)
+	{
+		return a.sin_addr.s_addr != htonl(INADDR_ANY) && a.sin_port != 0;
 	}
 }
 
 SOCKET PASCAL swg_ws_accept(SOCKET s, struct sockaddr *, int *)
 {
-	streamOnly(s, WSAEOPNOTSUPP);
-	return INVALID_SOCKET;
+	Lock lock;
+	int err;
+	Socket *k = lookupKind(s, true, WSAEOPNOTSUPP, err); // datagram socket: not a type that accepts
+	if (!k)
+	{
+		fail(err);
+		return INVALID_SOCKET;
+	}
+	if (!k->listening)
+	{
+		fail(WSAEINVAL);
+		return INVALID_SOCKET;
+	}
+	// No inbound connection ever reaches the page: a non-blocking accept has none pending, a blocking one
+	// waits (as Windows does with no client) until the socket is closed.
+	int const gen = aload(&k->gen);
+	for (;;)
+	{
+		if (k->nonBlocking || !canWait())
+		{
+			fail(WSAEWOULDBLOCK);
+			return INVALID_SOCKET;
+		}
+		waitChange(aload(&s_wake), -1);
+		if (!aload(&k->inUse) || aload(&k->gen) != gen)
+		{
+			fail(WSAEINTR);
+			return INVALID_SOCKET;
+		}
+	}
 }
 
 int PASCAL swg_ws_listen(SOCKET s, int)
 {
-	return streamOnly(s, WSAEOPNOTSUPP);
+	Lock lock;
+	int err;
+	Socket *k = lookupKind(s, true, WSAEOPNOTSUPP, err); // datagram socket: listen not supported (Windows)
+	if (!k)
+		return fail(err);
+	if (k->connState != C_NONE)
+		return fail(WSAEISCONN);
+	if (!k->bound)
+		return fail(WSAEINVAL);
+	k->listening = 1; // never receives a connection (no inbound sockets in a browser page)
+	return 0;
 }
 
 SOCKET WSAAPI WSASocketW(int af, int type, int protocol, LPWSAPROTOCOL_INFOW lpProtocolInfo, GROUP, DWORD)
@@ -1257,12 +1450,83 @@ SOCKET WSAAPI WSASocketW(int af, int type, int protocol, LPWSAPROTOCOL_INFOW lpP
 		fail(started() ? WSAEINVAL : WSANOTINITIALISED); // protocol-info selection not in the subset
 		return INVALID_SOCKET;
 	}
-	return swg_ws_socket(af, type, protocol); // SOCK_STREAM: WSAESOCKTNOSUPPORT
+	return swg_ws_socket(af, type, protocol); // WSA_FLAG_OVERLAPPED: every socket here may be used overlapped
 }
 
-int WSAAPI WSAConnect(SOCKET s, const struct sockaddr *, int, LPWSABUF, LPWSABUF, LPQOS, LPQOS)
+int WSAAPI WSAConnect(SOCKET s, const struct sockaddr *name, int namelen, LPWSABUF lpCallerData, LPWSABUF lpCalleeData, LPQOS lpSQOS, LPQOS lpGQOS)
 {
-	return streamOnly(s, WSAEOPNOTSUPP); // connected datagram sockets are not in the subset
+	Lock lock;
+	if (!started())
+		return fail(WSANOTINITIALISED);
+	int slot;
+	Socket *k = lookup(s, slot);
+	if (!k)
+		return fail(WSAENOTSOCK);
+	if (k->listening)
+		return fail(WSAEINVAL);
+	// WSAConnect documentation: WSAEINVAL if "the lpGQOS parameter is not NULL". The native win32 TcpClient
+	// (TcpClient.cpp:110) always passes &s_gqos, so on Windows its connect attempt never starts.
+	if (lpGQOS)
+		return fail(WSAEINVAL);
+	if (!name || namelen < static_cast<int>(sizeof(struct sockaddr_in)))
+		return fail(WSAEFAULT);
+	if (lpCallerData && lpCallerData->len > 0 && k->stream)
+		return fail(WSAEPROTONOSUPPORT); // connect data: not supported by TCP/IP on Windows
+	(void)lpSQOS; // no QoS provider: the flow specs are accepted and have no effect
+	struct sockaddr_in a;
+	memcpy(&a, name, sizeof(a));
+	if (!k->stream)
+	{
+		// Connectionless: only a default destination (datagrams from other sources are discarded).
+		static struct sockaddr_in const zero = {};
+		if (memcmp(&a, &zero, sizeof(a)) == 0)
+		{
+			k->hasPeer = 0; // all-zero name dissolves the association
+			return 0;
+		}
+		if (a.sin_family != AF_INET)
+			return fail(WSAEAFNOSUPPORT);
+		if (!validOrAll(a))
+			return fail(WSAEADDRNOTAVAIL);
+		if (a.sin_addr.s_addr == htonl(INADDR_BROADCAST) && !k->broadcast)
+			return fail(WSAEACCES);
+		if (!k->bound)
+		{
+			int const err = bindLocked(*k, htonl(INADDR_ANY), 0);
+			if (err)
+				return fail(err);
+		}
+		k->hasPeer = 1;
+		k->peerIp = a.sin_addr.s_addr;
+		k->peerPort = a.sin_port;
+		if (lpCalleeData)
+			lpCalleeData->len = 0;
+		return 0;
+	}
+	if (k->connState == C_PENDING)
+		return fail(WSAEALREADY);
+	if (a.sin_family != AF_INET)
+		return fail(WSAEAFNOSUPPORT);
+	if (!validOrAll(a))
+		return fail(WSAEADDRNOTAVAIL);
+	if (!k->bound)
+	{
+		int const err = bindLocked(*k, htonl(INADDR_ANY), 0); // implicit bind, as Windows does at connect
+		if (err)
+			return fail(err);
+	}
+	if (lpCalleeData)
+		lpCalleeData->len = 0;
+	// No TCP leaves the page: the destination is reached by nothing, i.e. refused. A blocking attempt fails at
+	// once; a non-blocking one returns WSAEWOULDBLOCK and completes (FD_CONNECT error, exceptfds, SO_ERROR)
+	// at the next observation point.
+	if (!k->nonBlocking)
+	{
+		k->connState = C_FAILED;
+		return fail(WSAECONNREFUSED);
+	}
+	k->connState = C_PENDING;
+	return fail(WSAEWOULDBLOCK);
 }
 
 WSAEVENT WSAAPI WSACreateEvent(void)
@@ -1276,50 +1540,179 @@ BOOL WSAAPI WSACloseEvent(WSAEVENT hEvent)
 	return CloseHandle(hEvent);
 }
 
-int WSAAPI WSAEventSelect(SOCKET s, WSAEVENT, swg_ws_long)
+int WSAAPI WSAEventSelect(SOCKET s, WSAEVENT hEventObject, swg_ws_long lNetworkEvents)
 {
-	return streamOnly(s, WSAEOPNOTSUPP);
+	Lock lock;
+	if (!started())
+		return fail(WSANOTINITIALISED);
+	int slot;
+	Socket *k = lookup(s, slot);
+	if (!k)
+		return fail(WSAENOTSOCK);
+	int const mask = static_cast<int>(lNetworkEvents);
+	if (mask && !hEventObject)
+		return fail(WSAEINVAL);
+	// Arrivals on a datagram socket are produced on the browser main thread, which must not enter the
+	// kernel-event lock; FD_READ/FD_OOB on a datagram socket is not provided (no native caller selects it:
+	// udplibrary and sharedNetwork poll with select/recvfrom).
+	if (!k->stream && (mask & (FD_READ | FD_OOB)))
+		return fail(WSAEOPNOTSUPP);
+	k->event = mask ? hEventObject : 0;
+	k->eventMask = mask;
+	k->nonBlocking = 1; // WSAEventSelect sets the socket to non-blocking mode
+	if (!mask)
+		return 0;
+	if (!k->stream && (mask & FD_WRITE))
+		recordEvents(*k, FD_WRITE, FD_WRITE_BIT, 0); // a datagram socket can send: FD_WRITE at once
+	settleConnect(*k);
+	if (k->events & mask)
+		SetEvent(hEventObject);
+	return 0;
 }
 
-int WSAAPI WSAEnumNetworkEvents(SOCKET s, WSAEVENT, LPWSANETWORKEVENTS)
+int WSAAPI WSAEnumNetworkEvents(SOCKET s, WSAEVENT hEventObject, LPWSANETWORKEVENTS lpNetworkEvents)
 {
-	return streamOnly(s, WSAEOPNOTSUPP);
+	Lock lock;
+	if (!started())
+		return fail(WSANOTINITIALISED);
+	int slot;
+	Socket *k = lookup(s, slot);
+	if (!k)
+		return fail(WSAENOTSOCK);
+	if (!lpNetworkEvents)
+		return fail(WSAEFAULT);
+	settleConnect(*k);
+	memset(lpNetworkEvents, 0, sizeof(*lpNetworkEvents));
+	int const reported = k->events & k->eventMask;
+	lpNetworkEvents->lNetworkEvents = reported;
+	for (int bit = 0; bit < FD_MAX_EVENTS; ++bit)
+		if (reported & (1 << bit))
+			lpNetworkEvents->iErrorCode[bit] = k->eventErrors[bit];
+	k->events = 0; // the internal record is cleared
+	if (hEventObject)
+		ResetEvent(hEventObject);
+	return 0;
 }
 
 int WSAAPI WSASend(SOCKET s, LPWSABUF, DWORD, LPDWORD, DWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE)
 {
-	return streamOnly(s, WSAENOTCONN);
+	Lock lock;
+	if (!started())
+		return fail(WSANOTINITIALISED);
+	int slot;
+	if (!lookup(s, slot))
+		return fail(WSAENOTSOCK);
+	return fail(WSAENOTCONN); // no stream socket ever connects
 }
 
 int WSAAPI WSARecv(SOCKET s, LPWSABUF, DWORD, LPDWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE)
 {
-	return streamOnly(s, WSAENOTCONN);
+	Lock lock;
+	if (!started())
+		return fail(WSANOTINITIALISED);
+	int slot;
+	if (!lookup(s, slot))
+		return fail(WSAENOTSOCK);
+	return fail(WSAENOTCONN);
 }
 
-BOOL PASCAL AcceptEx(SOCKET sListenSocket, SOCKET, PVOID, DWORD, DWORD, DWORD, LPDWORD, LPOVERLAPPED)
+BOOL PASCAL AcceptEx(SOCKET sListenSocket, SOCKET sAcceptSocket, PVOID, DWORD, DWORD, DWORD, LPDWORD, LPOVERLAPPED lpOverlapped)
 {
-	streamOnly(sListenSocket, WSAEOPNOTSUPP);
+	Lock lock;
+	int err;
+	Socket *l = lookupKind(sListenSocket, true, WSAEOPNOTSUPP, err);
+	if (!l)
+	{
+		fail(err);
+		return FALSE;
+	}
+	if (!l->listening || !lpOverlapped)
+	{
+		fail(WSAEINVAL);
+		return FALSE;
+	}
+	Socket *a = lookupKind(sAcceptSocket, true, WSAEINVAL, err);
+	if (!a)
+	{
+		fail(err);
+		return FALSE;
+	}
+	if (a->bound || a->listening || a->connState != C_NONE)
+	{
+		fail(WSAEINVAL); // the accept socket must be unbound and unconnected
+		return FALSE;
+	}
+	fail(WSA_IO_PENDING); // queued; no client ever arrives, so it never completes
 	return FALSE;
 }
 
-HANDLE WINAPI CreateIoCompletionPort(HANDLE FileHandle, HANDLE, ULONG_PTR, DWORD)
+HANDLE WINAPI CreateIoCompletionPort(HANDLE FileHandle, HANDLE ExistingCompletionPort, ULONG_PTR, DWORD)
 {
-	// No completion ports: associating a handle fails (no overlapped-capable handle exists);
-	// creating a standalone port is not implemented.
-	SetLastError(FileHandle == INVALID_HANDLE_VALUE ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_PARAMETER);
-	return NULL;
+	Lock lock;
+	if (FileHandle != INVALID_HANDLE_VALUE)
+	{
+		int slot;
+		SOCKET const s = reinterpret_cast<SOCKET>(FileHandle);
+		if (!started() || !lookup(s, slot))
+		{
+			SetLastError(ERROR_INVALID_HANDLE); // only sockets are overlapped-capable handles here
+			return NULL;
+		}
+		if (ExistingCompletionPort)
+		{
+			if (!isPort(ExistingCompletionPort))
+			{
+				SetLastError(ERROR_INVALID_PARAMETER);
+				return NULL;
+			}
+			return ExistingCompletionPort; // associated
+		}
+	}
+	else if (ExistingCompletionPort)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return NULL;
+	}
+	HANDLE const port = CreateEventA(NULL, TRUE, FALSE, NULL);
+	if (!port)
+		return NULL;
+	s_ports[s_nextPort] = port;
+	s_nextPort = (s_nextPort + 1) % cs_maxPorts;
+	return port;
 }
 
-BOOL WINAPI GetQueuedCompletionStatus(HANDLE, LPDWORD lpNumberOfBytesTransferred, PULONG_PTR lpCompletionKey, LPOVERLAPPED *lpOverlapped, DWORD)
+BOOL WINAPI GetQueuedCompletionStatus(HANDLE CompletionPort, LPDWORD lpNumberOfBytesTransferred, PULONG_PTR lpCompletionKey, LPOVERLAPPED *lpOverlapped, DWORD dwMilliseconds)
 {
-	// No port handle can exist, so every handle is invalid (Windows: FALSE, *lpOverlapped NULL).
 	if (lpOverlapped)
 		*lpOverlapped = NULL;
 	if (lpNumberOfBytesTransferred)
 		*lpNumberOfBytesTransferred = 0;
 	if (lpCompletionKey)
 		*lpCompletionKey = 0;
-	SetLastError(ERROR_INVALID_HANDLE);
+	bool known;
+	{
+		Lock lock;
+		known = isPort(CompletionPort);
+	}
+	if (!known)
+	{
+		SetLastError(ERROR_INVALID_HANDLE);
+		return FALSE;
+	}
+	// A valid port on which nothing ever completes: wait out the timeout (never on the browser main thread).
+	if (dwMilliseconds && canWait())
+	{
+		int word = 0;
+		double const until = dwMilliseconds == INFINITE ? -1 : emscripten_get_now() + dwMilliseconds;
+		for (;;)
+		{
+			double const left = until < 0 ? INFINITY : until - emscripten_get_now();
+			if (left <= 0)
+				break;
+			emscripten_futex_wait(&word, 0, left);
+		}
+	}
+	SetLastError(WAIT_TIMEOUT);
 	return FALSE;
 }
 

@@ -11,16 +11,19 @@ zlib)
   for f in $files; do emcc $CFLAGS -O2 -DNDEBUG -D_LIB -I$d -c $d/$f -o $out/${f%.c}.o; done
   emar rcs $SWG_BLD/lib/zlib.a $out/*.o; echo "zlib.a objects=$(ls $out/*.o | wc -l)";;
 pcre)
-  # PCRE 4.1 (third_party/pcre-4.1, tarball sha256 9ac01a6c...). Configuration as the native prebuilt
-  # pcre/4.1/win32/lib/libpcre.a: objects pcre/study/get/maketables/pcreposix, no UTF-8 support (the native
-  # library contains "not compiled with PCRE_UTF8 support"), defaults LINK_SIZE 2, MATCH_LIMIT 10000000
+  # PCRE 4.1 (third_party/pcre-4.1, tarball sha256 9ac01a6c...). Configuration as the native x64 HD build, which
+  # links compile/deps/parsers-v120/x64/Release/pcre.lib from tools/build-client-deps/build-parsers.py (sha in the
+  # reference support.sha): cl /DPCRE_STATIC /DSUPPORT_UTF8 /DHAVE_CONFIG_H /DPOSIX_MALLOC_THRESHOLD=10 /O2 /DNDEBUG.
+  # So UTF-8 support is ON (the old 32-bit prebuilt pcre/4.1/win32/lib/libpcre.a had it off; x64 HD does not use it).
+  # PCRE_STATIC only picks dllimport under _WIN32 and HAVE_CONFIG_H is unused (internal.h includes config.h).
+  # Objects pcre/study/get/maketables/pcreposix, defaults LINK_SIZE 2, MATCH_LIMIT 10000000
   # (immediate 0x989680 in the native pcre.o), POSIX_MALLOC_THRESHOLD 10 (native pcre_config returns 2/10/0x989680, regexec compares nmatch with 10), NEWLINE '\n'.
   d=$M/third_party/pcre-4.1; g=$SWG_BLD/gen/pcre; out=$SWG_BLD/obj/3rd/pcre; rm -rf $g $out; mkdir -p $g $out $SWG_BLD/lib
   sed 's/^#define HAVE_STRERROR 0/#define HAVE_STRERROR 1/; s/^#define HAVE_MEMMOVE  0/#define HAVE_MEMMOVE  1/' $d/config.in > $g/config.h
   sed 's/@PCRE_MAJOR@/4/; s/@PCRE_MINOR@/1/; s/@PCRE_DATE@/12-Mar-2003/' $d/pcre.in > $g/pcre.h
   # chartables.c from dftables (C locale), run under node like the native build ran it on its build host.
   emcc -O1 -sNODERAWFS=1 -I$g -I$d $d/dftables.c -o $g/dftables.js && node $g/dftables.js > $g/chartables.c
-  for f in pcre study get maketables pcreposix; do emcc $CFLAGS -O2 -DNDEBUG -DPOSIX_MALLOC_THRESHOLD=10 -I$g -I$d -c $d/$f.c -o $out/$f.o; done
+  for f in pcre study get maketables pcreposix; do emcc $CFLAGS -O2 -DNDEBUG -DSUPPORT_UTF8 -DPOSIX_MALLOC_THRESHOLD=10 -I$g -I$d -c $d/$f.c -o $out/$f.o; done
   emar rcs $SWG_BLD/lib/pcre.a $out/*.o; echo "pcre.a objects=$(ls $out/*.o | wc -l)";;
 libxml2)
   # libxml2 2.6.7 (third_party/libxml2-2.6.7, tarball sha256 785dec9e...). Built like the native RELEASE library

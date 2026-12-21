@@ -11,6 +11,9 @@
 # SWG_FREEZE_PARITY_GATE=1 makes a broken ratchet fail the freeze (the tree is kept, marked FROZEN.parity FAIL).
 set -euo pipefail
 M=${SWG_PORT_ROOT}; cd $M
+# stray-file gate: patch/editor leftovers (*.orig, *.rej, *~) in the mutable layers would be frozen and shipped.
+stray=$(find platform patches \( -name '*.orig' -o -name '*.rej' -o -name '*~' \) -print)
+[ -z "$stray" ] || { echo "freeze refused: stray patch/editor files under platform/ or patches/ (move them to logs/):"; echo "$stray"; exit 1; }
 ./overlay.sh >/dev/null
 src=$(readlink -f src); stamp=$(date +%Y%m%d-%H%M%S); F=$M/.src-trees/wasm64-$stamp
 touch $F.partial 2>/dev/null || true

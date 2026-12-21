@@ -131,7 +131,15 @@ addToLibrary({
     // ---- page API --------------------------------------------------------------------------------
     // Mounts the folder, stages the page's input files (not persisted), restores the persisted
     // writes over them, then starts tracking. Resolves to { restored, persistent }.
-    async attach({ mountpoint = '/swg', namespace, inputs = [] } = {}) {
+    async attach({ mountpoint = '/swg', namespace, inputs = [], ignoredRootNames = [], mapRestoredFile } = {}) {
+      if (mapRestoredFile !== undefined && typeof mapRestoredFile !== 'function')
+        throw Error('SWGUSERFS: invalid restore mapper');
+      // Reserved startup names can come from the current launch only. Skip
+      // restoration without invalidating saves or changing later native writes.
+      if (!Array.isArray(ignoredRootNames) || !ignoredRootNames.every(name =>
+          typeof name === 'string' && /^[a-z0-9_-]+\.cfg$/i.test(name)))
+        throw Error('SWGUSERFS: invalid reserved config name');
+      const ignored = new Set(ignoredRootNames.map(name => name.toLowerCase()));
       if (typeof namespace !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(namespace))
         throw Error('SWGUSERFS: a game-folder namespace is required');
       FS.mkdirTree(mountpoint);
@@ -160,13 +168,18 @@ addToLibrary({
           // client's copy only while the folder's copy is still the one it replaced (row.base). If the
           // folder's file changed since (launcher, user, other edition tools), the folder is newer: as on
           // one native disk, the latest writer wins, so the stored row is dropped.
+          if (ignored.size && ignored.has(rel.split('/', 1)[0].toLowerCase())) continue;
           var input = state.inputs.get(rel.toLowerCase());
           if (input !== undefined && row.base !== input) { stale.push(row.path); state.stats.skipped++; continue; }
           var full = PATH.join2(mountpoint, row.path);
           if (row.kind === 'dir') FS.mkdirTree(full);
           else {
             FS.mkdirTree(PATH.dirname(full));
-            FS.writeFile(full, row.contents);
+            // Map a private copy for this mount only, before write tracking starts.
+            // Later saves still use the digest of the staged input as their base.
+            const contents = mapRestoredFile ? mapRestoredFile(rel, new Uint8Array(row.contents)) : row.contents;
+            if (!(contents instanceof Uint8Array)) throw Error('SWGUSERFS: invalid mapped file');
+            FS.writeFile(full, contents);
             restored++;
           }
           if (row.mtime) FS.utime(full, row.mtime, row.mtime);
