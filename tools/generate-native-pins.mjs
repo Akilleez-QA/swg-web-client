@@ -2,7 +2,7 @@
 // Generate verified 64-bit HD Remaster pin manifests (indices.json and loose.json)
 // strictly validated against lib/native-app.js parsePins() and validateLoose().
 import { createHash } from 'node:crypto';
-import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkLooseProgram, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 
@@ -31,8 +31,9 @@ function parseArgs(argv) {
 }
 
 function readSlice(path, offset, length) {
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
+    if (!fstatSync(fd).isFile()) throw Error(`Not a regular file: ${path}`);
     const buf = Buffer.allocUnsafe(length);
     for (let n = 0; n < length;) {
       const got = readSync(fd, buf, n, length - n, offset + n);

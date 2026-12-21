@@ -20,6 +20,7 @@ import { roriExhibit } from './lib/rori-exhibit.js';
 const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
 const THREE_PREFIX = '../node_modules/three/build/';
 const THREE_DIR = fileURLToPath(new URL('./node_modules/three/build/', import.meta.url));
+const utf8Fatal = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -93,7 +94,7 @@ async function readBody(req, limit) {
     chunks.push(chunk);
   }
   try {
-    const data = JSON.parse(Buffer.concat(chunks).toString());
+    const data = JSON.parse(utf8Fatal.decode(Buffer.concat(chunks)));
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
     return data;
   } catch {
@@ -156,7 +157,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     requestTimeout,
     connectionsCheckingInterval: Math.min(requestTimeout, 5000),
   }, async (req, res) => {
-    const local = '127.0.0.1:' + server.address().port;
+    const address = server.address();
+    if (!address) { res.destroy(); return; }
+    const local = '127.0.0.1:' + address.port;
     res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -280,7 +283,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (res.destroyed) return;
         if (!resource) return json(404, { error: 'missing' });
         if (resource.encoding) res.setHeader('Content-Encoding', resource.encoding);
-        res.writeHead(200, { 'Content-Type': resource.type, 'Content-Length': resource.bytes.length });
+        res.writeHead(200, { 'Content-Type': resource.type, 'Content-Length': resource.bytes.byteLength });
         return res.end(resource.bytes);
       }
       if (req.url === '/api/action') {
@@ -306,6 +309,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           if (controller.signal.aborted) return ticket.token.fill(0);
           try { await game.requireAssets(); }
           catch (error) { ticket.token.fill(0); throw error; }
+          if (controller.signal.aborted || res.destroyed) return ticket.token.fill(0);
           active = streamWorld(res, ticket, { ...target, gamePort: ticket.gamePort }, () => { active = undefined; }, assets);
           return;
         }
@@ -320,10 +324,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       const status = { gameFiles: 409, noScene: 400, invalid: 400, invalidServer: 400, invalidMessage: 400, recipient: 400, letter: 400, notReady: 409,
         target: 409, invalidResponse: 400, range: 409, expired: 409, cooldown: 409, direction: 400, clock: 409, noFloor: 409, busy: 409, character: 403, rejected: 401,
         offline: 504, incomplete: 504, internal: 500 }[code] ?? 502;
-      if (!res.destroyed) {
+      if (!res.destroyed && !res.headersSent && !res.writableEnded) {
         const reqPath = (req.url ?? '').split('?')[0];
-        if (nativeRoute && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
-          for (const [k, v] of Object.entries(nativeHeaders(server.address().port))) res.setHeader(k, v);
+        const port = server.address()?.port;
+        if (nativeRoute && port != null && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
+          for (const [k, v] of Object.entries(nativeHeaders(port))) res.setHeader(k, v);
         }
         json(status, { error: code });
       }

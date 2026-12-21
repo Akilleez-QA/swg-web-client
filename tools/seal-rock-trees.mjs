@@ -23,7 +23,7 @@ async function inspect(file, expectedLength) {
     ? before.size > 0n && before.size <= 16n * 1024n ** 2n
     : before.size === BigInt(expectedLength);
   check(before.isFile() && valid, 'Unexpected input ' + basename(file));
-  const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const id = stamp(before);
     check(stamp(await fd.stat({ bigint: true })) === id, 'Input changed while opening');
@@ -67,17 +67,20 @@ async function main(args) {
   for (const name of manifests) {
     const { sha, data } = await inspect(join(root, name));
     inventory.push([name, sha]);
-    if (name === manifests[0]) pack = JSON.parse(data);
+    if (name === manifests[0]) pack = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data));
   }
   check(Array.isArray(pack?.shards) && pack.shards.length === 10, 'Expected ten archives');
-  for (const s of pack.shards) inventory.push([s.filename, s.sha256]);
+  for (const s of pack.shards) {
+    check(s && typeof s === 'object', 'Invalid shard entry');
+    inventory.push([s.filename, s.sha256]);
+  }
   check(hash(inventory.map(([name, sha]) => sha + '  ' + name + '\n').join('')) === release,
     'Unrecognized HD archive set');
 
   const files = {};
   for (const [index, shard] of pack.shards.entries()) {
     const name = 'akilleez_hd_pbr_orm_' + String(index + 1).padStart(2, '0') + '.tre';
-    check(shard.filename === name && shard.verify_tre.ok, 'Unexpected archive order');
+    check(shard.filename === name && shard.verify_tre?.ok === true, 'Unexpected archive order');
     const { stamp, sha } = await inspect(join(root, name), shard.bytes);
     check(sha === shard.sha256, 'Digest mismatch in ' + name);
     files[name] = { stamp, sha };

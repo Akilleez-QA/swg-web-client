@@ -172,16 +172,16 @@ total) and audited by `npm run native:modules`.
 
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
-| `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 7,616 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 24,008 B | 8 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, allow-listed `globalThis.__swgBootTelemetry` (loaded by `public/native/index.html`). |
-| `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 31,985 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
-| `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 6,594 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
-| `public/native/stock.mjs` | `/native/native-stock.mjs` | 4,710 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
-| `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 24,586 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
-| `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 23,219 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
-| `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 77,994 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
-| `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 80,707 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
-| `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 5,786 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
+| `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 8,906 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 27,373 B | 9 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount, allow-listed `globalThis.__swgBootTelemetry` (loaded by `public/native/index.html`). |
+| `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 32,563 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
+| `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 6,989 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
+| `public/native/stock.mjs` | `/native/native-stock.mjs` | 6,855 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
+| `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 24,842 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
+| `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 23,654 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
+| `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 79,583 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
+| `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 82,296 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
+| `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 6,045 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
 
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for full export lists and test mappings.
 
@@ -281,7 +281,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
 | `npm run preview` | `node server.js --preview-only` | Offline server | Run the offline preview UI with `/native/` and `/udp` disabled. |
 | `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `168` unit and integration test suites. |
+| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic tests | Run all `302` unit and integration test suites. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Publish helper | Verify remotes, commit staged changes (`-m`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `Akilleez-QA/swg-web-client`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only | Run 7 health checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`, `trackedFiles`, `syntax`). |

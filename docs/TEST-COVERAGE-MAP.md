@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **296** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **302** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -34,7 +34,7 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | [UDP Relay & Coverage](#udp-relay-coverage) | 8 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
 | [Flywheel & Tooling](#flywheel-tooling) | 14 | Evaluator, doctor, remote locks, scripts/summaries, diag/bench, hygiene |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
-| **Total** | **296** | **All `test/*.test.js` suites verified present** |
+| **Total** | **302** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway & Security
 
