@@ -115,11 +115,14 @@ export function displayOptions(config, input, draw) {
  * at /profile (namespaced via symlink when FS.symlink and profileNamespace are
  * available) so Win32Registry's /profile/registry.dat persists across reloads.
  */
-export async function attachUserProfile(Module, config, inputs) {
+export async function attachUserProfile(Module, config, inputs, { screenshots } = {}) {
   const ns = config?.profileNamespace;
   const hasUserFs = Boolean(Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && ns);
   if (hasUserFs) {
     await Module.SWGUSERFS.attach({ mountpoint: '/swg', namespace: ns, inputs });
+    if (typeof screenshots?.attachToUserFs === 'function') {
+      screenshots.attachToUserFs(Module.SWGUSERFS);
+    }
   }
   const FS = Module.FS;
   const hasIdbfs = Boolean(FS && Module.IDBFS);
@@ -137,6 +140,7 @@ export async function attachUserProfile(Module, config, inputs) {
   }
   return {
     mode: hasUserFs ? (hasIdbfs ? 'userfs+idbfs' : 'userfs') : 'idbfs',
+    ...(screenshots ? { screenshots } : {}),
     flush: () => {
       if (hasUserFs) Module.SWGUSERFS.flush?.();
       if (hasIdbfs) Module.FS.syncfs(false, () => {});
@@ -222,7 +226,12 @@ export async function boot(doc = document) {
     FS.writeFile('/swg/' + name, data);
   }
   await confirmSelection();
-  userProfile = await attachUserProfile(Module, config, inputs);
+  let screenshots = null;
+  if (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace) {
+    const mod = await import(BASE + 'native-screenshots.mjs').catch(() => null);
+    if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter();
+  }
+  userProfile = await attachUserProfile(Module, config, inputs, { screenshots });
   globalThis.addEventListener?.('pagehide', save);
   if (catalog && hasArchiveExports(Module)) bindArchives(Module, catalog);
   else console.warn('native client: this build has no archive exports; TRE archives are not bound');
