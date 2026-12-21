@@ -51,6 +51,47 @@ PlanetMap plus GetMapLocationsResponseMessage, Locations, MissionBrowser/Details
 ## Tier 7: space (Jump to Lightspeed)
 ShipView, ShipChoose, ShipComponentManagement/Detail, Space HUD, radars, MFD, WeaponGroupAssignment, SpaceGroup/Launch, SpaceMiningSale, HyperspaceMap plus HyperspaceMessage, ShipUpdateTransform*, missiles, nebula lightning, DestroyShip*. Status: **Missing**.
 
+## Offline wire & state-model parity (`lib/parity/`)
+
+Pure, zero-host-path ESM codecs and state models live in `lib/parity/` (47 JS files, unified dispatcher `lib/parity/index.js`) with 47 corresponding unit test suites (`test/parity-*.test.js`). These cover **offline binary codec and state-model parity only** — they are **not** yet wired end-to-end against a live server in the browser client, so **no row above has been promoted to Done**.
+
+Measured directly from `lib/parity/index.js` and `lib/parity/*.js`:
+
+| Layer | Files | Coverage | Details |
+|---|---:|---:|---|
+| Unified dispatcher (`index.js`) | 1 | — | Collision-free `parseParityMessage`, `parseParityControllerPayload`, `parseParityObjectMessage`, `getParityCoverageSummary` |
+| Wire `GameNetworkMessage` codecs | 20 | 250 unique opcodes | 22 resolved module overlaps; covers `hud-messages`, `trade-messages`, `combat-messages`, `character-messages`, `economy-messages`, `galaxy-messages`, `space-messages`, `environment-messages`, `core-world-messages`, `tutorial-holocron-messages`, `login-session-messages`, `login-central-messages`, `chat-room-messages`, `chat-social-messages`, `mail-misc-messages`, `group-quest-messages`, `client-request-messages`, `crafting-buff-messages`, `chat-voice-messages`, `client-misc-messages` |
+| `ObjControllerMessage` (`CM_*`) codecs | 7 | 174 unique `CM_*` codes | `CM_CODES` defines 838 enum entries (`controller-messages.js`); 7 waves cover `controller-wave2` (22), `controller-wave3` (22), `controller-wave4` (22), `controller-wave5` (24), `controller-wave6` (24), `controller-wave7` (36), and base `controller-messages` (27); 3 resolved overlaps (`277`, `1089`, `1114`) |
+| `BaselinesMessage` / `DeltasMessage` schemas | 3 | 17 object tags | Base 5 (`object-baselines.js`): `CREO` (`OERC`), `TANO` (`ONAT`), `PLAY` (`YALP`), `SCLT` (`TLCS`), `GRUP` (`PURG`); extended 7 (`object-baselines-ext.js`): `BUIO` (`OIUB`), `GILD` (`DLIG`), `WAYP` (`PYAW`), `WEAO` (`OAEW`), `MISO` (`OSIM`), `INSO` (`OSNI`), `MSCO` (`OCSM`); ship/vehicle/static 5 (`object-baselines-ship.js`): `SHIP` (`PIHS`), `RCNO` (`ONCR`), `FCYT` (`TYCF`), `VEHO` (`OHEV`), `STAO` (`OATS`) |
+| Pure `SwgCui*`-style UI mediator state models | 4 | 30 models | `ui-mediators.js` (6): `HudCooldownTracker`, `BuffDisplayModel`, `GroundRadarModel`, `CombatTargetModel`, `InventoryActionBuilder`, `ToolbarSlotModel`; `ui-mediators-wave2.js` (8): `AuctionBazaarModel`, `CraftingSessionModel`, `SurveyToolModel`, `QuestJournalModel`, `MissionBrowserModel`, `GuildRosterModel`, `GroupPartyModel`, `PlanetMapModel`; `ui-mediators-space-custom.js` (8): `ShipComponentModel`, `SpaceRadarModel`, `WeaponGroupModel`, `HyperspaceMapModel`, `ImageDesignerModel`, `CyberneticsModel`, `ExpertiseRoadmapModel`, `BiographyCollectionsModel`; `ui-mediators-tier6.js` (8): `VendorHarvesterModel`, `TicketTravelModel`, `CommunitySocialModel`, `GcwStatusModel`, `ChatTabWindowModel`, `PersistentMailModel`, `DroidCommandModel`, `LootLotteryModel` |
+| Subsystem stores, domain helpers & Tier-0 math | 12 | — | `combat-state-rules.js`, `gameplay-workflows.js`, `ground-kinematics.js`, `iff-format-helpers.js`, `radial-examine-models.js`, `space-flight-math.js`, `sui-page-model.js`, `swg-archive-codecs.js`, `terrain-flora-water.js`, `terrain-math.js`, `world-entity-store.js`, `world-tier0.js` |
+
+### Accounting for the 119-item list below
+
+Of the 119 names listed under **Network messages the browser does not handle yet** (still un-wired for live browser handling):
+- **103** match `PARITY_WIRE_MESSAGE_NAMES` verbatim in `lib/parity/index.js`.
+- **4** match wire opcodes registered with their literal `::MESSAGE_TYPE` suffix: `AINodeInfo::MESSAGE_TYPE`, `AIPathInfo::MESSAGE_TYPE`, `ResourceHarvesterActivatePageMessage::MESSAGE_TYPE`, `WhoListMessage::MESSAGE_TYPE`.
+- **12** are **not** standalone wire `GameNetworkMessage` classes in native source:
+  - 5 internal connection-layer callbacks modeled in `login-session-messages.js`: `LoginConnectionOpened`, `LoginConnectionClosed`, `ConnectionServerConnectionOpened`, `ConnectionServerConnectionClosed`, `GameConnectionClosed`.
+  - 1 `ObjControllerMessage` payload: `CommPlayerMessage` (`CM_commPlayer` / `1015`, via `parseCommPlayerPayload` in `hud-messages.js`).
+  - 2 local client methods: `SetCommandCooldown` (wire equivalent `CM_commandTimer` / `1096`, via `parseCommandTimerPayload` in `hud-messages.js`) and `SetDefaultAction` (`SwgCuiToolbar::setDefaultAction`).
+  - 4 absent/debug-only names noted in `tutorial-holocron-messages.js`: `AiDebugString` (`#ifdef _DEBUG` helper), `IsFlattenedTheaterMessage`, `LaunchBrowserMessage` (only `Os::launchBrowser`), `SaveTextOnClient`.
+
+Additional non-wire / absent items explicitly documented in `lib/parity/`:
+- `BuffBuilderStartMessage` and `BuffBuilderChangeMessage` are excluded via `NON_WIRE_SKIP` in `lib/parity/index.js` because they are `ObjControllerMessage` payloads (`CM_buffBuilderStart` / `604`, `CM_buffBuilderChange` / `602`), not standalone `GameNetworkMessage` packets.
+- `PingMessage` (`login-central-messages.js`) and `GetSpecificMapLocationsMessage` (`client-request-messages.js`) are absent from `sharedNetworkMessages` / native source.
+- `HINO` (`ONIH`) has no `HarvesterInstallationObject` in `clientGame/src/shared/object/` (`object-baselines-ext.js`). `FactoryCrate` and `UniverseObject` (`UNIO`/`OINU`) have no `add*Variable` baseline registrations in `clientGame/src/shared/object/` (`object-baselines-ship.js`).
+
+### Observed differences vs legacy runtime modules (`85c9bac0`)
+
+- `lib/world-messages.js` vs `lib/parity/`:
+  - `ChatSystemMessage`: `lib/world-messages.js` ignores `flags`, omits `outOfBand`, and does not check `memberCount === 4`; `mail-misc-messages.js` decodes `flags` (`BROADCAST`, `F_chatBoxOnly`, `F_quest`), `message`, and `outOfBand` with `memberCount === 4` and exact-end checks.
+  - `ChatPersistentMessageToClient`: `lib/world-messages.js` discards `fromGameCode`, `fromServerCode`, and `outOfBand` without checking `memberCount === 2`; `mail-misc-messages.js` preserves all fields and asserts exact end.
+  - `ErrorMessage`: `lib/world-messages.js` throws `LoginError('gameRejected')` immediately without reading the 3 payload fields; `core-world-messages.js` parses the full `memberCount === 4` message.
+  - `CmdStartScene`: `lib/world-messages.js` accepts both truncated 5-field legacy packets and 8-field packets without checking `memberCount === 9`; `core-world-messages.js` enforces `memberCount === 9` and exact end.
+- `lib/status.js` vs `lib/parity/combat-state-rules.js`: `lib/status.js` maps 18 creature state bits (`0..35`), whereas `combat-state-rules.js` defines all 41 `States::Enumerator` bits (`0..40`). Posture names (`0..14`) and HAM pool indices (`Health: 0`, `Action: 2`, `Mind: 4`) agree.
+- `lib/login.js` vs `lib/parity/login-central-messages.js`: `LoginSnapshot` throws `LoginError('rejected')` on `ErrorMessage` without decoding payload fields, and `readStatuses` probes both base and extended (+2 boolean) `LoginClusterStatus` records while withholding `ConnectionServer` addresses on the gateway; `login-central-messages.js` provides typed codecs for 16 login/cluster/character-creation messages including the 14-field `ClusterData` layout.
+
 ## Network messages the browser does not handle yet
 - AbortTradeMessage
 - AcceptAuctionResponseMessage
