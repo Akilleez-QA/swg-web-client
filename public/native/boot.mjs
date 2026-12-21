@@ -194,6 +194,7 @@ export function checkLaunch(config) {
 export function sameLaunch(a, b) {
   return !!b?.ready && a.bootId === b.bootId && a.edition === b.edition && a.profileNamespace === b.profileNamespace &&
     a.entry === b.entry && a.present === b.present && a.udp === b.udp && a.archives === b.archives &&
+    (a.memory64 === true) === (b.memory64 === true) &&
     JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(a.cfgs) === JSON.stringify(b.cfgs);
 }
 
@@ -228,7 +229,8 @@ function defaultTelemetryNow() {
 function detectMemory64(m) {
   if (m?.memory64 === true) return true;
   try {
-    return typeof m?.wasmMemory?.type === 'function' && m.wasmMemory.type()?.index === 'i64';
+    const type = m?.wasmMemory?.type?.();
+    return type?.index === 'i64' || type?.address === 'i64';
   } catch {
     return false;
   }
@@ -382,7 +384,10 @@ export async function boot(doc = document) {
     onExit: code => { stopHaptics(); save(); say('The native client exited (' + code + ').'); },
     onAbort: what => { stopHaptics(); save(); say('The native client stopped: ' + what, 'error'); },
   }));
-  telemetry.setMemory64(detectMemory64(Module));
+  // With signature conversions the JS allocator may return a Number even
+  // though the guest uses 64-bit addresses. Keep evidence from the binary.
+  const memory64 = config.memory64 === true || detectMemory64(Module);
+  telemetry.setMemory64(memory64);
   const adapter = hasArchiveExports(Module);
   if (catalog && !adapter &&
       ['_swg_archive_add', '_swg_archive_seal', '_swg_archive_count'].some(key => typeof Module[key] === 'function'))
@@ -416,7 +421,7 @@ export async function boot(doc = document) {
   globalThis.addEventListener?.('pagehide', () => { stopHaptics(); save(); });
   if (catalog && adapter) {
     await telemetry.measure('archiveBindMs', () => bindArchives(Module, catalog, info => {
-      telemetry.setMemory64(info.memory64);
+      telemetry.setMemory64(memory64 || info.memory64);
       telemetry.setArchiveCount(info.archiveCount);
     }));
   }
