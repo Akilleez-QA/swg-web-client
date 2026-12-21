@@ -499,3 +499,60 @@ test('tampering a pinned loose root file or TRE shard after pin generation fails
   });
   assert.equal(badSlice.status, 409);
 });
+
+test('whole-file pins cross chunk boundaries and expose only the selected edition to the browser', async t => {
+  const f = makePipelineFixture(t);
+  const large = makeTre5('texture/long.dds', { payloadBytes: 1048576 - HEAD_BYTES - 7 });
+  for (const dir of [f.hdDir, f.gameDir]) writeFileSync(join(dir, f.hdName), large.buf);
+  runPinGenerator(f);
+  const existing = parsePins(readFileSync(f.indicesPath, 'utf8'));
+  assert.ok(existing.every(row => !Object.hasOwn(row, 'fileSha256')));
+  const hash = (source = f.indicesPath, out = f.indicesPath) => spawnSync(process.execPath, [
+    PIN_TOOL, '--base-indices', source, '--hash-dir', f.gameDir, '--out-indices', out,
+  ], { encoding: 'utf8' });
+  const generated = hash();
+  assert.equal(generated.status, 0, generated.stderr);
+  const text = readFileSync(f.indicesPath, 'utf8');
+  const pinned = parsePins(text);
+  assert.deepEqual(pinned.map(({ fileSha256, ...row }) => row), existing);
+  const expected = new Map([
+    ['sku0_client.toc', sha256(f.tocBuf)], [f.hdName, sha256(large.buf)], [f.pbrName, sha256(f.pbrTre.buf)],
+  ]);
+  for (const row of pinned) assert.equal(row.fileSha256, expected.get(row.name));
+  assert.notEqual(pinned.find(row => row.name === f.hdName).fileSha256, large.headHash);
+
+  for (const edition of ['historical', 'hd']) {
+    const gw = await startGateway(t, f, { edition });
+    const response = await gw.get('/native/archive/manifest', { 'X-SWG-Archive': 'range-v1' });
+    assert.equal(response.status, 200);
+    const catalog = await response.json();
+    assert.equal(catalog.files.length, edition === 'historical' ? 1 : 3);
+    for (const row of catalog.files) {
+      if (edition === 'historical') assert.equal(row.name, 'sku0_client.toc');
+      assert.equal(row.sha256, expected.get(row.name));
+      assert.equal('fileSha256' in row, false);
+    }
+    assert.ok((catalog.loose ?? []).every(row => !('sha256' in row)));
+  }
+
+  for (const bad of ['', '0'.repeat(63), 'A'.repeat(64), null, 1, ['a'.repeat(64)]]) {
+    assert.throws(() => parsePins(JSON.stringify([{ ...existing[0], fileSha256: bad }])), /invalid archive pin/);
+  }
+  const file = join(f.gameDir, f.hdName);
+  assert.match(hash(f.indicesPath, file).stderr, /overwrite a pinned archive/);
+  assert.deepEqual(readFileSync(file), large.buf);
+  const clean = join(f.appDir, 'unhashed.json');
+  writeFileSync(clean, JSON.stringify(existing));
+  for (const [at, source] of [[7, clean], [large.indexOffset + 9, clean], [HEAD_BYTES + 17, f.indicesPath]]) {
+    const damaged = Buffer.from(large.buf);
+    damaged[at] ^= 1;
+    writeFileSync(file, damaged);
+    const result = hash(source);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /differs from existing pin/);
+    assert.equal(readFileSync(f.indicesPath, 'utf8'), text);
+  }
+  writeFileSync(file, large.buf.subarray(1));
+  assert.match(hash().stderr, /Invalid archive for whole-file pin/);
+  assert.equal(readFileSync(f.indicesPath, 'utf8'), text);
+});

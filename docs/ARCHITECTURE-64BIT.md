@@ -152,6 +152,12 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
    capped at `512 KiB`, reject symlinks, and are never publicly served.
    - `parsePins()` admits `1`–`512` unique archive rows (`stock`, `source`, or `hd`), verifying
      byte bounds (`36` B to `2147483647` B), pinned head SHA-256, and optional index-block SHA-256.
+   - To identify verified local copies, run `npm run pins -- --base-indices indices.json --hash-dir <game-dir> --out-indices pinned.json`.
+     It reads each selected TRE and TOC once, checks existing head, index and whole-file pins,
+     and adds `fileSha256`. Review the result before installing it as `indices.json`.
+     The manifest exposes the optional whole-file digest as `files[].sha256` for the active edition.
+     Older rows omit that field. The pin file's original `sha256` still covers only `head` bytes.
+     Gateway admission stays bounded to head and index reads. Consumers must verify the complete copy.
    - `validateLoose()` is `hd`-only (`1`–`1024` sorted rows, `32 MiB` total cap) with fixed byte
      sizes for root files (`defaultLights.iff` 24 B, `footstep_surface_map.json` 22926 B,
      `pbr_materials.json` 27316 B, `reverb_zones.json` 2733894 B).

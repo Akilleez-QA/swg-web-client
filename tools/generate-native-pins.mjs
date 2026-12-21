@@ -44,7 +44,7 @@ function redactSecrets(text) {
 }
 
 function parseArgs(argv) {
-  const options = new Set(['base-indices', 'hd-dir', 'pbr-dir', 'mount-cfg', 'out-indices',
+  const options = new Set(['base-indices', 'hd-dir', 'pbr-dir', 'mount-cfg', 'hash-dir', 'out-indices',
     'base-loose', 'loose-dir', 'out-loose']);
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -100,6 +100,62 @@ function readSlice(path, offset, length) {
     return buf;
   } finally {
     closeSync(fd);
+  }
+}
+
+// The archive head pin identifies the mount. A persistent local copy needs the
+// identity of every byte, including payloads outside the TRE index. Hash only
+// the selected flat files, in one pass, without allocating a shard-sized buffer.
+function pinFiles(dir, rows, inputs) {
+  const root = realpathSync.native(resolve(dir));
+  const scratch = Buffer.allocUnsafe(1024 * 1024);
+  const stamp = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
+  for (const row of rows) {
+    const file = join(root, row.name);
+    const before = lstatSync(file, { bigint: true });
+    if (!before.isFile() || Number(before.size) !== row.bytes || realpathSync.native(file) !== file)
+      throw Error('Invalid archive for whole-file pin: ' + row.name);
+    inputs.add(file);
+    inputs.add(`${before.dev}:${before.ino}`);
+    const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const changed = () => Error('Archive changed during whole-file pinning: ' + row.name);
+      if (stamp(fstatSync(fd, { bigint: true })) !== stamp(before)) throw changed();
+      const whole = createHash('sha256'), head = createHash('sha256');
+      const index = row.indexHash ? createHash('sha256') : null;
+      let start, end;
+      for (let pos = 0; pos < row.bytes;) {
+        const n = Math.min(scratch.length, row.bytes - pos);
+        for (let used = 0; used < n;) {
+          const got = readSync(fd, scratch, used, n - used, pos + used);
+          if (!got) throw changed();
+          used += got;
+        }
+        const chunk = scratch.subarray(0, n);
+        whole.update(chunk);
+        if (pos < row.head) head.update(chunk.subarray(0, row.head - pos));
+        if (index) {
+          if (pos === 0) {
+            start = chunk.readUInt32LE(12);
+            const size = chunk.readUInt32LE(20) + chunk.readUInt32LE(28);
+            end = start + size;
+            if (row.head < 32 || start < HEAD_BYTES || !size || size > MAX_INDEX || end > row.bytes)
+              throw Error('Invalid archive index for whole-file pin: ' + row.name);
+          }
+          if (pos < end && pos + n > start) index.update(chunk.subarray(Math.max(start - pos, 0), end - pos));
+        }
+        pos += n;
+      }
+      if (stamp(fstatSync(fd, { bigint: true })) !== stamp(before) ||
+          stamp(lstatSync(file, { bigint: true })) !== stamp(before) || realpathSync.native(file) !== file) throw changed();
+      const digest = whole.digest('hex');
+      if (head.digest('hex') !== row.sha256 || (index && index.digest('hex') !== row.indexHash) ||
+          (row.fileSha256 !== undefined && row.fileSha256 !== digest))
+        throw Error('Archive differs from existing pin: ' + row.name);
+      row.fileSha256 = digest;
+    } finally {
+      closeSync(fd);
+    }
   }
 }
 
@@ -196,9 +252,11 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args['out-indices'] && !args['out-loose']) {
-    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--out-indices <file>] [--loose-dir <dir>] [--base-loose <file>] [--out-loose <file>]');
+    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--hash-dir <game-dir>] [--out-indices <file>] [--loose-dir <dir>] [--base-loose <file>] [--out-loose <file>]');
   }
 
+  const archiveInputs = new Set();
+  if (args['hash-dir'] && !args['out-indices']) throw Error('--hash-dir requires --out-indices');
   if (args['mount-cfg'] && !args['out-indices']) throw Error('--mount-cfg requires --out-indices');
   if (args['base-loose'] && !args['out-loose']) throw Error('--base-loose requires --out-loose');
   if (args['out-loose'] && args['out-indices'] && resolve(args['out-loose']) === resolve(args['out-indices']))
@@ -240,8 +298,14 @@ function main() {
       const priorities = indexRows.filter(row => row.role === 'hd' && row.priority !== null).map(row => row.priority);
       if (new Set(priorities).size !== priorities.length) throw Error('Conflicting HD mount priorities');
     }
-    const serialized = JSON.stringify(indexRows, null, 2) + '\n';
+    let serialized = JSON.stringify(indexRows, null, 2) + '\n';
     const validated = parsePins(serialized);
+    if (args['hash-dir']) {
+      pinFiles(args['hash-dir'], validated, archiveInputs);
+      serialized = JSON.stringify(validated, null, 2) + '\n';
+      if (Buffer.byteLength(serialized) > MAX_PIN_FILE) throw Error('Whole-file pins exceed the catalog size limit');
+      parsePins(serialized);
+    }
     outputs.push(['indices', serialized, validated.length]);
   }
 
@@ -290,6 +354,7 @@ function main() {
       throw Error(`Output directory is invalid or unavailable for --out-${kind}`);
     }
     const target = join(realParent, basename(abs));
+    if (archiveInputs.has(target)) throw Error('Refusing to overwrite a pinned archive');
     if (canonicalPaths.has(target)) throw Error('Use separate paths for each pin list');
     canonicalPaths.add(target);
     const existing = lstatSync(target, { bigint: true, throwIfNoEntry: false });
@@ -297,6 +362,7 @@ function main() {
     if (existing && !existing.isFile()) throw Error(`Refusing to write to non-regular file: ${basename(path)}`);
     if (existing) {
       const id = `${existing.dev}:${existing.ino}`;
+      if (archiveInputs.has(id)) throw Error('Refusing to overwrite a pinned archive');
       if (existingIds.has(id)) throw Error('Use separate paths for each pin list');
       existingIds.add(id);
     }
