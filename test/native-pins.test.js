@@ -120,3 +120,47 @@ test('adding material packs cannot silently drop the legacy texture at priority 
   assert.match(result.stderr, /conflicting HD/i);
   assert.deepEqual(f.rows(), base);
 });
+
+test('native full and extended layouts preserve shard suffixes, gaps and precedence', t => {
+  for (const extended of [false, true]) {
+    const f = fixture(t), expected = [...source];
+    function group(kind, count, first) {
+      for (let i = 1; i <= count; i++) {
+        const name = 'akilleez_hd_' + kind + '_' + String(i).padStart(2, '0') + '.tre';
+        f.add('hd', name);
+        expected.push([name, first + i - 1]);
+      }
+    }
+    group('core_tex', extended ? 26 : 21, 60);
+    if (!extended) group('pbr_orm', 10, 85);
+    group('wave2_geom', 4, 95);
+    f.add('hd', compat);
+    const result = f.generate('--hd-dir', 'hd', ...extended ? [] : ['--pbr-dir', 'hd']);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(f.mounts('hd'), [...expected, [compat, 99]]);
+  }
+  const f = fixture(t);
+  f.add('hd', 'akilleez_hd_wave2_geom_04.tre');
+  assert.equal(f.generate('--hd-dir', 'hd').status, 0);
+  assert.deepEqual(f.mounts('hd').at(-1), ['akilleez_hd_wave2_geom_04.tre', 98]);
+});
+
+test('web preview shards have no implicit native order', t => {
+  const f = fixture(t), base = f.rows();
+  f.add('hd', 'akilleez_hd_web_geometry_01.tre');
+  const result = f.generate('--hd-dir', 'hd');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no native mount/i);
+  assert.deepEqual(f.rows(), base);
+});
+
+test('only native numbered shards extend the compact layout and compatibility has one slot', t => {
+  const f = fixture(t);
+  for (let i = 1; i <= 25; i++) f.add('hd', 'akilleez_hd_core_tex_' + String(i).padStart(2, '0') + '.tre');
+  f.add('hd', 'extra.tre');
+  assert.match(f.generate('--hd-dir', 'hd').stderr, /Too many full_hd shards/);
+  const g = fixture(t);
+  g.add('hd', 'a_compat_source.tre');
+  g.add('hd', 'b_compat_source.tre');
+  assert.match(g.generate('--hd-dir', 'hd').stderr, /Conflicting HD/);
+});

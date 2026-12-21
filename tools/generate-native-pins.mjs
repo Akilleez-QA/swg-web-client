@@ -42,16 +42,35 @@ function readSlice(path, offset, length) {
   }
 }
 
-function scanTreDir(dir, { role, priorityStart, priorityMax, skipNames }) {
+const material = /^akilleez_hd_pbr_orm_(\d{2})\.tre$/;
+const texture = /^akilleez_hd_core_tex_(\d{2})\.tre$/;
+const geometry = /^akilleez_hd_wave2_geom_(\d{2})\.tre$/;
+
+// The native extended texture set ends at 85. The compact texture set ends
+// at 80 and leaves 85 for the first material archive. Keep numbering gaps.
+function nativePriority(name) {
+  for (const [pattern, start, count] of [[texture, 60, 26], [geometry, 95, 4], [material, 85, 10]]) {
+    const match = pattern.exec(name);
+    if (!match) continue;
+    const n = Number(match[1]);
+    if (n >= 1 && n <= count) return start + n - 1;
+    throw Error('Unknown native shard number: ' + name);
+  }
+  if (name.startsWith('akilleez_hd_web_')) throw Error('No native mount priority for ' + name);
+  return null;
+}
+
+function scanTreDir(dir, pbr, skipNames) {
   const abs = realpathSync.native(resolve(dir));
   const files = readdirSync(abs, { withFileTypes: true })
     .filter(e => e.name.endsWith('.tre') && (e.isFile() || e.isSymbolicLink()))
     .map(e => e.name)
     .sort();
   const rows = [];
-  let pri = priorityStart;
   for (const name of files) {
     if (skipNames.has(name)) continue;
+    // Both native groups can share a directory.
+    if (pbr ? name.startsWith('akilleez_hd_') && !material.test(name) : material.test(name)) continue;
     const full = realpathSync.native(join(abs, name));
     const stat = lstatSync(full, { bigint: true });
     if (!stat.isFile()) throw Error(`Not a regular file: ${full}`);
@@ -65,15 +84,10 @@ function scanTreDir(dir, { role, priorityStart, priorityMax, skipNames }) {
       throw Error(`TRE index out of bounds in ${name}: offset=${indexOffset} size=${indexSize} bytes=${bytes}`);
     }
     const indexBuf = readSlice(full, indexOffset, indexSize);
-    const isCompat = name.includes('compat_source');
-    const rowPriority = isCompat ? 99 : pri++;
-    if (!isCompat && rowPriority > priorityMax) {
-      throw Error(`Priority overflow in ${dir}: ${rowPriority} > ${priorityMax}`);
-    }
     rows.push({
       name,
-      role,
-      priority: rowPriority,
+      role: 'hd',
+      priority: null,
       bytes,
       head: HEAD_BYTES,
       sha256: sha256(head),
@@ -81,20 +95,18 @@ function scanTreDir(dir, { role, priorityStart, priorityMax, skipNames }) {
     });
   }
   if (!rows.length) throw Error('No new TRE archives found in the selected directory');
+  const regular = rows.filter(row => !row.name.includes('compat_source'));
+  if (pbr && regular.length > 10) throw Error(`Priority overflow in ${dir}: 95 > 94`);
+  if (!pbr) regular.sort((a, b) => a.name.localeCompare(b.name));
+  const priorities = regular.map(row => nativePriority(row.name));
+  if (!pbr && regular.length > 25 && priorities.includes(null))
+    throw Error(`Too many full_hd shards (${regular.length} > 25)`);
+  regular.forEach((row, i) => {
+    // Retain the original compact layout for custom archives.
+    row.priority = priorities[i] ?? (pbr ? 85 + i : i < 21 ? 60 + i : 95 + i - 21);
+  });
+  for (const row of rows) if (row.priority === null) row.priority = 99;
   return rows;
-}
-
-function assignV29Priorities(rows) {
-  // Deterministic v2.9 layout: non-compat full_hd 60..80 (then 95..98 if >21), compat_source=99.
-  const regular = rows.filter(r => !r.name.includes('compat_source')).sort((a, b) => a.name.localeCompare(b.name));
-  const compat = rows.filter(r => r.name.includes('compat_source'));
-  const slots = [];
-  for (let p = 60; p <= 80; p++) slots.push(p);
-  for (let p = 95; p <= 98; p++) slots.push(p);
-  if (regular.length > slots.length) throw Error(`Too many full_hd shards (${regular.length} > ${slots.length})`);
-  regular.forEach((r, idx) => { r.priority = slots[idx]; });
-  compat.forEach((r, idx) => { r.priority = 99 - idx; });
-  return [...regular, ...compat];
 }
 
 function main() {
@@ -112,24 +124,16 @@ function main() {
       // Use published archive names first, legacy custom slots otherwise.
       // Refreshing one group must retain the other and its original pins.
       for (const row of base) {
-        const pbr = /^akilleez_hd_pbr_orm_\d{2}\.tre$/.test(row.name) ||
+        const pbr = material.test(row.name) ||
           (!row.name.startsWith('akilleez_hd_') && row.priority >= 85 && row.priority <= 94);
         if (row.role === 'hd' && args[pbr ? 'pbr-dir' : 'hd-dir']) continue;
         indexRows.push(row);
         existingNames.add(row.name);
       }
     }
-    if (args['hd-dir']) {
-      const hdRows = scanTreDir(args['hd-dir'], { role: 'hd', priorityStart: 60, priorityMax: 98, skipNames: existingNames });
-      assignV29Priorities(hdRows);
-      for (const row of hdRows) {
-        indexRows.push(row);
-        existingNames.add(row.name);
-      }
-    }
-    if (args['pbr-dir']) {
-      const pbrRows = scanTreDir(args['pbr-dir'], { role: 'hd', priorityStart: 85, priorityMax: 94, skipNames: existingNames });
-      for (const row of pbrRows) {
+    for (const key of ['hd-dir', 'pbr-dir']) {
+      if (!args[key]) continue;
+      for (const row of scanTreDir(args[key], key === 'pbr-dir', existingNames)) {
         indexRows.push(row);
         existingNames.add(row.name);
       }
