@@ -10,6 +10,7 @@ import { checkArtwork, parseArtwork } from '../lib/native-artwork.js';
 import { cacheArtwork } from '../lib/native-artwork-store.js';
 
 const member = /^(?:texture\/[a-z0-9_-]+\.dds|appearance\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.msh)$/;
+const maxFile = 4 * 1024 * 1024, maxTotal = 32 * 1024 * 1024;
 const usage = 'Use --app DIR --library ABSOLUTE_RECEIPT FILE [FILE ...]';
 
 // The CLI always uses the shipped release catalog. A test may supply a miniature catalog.
@@ -29,14 +30,19 @@ export async function stageReleaseArtwork({ app, library, names }, catalog) {
     const source = openLibrary(library, catalog);
     if (!source) throw Error('Missing HD library receipt.');
     const files = [];
-    let total = 0;
+    let total = 0, stored = 0;
     for (const name of keys) {
+      const info = source.memberInfo(name);
+      if (!info) throw Error('Missing from the installed HD library: ' + name);
+      const { archive, length: bytes, packed } = info;
+      if (bytes < 36 || bytes > maxFile || packed < 1 || packed > maxFile ||
+          (total += bytes) > maxTotal || (stored += packed) > maxTotal)
+        throw Error('Artwork budget exceeded at ' + name);
       const hit = source.read(name);
-      if (!hit) throw Error('Missing from the installed HD library: ' + name);
+      if (!hit || hit.archive !== archive || hit.bytes.length !== bytes)
+        throw Error('The HD library changed while staging.');
       const data = hit.bytes;
       checkArtwork(name, data);
-      total += data.length;
-      if (total > 32 * 1024 * 1024) throw Error('Artwork budget exceeded.');
       const sha256 = createHash('sha256').update(data).digest('hex');
       contents.set(sha256, data);
       files.push({ name, bytes: data.length, sha256 });
@@ -59,5 +65,8 @@ if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURL
       app: values.app[0], library: values.library[0], names: positionals,
     });
     console.log(JSON.stringify(result));
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  } catch (error) {
+    console.error(error.code || error instanceof SyntaxError ? 'Could not read the release or its arguments.' : error.message);
+    process.exitCode = 1;
+  }
 }
