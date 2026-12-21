@@ -629,7 +629,16 @@ export function validateGraphV3(
       } else {
         seenResources.add(slot.canonicalResource);
       }
-      if (!Array.isArray(slot.samplerTypes) || slot.samplerTypes.length === 0 || slot.samplerTypes.some((t) => typeof t !== 'string' || !t.trim())) {
+      let validSamplerTypes = Array.isArray(slot.samplerTypes) && slot.samplerTypes.length > 0;
+      if (validSamplerTypes) {
+        for (let si = 0; si < slot.samplerTypes.length; si++) {
+          if (!Object.hasOwn(slot.samplerTypes, si) || typeof slot.samplerTypes[si] !== 'string' || !slot.samplerTypes[si].trim()) {
+            validSamplerTypes = false;
+            break;
+          }
+        }
+      }
+      if (!validSamplerTypes) {
         errors.push({
           code: 'texture-unit-invalid-sampler-types',
           unit: slot.unit,
@@ -978,7 +987,7 @@ export function validateGraphV3(
           const binding = isPlainObject(rawEntry) ? ownProp(rawEntry, 'binding') : rawEntry;
           const blockName = isPlainObject(rawEntry)
             ? (pickField(rawEntry, 'blockName', 'block_name') ?? null)
-            : (Array.isArray(uboBlocks) && typeof uboBlocks[idx] === 'string' ? uboBlocks[idx] : null);
+            : (Array.isArray(uboBlocks) && Object.hasOwn(uboBlocks, idx) && typeof uboBlocks[idx] === 'string' ? uboBlocks[idx] : null);
 
           if (!Number.isInteger(binding) || binding < 0 || binding >= maxUboBindings) {
             errors.push({
@@ -1045,31 +1054,64 @@ export function validateGraphV3(
       }
     }
 
-    // Kahn's topological sort (ordered by pass.order when equal)
-    const queue = [];
-    for (const [id, deg] of indegree.entries()) {
-      if (deg === 0) queue.push(id);
+    // Kahn's topological sort via binary min-heap (O((V + E) log V), ordered by pass.order then id)
+    const orderById = new Map();
+    for (const [id, pass] of passById.entries()) {
+      const o = pass && Object.hasOwn(pass, 'order') ? pass.order : undefined;
+      orderById.set(id, typeof o === 'number' && Number.isFinite(o) ? o : 0);
     }
-    const orderNum = (p) => {
-      const o = p?.order;
-      return typeof o === 'number' && Number.isFinite(o) ? o : 0;
-    };
-    const sortQueue = () => queue.sort((a, b) => {
-      const oa = orderNum(passById.get(a));
-      const ob = orderNum(passById.get(b));
+    const cmpIds = (a, b) => {
+      const oa = orderById.get(a);
+      const ob = orderById.get(b);
       return oa < ob ? -1 : oa > ob ? 1 : a.localeCompare(b);
-    });
-    sortQueue();
+    };
+    const heap = [];
+    const heapPush = (id) => {
+      let i = heap.length;
+      heap.push(id);
+      while (i > 0) {
+        const parent = (i - 1) >> 1;
+        if (cmpIds(heap[i], heap[parent]) >= 0) break;
+        const tmp = heap[i];
+        heap[i] = heap[parent];
+        heap[parent] = tmp;
+        i = parent;
+      }
+    };
+    const heapPop = () => {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length > 0) {
+        heap[0] = last;
+        let i = 0;
+        const n = heap.length;
+        for (;;) {
+          const left = i * 2 + 1;
+          const right = left + 1;
+          let smallest = i;
+          if (left < n && cmpIds(heap[left], heap[smallest]) < 0) smallest = left;
+          if (right < n && cmpIds(heap[right], heap[smallest]) < 0) smallest = right;
+          if (smallest === i) break;
+          const tmp = heap[i];
+          heap[i] = heap[smallest];
+          heap[smallest] = tmp;
+          i = smallest;
+        }
+      }
+      return top;
+    };
+    for (const [id, deg] of indegree.entries()) {
+      if (deg === 0) heapPush(id);
+    }
 
-    while (queue.length > 0) {
-      const current = queue.shift();
+    while (heap.length > 0) {
+      const current = heapPop();
       topologicalOrder.push(current);
       for (const next of dependents.get(current)) {
         const nd = indegree.get(next) - 1;
         indegree.set(next, nd);
-        if (nd === 0) queue.push(next);
+        if (nd === 0) heapPush(next);
       }
-      sortQueue();
     }
 
     if (topologicalOrder.length !== passById.size) {
