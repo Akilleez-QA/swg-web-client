@@ -18,12 +18,22 @@ const enhancedTerrain = new Set([
   'groundCoverSpacingPercent', 'groundCoverTrimZero', 'groundCoverVaried',
 ].map(k => k.toLowerCase()));
 
-const leadingInvisible = /^(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+/;
-const trailingInvisible = /(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+$/;
+const leadingInvisible = /^(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+/;
+const trailingInvisible = /(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+$/;
 const stripInvisibleEdges = s => s.replace(leadingInvisible, '').replace(trailingInvisible, '');
+const leadingFilterInvisible = /^(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0])+/;
+const trailingFilterInvisible = /(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0])+$/;
+const stripFilterEdges = s => s.replace(leadingFilterInvisible, '').replace(trailingFilterInvisible, '');
+const rawUtf8Invisible = /\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0]/;
 const stripInvisibleAll = s => s
-  .replaceAll('\ufeff', '')
   .replaceAll('\xef\xbb\xbf', '')
+  .replaceAll('\xe2\x80\x8b', '')
+  .replaceAll('\xe2\x80\x8c', '')
+  .replaceAll('\xe2\x80\x8d', '')
+  .replaceAll('\xe2\x81\xa0', '')
+  .replaceAll('\xc2\x85', '')
+  .replaceAll('\xc2\xa0', '')
+  .replaceAll('\ufeff', '')
   .replaceAll('\u200b', '')
   .replaceAll('\u200c', '')
   .replaceAll('\u200d', '')
@@ -73,9 +83,9 @@ function hasUnsafePathValue(line) {
         i = end < 0 ? part.length : end + 1;
         if (sawEscapedQuote) {
           for (const piece of raw.split('\\"')) {
-            const cleaned = piece.replaceAll('\ufeff', '').replaceAll('\xef\xbb\xbf', '')
-              .replace(leadingInvisible, '').replace(/^[#;]+/, '')
-              .replace(leadingInvisible, '');
+            const cleaned = stripInvisibleAll(piece)
+              .replace(leadingFilterInvisible, '').replace(/^[#;]+/, '')
+              .replace(leadingFilterInvisible, '');
             if (isUnsafePath(cleaned)) return true;
           }
         }
@@ -85,7 +95,7 @@ function hasUnsafePathValue(line) {
         value = part.slice(start, i);
         if (value === '//') continue;
       }
-      const normalized = value.replaceAll('\ufeff', '').replaceAll('\xef\xbb\xbf', '').replace(leadingInvisible, '');
+      const normalized = stripInvisibleAll(value).replace(leadingFilterInvisible, '');
       if (isUnsafePath(normalized)) return true;
     }
   }
@@ -93,7 +103,7 @@ function hasUnsafePathValue(line) {
 }
 
 function trimBomEdge(value) {
-  return stripInvisibleEdges(value);
+  return stripFilterEdges(value);
 }
 
 export function filterStockConfig(name, text, overridden) {
@@ -102,24 +112,21 @@ export function filterStockConfig(name, text, overridden) {
   let section, corruptSection = false, changed = false;
   const selected = [];
   for (const rawLine of body.split(/\r\n?|\n/)) {
-    let line = rawLine.trim();
-    const cleaned = stripInvisibleEdges(line);
-    if (cleaned !== line) {
-      line = cleaned;
-      changed = true;
-    }
+    const trimmed = rawLine.trim();
+    const line = stripFilterEdges(rawLine);
+    if (line !== trimmed) changed = true;
     if (!line || /^[;#]/.test(line)) continue;
     // Unlike '#' and ';', a leading '//' does not suppress directives, headers,
     // or assignments in the native parser. Track slash-prefixed headers and
     // trigger filtering on dangerous slash lines without breaking plain notes.
     if (/^\/\//.test(line)) {
-      const rest = line.slice(2).replace(leadingInvisible, '');
+      const rest = line.slice(2).replace(leadingFilterInvisible, '');
       const slashHeader = /^\[([^\]\0]*)\]/.exec(rest);
       if (slashHeader) {
         section = stripInvisibleAll(trimBomEdge(slashHeader[1])).trim();
         corruptSection = false;
         changed = true;
-      } else if (/^[[.]/.test(rest) || line.includes('=') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf')) {
+      } else if (/^[[.]/.test(rest) || line.includes('=') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf') || rawUtf8Invisible.test(line)) {
         if (/^\[/.test(rest)) {
           section = '';
           corruptSection = true;
@@ -140,7 +147,7 @@ export function filterStockConfig(name, text, overridden) {
     const header = /^\[([^\]\0]*)\]/.exec(line);
     if (header) {
       const rawSection = header[1].trim();
-      section = stripInvisibleAll(trimBomEdge(rawSection)).trim();
+      section = stripInvisibleAll(trimBomEdge(header[1])).trim();
       if (section !== rawSection) changed = true;
       corruptSection = false;
     } else if (line.startsWith('[')) {
@@ -168,9 +175,9 @@ export function filterStockConfig(name, text, overridden) {
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
     const suspectKey = !key
       ? /^([^=]+)=/.exec(line)?.[1]
-        ?.replace(leadingInvisible, '')
+        ?.replace(leadingFilterInvisible, '')
         .replace(/^["']+/, '')
-        .replace(/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|["'.])+$/, '')
+        .replace(/(?:[^\S\r\n]|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|\xe2\x80[\x8b-\x8d]|\xe2\x81\xa0|\xc2[\x85\xa0]|["'.])+$/, '')
       : undefined;
     const normalizedSuspect = suspectKey ? stripInvisibleAll(suspectKey).trim() : undefined;
     const matchKey = key ?? (normalizedSuspect && /^[a-z0-9_]+$/i.test(normalizedSuspect) ? normalizedSuspect : undefined);
@@ -195,7 +202,7 @@ export function mapStockRestore(path, bytes) {
   const parts = [];
   let escaped = false;
   for (const rawSeg of path.replaceAll('\\', '/').split('/')) {
-    let seg = stripInvisibleEdges(rawSeg);
+    let seg = stripFilterEdges(rawSeg);
     if (seg && seg !== '.' && seg !== '..' && /[^.]/.test(seg)) seg = seg.replace(/\.+$/, '');
     if (!seg || seg === '.') continue;
     if (seg === '..') {
