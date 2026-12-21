@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **355** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **361** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -32,11 +32,11 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | [Native Modules & Render Graph v4](#native-modules-render-graph-v4) | 33 | `public/native/*.mjs`, API locks, v2/v3/v4 render graphs, culling, haptics, PBR, VRAM budgets |
 | [Audio & Mirror Parity](#audio-mirror-parity) | 5 | EFX-to-WebAudio zones, route parity, `GameAudio` contract, 21 normalized mirror pairs |
 | [UDP Relay & Coverage](#udp-relay-coverage) | 10 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
-| [Flywheel & Tooling](#flywheel-tooling) | 26 | Evaluator (`--test-concurrency=12`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
-| [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 52 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
+| [Flywheel & Tooling](#flywheel-tooling) | 27 | Evaluator (`--test-concurrency=12`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
+| [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 54 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
-| [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 51 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
-| **Total** | **355** | **All `test/*.test.js` suites verified present** |
+| [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 54 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
+| **Total** | **361** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway & Security
 
@@ -209,7 +209,7 @@ Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metric
 
 ## Flywheel & Tooling
 
-Evaluator, health doctor, activity timeline/graphic, remote push locks, shipping guards, history/repo summaries, `package.json` script contracts, loopback diagnostics/benchmarks, docs sync, and automated hygiene tests. (**26** suites)
+Evaluator, health doctor, activity timeline/graphic, remote push locks, shipping guards, history/repo summaries, `package.json` script contracts, loopback diagnostics/benchmarks, docs sync, and automated hygiene tests. (**27** suites)
 
 | Suite | Coverage |
 | --- | --- |
@@ -236,21 +236,22 @@ Evaluator, health doctor, activity timeline/graphic, remote push locks, shipping
 | `test/native-flywheel-tools-fuzz.test.js` | Argument, config, and report fuzzing across flywheel CLIs |
 | `test/native-fork-code-hygiene.test.js` | Zero host paths or credential prefixes in `public/native/`, `lib/`, and `tools/` |
 | `test/native-package-scripts.test.js` | `package.json` scripts and `tools/*.mjs` contract checks |
+| `test/native-presentation.test.js` | Offline stalled gameplay presentation diagnostic (`tools/check-native-presentation.mjs`) |
 | `test/native-read-only-clis.test.js` | Zero-mutation verification across read-only diagnostic/audit CLIs |
 | `test/native-repo-summary.test.js` | `tools/native-repo-summary.mjs` CLI and `npm run native:summary` output checks |
 | `test/native-source-held-hygiene.test.js` | Hygiene checks on `native/source/` and `native/HELD.md` |
 
 ## Parity Protocol, Models & Fuzz
 
-Protocol message codecs, wave controllers, baselines, UI mediators, terrain/space math, and audit fuzz suites for `lib/parity/` and `lib/terrain/`. (**52** suites)
+Protocol message codecs, wave controllers, baselines, UI mediators, terrain/space math, and audit fuzz suites for `lib/parity/` and `lib/terrain/`. (**54** suites)
 
 ### Protocol Messages & Wave Controllers (27)
 
 `test/parity-character-messages.test.js`, `test/parity-chat-room-messages.test.js`, `test/parity-chat-social-messages.test.js`, `test/parity-chat-voice-messages.test.js`, `test/parity-client-misc-messages.test.js`, `test/parity-client-request-messages.test.js`, `test/parity-combat-messages.test.js`, `test/parity-controller-messages.test.js`, `test/parity-controller-wave2.test.js`, `test/parity-controller-wave3.test.js`, `test/parity-controller-wave4.test.js`, `test/parity-controller-wave5.test.js`, `test/parity-controller-wave6.test.js`, `test/parity-controller-wave7.test.js`, `test/parity-core-world-messages.test.js`, `test/parity-crafting-buff-messages.test.js`, `test/parity-economy-messages.test.js`, `test/parity-environment-messages.test.js`, `test/parity-galaxy-messages.test.js`, `test/parity-group-quest-messages.test.js`, `test/parity-hud-messages.test.js`, `test/parity-login-central-messages.test.js`, `test/parity-login-session-messages.test.js`, `test/parity-mail-misc-messages.test.js`, `test/parity-space-messages.test.js`, `test/parity-trade-messages.test.js`, `test/parity-tutorial-holocron-messages.test.js`
 
-### Baselines, Mediators, Math & Archive Codecs (20)
+### Baselines, Mediators, Math & Archive Codecs (22)
 
-`test/parity-combat-state-rules.test.js`, `test/parity-gameplay-workflows.test.js`, `test/parity-ground-kinematics.test.js`, `test/parity-iff-format-helpers.test.js`, `test/parity-index.test.js`, `test/parity-object-baselines-ext.test.js`, `test/parity-object-baselines-ship.test.js`, `test/parity-object-baselines.test.js`, `test/parity-radial-examine-models.test.js`, `test/parity-space-flight-math.test.js`, `test/parity-sui-page-model.test.js`, `test/parity-swg-archive-codecs.test.js`, `test/parity-terrain-flora-water.test.js`, `test/parity-terrain-math.test.js`, `test/parity-ui-mediators-space-custom.test.js`, `test/parity-ui-mediators-tier6.test.js`, `test/parity-ui-mediators-wave2.test.js`, `test/parity-ui-mediators.test.js`, `test/parity-world-entity-store.test.js`, `test/parity-world-tier0.test.js`
+`test/parity-combat-state-rules.test.js`, `test/parity-gameplay-workflows.test.js`, `test/parity-ground-kinematics.test.js`, `test/parity-iff-format-helpers.test.js`, `test/parity-index.test.js`, `test/parity-object-baselines-ext.test.js`, `test/parity-object-baselines-ship.test.js`, `test/parity-object-baselines.test.js`, `test/parity-protocol-simulator.test.js`, `test/parity-radial-examine-models.test.js`, `test/parity-space-flight-math.test.js`, `test/parity-sui-page-model.test.js`, `test/parity-swg-archive-codecs.test.js`, `test/parity-terrain-flora-water.test.js`, `test/parity-terrain-math.test.js`, `test/parity-ui-mediators-space-custom.test.js`, `test/parity-ui-mediators-tier6.test.js`, `test/parity-ui-mediators-wave2.test.js`, `test/parity-ui-mediators.test.js`, `test/parity-world-bridge.test.js`, `test/parity-world-entity-store.test.js`, `test/parity-world-tier0.test.js`
 
 ### Parity Audit & Fuzz Suites (5)
 
@@ -286,9 +287,9 @@ Existing WebGL 2 client UI, offline preview, interiors/portals, terrain/Rori, ma
 
 ## Wave 5 Audit & Fuzz Suites
 
-Deep fuzz, residual hardening, display counter, and roundtrip property suites added in Wave 5. (**51** suites)
+Deep fuzz, residual hardening, display counter, and roundtrip property suites added in Wave 5. (**54** suites)
 
-`test/f5-466-chromium-graphics-audit.test.js`, `test/f5-468-public-native-modules-fuzz.test.js`, `test/f5-469-core-parsers-fuzz.test.js`, `test/f5-470-lib-rori-and-width-fuzz.test.js`, `test/f5-471-public-app-js-deep-fuzz.test.js`, `test/f5-478-network-hd-residual-audit.test.js`, `test/f5-481-activity-audit.test.js`, `test/f5-482-viewport-browser-fixture.test.js`, `test/f5-483-flywheel-cli-residual-audit.test.js`, `test/f5-486-terrain-deep-fuzz.test.js`, `test/f5-489-parity-roundtrip-properties.test.js`, `test/f5-490-parity-social-world-deep-fuzz.test.js`, `test/f5-492-boot-stock-env-residual-audit.test.js`, `test/f5-493-parity-objects-econ-deep-fuzz.test.js`, `test/f5-498-display-counters-audit.test.js`, `test/f5-503-browser-server-assets-residual.test.js`, `test/f5-504-parity-remaining-deep-fuzz.test.js`, `test/f5-505-native-tools-deep-audit.test.js`, `test/f5-506-lib-core-residual-fuzz.test.js`, `test/f5-509-native-runtime-state-fuzz.test.js`, `test/f5-513-native-cross-boundary-audit.test.js`, `test/f5-514-public-pkg-docs-audit.test.js`, `test/f5-516-parity-snapshot-immutability.test.js`, `test/f5-517-parity-final4-deep-fuzz.test.js`, `test/f5-519-native-csp-fetch-warnings.test.js`, `test/f5-521-parity-rules-ui-codecs-residual.test.js`, `test/f5-523-remaining-coverage-fuzz.test.js`, `test/f5-528-native-stock-and-visual-tools.test.js`, `test/f5-530-archive-regex-consistency.test.js`, `test/f5-534-lib-render-loaders-fuzz.test.js`, `test/f5-536-flywheel-check-stress-audit.test.js`, `test/f5-538-space-tracker-and-public-residual.test.js`, `test/f5-539-visual-hd-tools-residual.test.js`, `test/f5-542-test-coverage-invariants.test.js`, `test/f5-546-native-integration-fuzz.test.js`, `test/f5-548-hd-archive-range-adversarial.test.js`, `test/f5-549-lib-final-remaining-fuzz.test.js`, `test/f5-551-json-proto-assign-audit.test.js`, `test/f5-552-viewport-abort-lifecycle.test.js`, `test/f5-554-remaining-public-udp-audit.test.js`, `test/f5-558-native-rg-pbr-audio-fuzz.test.js`, `test/f5-561-flywheel-doctor-probe-residuals.test.js`, `test/f5-566-public-visual-fx-fuzz.test.js`, `test/f5-567-lib-last4-fuzz.test.js`, `test/f5-570-live-loopback-soak.test.js`, `test/f5-575-error-sanitization-audit.test.js`, `test/f5-578-nonjs-assets-and-ps1.test.js`, `test/f5-580-import-graph-audit.test.js`, `test/f5-588-http-hardening-drain.test.js`, `test/f5-590-native-pipeline-e2e.test.js`, `test/native-screen-stats.test.js`
+`test/f5-466-chromium-graphics-audit.test.js`, `test/f5-468-public-native-modules-fuzz.test.js`, `test/f5-469-core-parsers-fuzz.test.js`, `test/f5-470-lib-rori-and-width-fuzz.test.js`, `test/f5-471-public-app-js-deep-fuzz.test.js`, `test/f5-478-network-hd-residual-audit.test.js`, `test/f5-481-activity-audit.test.js`, `test/f5-482-viewport-browser-fixture.test.js`, `test/f5-483-flywheel-cli-residual-audit.test.js`, `test/f5-486-terrain-deep-fuzz.test.js`, `test/f5-489-parity-roundtrip-properties.test.js`, `test/f5-490-parity-social-world-deep-fuzz.test.js`, `test/f5-492-boot-stock-env-residual-audit.test.js`, `test/f5-493-parity-objects-econ-deep-fuzz.test.js`, `test/f5-498-display-counters-audit.test.js`, `test/f5-503-browser-server-assets-residual.test.js`, `test/f5-504-parity-remaining-deep-fuzz.test.js`, `test/f5-505-native-tools-deep-audit.test.js`, `test/f5-506-lib-core-residual-fuzz.test.js`, `test/f5-509-native-runtime-state-fuzz.test.js`, `test/f5-513-native-cross-boundary-audit.test.js`, `test/f5-514-public-pkg-docs-audit.test.js`, `test/f5-516-parity-snapshot-immutability.test.js`, `test/f5-517-parity-final4-deep-fuzz.test.js`, `test/f5-519-native-csp-fetch-warnings.test.js`, `test/f5-521-parity-rules-ui-codecs-residual.test.js`, `test/f5-523-remaining-coverage-fuzz.test.js`, `test/f5-528-native-stock-and-visual-tools.test.js`, `test/f5-530-archive-regex-consistency.test.js`, `test/f5-534-lib-render-loaders-fuzz.test.js`, `test/f5-536-flywheel-check-stress-audit.test.js`, `test/f5-538-space-tracker-and-public-residual.test.js`, `test/f5-539-visual-hd-tools-residual.test.js`, `test/f5-542-test-coverage-invariants.test.js`, `test/f5-546-native-integration-fuzz.test.js`, `test/f5-548-hd-archive-range-adversarial.test.js`, `test/f5-549-lib-final-remaining-fuzz.test.js`, `test/f5-551-json-proto-assign-audit.test.js`, `test/f5-552-viewport-abort-lifecycle.test.js`, `test/f5-554-remaining-public-udp-audit.test.js`, `test/f5-558-native-rg-pbr-audio-fuzz.test.js`, `test/f5-561-flywheel-doctor-probe-residuals.test.js`, `test/f5-566-public-visual-fx-fuzz.test.js`, `test/f5-567-lib-last4-fuzz.test.js`, `test/f5-570-live-loopback-soak.test.js`, `test/f5-575-error-sanitization-audit.test.js`, `test/f5-578-nonjs-assets-and-ps1.test.js`, `test/f5-580-import-graph-audit.test.js`, `test/f5-588-http-hardening-drain.test.js`, `test/f5-589-parity-e2e-state-fuzz.test.js`, `test/f5-590-native-pipeline-e2e.test.js`, `test/f5-596-public-webgl2-lifecycle.test.js`, `test/f5-597-rebased-518-540.test.js`, `test/native-screen-stats.test.js`
 
 ## Adding a New Suite
 

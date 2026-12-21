@@ -485,7 +485,7 @@ export function river({scene,camera,renderer,surface,maps={},lights,sun,resoluti
     if(closed||!useBed||gl!==renderer||view!==camera||gl.getRenderTarget()!==null||
        gl.outputColorSpace!==THREE.SRGBColorSpace)return;
     gl.getDrawingBufferSize(size);
-    if(!size.x||!size.y)return;
+    if(!Number.isFinite(size.x)||!Number.isFinite(size.y)||size.x<=0||size.y<=0)return;
     if(!bed||!uniforms.screenSize.value.equals(size)){
       bed?.dispose();
       bed=new THREE.FramebufferTexture(size.x,size.y);
@@ -529,6 +529,7 @@ export function river({scene,camera,renderer,surface,maps={},lights,sun,resoluti
     uniforms.waveReady.value=field.update((now-firstFrame)*.001)?1:0;
     uniforms.waveField.value=uniforms.waveReady.value?field.texture:null;
     renderer.getDrawingBufferSize(size);
+    if(!Number.isFinite(size.x)||!Number.isFinite(size.y)||size.x<=0||size.y<=0)return;
     const scale=Math.min(.5,cap/Math.max(size.x,size.y,1));
     const width=Math.max(1,Math.round(size.x*scale)),height=Math.max(1,Math.round(size.y*scale));
     if(eligible&&output.ready()&&!changed&&ordered&&hits<2&&now-last<maxAge&&

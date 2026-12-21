@@ -15,10 +15,11 @@ const lines = b => b.testLines + b.docLines + b.otherLines;
 const part = (n, all) => !all ? '—' : (100 * n / all).toFixed(1) + '%';
 const plural = (n, unit) => count(n) + ' ' + unit + (n === 1 ? '' : 's');
 function elapsed(seconds) {
-  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
+  const whole = Math.floor(seconds);
+  const h = Math.floor(whole / 3600), m = Math.floor(whole / 60) % 60;
   if (h >= 48) return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
   if (h) return h + 'h ' + m + 'm';
-  return m ? m + 'm ' + (seconds % 60) + 's' : seconds + 's';
+  return m ? m + 'm ' + (whole % 60) + 's' : (whole % 60) + 's';
 }
 
 const escXml = s => String(s).replace(/[&<>"']/g, c => ({
@@ -32,12 +33,13 @@ const countKeys = ['commits', 'added', 'removed', 'binaryFiles', 'bulkCommits',
 const isCount = n => Number.isSafeInteger(n) && n >= 0;
 
 export function activityGraphic(report) {
-  if (!report || typeof report !== 'object') throw Error('Invalid activity report.');
+  if (!report || typeof report !== 'object' || Array.isArray(report)) throw Error('Invalid activity report.');
   const { totals: t, bins, binSeconds: step, start, first, last, authorRate } = report;
   if (typeof report.base !== 'string' || typeof report.tip !== 'string' ||
       !hexRef.test(report.base) || !hexRef.test(report.tip))
     throw Error('Invalid commit ID in activity report.');
-  if (!t || typeof t !== 'object' || !countKeys.every(k => isCount(t[k])) ||
+  if (!t || typeof t !== 'object' || Array.isArray(t) ||
+      !countKeys.every(k => Object.hasOwn(t, k) && isCount(t[k])) ||
       !Number.isSafeInteger(t.added + t.removed) || !Number.isSafeInteger(lines(t)) ||
       t.bulkLines > t.added + t.removed || t.bulkCommits > t.commits)
     throw Error('Invalid activity totals.');
@@ -45,8 +47,8 @@ export function activityGraphic(report) {
     throw Error('Invalid activity bins.');
   for (let i = 0; i < bins.length; i++) {
     const b = bins[i];
-    if (!Object.hasOwn(bins, i) || !b || typeof b !== 'object' ||
-        !countKeys.every(k => isCount(b[k])) || !Number.isSafeInteger(lines(b)))
+    if (!Object.hasOwn(bins, i) || !b || typeof b !== 'object' || Array.isArray(b) ||
+        !countKeys.every(k => Object.hasOwn(b, k) && isCount(b[k])) || !Number.isSafeInteger(lines(b)))
       throw Error('Invalid activity bins.');
   }
   if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(start) ||

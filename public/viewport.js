@@ -258,7 +258,11 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     projectView(camera,valid?w/h:1,profile,lock);
     if(profile.pixelLimit){
       if(valid)renderer?.setDrawingBufferSize(w,h,previewRatio(profile,w,h,devicePixelRatio));
-    }else if(valid)renderer?.setSize(w,h,false);
+    }else if(valid && renderer){
+      const max=renderer.capabilities?.maxTextureSize;
+      const scale=Number.isFinite(max)&&max>0?Math.min(1,max/Math.max(w,h)):1;
+      renderer.setSize(Math.max(1,Math.floor(w*scale)),Math.max(1,Math.floor(h*scale)),false);
+    }
   }
   resize();
   const observer = new ResizeObserver(resize);
@@ -568,7 +572,10 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         }else if(part.lit)geo.computeVertexNormals();
         return new THREE.Mesh(geo,material);
       }));
-      if(arm ? !meshes.some(Boolean) : meshes.some(m=>!m))return;
+      if(arm ? !meshes.some(Boolean) : meshes.some(m=>!m)){
+        for(const mesh of meshes)dispose(mesh);
+        return;
+      }
       const group=new THREE.Group();
       if(local&&!rig&&!arm)orderBactaSheets(meshes);
       group.add(...(arm?meshes.filter(Boolean):meshes));
@@ -756,6 +763,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     status('Loading '+event.area+'…');
     for(const [id,obj] of loaded) if(!rooms.some(r=>r.index===id)){
       if(cellWalls)cellWalls.get(id)?.setFloor(null);
+      if(field && field.root===obj){field.dispose();field=undefined;}
       scene.remove(obj); loaded.delete(id); clearance?.remove(id);
     }
     if(sectionLights){
@@ -863,6 +871,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
           profile,here,resource,actorLights,stockWaterMap:textures.stockWaterMap,environment:textures.environment,redraw(){dirty=true;},ui,time:$('sun-time')});
         if(!area)return;
         if(signal.aborted||version!==sequence){area.dispose();dispose(area.root);return;}
+        if(field){field.dispose();field=undefined;}
         field=area;
         if(origin){
           bankStart=event.pose;
@@ -1203,7 +1212,11 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   }
   frame=requestAnimationFrame(render);
   function dispose(obj){
-    obj?.traverse(shape=>{shape.geometry?.dispose();shape.material?.dispose();});
+    obj?.traverse(shape=>{
+      shape.geometry?.dispose();
+      if(Array.isArray(shape.material))for(const mat of shape.material)mat?.dispose();
+      else shape.material?.dispose();
+    });
   }
   signal.addEventListener('abort',()=>{
     home.hidden=true;
@@ -1244,6 +1257,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       if(value==='loading'){
         ++sequence;
         landscape?.dispose();landscape=undefined;
+        field?.dispose();field=undefined;
         if(cellWalls)for(const walls of cellWalls.values())walls.setFloor(null);
         for(const obj of loaded.values())scene.remove(obj);
         loaded.clear();

@@ -1,6 +1,6 @@
 # `tools/*.mjs` CLI Reference
 
-Contributor-facing reference for all 24 scripts under `tools/` in `Akilleez-QA/swg-web-client`.
+Contributor-facing reference for all 25 scripts under `tools/` in `Akilleez-QA/swg-web-client`.
 Covers each script's purpose, `package.json` alias (when wired), CLI flags, exit codes, and
 read-only vs. mutation guarantee.
 
@@ -29,6 +29,7 @@ four variables into child processes they spawn.
 | Script | `npm` Alias | Exit Codes | Mutation Guarantee | Purpose |
 | --- | --- | --- | --- | --- |
 | `tools/activity-graphic.mjs` | *(none — library)* | N/A | Read-only | Offline SVG report renderer used by `flywheel-activity.mjs`. |
+| `tools/check-native-presentation.mjs` | *(none)* | `0`, `1` | Read-only | Offline diagnostic catching stalled gameplay presentation from timestamped display counters. |
 | `tools/check-native-refresh.mjs` | *(none)* | `0`, `1` | Temp-only | Opt-in headless browser refresh/Memory64 boot check. |
 | `tools/check-native-viewport.mjs` | *(none)* | `0`, `1` | Temp-only | Headless Chromium layout/viewport regression for `/native/`. |
 | `tools/check-release-artwork.mjs` | *(none)* | `0`, `1` | Temp-only | Opt-in integration check against pinned public Theed members. |
@@ -53,7 +54,7 @@ four variables into child processes they spawn.
 | `tools/seal-rock-trees.mjs` | *(none)* | `0`, `1` | Creates new receipt | Offline SHA-256 verification and `0400` receipt sealer for HD rock ORM archives. |
 | `tools/stage-release-artwork.mjs` | *(none)* | `0`, `1` | Mutating (`--app`) | Replace local artwork selection from installed HD release names. |
 
-**Alias count:** 11 of 24 scripts are wired in [package.json](../package.json). The remaining 13
+**Alias count:** 11 of 25 scripts are wired in [package.json](../package.json). The remaining 14
 are standalone artwork/activity CLIs, opt-in browser checks, and imported library helpers listed
 above.
 

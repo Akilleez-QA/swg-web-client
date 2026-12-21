@@ -18,10 +18,36 @@ const enhancedTerrain = new Set([
   'groundCoverSpacingPercent', 'groundCoverTrimZero', 'groundCoverVaried',
 ].map(k => k.toLowerCase()));
 
+const leadingInvisible = /^(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+/;
+const trailingInvisible = /(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85])+$/;
+const stripInvisibleEdges = s => s.replace(leadingInvisible, '').replace(trailingInvisible, '');
+const stripInvisibleAll = s => s
+  .replaceAll('\ufeff', '')
+  .replaceAll('\xef\xbb\xbf', '')
+  .replaceAll('\u200b', '')
+  .replaceAll('\u200c', '')
+  .replaceAll('\u200d', '')
+  .replaceAll('\u2060', '')
+  .replaceAll('\x85', '');
+const unsafePathValue = /^(?:[a-z]:|[\\/]|\.\.)/i;
+const parentSegment = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+const isUnsafePath = value => unsafePathValue.test(value) || parentSegment.test(value);
+const blockedSection = /^(?:NextGen|Remaster|ClientGraphics\s*[\\/]+\s*PostProcessing(?:\s*$|[\s/;#&]))/i;
+const forbiddenKey = /^(?:search(?:Path|Tree|TOC|Absolute|Cache)|maxSearchPriority|sceneGrade$|sceneContact$|shadowMapTier$|cloudHorizon$)/i;
+
 export function stockLines(text) {
-  return text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '').split(/\r\n?|\n/)
-    .map(s => s.trim().replace(/^(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)+/, '').trim())
+  return text.replace(leadingInvisible, '').split(/\r\n?|\n/)
+    .map(stripInvisibleEdges)
     .filter(s => s && !/^(?:;|#|\/\/)/.test(s));
+}
+
+function isForbiddenKey(sectionKey, candidate) {
+  if (!candidate) return false;
+  return forbiddenKey.test(candidate) ||
+    (sectionKey === 'sharedfile' && /^TOCTreePath$/i.test(candidate)) ||
+    (sectionKey === 'clientgraphics' && /^squarePixelWorldCamera$/i.test(candidate)) ||
+    (sectionKey === 'clientterrain' && enhancedTerrain.has(candidate.toLowerCase())) ||
+    (sectionKey === 'clientaudio' && /(?:host|dll|uploadBudget)$/i.test(candidate));
 }
 
 function hasUnsafePathValue(line) {
@@ -32,38 +58,54 @@ function hasUnsafePathValue(line) {
       if (i >= part.length || part[i] === '#' || part[i] === ';') break;
       let value;
       if (part[i] === '"') {
-        const end = part.indexOf('"', ++i);
-        value = part.slice(i, end < 0 ? part.length : end).trimStart();
+        const start = ++i;
+        let end = part.indexOf('"', start);
+        let sawEscapedQuote = false;
+        while (end >= start) {
+          let backslashes = 0;
+          for (let k = end - 1; k >= start && part[k] === '\\'; k--) backslashes++;
+          if (backslashes % 2 === 0) break;
+          sawEscapedQuote = true;
+          end = part.indexOf('"', end + 1);
+        }
+        const raw = part.slice(start, end < 0 ? part.length : end);
+        value = raw;
         i = end < 0 ? part.length : end + 1;
+        if (sawEscapedQuote) {
+          for (const piece of raw.split('\\"')) {
+            const cleaned = piece.replaceAll('\ufeff', '').replaceAll('\xef\xbb\xbf', '')
+              .replace(leadingInvisible, '').replace(/^[#;]+/, '')
+              .replace(leadingInvisible, '');
+            if (isUnsafePath(cleaned)) return true;
+          }
+        }
       } else {
         const start = i;
         while (i < part.length && !/[\s"#;]/.test(part[i])) i++;
         value = part.slice(start, i);
         if (value === '//') continue;
       }
-      const normalized = value.replaceAll('\ufeff', '').replaceAll('\xef\xbb\xbf', '').trimStart();
-      if (/^(?:[a-z]:|[\\/]|\.\.)/i.test(normalized) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(normalized)) return true;
+      const normalized = value.replaceAll('\ufeff', '').replaceAll('\xef\xbb\xbf', '').replace(leadingInvisible, '');
+      if (isUnsafePath(normalized)) return true;
     }
   }
   return false;
 }
 
 function trimBomEdge(value) {
-  return value
-    .replace(/^(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)+/, '')
-    .replace(/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)+$/, '');
+  return stripInvisibleEdges(value);
 }
 
 export function filterStockConfig(name, text, overridden) {
-  // Strip UTF-16 BOM or raw UTF-8 BOM bytes decoded as Latin-1 before first-line rules.
+  // Strip UTF-16 BOM, raw UTF-8 BOM bytes decoded as Latin-1, and invisible whitespace.
   const body = text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '');
   let section, corruptSection = false, changed = false;
   const selected = [];
   for (const rawLine of body.split(/\r\n?|\n/)) {
     let line = rawLine.trim();
-    // JS trim() strips U+FEFF but not raw UTF-8 BOM bytes decoded as Latin-1.
-    if (line.startsWith('\xef\xbb\xbf')) {
-      line = line.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '').trimStart();
+    const cleaned = stripInvisibleEdges(line);
+    if (cleaned !== line) {
+      line = cleaned;
       changed = true;
     }
     if (!line || /^[;#]/.test(line)) continue;
@@ -71,13 +113,14 @@ export function filterStockConfig(name, text, overridden) {
     // or assignments in the native parser. Track slash-prefixed headers and
     // trigger filtering on dangerous slash lines without breaking plain notes.
     if (/^\/\//.test(line)) {
-      const slashHeader = /^\/\/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)*\[([^\]\0]*)\]/.exec(line);
+      const rest = line.slice(2).replace(leadingInvisible, '');
+      const slashHeader = /^\[([^\]\0]*)\]/.exec(rest);
       if (slashHeader) {
-        section = trimBomEdge(slashHeader[1]);
+        section = stripInvisibleAll(trimBomEdge(slashHeader[1])).trim();
         corruptSection = false;
         changed = true;
-      } else if (/^\/\/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)*[[.]/.test(line) || line.includes('=') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf')) {
-        if (/^\/\/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf)*\[/.test(line)) {
+      } else if (/^[[.]/.test(rest) || line.includes('=') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf')) {
+        if (/^\[/.test(rest)) {
           section = '';
           corruptSection = true;
         }
@@ -96,7 +139,9 @@ export function filterStockConfig(name, text, overridden) {
     // The native parser stops at the first ']', including in a mixed login file.
     const header = /^\[([^\]\0]*)\]/.exec(line);
     if (header) {
-      section = trimBomEdge(header[1]);
+      const rawSection = header[1].trim();
+      section = stripInvisibleAll(trimBomEdge(rawSection)).trim();
+      if (section !== rawSection) changed = true;
       corruptSection = false;
     } else if (line.startsWith('[')) {
       // Never leave the previous section active after a malformed or unclosed header.
@@ -107,7 +152,7 @@ export function filterStockConfig(name, text, overridden) {
     }
     // Keep the original bloom and PostProcessingEffectsManager sections.
     // This separate group configures the enhanced tone mapper and camera.
-    if (corruptSection || (section && /^(?:NextGen|Remaster|ClientGraphics\s*\/\s*PostProcessing(?:\s*$|[\s/;#&]))/i.test(section))) {
+    if (corruptSection || (section && blockedSection.test(section))) {
       changed = true;
       continue;
     }
@@ -121,16 +166,19 @@ export function filterStockConfig(name, text, overridden) {
     const chained = line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*|\/\/[^=&]*)?$/i.test(line);
     // Keep existing native preferences. The stock mount table is authoritative.
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
+    const suspectKey = !key
+      ? /^([^=]+)=/.exec(line)?.[1]
+        ?.replace(leadingInvisible, '')
+        .replace(/^["']+/, '')
+        .replace(/(?:[^\S\r\n]|\ufeff|\xef\xbb\xbf|[\u200b-\u200d\u2060\x85]|["'.])+$/, '')
+      : undefined;
+    const normalizedSuspect = suspectKey ? stripInvisibleAll(suspectKey).trim() : undefined;
+    const matchKey = key ?? (normalizedSuspect && /^[a-z0-9_]+$/i.test(normalizedSuspect) ? normalizedSuspect : undefined);
     const sectionKey = section?.toLowerCase();
     const hasUnsafePath = hasUnsafePathValue(line);
-    if (/^(?:search(?:Path|Tree|TOC|Absolute|Cache)|maxSearchPriority)/i.test(key) ||
-        (sectionKey === 'sharedfile' && /^TOCTreePath$/i.test(key)) ||
-        (sectionKey === 'clientgraphics' && /^squarePixelWorldCamera$/i.test(key)) ||
+    if (isForbiddenKey(sectionKey, matchKey) ||
         hasUnsafePath ||
-        /^(?:sceneGrade|sceneContact|shadowMapTier|cloudHorizon)$/i.test(key) ||
-        (sectionKey === 'clientterrain' && enhancedTerrain.has(key?.toLowerCase())) ||
-        overridden?.(section, key) ||
-        (sectionKey === 'clientaudio' && /(?:host|dll|uploadBudget)$/i.test(key)) ||
+        overridden?.(section, matchKey) ||
         line.startsWith('.') ||
         chained || line.includes('\0')) {
       changed = true;
@@ -146,7 +194,9 @@ export function filterStockConfig(name, text, overridden) {
 export function mapStockRestore(path, bytes) {
   const parts = [];
   let escaped = false;
-  for (const seg of path.replaceAll('\\', '/').split('/')) {
+  for (const rawSeg of path.replaceAll('\\', '/').split('/')) {
+    let seg = stripInvisibleEdges(rawSeg);
+    if (seg && seg !== '.' && seg !== '..' && /[^.]/.test(seg)) seg = seg.replace(/\.+$/, '');
     if (!seg || seg === '.') continue;
     if (seg === '..') {
       if (parts.length) parts.pop();

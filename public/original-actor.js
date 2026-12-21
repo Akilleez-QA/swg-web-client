@@ -181,7 +181,7 @@ const fragmentShader = /* glsl */`
     vec3 response=fresnel*lobe;
     #ifdef AK_ANISO
       float ridge=1.-abs(1.-1.25*nh);
-      response+=f0*max(0.,pow(ridge,max(.15,.15*actorPower))-.15)*nl;
+      response+=f0*max(0.,(ridge>0.?pow(ridge,max(.15,.15*actorPower)):0.)-.15)*nl;
     #endif
 
     // Keep painted sky return separate from dielectric key highlights.
@@ -345,7 +345,7 @@ const fragmentShader = /* glsl */`
         // Mounted h_color2_specmap_bump_aniso uses the PS2 analytic lobe,
         // not the artist's lookup texture from an alternate pass.
         float ridge=1.-abs(1.-1.25*clamp(dot(h,n),0.,1.));
-        float shine=max(0.,pow(ridge,.15*actorPower)-.15)*clamp(facing,0.,1.);
+        float shine=max(0.,(ridge>0.?pow(ridge,.15*actorPower):0.)-.15)*clamp(facing,0.,1.);
       #else
         float shine=pow(clamp(dot(h,n),0.,1.),actorPower);
       #endif

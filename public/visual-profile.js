@@ -55,9 +55,9 @@ export function previewRatio(profile,width,height,dpr) {
   // On a 2x desktop a 1920 × 1080 CSS canvas can fill a UHD panel.
   // Only the explicit bounded preview bypasses the original 1.6x guard.
   const ratio=Number.isFinite(dpr)&&dpr>0?(profile?.lines?dpr:Math.min(1.6,dpr)):1;
-  if(!profile?.pixelLimit||!(width>0&&height>0))return ratio;
-  return Math.min(ratio,profile.edgeLimit/Math.max(width,height),
-    Math.sqrt(profile.pixelLimit/(width*height)));
+  if(!profile?.pixelLimit||!Number.isFinite(width)||!Number.isFinite(height)||!(width>0&&height>0))return ratio;
+  const edge=profile.edgeLimit/Math.max(width,height),area=width*height;
+  return Number.isFinite(area)?Math.min(ratio,edge,Math.sqrt(profile.pixelLimit/area)):Math.min(ratio,edge);
 }
 
 // Legacy Camera uses fovY = fovX * height / width. Match its projection

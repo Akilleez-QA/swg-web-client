@@ -27,7 +27,7 @@ function portraitMaterials(body) {
 }
 
 export function portrait({signal,model,host,status,left,right}) {
-  let canvas,renderer,actor,visible=false,key,serial=0,frame,last=0,angle=Math.PI-0.27,drag;
+  let canvas,renderer,actor,visible=false,lost=false,key,serial=0,frame,last=0,angle=Math.PI-0.27,drag;
   let releaseMaterials;
   function removeActor() {
     if(!actor)return;
@@ -49,18 +49,20 @@ export function portrait({signal,model,host,status,left,right}) {
     if (!visible || !renderer) return;
     const w=host.clientWidth,h=host.clientHeight;
     if (!Number.isFinite(w) || !Number.isFinite(h) || w<=0 || h<=0) return;
-    renderer.setSize(w,h,false);
+    const max=renderer.capabilities?.maxTextureSize;
+    const scale=Number.isFinite(max)&&max>0?Math.min(1,max/Math.max(w,h)):1;
+    renderer.setSize(Math.max(1,Math.floor(w*scale)),Math.max(1,Math.floor(h*scale)),false);
     const aspect=w/h, span=Math.max(height*0.56,width*0.53/aspect);
     Object.assign(camera,{left:-span*aspect,right:span*aspect,top:span,bottom:-span});
     camera.updateProjectionMatrix();
   }
   const observer=new ResizeObserver(resize);
   function render(now) {
-    if (!visible || !renderer) return;
+    if (!visible || !renderer || lost) return;
     frame=requestAnimationFrame(render);
     if (!actor || (now-last<30 && !drag)) return;
     actor.rotation.y=angle;
-    actor.animate?.(Math.min(0.06,(now-last)/1000),0);
+    actor.animate?.(Math.max(0,Math.min(0.06,(now-last)/1000)),0);
     last=now;
     renderer.render(scene,camera);
   }
@@ -82,6 +84,22 @@ export function portrait({signal,model,host,status,left,right}) {
       if (drag?.id===e.pointerId) angle=drag.angle+(e.clientX-drag.start)*0.017;
     },{signal});
     canvas.addEventListener('lostpointercapture',()=>{drag=undefined;},{signal});
+    canvas.addEventListener('webglcontextlost',e=>{
+      e.preventDefault();
+      lost=true;
+      drag=undefined;
+      cancelAnimationFrame(frame);
+      frame=undefined;
+    },{signal});
+    canvas.addEventListener('webglcontextrestored',()=>{
+      if(!lost)return;
+      lost=false;
+      if(visible && !signal.aborted){
+        resize();
+        last=0;
+        frame=requestAnimationFrame(render);
+      }
+    },{signal});
   }
   async function show(next) {
     if (!visible) {

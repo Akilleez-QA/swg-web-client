@@ -17,7 +17,8 @@ const usage = 'Use --app DIR --library ABSOLUTE_RECEIPT FILE [FILE ...]';
 export async function stageReleaseArtwork(options, catalog) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error(usage);
   const { app, library, names } = options;
-  if (!app || typeof library !== 'string' || !isAbsolute(library) ||
+  if (typeof app !== 'string' || !app || app.includes('\0') ||
+      typeof library !== 'string' || library.includes('\0') || !isAbsolute(library) ||
       !Array.isArray(names) || !names.length || names.length > 1024) throw Error(usage);
   if (new Set(names).size !== names.length ||
       Array.from(names).some(name => typeof name !== 'string' || name.length >= 260 || !member.test(name)))
@@ -69,7 +70,7 @@ if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURL
     });
     console.log(JSON.stringify(result));
   } catch (error) {
-    console.error(error.code || error instanceof SyntaxError ? 'Could not read the release or its arguments.' : error.message);
+    console.error(error?.code || error instanceof SyntaxError ? 'Could not read the release or its arguments.' : (error?.message ?? 'Could not read the release or its arguments.'));
     process.exitCode = 1;
   }
 }

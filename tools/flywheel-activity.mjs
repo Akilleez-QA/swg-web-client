@@ -48,7 +48,8 @@ export function parseChanges(data) {
       if (added === '-' && removed === '-') { row.binaryFiles++; continue; }
       const addCount = Number(added), remCount = Number(removed);
       const changes = addCount + remCount;
-      if (!Number.isSafeInteger(changes) ||
+      if (!Number.isSafeInteger(addCount) || !Number.isSafeInteger(remCount) ||
+          !Number.isSafeInteger(changes) ||
           !Number.isSafeInteger(row.added + addCount) ||
           !Number.isSafeInteger(row.removed + remCount) ||
           !Number.isSafeInteger(row.added + addCount + row.removed + remCount))
@@ -74,8 +75,8 @@ export function summarize(rows) {
   if (!rows.length) throw Error('The selected range contains no non-merge commits.');
   const keys = Object.keys(empty());
   for (const r of rows) {
-    if (!r || typeof r !== 'object' || !Number.isSafeInteger(r.time) ||
-        !keys.every(k => Number.isSafeInteger(r[k]) && r[k] >= 0))
+    if (!r || typeof r !== 'object' || Array.isArray(r) || !Number.isSafeInteger(r.time) ||
+        !keys.every(k => Object.hasOwn(r, k) && Number.isSafeInteger(r[k]) && r[k] >= 0))
       throw Error('Invalid activity row.');
   }
   const times = rows.map(r => r.time).sort((a, b) => a - b);
@@ -99,14 +100,20 @@ export function summarize(rows) {
   return { clock: 'author', first, last, binSeconds, start, authorRate, bulkThreshold: threshold, totals, bins };
 }
 
-export function measure({ from = workBase, to = 'HEAD', cwd = defaultRoot } = {}) {
-  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' };
+export function measure(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error('Invalid report options.');
+  const { from = workBase, to = 'HEAD', cwd = defaultRoot } = options;
+  if (typeof cwd !== 'string' || !cwd || cwd.includes('\0')) throw Error('Invalid repository directory.');
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
   for (const k of [
     'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
     'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_REPLACE_REF_BASE',
-    'GIT_SHALLOW_FILE', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+    'GIT_SHALLOW_FILE', 'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
+    'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
     'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_ATTR_SOURCE', 'GIT_TEMPLATE_DIR',
     'GIT_PAGER', 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+    'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_PROXY_COMMAND',
+    'LD_PRELOAD', 'LD_LIBRARY_PATH',
   ]) delete env[k];
   for (const k of Object.keys(env)) {
     if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(k)) delete env[k];
@@ -114,7 +121,7 @@ export function measure({ from = workBase, to = 'HEAD', cwd = defaultRoot } = {}
   const git = (...args) => {
     const r = spawnSync('git', ['--no-pager', '--no-replace-objects', '-c', 'core.fsmonitor=false',
       '-c', 'i18n.logOutputEncoding=UTF-8', ...args], { cwd, encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024, timeout: 60_000, env });
+      maxBuffer: 32 * 1024 * 1024, timeout: 60_000, killSignal: 'SIGKILL', env });
     if (r.error || r.status !== 0) throw Error('Cannot read this local Git range. Use reachable commits in a full checkout.');
     return r.stdout;
   };

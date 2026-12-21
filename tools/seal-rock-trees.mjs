@@ -2,7 +2,7 @@
 // assets or credentials are needed to run the rest of the client.
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
+import { lstat, open, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { selectRockSource } from '../lib/rock-orm.js';
 
@@ -17,19 +17,36 @@ function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
+const maxManifestBytes = 16 * 1024 * 1024;
+
 async function inspect(file, expectedLength) {
+  if (expectedLength !== undefined) {
+    check(Number.isSafeInteger(expectedLength) && expectedLength > 0, 'Unexpected length for ' + basename(file));
+  }
   const before = await stat(file);
   const valid = expectedLength === undefined
-    ? before.size > 0n && before.size <= 16n * 1024n ** 2n
+    ? before.size > 0n && before.size <= BigInt(maxManifestBytes)
     : before.size === BigInt(expectedLength);
   check(before.isFile() && valid, 'Unexpected input ' + basename(file));
   const fd = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const id = stamp(before);
-    check(stamp(await fd.stat({ bigint: true })) === id, 'Input changed while opening');
+    const openedStat = await fd.stat({ bigint: true });
+    check(openedStat.isFile() && stamp(openedStat) === id, 'Input changed while opening');
     let data, sha;
     if (expectedLength === undefined) {
-      data = await fd.readFile();
+      const chunks = [];
+      let total = 0;
+      const limit = maxManifestBytes;
+      const block = Buffer.allocUnsafe(Math.min(64 * 1024, limit + 1));
+      while (true) {
+        const { bytesRead } = await fd.read(block, 0, Math.min(block.length, limit + 1 - total), null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        check(total <= limit, 'Input grew beyond limit ' + basename(file));
+        chunks.push(Buffer.from(block.subarray(0, bytesRead)));
+      }
+      data = Buffer.concat(chunks, total);
       sha = hash(data);
     } else {
       const digest = createHash('sha256');
@@ -52,14 +69,16 @@ async function inspect(file, expectedLength) {
 }
 
 async function main(args) {
-  check(args.length === 2, 'Usage: node tools/seal-rock-trees.mjs ARCHIVE_DIRECTORY NEW_PRIVATE_RECEIPT');
+  check(Array.isArray(args) && args.length === 2 &&
+    args.every(a => typeof a === 'string' && a.length > 0 && !a.includes('\0')),
+    'Usage: node tools/seal-rock-trees.mjs ARCHIVE_DIRECTORY NEW_PRIVATE_RECEIPT');
   const root = await realpath(args[0]);
   const output = resolve(args[1]);
   const parent = await realpath(dirname(output));
   const rel = relative(root, join(parent, basename(output)));
   check(parent === dirname(output) && (isAbsolute(rel) || rel.startsWith('..' + sep)),
     'Use a separate, existing directory for the private receipt');
-  check(await stat(output).then(() => false, err => err.code === 'ENOENT'),
+  check(await stat(output).then(() => false, err => err?.code === 'ENOENT'),
     'Choose a new receipt path. Existing files are never replaced.');
 
   const inventory = [];
@@ -69,10 +88,12 @@ async function main(args) {
     inventory.push([name, sha]);
     if (name === manifests[0]) pack = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data));
   }
-  check(Array.isArray(pack?.shards) && pack.shards.length === 10, 'Expected ten archives');
+  check(pack && typeof pack === 'object' && !Array.isArray(pack) &&
+    Array.isArray(pack.shards) && pack.shards.length === 10, 'Expected ten archives');
   for (const s of pack.shards) {
-    check(s && typeof s === 'object', 'Invalid shard entry');
-    inventory.push([s.filename, s.sha256]);
+    check(s && typeof s === 'object' && !Array.isArray(s) &&
+      typeof s.filename === 'string' && (s.sha256 === undefined || typeof s.sha256 === 'string'), 'Invalid shard entry');
+    inventory.push([s.filename, s.sha256 ?? '']);
   }
   check(hash(inventory.map(([name, sha]) => sha + '  ' + name + '\n').join('')) === release,
     'Unrecognized HD archive set');
@@ -88,23 +109,30 @@ async function main(args) {
   }
   for (const [name, entry] of Object.entries(files))
     check(stamp(await stat(join(root, name))) === entry.stamp, 'Archive changed during verification');
-  const file = await open(output, 'wx', 0o600);
+  let created = false;
   try {
-    await file.writeFile(JSON.stringify({ version: 1, root, files }, null, 2));
-    await file.sync();
-    await file.chmod(0o400);
-  } finally {
-    await file.close();
+    const file = await open(output, 'wx', 0o600);
+    created = true;
+    try {
+      await file.writeFile(JSON.stringify({ version: 1, root, files }, null, 2));
+      await file.sync();
+      await file.chmod(0o400);
+    } finally {
+      await file.close();
+    }
+    // Exercise the same reader used by the gateway, including its member hashes.
+    const read = selectRockSource({ SWG_HD_ROCK_ORM_TRE_ROOT: root, SWG_HD_ROCK_ORM_TRE_SEAL: output });
+    for (const id of ['lg', 'm', 'm_a1', 'sm'])
+      check(read('w4_rock_endr_mossyrock_' + id + '_l0')?.length === 5592560,
+        'The reader rejected the receipt. Keep this set disabled and check archive identity.');
+  } catch (err) {
+    if (created) await unlink(output).catch(() => {});
+    throw err;
   }
-  // Exercise the same reader used by the gateway, including its member hashes.
-  const read = selectRockSource({ SWG_HD_ROCK_ORM_TRE_ROOT: root, SWG_HD_ROCK_ORM_TRE_SEAL: output });
-  for (const id of ['lg', 'm', 'm_a1', 'sm'])
-    check(read('w4_rock_endr_mossyrock_' + id + '_l0')?.length === 5592560,
-      'The reader rejected the receipt. Keep this set disabled and check archive identity.');
   console.log('Verified all four rock materials. Keep the receipt private.');
 }
 
 main(process.argv.slice(2)).catch(err => {
-  console.error(err.message);
+  console.error(err?.message ?? String(err));
   process.exitCode = 1;
 });

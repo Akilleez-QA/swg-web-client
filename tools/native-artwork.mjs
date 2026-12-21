@@ -14,21 +14,25 @@ function check(ok, message) {
   if (!ok) throw Error(message);
 }
 
-function main([action, ...args]) {
+function main(rawArgs) {
   const usage = 'Use stage --app DIR --from DIRECTORY, clear --app DIR or status --app DIR';
-  const opts = {};
+  check(Array.isArray(rawArgs) && rawArgs.length > 0, usage);
+  const [action, ...args] = rawArgs;
+  check(action === 'stage' || action === 'status' || action === 'clear', usage);
+  const opts = Object.create(null);
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i], value = args[i + 1];
     check((key === '--app' || (key === '--from' && action === 'stage')) &&
-      !Object.hasOwn(opts, key.slice(2)) && value && !value.startsWith('--'), usage);
+      !Object.hasOwn(opts, key.slice(2)) && typeof value === 'string' &&
+      value.length > 0 && !value.includes('\0') && !value.startsWith('--'), usage);
     opts[key.slice(2)] = value;
   }
-  check(opts.app && (action === 'stage' ? opts.from : action === 'status' || action === 'clear'), usage);
+  check(opts.app && (action === 'stage' ? opts.from : true), usage);
   const run = action === 'clear' ? clearArtwork : action === 'stage' ? stageArtwork : statusArtwork;
   console.log(JSON.stringify(run(opts)));
 }
 
 if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
   try { main(process.argv.slice(2)); }
-  catch (error) { console.error(error.message); process.exitCode = 1; }
+  catch (error) { console.error(error?.message ?? 'Artwork command failed.'); process.exitCode = 1; }
 }

@@ -35,6 +35,7 @@ export function releaseScenario() {
 }
 
 export async function checkReleaseArtwork(download, log = console.log) {
+  if (typeof download !== 'function' || typeof log !== 'function') throw Error('Invalid check handler.');
   const { starter, core } = releaseScenario();
   const empty = { ...core, files: [] };
   for (const index of [starter, core, empty]) parseReleaseIndex(index);
@@ -46,15 +47,18 @@ export async function checkReleaseArtwork(download, log = console.log) {
       // Only the publisher's index is simulated. The gateway constructs and
       // verifies the actual GitHub requests. Recreate it before every step.
       const feed = createArtworkFeed(root, 'https://publisher.example.test/', async (url, options) => {
-        if (url.origin === 'https://publisher.example.test') {
+        if (url?.origin === 'https://publisher.example.test') {
           assert.equal(url.pathname, '/active.json');
           if (offline) throw Error('Offline check');
           return Response.json(index);
         }
         const result = await download(url, options);
-        if (result.status === 206) {
-          const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(options.headers.Range) ?? [];
-          seen.push(Number(b) - Number(a) + 1);
+        if (result?.status === 206) {
+          const range = options?.headers?.Range;
+          const [, a, b] = (typeof range === 'string' && /^bytes=(\d+)-(\d+)$/.exec(range)) || [];
+          const start = Number(a), end = Number(b);
+          assert.ok(Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start, 'Invalid byte range.');
+          seen.push(end - start + 1);
         }
         return result;
       });
@@ -83,6 +87,7 @@ export async function checkReleaseArtwork(download, log = console.log) {
 // The same reader handles both a static folder and a GitHub release recipe.
 export async function checkConfiguredFeed(source, request = fetch) {
   if (typeof source !== 'string' || !source) throw Error('Missing artwork directory.');
+  if (typeof request !== 'function') throw Error('Invalid request handler.');
   const root = mkdtempSync(join(tmpdir(), 'swg-configured-check-'));
   try {
     const results = [];

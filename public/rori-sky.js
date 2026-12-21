@@ -393,7 +393,7 @@ export function createRoriSky(THREE,{scene,sun,hemi,ambient,far=280,maps={},prof
   set('noon');
   let start;
   function update(now) {
-    if(!sky||closed)return;
+    if(!sky||closed||!Number.isFinite(now))return;
     start??=now;
     sky.mesh.material.uniforms.time.value=(now-start)*.001;
   }

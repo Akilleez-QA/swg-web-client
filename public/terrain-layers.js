@@ -74,7 +74,8 @@ const vertexShader=(hd,bank)=>`
   #endif
   void main(){
     vec3 n=normalize(poleNormal*vec3(2.,2.,-2.)-vec3(1.,1.,-1.));
-    vec3 t=normalize(vec3(n.y,-n.x,0.));
+    vec3 rawT=vec3(n.y,-n.x,0.);
+    vec3 t=dot(rawT,rawT)>1.e-8?normalize(rawT):vec3(1.,0.,0.);
     vec3 b=cross(t,n);
     mat3 basis=transpose(mat3(t,b,n));
     vec3 eye=normalize(cameraPosition-position);
@@ -95,12 +96,14 @@ const vertexShader=(hd,bank)=>`
     #endif
     if(cameraPosition.y>0. && bankPole.w<64.){
       vec3 j=cross(swgNormal,vec3(1,0,0));
-      vec3 i=cross(j,swgNormal);
-      mat3 nativeBasis=transpose(mat3(i,j,swgNormal))*mat3(1.,0.,0.,0.,1.,0.,0.,0.,-1.);
-      float blend=1.-smoothstep(48.,64.,bankPole.w);
-      bankEye=mix(bankEye,nativeBasis*eye,blend);
-      bankDirection=mix(bankDirection,normalize(nativeBasis*sunDir),blend);
-      bankHalf=mix(bankHalf,nativeBasis*(sunDir+eye),blend);
+      if(dot(j,j)>1.e-8){
+        vec3 i=cross(j,swgNormal);
+        mat3 nativeBasis=transpose(mat3(i,j,swgNormal))*mat3(1.,0.,0.,0.,1.,0.,0.,0.,-1.);
+        float blend=1.-smoothstep(48.,64.,bankPole.w);
+        bankEye=mix(bankEye,nativeBasis*eye,blend);
+        bankDirection=mix(bankDirection,normalize(nativeBasis*sunDir),blend);
+        bankHalf=mix(bankHalf,nativeBasis*(sunDir+eye),blend);
+      }
     }`:''}
     #ifdef OFEN_FANS
       bankIndex=gl_VertexID/9;
