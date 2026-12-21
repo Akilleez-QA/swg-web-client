@@ -183,49 +183,70 @@ async function freePort() {
 }
 
 async function startCliPreview(t, f, extraArgs = []) {
-  const port = await freePort();
   const env = { ...process.env };
   delete env.SWG_RORI_STUDY;
   delete env.SWG_RORI_HD_STUDY;
   delete env.SWG_RORI_FIXTURES;
   delete env.SWG_RORI_HD_FIXTURES;
   delete env.SWG_NATIVE_PRESENT;
-  env.SWG_WEB_PORT = String(port);
   env.SWG_NATIVE_APP = f.app;
   env.SWG_PREVIEW_SETTINGS = f.settings;
 
-  const child = spawn(process.execPath, [SERVER_PATH, '--preview-only', ...extraArgs], {
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stderr.on('data', d => { stderr += d.toString('utf8'); });
-
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`CLI timed out. stdout=${stdout} stderr=${stderr}`)), 8000);
-    child.stdout.on('data', d => {
-      stdout += d.toString('utf8');
-      if (stdout.includes('Press Ctrl+C to stop.')) {
-        clearTimeout(timer);
-        resolve();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const port = await freePort();
+    env.SWG_WEB_PORT = String(port);
+    const child = spawn(process.execPath, [SERVER_PATH, '--preview-only', ...extraArgs], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, 'exit');
+        child.kill('SIGTERM');
+        const killTimer = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        }, 2000);
+        killTimer.unref?.();
+        await exited;
+        clearTimeout(killTimer);
       }
     });
-    child.once('error', err => { clearTimeout(timer); reject(err); });
-    child.once('exit', code => {
-      clearTimeout(timer);
-      reject(new Error(`CLI exited early (${code}). stdout=${stdout} stderr=${stderr}`));
-    });
-  });
 
-  t.after(async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGTERM');
-      await once(child, 'exit');
+    let stdout = '';
+    let stderr = '';
+    child.stderr.on('data', d => { stderr += d.toString('utf8'); });
+
+    try {
+      await new Promise((resolve, reject) => {
+        const onData = d => {
+          stdout += d.toString('utf8');
+          if (stdout.includes('Press Ctrl+C to stop.')) {
+            cleanup();
+            resolve();
+          }
+        };
+        const onError = err => { cleanup(); reject(err); };
+        const onExit = code => { cleanup(); reject(new Error(`CLI exited early (${code}). stdout=${stdout} stderr=${stderr}`)); };
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error(`CLI timed out. stdout=${stdout} stderr=${stderr}`));
+        }, 8000);
+        const cleanup = () => {
+          clearTimeout(timer);
+          child.stdout.off('data', onData);
+          child.off('error', onError);
+          child.off('exit', onExit);
+        };
+        child.stdout.on('data', onData);
+        child.once('error', onError);
+        child.once('exit', onExit);
+      });
+      return { port, origin: `http://127.0.0.1:${port}`, stdout, stderr };
+    } catch (err) {
+      if (attempt < 2 && stderr.includes('EADDRINUSE')) continue;
+      throw err;
     }
-  });
-
-  return { port, origin: `http://127.0.0.1:${port}`, stdout, stderr };
+  }
 }
 
 test('COOP and COEP headers appear strictly on /native and /native/*, never on legacy routes', async t => {

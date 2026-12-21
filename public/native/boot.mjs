@@ -523,34 +523,53 @@ async function chooseEnvironment(doc, config, catalog, notice) {
 // scheduling a timer or entering the worker debugger.
 export function screenSnapshot(module) {
   try {
-    const own = (obj, key) => Object.getOwnPropertyDescriptor(obj, key)?.value;
+    const own = (obj, key) => {
+      const desc = Object.getOwnPropertyDescriptor(obj, key);
+      return desc && Object.hasOwn(desc, 'value') ? desc.value : undefined;
+    };
+    if (!module || (typeof module !== 'object' && typeof module !== 'function')) return null;
     const state = own(module, 'swgScreen');
-    if (!state) return null;
+    if (!state || (typeof state !== 'object' && typeof state !== 'function')) return null;
     const active = own(state, 'active');
-    const displayMs = own(state, 'displayMs');
-    if (typeof active !== 'boolean' || !Number.isFinite(displayMs) || displayMs < 0) return null;
-    const displayMsRound = Math.round(displayMs);
-    const stats = { active, displayMs: displayMsRound === 0 ? 0 : displayMsRound };
-    for (const key of ['id', 'shown', 'failed', 'width', 'height']) {
+    const rawDisplayMs = own(state, 'displayMs');
+    if (typeof active !== 'boolean' || !Number.isFinite(rawDisplayMs) || rawDisplayMs < 0) return null;
+    const roundedMs = Math.round(rawDisplayMs);
+    if (!Number.isSafeInteger(roundedMs) || roundedMs < 0) return null;
+    const displayMs = roundedMs === 0 ? 0 : roundedMs;
+    const readCount = key => {
       const value = own(state, key);
       if (!Number.isSafeInteger(value) || value < 0) return null;
-      stats[key] = value === 0 ? 0 : value;
-    }
-    return Object.freeze(stats);
+      return value === 0 ? 0 : value;
+    };
+    const id = readCount('id');
+    const shown = readCount('shown');
+    const failed = readCount('failed');
+    const width = readCount('width');
+    const height = readCount('height');
+    if (id === null || shown === null || failed === null || width === null || height === null) return null;
+    return Object.freeze({ active, displayMs, id, shown, failed, width, height });
   } catch { return null; }
 }
 
-function installScreenReader(module) {
+let screenReaderEpoch = 0;
+
+function installScreenReader(module, epoch = ++screenReaderEpoch) {
+  if (epoch !== screenReaderEpoch) return;
   try {
     const ref = module && new WeakRef(module);
     Object.defineProperty(globalThis, '__swgScreenSnapshot', {
-      configurable: true, value: () => ref ? screenSnapshot(ref.deref()) : null,
+      __proto__: null,
+      configurable: true,
+      writable: false,
+      enumerable: false,
+      value: () => ref ? screenSnapshot(ref.deref()) : null,
     });
   } catch {} // Optional diagnostics cannot prevent a launch.
 }
 
 export async function boot(doc = document) {
-  installScreenReader(null);
+  const screenEpoch = ++screenReaderEpoch;
+  installScreenReader(null, screenEpoch);
   const telemetry = createBootTelemetry();
   let published = false;
   const publishTelemetry = () => {
@@ -681,7 +700,7 @@ export async function boot(doc = document) {
   FS.chdir('/swg');
   say('Running (' + config.edition + ').', 'running');
   publishTelemetry();
-  if (config.present === 'draw') installScreenReader(Module);
+  if (config.present === 'draw') installScreenReader(Module, screenEpoch);
   Module.callMain(terrain ? [...config.args, '@' + TERRAIN_CFG] : config.args);
   return Module;
   } finally {

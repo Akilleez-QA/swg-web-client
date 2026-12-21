@@ -70,8 +70,8 @@ function makeElement(tag = 'div', id = '') {
 }
 
 function withFakeDom(ids, fn) {
-  const savedDocument = globalThis.document;
-  const savedWindow = globalThis.window;
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const elements = new Map();
   const doc = {
     activeElement: null,
@@ -105,8 +105,10 @@ function withFakeDom(ids, fn) {
   globalThis.document = doc;
   globalThis.window = win;
   return Promise.resolve().then(() => fn(doc)).finally(() => {
-    globalThis.document = savedDocument;
-    globalThis.window = savedWindow;
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else delete globalThis.document;
+    if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow);
+    else delete globalThis.window;
   });
 }
 

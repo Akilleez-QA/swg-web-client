@@ -61,12 +61,16 @@ function isPidAlive(pid) {
   catch { return false; }
 }
 
-async function waitForFile(dir, file, attempts = 100) {
+async function waitForPidFile(dir, file, attempts = 160) {
+  const path = join(dir, file);
   for (let i = 0; i < attempts; i++) {
-    if (readdirSync(dir).includes(file)) return;
+    if (readdirSync(dir).includes(file)) {
+      const pid = Number(readFileSync(path, 'utf8').trim());
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    }
     await new Promise(r => setTimeout(r, 25));
   }
-  throw Error(`Timed out waiting for ${file} in ${dir}`);
+  throw Error(`Timed out waiting for valid PID in ${file} under ${dir}`);
 }
 
 // --- tools/check-native-viewport.mjs ---
@@ -145,8 +149,9 @@ setInterval(() => {}, 1000);
     timeoutMs: 20000,
   });
   assert.notEqual(res.code, 0);
-  const pid = Number(readFileSync(pidFile, 'utf8'));
-  t.after(() => { if (isPidAlive(pid)) process.kill(pid, 'SIGKILL'); });
+  const pid = Number(readFileSync(pidFile, 'utf8').trim());
+  t.after(() => { if (Number.isInteger(pid) && pid > 0 && isPidAlive(pid)) process.kill(pid, 'SIGKILL'); });
+  assert.ok(Number.isInteger(pid) && pid > 0);
   assert.equal(isPidAlive(pid), false);
   assert.deepEqual(readdirSync(tmp), []);
 });
@@ -166,13 +171,13 @@ setInterval(() => {}, 1000);
       env: { ...process.env, TMPDIR: tmp },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const exited = new Promise(resolvePromise => proc.once('exit', (code, sig) => resolvePromise({ code, sig })));
-    await waitForFile(stubs, 'child.pid');
-    const childPid = Number(readFileSync(pidFile, 'utf8'));
+    let childPid = 0;
     t.after(() => {
-      if (isPidAlive(childPid)) process.kill(childPid, 'SIGKILL');
+      if (childPid > 0 && isPidAlive(childPid)) process.kill(childPid, 'SIGKILL');
       if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
     });
+    const exited = new Promise(resolvePromise => proc.once('exit', (code, sig) => resolvePromise({ code, sig })));
+    childPid = await waitForPidFile(stubs, 'child.pid');
     proc.kill(signal);
     const result = await exited;
     assert.equal(result.code, expectedCode);
@@ -212,13 +217,13 @@ setInterval(() => {}, 1000);
     env: { ...process.env, TMPDIR: tmp },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const exited = new Promise(resolvePromise => proc.once('exit', (code, sig) => resolvePromise({ code, sig })));
-  await waitForFile(stubs, 'closing.pid');
-  const childPid = Number(readFileSync(closingFile, 'utf8'));
+  let childPid = 0;
   t.after(() => {
-    if (isPidAlive(childPid)) process.kill(childPid, 'SIGKILL');
+    if (childPid > 0 && isPidAlive(childPid)) process.kill(childPid, 'SIGKILL');
     if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
   });
+  const exited = new Promise(resolvePromise => proc.once('exit', (code, sig) => resolvePromise({ code, sig })));
+  childPid = await waitForPidFile(stubs, 'closing.pid');
   const start = Date.now();
   proc.kill('SIGTERM');
   const result = await exited;

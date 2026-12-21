@@ -292,7 +292,7 @@ function createConflictHarness(t, {
   writeFileSync(shimScriptPath, GIT_SHIM_SOURCE, 'utf8');
 
   const wrapper = join(binDir, 'git');
-  writeFileSync(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${shimScriptPath}" "$@"\n`, 'utf8');
+  writeFileSync(wrapper, `#!/bin/sh\ncase "$1" in\n  rev-parse|status|diff|symbolic-ref|config|remote|cat-file|ls-files|log|show|branch|check-ignore|update-ref|add|show-ref|rev-list)\n    exec "${REAL_GIT}" "$@" ;;\nesac\nexec "${process.execPath}" "${shimScriptPath}" "$@"\n`, 'utf8');
   chmodSync(wrapper, 0o755);
 
   function setRaceQueue(items) {

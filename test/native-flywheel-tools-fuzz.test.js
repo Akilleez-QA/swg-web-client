@@ -178,7 +178,7 @@ function createShipHarness(t, {
   writeFileSync(shimScriptPath, GIT_SHIM_SOURCE, 'utf8');
 
   const wrap = join(binDir, 'git');
-  writeFileSync(wrap, `#!/bin/sh\nexec "${process.execPath}" "${shimScriptPath}" "$@"\n`, 'utf8');
+  writeFileSync(wrap, `#!/bin/sh\ncase "$1" in\n  rev-parse|status|diff|symbolic-ref|config|remote|cat-file|ls-files|log|show|branch|check-ignore|update-ref|add|show-ref|rev-list)\n    exec "${REAL_GIT}" "$@" ;;\nesac\nexec "${process.execPath}" "${shimScriptPath}" "$@"\n`, 'utf8');
   chmodSync(wrap, 0o755);
 
   const runShip = (args = [], { useShim = true } = {}) =>

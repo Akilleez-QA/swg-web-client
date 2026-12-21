@@ -171,22 +171,31 @@ async function waitForExit(proc, label, timeoutMs = EXIT_TIMEOUT_MS) {
     return { code: proc.child.exitCode, signal: proc.child.signalCode, stdout: proc.stdout, stderr: proc.stderr };
   }
   const [code, signal] = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`${label}: did not exit within ${timeoutMs}ms. stdout=${proc.stdout} stderr=${proc.stderr}`));
-    }, timeoutMs);
-    proc.child.once('exit', (c, s) => {
+    const onExit = (c, s) => {
       clearTimeout(timer);
       resolve([c, s]);
-    });
+    };
+    const timer = setTimeout(() => {
+      proc.child.off('exit', onExit);
+      reject(new Error(`${label}: did not exit within ${timeoutMs}ms. stdout=${proc.stdout} stderr=${proc.stderr}`));
+    }, timeoutMs);
+    proc.child.once('exit', onExit);
   });
   return { code, signal, stdout: proc.stdout, stderr: proc.stderr };
 }
 
 async function startCli(t, args = [], envOverrides = {}) {
-  const port = await freePort();
-  const proc = spawnServer(t, args, { SWG_WEB_PORT: String(port), ...envOverrides });
-  await waitForReady(proc, `CLI ${args.join(' ')}`);
-  return { port, origin: `http://127.0.0.1:${port}`, proc };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const port = await freePort();
+    const proc = spawnServer(t, args, { SWG_WEB_PORT: String(port), ...envOverrides });
+    try {
+      await waitForReady(proc, `CLI ${args.join(' ')}`);
+      return { port, origin: `http://127.0.0.1:${port}`, proc };
+    } catch (err) {
+      if (attempt < 2 && proc.stderr.includes('EADDRINUSE')) continue;
+      throw err;
+    }
+  }
 }
 
 async function runFailingCli(t, args = [], envOverrides = {}) {

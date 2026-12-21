@@ -25,15 +25,18 @@ test('frame reader unmasks, joins fragments, and handles extended lengths', () =
   assert.equal(encodeFrame(Buffer.alloc(200))[1], 126);
 });
 
-test('relays datagrams both ways with sendto/recvfrom addressing', async () => {
+test('relays datagrams both ways with sendto/recvfrom addressing', async t => {
   const echo = createSocket('udp4');
+  t.after(() => { try { echo.close(); } catch {} });
   await new Promise(r => echo.bind(0, '127.0.0.1', r));
   echo.on('message', (msg, rinfo) => echo.send(Buffer.concat([Buffer.from('re:'), msg]), rinfo.port, rinfo.address));
   const server = createServer();
+  t.after(() => { server.closeAllConnections?.(); try { server.close(); } catch {} });
   attachUdpRelay(server);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/udp`, { headers: { origin: `http://127.0.0.1:${port}` } });
+  t.after(() => { if (ws.readyState < WebSocket.CLOSING) ws.close(); });
   ws.binaryType = 'arraybuffer';
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   const reply = new Promise(r => { ws.onmessage = e => r(Buffer.from(e.data)); });
@@ -43,16 +46,16 @@ test('relays datagrams both ways with sendto/recvfrom addressing', async () => {
   assert.deepEqual([...got.subarray(0, 4)], [127, 0, 0, 1]);
   assert.equal(got.readUInt16BE(4), echo.address().port);
   assert.deepEqual([...got.subarray(6)], [...Buffer.from('re:'), 0x00, 0x01, 0xAB]);
-  ws.close(); echo.close(); server.close();
 });
 
-test('rejects a foreign origin', async () => {
+test('rejects a foreign origin', async t => {
   const server = createServer();
+  t.after(() => { server.closeAllConnections?.(); try { server.close(); } catch {} });
   attachUdpRelay(server);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/udp`, { headers: { origin: 'http://evil.example' } });
+  t.after(() => { if (ws.readyState < WebSocket.CLOSING) ws.close(); });
   await new Promise(r => { ws.onerror = r; ws.onclose = r; });
   assert.notEqual(ws.readyState, WebSocket.OPEN);
-  server.close();
 });
