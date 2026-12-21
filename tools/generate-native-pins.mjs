@@ -80,6 +80,7 @@ function scanTreDir(dir, { role, priorityStart, priorityMax, skipNames }) {
       indexHash: sha256(indexBuf),
     });
   }
+  if (!rows.length) throw Error('No new TRE archives found in the selected directory');
   return rows;
 }
 
@@ -107,13 +108,15 @@ function main() {
     const existingNames = new Set();
     if (args['base-indices']) {
       const base = parsePins(readFileSync(args['base-indices'], 'utf8'));
-      // Retain stock & source rows; replace hd rows only when --hd-dir or --pbr-dir is supplied.
-      const keepAll = !args['hd-dir'] && !args['pbr-dir'];
+      // The old 26th texture and the first PBR map can both be at 85.
+      // Use published archive names first, legacy custom slots otherwise.
+      // Refreshing one group must retain the other and its original pins.
       for (const row of base) {
-        if (keepAll || row.role !== 'hd') {
-          indexRows.push(row);
-          existingNames.add(row.name);
-        }
+        const pbr = /^akilleez_hd_pbr_orm_\d{2}\.tre$/.test(row.name) ||
+          (!row.name.startsWith('akilleez_hd_') && row.priority >= 85 && row.priority <= 94);
+        if (row.role === 'hd' && args[pbr ? 'pbr-dir' : 'hd-dir']) continue;
+        indexRows.push(row);
+        existingNames.add(row.name);
       }
     }
     if (args['hd-dir']) {
@@ -130,6 +133,10 @@ function main() {
         indexRows.push(row);
         existingNames.add(row.name);
       }
+    }
+    if (args['hd-dir'] || args['pbr-dir']) {
+      const priorities = indexRows.filter(row => row.role === 'hd' && row.priority !== null).map(row => row.priority);
+      if (new Set(priorities).size !== priorities.length) throw Error('Conflicting HD mount priorities');
     }
     const serialized = JSON.stringify(indexRows, null, 2) + '\n';
     const validated = parsePins(serialized);

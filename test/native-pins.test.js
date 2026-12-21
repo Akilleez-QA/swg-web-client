@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildCatalog, parsePins } from '../lib/native-app.js';
+import { bindArchives } from '../public/native/boot.mjs';
+
+const tool = fileURLToPath(new URL('../tools/generate-native-pins.mjs', import.meta.url));
+const hash = data => createHash('sha256').update(data).digest('hex');
+
+// Synthetic TREE 0005 with one uncompressed member. Changing its name changes the index.
+function tree(key) {
+  const names = Buffer.from('texture/' + key + '.dds\0');
+  const file = Buffer.alloc(36 + 4 + 24 + names.length);
+  file.write('EERT5000');
+  [1, 40, 0, 24, 0, names.length, names.length].forEach((n, i) => file.writeUInt32LE(n, 8 + 4 * i));
+  file.writeUInt32LE(4, 44);
+  file.writeUInt32LE(36, 48);
+  names.copy(file, 64);
+  return file;
+}
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'native-pins-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const d of ['hd', 'pbr', 'game']) mkdirSync(join(root, d));
+  const initial = ['stock', 'source'].map((role, priority) => {
+    const name = role + '.tre', file = tree(role);
+    writeFileSync(join(root, 'game', name), file);
+    return { name, role, priority, bytes: file.length, head: 36, sha256: hash(file.subarray(0, 36)) };
+  });
+  const output = join(root, 'indices.json');
+  writeFileSync(output, JSON.stringify(initial));
+  return {
+    add(folder, name, key = name.slice(0, -4)) {
+      const file = tree(key);
+      for (const d of [folder, 'game']) writeFileSync(join(root, d, name), file);
+    },
+    setRows(rows) { writeFileSync(output, JSON.stringify(rows)); },
+    generate(...args) {
+      const cmd = [tool, '--base-indices', output, '--out-indices', output, ...args];
+      return spawnSync(process.execPath, cmd, { cwd: root, encoding: 'utf8' });
+    },
+    rows() { return parsePins(readFileSync(output, 'utf8')); },
+    mounts(edition) {
+      const { manifest } = buildCatalog(join(root, 'game'), edition, this.rows());
+      const heap = Buffer.alloc(512), installed = [];
+      const module = {
+        HEAPU8: heap, _malloc: () => 64n, _free: p => assert.equal(p, 64n),
+        _swg_archive_count: () => installed.length, _swg_archive_seal: () => installed.length,
+        _swg_archive_add(p, id) {
+          assert.equal(typeof p, 'bigint');
+          assert.equal(typeof id, 'bigint');
+          installed.push(heap.toString('ascii', Number(p), heap.indexOf(0, Number(p))));
+          return 1;
+        },
+      };
+      const mounts = bindArchives(module, JSON.parse(manifest));
+      assert.deepEqual(installed.sort(), mounts.map(row => row.name).sort());
+      return mounts.map(row => [row.name, row.priority]);
+    },
+  };
+}
+
+const full = ['--hd-dir', 'hd', '--pbr-dir', 'pbr'];
+const hd = 'akilleez_hd_core_tex_01.tre', compat = 'akilleez_hd_compat_source.tre';
+const pbr = 'akilleez_hd_pbr_orm_01.tre';
+const stock = [['stock.tre', 0]], source = [...stock, ['source.tre', 1]];
+
+test('updating either archive group preserves the other through Memory64 registration', t => {
+  const f = fixture(t);
+  f.add('hd', hd);
+  f.add('hd', compat);
+  f.add('pbr', pbr);
+  const want = [...source, [hd, 60], [pbr, 85], [compat, 99]];
+  const run = f.generate(...full);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(f.mounts('hd'), want);
+  for (const [dir, name] of [['pbr', pbr], ['hd', hd]]) {
+    const before = f.rows();
+    f.add(dir, name, 'updated_' + dir);
+    const result = f.generate('--' + dir + '-dir', dir);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(f.mounts('hd'), want);
+    assert.deepEqual(f.mounts('historical'), stock);
+    assert.deepEqual(f.mounts('source'), source);
+    const rows = new Map(f.rows().map(row => [row.name, row]));
+    for (const old of before) {
+      if (old.name === name) assert.notEqual(rows.get(name).indexHash, old.indexHash);
+      else assert.deepEqual(rows.get(old.name), old);
+    }
+  }
+});
+
+test('empty explicit archive input cannot silently replace a working catalog', t => {
+  const f = fixture(t);
+  f.add('hd', hd);
+  assert.equal(f.generate('--hd-dir', 'hd').status, 0);
+  const before = f.rows();
+  const result = f.generate('--pbr-dir', 'pbr');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no .*TRE/i);
+  assert.deepEqual(f.rows(), before);
+});
+
+test('adding material packs cannot silently drop the legacy texture at priority 85', t => {
+  const f = fixture(t);
+  f.add('hd', 'akilleez_hd_core_tex_26.tre');
+  assert.equal(f.generate('--hd-dir', 'hd').status, 0);
+  const base = f.rows();
+  base.at(-1).priority = 85;
+  f.setRows(base);
+  f.add('pbr', pbr);
+  const result = f.generate('--pbr-dir', 'pbr');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /conflicting HD/i);
+  assert.deepEqual(f.rows(), base);
+});
