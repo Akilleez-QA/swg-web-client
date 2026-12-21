@@ -150,7 +150,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     view.phase(phase);
     $('phase').textContent = preview ? 'Offline preview' : Object.hasOwn(phases, phase) ? phases[phase] : '';
     $('phase').classList.toggle('online', phase === 'ready' && !preview);
-    if (event.scene) {
+    if (typeof event.scene === 'string' && event.scene) {
       const scene = event.scene.split('/').pop().replace(/\.trn$/i, '').replaceAll('_', ' ');
       $('planet-name').textContent = scene.replace(/([a-z])(\d)/gi, '$1 $2').replace(/\b\w/g, c => c.toUpperCase());
       $('planet-name').title = event.scene;
@@ -199,7 +199,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     const name = tell ? 'tell' : 'local';
     const log = $(tell ? 'tell-log' : 'chat-log');
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 42;
-    const kind = /^[a-z-]+$/i.test(event.kind) ? event.kind : 'system';
+    const kind = typeof event.kind === 'string' && /^[a-z-]+$/i.test(event.kind) ? event.kind : 'system';
     const entry = node('div', '', 'chat-line ' + kind);
     const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const source = event.self ? 'You' : (typeof event.from === 'string' ? event.from : '');
@@ -224,6 +224,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   }
 
   function mailPage(page) {
+    if (page !== 'letter-view') clearTimeout(mailTimer);
     for (const id of ['inbox-view', 'letter-view', 'draft']) $(id).hidden = id !== page;
     if (phase !== 'leaving') feedback();
   }
@@ -233,7 +234,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     const list = $('letters');
     list.replaceChildren();
     if (!letters.size) list.append(node('p', 'No mail received in this session.', 'empty'));
-    for (const letter of [...letters.values()].sort((a, b) => b.time - a.time)) {
+    for (const letter of [...letters.values()].sort((a, b) => (Number.isFinite(b.time) ? b.time : 0) - (Number.isFinite(a.time) ? a.time : 0))) {
       const button = node('button', '', 'mail-item' + (letter.unread ? ' unread' : ''));
       button.append(node('strong', letter.subject || '(No subject)'), node('small', letter.from || ''),
         node('time', Number.isFinite(letter.time) ? new Date(letter.time * 1000).toLocaleDateString() : ''));
@@ -259,7 +260,10 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         if (!signal.aborted && currentLetter === letter) $('letter-text').textContent = 'No reply. Return to the inbox to retry.';
       }, 12000);
       try { await action({ kind: 'read', id: letter.id }); }
-      catch { if (!signal.aborted && currentLetter === letter) $('letter-text').textContent = 'Could not load this message.'; }
+      catch {
+        clearTimeout(mailTimer);
+        if (!signal.aborted && currentLetter === letter) $('letter-text').textContent = 'Could not load this message.';
+      }
     }
   }
 
@@ -292,11 +296,12 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         'Not allowed (' + event.result + (event.detail ? '/' + event.detail : '') + ')') : 'Done';
       return;
     }
+    const isMail = item.mail || event.kind === 'mail';
     const message = error ? (Object.hasOwn(chatErrors, event.result) ? chatErrors[event.result] : 'Server declined the message (' + event.result + ').')
-      : event.kind === 'mail' ? 'Mail accepted by the server.' : 'Accepted';
+      : isMail ? 'Mail accepted by the server.' : 'Accepted';
     if (item.status) item.status.textContent = message;
-    if (error || event.kind === 'mail') feedback(message);
-    if (event.kind === 'mail') {
+    if (error || isMail) feedback(message);
+    if (isMail) {
       sending = false;
       controls();
       if (!error) {
@@ -363,9 +368,11 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
         if (preview) {
           mailPage('inbox-view');
           feedback('Preview only. No mail was sent.');
-        } else {
+        } else if (result?.sequence != null) {
           waiting = true;
           feedback('Waiting for mail confirmation…');
+        } else {
+          feedback('No confirmation. Check before resending.');
         }
       } else {
         // The server normally echoes our spatial speech. Show it only once.
@@ -381,7 +388,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       }
       if (!preview && result?.sequence != null) {
         if (sent.size >= 256) sent.delete(sent.keys().next().value);
-        sent.set(result.sequence, { status });
+        sent.set(result.sequence, { status, mail });
         if (earlyResults.has(result.sequence)) {
           delivery(earlyResults.get(result.sequence));
           earlyResults.delete(result.sequence);
@@ -496,7 +503,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     updateInbox();
     try {
       const data = await (await post('preview', field ? {scene} : {}, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).json();
-      if (!signal.aborted) { view.receive(data); inventory.receive(data); }
+      if (!signal.aborted && data && typeof data === 'object' && !Array.isArray(data)) { view.receive(data); inventory.receive(data); }
     } catch (error) {
       if (signal.aborted) return;
       if (error?.message === 'gameFiles') return finish('gameFiles');

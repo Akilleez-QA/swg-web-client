@@ -155,16 +155,21 @@ export function inventoryPanel({signal,preview,view,character,action}) {
     if (signal.aborted || selected!==row.key) return;
     const back=button('Back',()=>inspect(row));
     if (reply?.status!=='live' || !Array.isArray(reply.entries)) { actions.replaceChildren(el('p','No menu from the server. Try again.','pack-message'),back); return; }
-    const choices=reply.entries.filter(e=>e.action==='select' || e.reason && e.reason!=='Not available in this version');
+    const choices=reply.entries.filter(e=>e && typeof e==='object' && (e.action==='select' || e.reason && e.reason!=='Not available in this version'));
     if (!choices.length) { actions.replaceChildren(el('p','The server offers no actions for this item.','pack-message'),back); return; }
     actions.replaceChildren(...choices.map(e=>{
       const b=button(e.label,async()=>{
         for (const x of actions.querySelectorAll('button')) x.disabled=true;
         try {
           await action({kind:'itemSelect',key:row.key,menu:reply.menu,item:e.item});
+          if (signal.aborted || !dialog.open || selected!==row.key) return;
           note(e.label+' sent. Watch chat for the server’s reply.');
           close();
-        } catch { note('The selection expired. Open the menu again.'); inspect(row); }
+        } catch {
+          if (signal.aborted || !dialog.open || selected!==row.key) return;
+          note('The selection expired. Open the menu again.');
+          inspect(row);
+        }
       },'gear-main');
       if (e.reason) { b.disabled=true; b.title=e.reason; }
       return b;
@@ -196,7 +201,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
     const capacity=parent==='bag'?state.bag?.capacity:path.at(-1).capacity;
     const rows=contents(state,parent,search.value,sort.value);
     let size=all.length+(all.length===1?' item':' items');
-    if (capacity!=null) size=all.length && all.every(i=>i.volume!=null) || preview ?
+    if (capacity!=null && Number.isFinite(capacity)) size=all.length && all.every(i=>i.volume!=null) || preview ?
       all.reduce((n,i)=>n+(Number.isFinite(i.volume)?i.volume:0),0)+' / '+capacity+' vol.' : 'Capacity '+capacity;
     $('pack-space').textContent=search.value?rows.length+' of '+all.length:size;
     const hadFocus=list.contains(document.activeElement);
@@ -280,6 +285,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
   }
   signal.addEventListener('abort',reset,{once:true});
   return {close,reset,receive(event) {
+    if (!event || typeof event !== 'object') return;
     const previous=state,previousKey=modelKey;
     if (event.inventory) state=event.inventory;
     modelKey=preview ? (state && wornModel(state)) : event.player;

@@ -10,6 +10,7 @@ export function gesture() {
     // A second mouse button changes buttons on pointermove, without a
     // second pointerdown. A chord permanently consumes this click.
     if (e.pointerType==='mouse' && (e.buttons & 3)===3) pointer.moved=true;
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
     if (!pointer.moved && Math.hypot(dx,dy) < pointer.threshold) return;
     pointer.moved = true;
@@ -19,7 +20,7 @@ export function gesture() {
   }
   return {
     begin(e) {
-      if (pointer || ![0,2].includes(e.button)) return false;
+      if (pointer || ![0,2].includes(e.button) || !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return false;
       pointer = { id:e.pointerId, button:e.button, x:e.clientX, y:e.clientY,
         threshold:e.pointerType === 'touch' ? 10 : 6 };
       return true;
@@ -28,9 +29,11 @@ export function gesture() {
     release(e) {
       if (pointer?.id !== e.pointerId) return;
       move(e);
-      const { button, moved } = pointer;
+      const { button, moved, x, y } = pointer;
       pointer = undefined;
-      if (!moved && button === e.button) return { x:e.clientX, y:e.clientY, menu:button === 2 };
+      if (!moved && button === e.button) {
+        return { x:Number.isFinite(e.clientX) ? e.clientX : x, y:Number.isFinite(e.clientY) ? e.clientY : y, menu:button === 2 };
+      }
     },
     cancel(e) { if (!e || pointer?.id === e.pointerId) pointer = undefined; },
   };

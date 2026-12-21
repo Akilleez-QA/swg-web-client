@@ -16,6 +16,7 @@ let preset;
 let signedIn;
 let sessionEpoch = 0;
 let checkRequest;
+let loginRequest;
 let checking = false;
 
 const errors = {
@@ -388,7 +389,9 @@ function connectionStatus(ok, latency) {
   $('server-label').textContent = ok ? 'Server online' : 'No response';
   if (!$('check').hidden) {
     $('status').className = ok ? 'online' : 'offline';
-    $('status').textContent = ok ? 'Handshake confirmed in ' + latency + ' ms.' : errors.offline;
+    $('status').textContent = ok
+      ? (Number.isFinite(latency) ? 'Handshake confirmed in ' + latency + ' ms.' : 'Handshake confirmed.')
+      : errors.offline;
   }
 }
 
@@ -563,7 +566,7 @@ function showRoster(data, preview) {
     const heading = element('summary');
     const title = element('span', galaxy.name, 'group-title');
     const population = [];
-    if (galaxy.online != null) population.push(galaxy.online + ' online');
+    if (Number.isFinite(galaxy.online)) population.push(galaxy.online + ' online');
     if (galaxy.population && galaxy.status !== 'Offline') population.push(galaxy.population + ' population');
     if (population.length) title.append(element('small', population.join(' · ')));
     const arrow = icon('right');
@@ -591,6 +594,14 @@ function reset() {
     checking = false;
     setServerBusy(false);
     $('check').textContent = 'Check connection';
+  }
+  if (loginRequest) {
+    loginRequest.abort();
+    loginRequest = undefined;
+    setServerBusy(false);
+    $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
+    $('refresh').querySelector('span').textContent = 'Refresh';
+    submit.querySelector('span').textContent = 'Sign in';
   }
   stopFolderRequest();
   if (folderDialog.open) folderDialog.close();
@@ -654,26 +665,31 @@ async function loadRoster(refresh) {
   $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = true;
   $('refresh').querySelector('span').textContent = 'Refreshing…';
   submit.querySelector('span').textContent = 'Loading roster…';
+  const controller = new AbortController();
+  loginRequest = controller;
   const epoch = sessionEpoch;
   try {
-    const result = await api('login', request);
-    if (epoch !== sessionEpoch) return;
+    const result = await api('login', request, controller.signal);
+    if (controller.signal.aborted || epoch !== sessionEpoch) return;
     signedIn = request;
     $('server-label').textContent = 'Server online';
     server.classList.remove('offline');
     server.classList.add('online');
     showRoster(result, false);
   } catch (error) {
-    if (epoch !== sessionEpoch) return;
+    if (controller.signal.aborted || epoch !== sessionEpoch) return;
     if (error?.message === 'gameFiles') return returnToSetup();
     if (error?.message === 'offline') connectionStatus(false);
     notice.textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : errors.internal;
     notice.hidden = false;
   } finally {
-    setServerBusy(false);
-    $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
-    $('refresh').querySelector('span').textContent = 'Refresh';
-    submit.querySelector('span').textContent = 'Sign in';
+    if (loginRequest === controller) {
+      loginRequest = undefined;
+      setServerBusy(false);
+      $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
+      $('refresh').querySelector('span').textContent = 'Refresh';
+      submit.querySelector('span').textContent = 'Sign in';
+    }
   }
 }
 $('refresh').onclick = () => loadRoster(true);
