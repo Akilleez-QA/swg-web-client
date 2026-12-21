@@ -131,7 +131,10 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   if (!manual && (!validHost(defaults.host) || !validPort(defaults.port) ||
       (defaults.gamePort != null && !validPort(defaults.gamePort)))) throw new Error('Invalid SWG login target.');
   // The native WebAssembly client is opt-in (SWG_NATIVE_APP); offline previews never offer it.
-  const nativeRoute = native && !previewOnly ? createNativeApp({ ...native, game }) : null;
+  let relay;
+  const nativeRoute = native && !previewOnly
+    ? createNativeApp({ ...native, game, udpStats: () => relay?.stats() ?? null })
+    : null;
   let pending;
   let choosing = false;
   let active;
@@ -282,7 +285,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     }
   });
   server.requestTimeout = 15000;
-  attachUdpRelay(server);
+  relay = attachUdpRelay(server);
   server.on('close', () => game.close?.());
   return server;
 }
