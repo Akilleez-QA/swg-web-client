@@ -87,7 +87,7 @@ export function bindArchives(m, catalog, onTelemetry) {
   }
   const nameBytes = loose.length ? 260 : 96;
   const stagingBytes = nameBytes + 36;
-  const encoder = new TextEncoder(), p = m._malloc(stagingBytes);
+  const p = m._malloc(stagingBytes);
   if (!p) throw Error('cannot stage native archive catalog');
   const isMemory64 = typeof p === 'bigint';
   try {
@@ -98,14 +98,25 @@ export function bindArchives(m, catalog, onTelemetry) {
     const end = base + stagingBytes;
     if (base < 1 || !Number.isSafeInteger(end)) throw Error('invalid native archive staging range');
     const idPtr = typeof p === 'bigint' ? p + BigInt(nameBytes) : p + nameBytes;
-    for (const { name, id, bytes } of [...catalog.files, ...loose]) {
-      // A registration may grow memory and replace the exported heap view.
-      const heap = m.HEAPU8;
-      if (!(heap?.byteLength >= end)) throw Error('native archive staging exceeds the current heap');
-      heap.set(encoder.encode(name + '\0'), base);
-      heap.set(encoder.encode(id + '\0'), base + nameBytes);
-      if (m._swg_archive_add(p, idPtr, bytes) !== 1) throw Error('cannot register archive');
-    }
+    const staging = new Uint8Array(stagingBytes);
+    const idStaging = staging.subarray(nameBytes, nameBytes + 33);
+    const register = list => {
+      for (let i = 0; i < list.length; i++) {
+        const { name, id, bytes } = list[i];
+        // A registration may grow memory and replace the exported heap view.
+        const heap = m.HEAPU8;
+        if (!(heap?.byteLength >= end)) throw Error('native archive staging exceeds the current heap');
+        const nameLen = name.length;
+        for (let j = 0; j < nameLen; j++) staging[j] = name.charCodeAt(j);
+        staging[nameLen] = 0;
+        for (let j = 0; j < 32; j++) idStaging[j] = id.charCodeAt(j);
+        heap.set(staging.subarray(0, nameLen + 1), base);
+        heap.set(idStaging, base + nameBytes);
+        if (m._swg_archive_add(p, idPtr, bytes) !== 1) throw Error('cannot register archive');
+      }
+    };
+    register(catalog.files);
+    if (loose.length) register(loose);
     if (m._swg_archive_seal() !== paths.size) throw Error('cannot seal archive catalog');
   } finally { m._free(p); }
   if (typeof onTelemetry === 'function') onTelemetry({ memory64: isMemory64, archiveCount: paths.size });
@@ -676,34 +687,58 @@ export function renderSize(config, stage, { devicePixelRatio = globalThis.device
 const LAYOUT_RE = /\.(?:uis|cht)$/, LAYOUT_BACKUP = '.pre-fit.bak', LAYOUT_MAX_FILES = 4096, LAYOUT_MAX_BYTES = 16 << 20;
 function layoutReso(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length < 40) return null;
-  const tag = o => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
-  const be = o => ((bytes[o] << 24) | (bytes[o + 1] << 16) | (bytes[o + 2] << 8) | bytes[o + 3]) >>> 0;
-  const le = o => bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16) | (bytes[o + 3] << 24);
-  if (tag(0) !== 'FORM' || tag(12) !== 'FORM' || tag(24) !== 'RESO' || be(28) !== 8) return null;
-  if (!/^[A-Z]{4}$/.test(tag(8)) || !/^\d{4}$/.test(tag(20))) return null;
-  const width = le(32), height = le(36);
+  if (bytes[0] !== 0x46 || bytes[1] !== 0x4f || bytes[2] !== 0x52 || bytes[3] !== 0x4d ||
+      bytes[12] !== 0x46 || bytes[13] !== 0x4f || bytes[14] !== 0x52 || bytes[15] !== 0x4d ||
+      bytes[24] !== 0x52 || bytes[25] !== 0x45 || bytes[26] !== 0x53 || bytes[27] !== 0x4f ||
+      bytes[28] !== 0 || bytes[29] !== 0 || bytes[30] !== 0 || bytes[31] !== 8) return null;
+  for (let i = 8; i < 12; i++) if (bytes[i] < 0x41 || bytes[i] > 0x5a) return null;
+  for (let i = 20; i < 24; i++) if (bytes[i] < 0x30 || bytes[i] > 0x39) return null;
+  const width = bytes[32] | (bytes[33] << 8) | (bytes[34] << 16) | (bytes[35] << 24);
+  const height = bytes[36] | (bytes[37] << 8) | (bytes[38] << 16) | (bytes[39] << 24);
   if (width < 64 || height < 64 || width > 16384 || height > 16384) return null;
   return { width, height };
 }
 export function savedLayoutSize(FS, root = '/swg/profiles', { backup = true } = {}) {
   const found = new Map();
+  const canReadHead = typeof FS.open === 'function' && typeof FS.read === 'function' && typeof FS.close === 'function';
+  const head = canReadHead ? new Uint8Array(40) : null;
   let files = 0;
   const walk = (dir, depth) => {
     let names;
     try { names = FS.readdir(dir); } catch { return; }
+    const nameSet = backup ? new Set(names) : null;
     for (const name of names) {
-      if (name === '.' || name === '..' || files >= LAYOUT_MAX_FILES) continue;
+      if (files >= LAYOUT_MAX_FILES) return;
+      if (name === '.' || name === '..' || (depth >= 3 && !LAYOUT_RE.test(name))) continue;
       const path = dir + '/' + name;
       let st;
       try { st = FS.lstat ? FS.lstat(path) : FS.stat(path); } catch { continue; }
       if (FS.isDir?.(st.mode)) { if (depth < 3) walk(path, depth + 1); continue; }
-      if (!FS.isFile?.(st.mode) || !LAYOUT_RE.test(name) || st.size > LAYOUT_MAX_BYTES) continue;
+      if (!FS.isFile?.(st.mode) || !LAYOUT_RE.test(name) || st.size < 40 || st.size > LAYOUT_MAX_BYTES) continue;
       files++;
-      let bytes;
-      try { bytes = FS.readFile(path); } catch { continue; }
-      const reso = layoutReso(bytes);
+      const backupExists = backup && nameSet.has(name + LAYOUT_BACKUP);
+      let bytes = null;
+      let reso = null;
+      if ((!backup || backupExists) && canReadHead) {
+        let stream;
+        let got = 0;
+        try {
+          stream = FS.open(path, 'r');
+          while (got < 40) {
+            const n = FS.read(stream, head, got, 40 - got, got);
+            if (!(n > 0)) break;
+            got += n;
+          }
+        } catch { continue; }
+        finally { if (stream !== undefined) try { FS.close(stream); } catch {} }
+        if (got < 40) continue;
+        reso = layoutReso(head);
+      } else {
+        try { bytes = FS.readFile(path); } catch { continue; }
+        reso = layoutReso(bytes);
+      }
       if (!reso) continue;
-      if (backup) {
+      if (backup && !backupExists) {
         try { FS.stat(path + LAYOUT_BACKUP); } catch {
           try { FS.writeFile(path + LAYOUT_BACKUP, bytes); } catch (error) { console.warn('native client: layout backup failed:', safeErrorText(error)); }
         }
@@ -744,7 +779,9 @@ async function readProfileBytes(response, maxBytes, message, signal) {
     if (data.length > maxBytes || (expectedLength !== null && data.length !== expectedLength)) throw Error(message);
     return data.slice();
   }
-  const chunks = [];
+  const out = expectedLength !== null ? new Uint8Array(expectedLength) : null;
+  const limit = out ? expectedLength : maxBytes;
+  const chunks = out ? null : [];
   let total = 0;
   let completed = false;
   try {
@@ -756,11 +793,16 @@ async function readProfileBytes(response, maxBytes, message, signal) {
       const { done, value } = step;
       if (done) { completed = true; break; }
       if (!(value instanceof Uint8Array) || value.buffer?.detached ||
-          !Number.isSafeInteger(value.byteLength) || value.byteLength < 0 || value.byteLength > maxBytes - total)
+          !Number.isSafeInteger(value.byteLength) || value.byteLength < 0 || value.byteLength > limit - total)
         throw Error(message);
-      const copy = value.slice();
-      total += copy.byteLength;
-      chunks.push(copy);
+      if (out) {
+        out.set(value, total);
+        total += value.byteLength;
+      } else {
+        const copy = value.slice();
+        total += copy.byteLength;
+        chunks.push(copy);
+      }
     }
   } finally {
     if (!completed) {
@@ -769,13 +811,15 @@ async function readProfileBytes(response, maxBytes, message, signal) {
     try { reader.releaseLock(); } catch {}
   }
   if (expectedLength !== null && total !== expectedLength) throw Error(message);
-  const out = new Uint8Array(total);
+  if (out) return out;
+  if (chunks.length === 1) return chunks[0];
+  const merged = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
-    out.set(chunk, offset);
+    merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return out;
+  return merged;
 }
 
 // Only the explicit graphics page pauses startup. No query string, saved

@@ -27,21 +27,43 @@ function defaultGetGamepads() {
   }
 }
 
-function hasDualRumble(actuator) {
+function noop() {}
+
+function readPlayEffect(actuator) {
   try {
-    if (!actuator || typeof actuator.playEffect !== 'function') return false;
+    const fn = actuator ? actuator.playEffect : undefined;
+    return typeof fn === 'function' ? fn : null;
+  } catch {
+    return null;
+  }
+}
+
+function hasDualRumbleEffects(actuator) {
+  try {
     // Modern spec exposes actuator.effects[]; legacy Chrome exposes actuator.type.
-    if (Array.isArray(actuator.effects)) return actuator.effects.includes('dual-rumble');
+    const effects = actuator.effects;
+    if (Array.isArray(effects)) return effects.includes('dual-rumble');
     return actuator.type === 'dual-rumble';
   } catch {
     return false;
   }
 }
 
+function hasDualRumble(actuator) {
+  return readPlayEffect(actuator) !== null && hasDualRumbleEffects(actuator);
+}
+
 function swallowPromise(result) {
   try {
-    if (result && typeof result.catch === 'function') {
-      result.catch(() => {});
+    if (!result || (typeof result !== 'object' && typeof result !== 'function')) return;
+    const catchFn = result.catch;
+    if (typeof catchFn === 'function') {
+      catchFn.call(result, noop);
+      return;
+    }
+    const thenFn = result.then;
+    if (typeof thenFn === 'function') {
+      thenFn.call(result, undefined, noop);
     }
   } catch {}
 }
@@ -106,12 +128,6 @@ function isSamePad(entry, pad) {
   return true;
 }
 
-function defaultNow() {
-  const perf = globalThis.performance;
-  if (perf && typeof perf.now === 'function') return { value: perf.now(), domain: 'perf' };
-  return { value: Date.now(), domain: 'date' };
-}
-
 /**
  * Create a Web Gamepad dual-rumble haptics controller.
  *
@@ -121,19 +137,30 @@ function defaultNow() {
  */
 export function createHapticsController(options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
-  const getGamepads = typeof opts.getGamepads === 'function' ? opts.getGamepads : defaultGetGamepads;
-  const hasCustomNow = typeof opts.now === 'function';
-  const now = hasCustomNow ? opts.now : defaultNow;
+  const optGetGamepads = readProp(opts, 'getGamepads', undefined);
+  const getGamepads = typeof optGetGamepads === 'function' ? optGetGamepads : defaultGetGamepads;
+  const optNow = readProp(opts, 'now', undefined);
+  const hasCustomNow = typeof optNow === 'function';
+  const customNow = hasCustomNow ? optNow : null;
   /** @type {Map<number, { startedAt: number | null, duration: number, domain: string | null, padId: string | undefined }>} */
   const activePads = new Map();
+  const nowSample = { value: 0, domain: null };
   let stopEpoch = 0;
 
-  function trackPad(idx, entry) {
-    if (!activePads.has(idx) && activePads.size >= MAX_GAMEPADS) {
+  function trackPad(idx, startedAt, duration, domain, padId) {
+    const existing = activePads.get(idx);
+    if (existing !== undefined) {
+      existing.startedAt = startedAt;
+      existing.duration = duration;
+      existing.domain = domain;
+      existing.padId = padId;
+      return;
+    }
+    if (activePads.size >= MAX_GAMEPADS) {
       const oldest = activePads.keys().next().value;
       activePads.delete(oldest);
     }
-    activePads.set(idx, entry);
+    activePads.set(idx, { startedAt, duration, domain, padId });
   }
 
   function readPads() {
@@ -148,13 +175,25 @@ export function createHapticsController(options = {}) {
 
   function readNow() {
     try {
+      let value;
+      let domain;
       if (hasCustomNow) {
-        const value = Number(now());
-        return Number.isFinite(value) ? { value, domain: 'custom' } : null;
+        value = Number(customNow());
+        domain = 'custom';
+      } else {
+        const perf = globalThis.performance;
+        if (perf && typeof perf.now === 'function') {
+          value = Number(perf.now());
+          domain = 'perf';
+        } else {
+          value = Number(Date.now());
+          domain = 'date';
+        }
       }
-      const sample = defaultNow();
-      const value = Number(sample.value);
-      return Number.isFinite(value) ? { value, domain: sample.domain } : null;
+      if (!Number.isFinite(value)) return null;
+      nowSample.value = value;
+      nowSample.domain = domain;
+      return nowSample;
     } catch {
       return null;
     }
@@ -208,6 +247,7 @@ export function createHapticsController(options = {}) {
     let padIndex = index;
     let activePadId;
     let actuator;
+    let playEffect;
 
     if (padIndex !== undefined && padIndex !== null) {
       if (!Number.isInteger(padIndex) || padIndex < 0 || padIndex >= MAX_GAMEPADS) {
@@ -217,16 +257,11 @@ export function createHapticsController(options = {}) {
       if (!isConnectedPad(pad)) return { ok: false, reason: 'no-gamepad' };
       activePadId = readPadId(pad);
       actuator = readActuator(pad);
-      let hasPlay = false;
-      try {
-        hasPlay = Boolean(actuator && typeof actuator.playEffect === 'function');
-      } catch {
-        hasPlay = false;
-      }
-      if (!hasPlay) {
+      playEffect = readPlayEffect(actuator);
+      if (!playEffect) {
         return { ok: false, reason: 'no-actuator' };
       }
-      if (!hasDualRumble(actuator)) {
+      if (!hasDualRumbleEffects(actuator)) {
         return { ok: false, reason: 'unsupported' };
       }
     } else {
@@ -239,18 +274,14 @@ export function createHapticsController(options = {}) {
         if (!isConnectedPad(pad)) continue;
         hasConnected = true;
         const act = readActuator(pad);
-        let hasPlay = false;
-        try {
-          hasPlay = Boolean(act && typeof act.playEffect === 'function');
-        } catch {
-          hasPlay = false;
-        }
-        if (hasPlay) {
+        const playFn = readPlayEffect(act);
+        if (playFn) {
           hasActuator = true;
-          if (hasDualRumble(act)) {
+          if (hasDualRumbleEffects(act)) {
             padIndex = i;
             activePadId = readPadId(pad);
             actuator = act;
+            playEffect = playFn;
             break;
           }
         }
@@ -268,7 +299,7 @@ export function createHapticsController(options = {}) {
     const epoch = stopEpoch;
 
     try {
-      const result = actuator.playEffect('dual-rumble', {
+      const result = playEffect.call(actuator, 'dual-rumble', {
         startDelay: 0,
         duration,
         strongMagnitude: strong,
@@ -287,22 +318,12 @@ export function createHapticsController(options = {}) {
     if (currentNow !== null) {
       pruneExpired(currentNow);
       if (duration > 0 && (strong > 0 || weak > 0)) {
-        trackPad(padIndex, {
-          startedAt: currentNow.value,
-          duration,
-          domain: currentNow.domain,
-          padId: activePadId,
-        });
+        trackPad(padIndex, currentNow.value, duration, currentNow.domain, activePadId);
       } else {
         activePads.delete(padIndex);
       }
     } else if (duration > 0 && (strong > 0 || weak > 0)) {
-      trackPad(padIndex, {
-        startedAt: null,
-        duration: Infinity,
-        domain: null,
-        padId: activePadId,
-      });
+      trackPad(padIndex, null, Infinity, null, activePadId);
     } else {
       activePads.delete(padIndex);
     }
@@ -328,17 +349,21 @@ export function createHapticsController(options = {}) {
       if (!actuator) continue;
 
       try {
-        if (typeof actuator.reset === 'function') {
-          swallowPromise(actuator.reset());
+        const resetFn = actuator.reset;
+        if (typeof resetFn === 'function') {
+          swallowPromise(resetFn.call(actuator));
           stopped++;
-        } else if (hasDualRumble(actuator)) {
-          swallowPromise(actuator.playEffect('dual-rumble', {
-            startDelay: 0,
-            duration: 0,
-            strongMagnitude: 0,
-            weakMagnitude: 0,
-          }));
-          stopped++;
+        } else {
+          const playFn = readPlayEffect(actuator);
+          if (playFn && hasDualRumbleEffects(actuator)) {
+            swallowPromise(playFn.call(actuator, 'dual-rumble', {
+              startDelay: 0,
+              duration: 0,
+              strongMagnitude: 0,
+              weakMagnitude: 0,
+            }));
+            stopped++;
+          }
         }
       } catch {
         // Best-effort stop; never throw during shutdown or pagehide.

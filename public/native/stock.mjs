@@ -152,12 +152,30 @@ function isForbiddenKey(sectionKey, candidate) {
     (sectionKey === 'clientaudio' && /(?:host|dll|uploadBudget)$/i.test(candidate));
 }
 
-function hasUnsafePathValue(line) {
-  for (const rawPart of line.split('=').slice(1)) {
-    const part = stripBidiFormat(rawPart);
+function isAscii(s) {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) >= 0x80) return false;
+  return true;
+}
+
+function hasUnsafePathValue(line, ascii = false) {
+  let pos = line.indexOf('=');
+  if (pos < 0) return false;
+  while (pos >= 0) {
+    const startPart = pos + 1;
+    pos = line.indexOf('=', startPart);
+    const rawPart = line.slice(startPart, pos < 0 ? line.length : pos);
+    const part = ascii ? rawPart : stripBidiFormat(rawPart);
     let i = 0;
     while (i < part.length) {
-      while (i < part.length && /\s/.test(part[i])) i++;
+      if (ascii) {
+        while (i < part.length) {
+          const c = part.charCodeAt(i);
+          if (c !== 0x20 && c !== 0x09 && c !== 0x0b && c !== 0x0c) break;
+          i++;
+        }
+      } else {
+        while (i < part.length && /\s/.test(part[i])) i++;
+      }
       if (i >= part.length || part[i] === '#' || part[i] === ';') break;
       let value;
       if (part[i] === '"') {
@@ -176,7 +194,7 @@ function hasUnsafePathValue(line) {
         i = end < 0 ? part.length : end + 1;
         if (sawEscapedQuote) {
           for (const piece of raw.split('\\"')) {
-            const cleaned = stripInvisibleAll(piece)
+            const cleaned = (ascii ? piece : stripInvisibleAll(piece))
               .replace(leadingFilterInvisible, '').replace(/^[#;']+/, '')
               .replace(leadingFilterInvisible, '');
             if (isUnsafePath(cleaned)) return true;
@@ -184,11 +202,27 @@ function hasUnsafePathValue(line) {
         }
       } else {
         const start = i;
-        while (i < part.length && !/[\s"#;]/.test(part[i])) i++;
+        if (ascii) {
+          while (i < part.length) {
+            const c = part.charCodeAt(i);
+            if (c === 0x20 || c === 0x09 || c === 0x0b || c === 0x0c || c === 0x22 || c === 0x23 || c === 0x3b) break;
+            i++;
+          }
+        } else {
+          while (i < part.length && !/[\s"#;]/.test(part[i])) i++;
+        }
         value = part.slice(start, i);
         if (value === '//') continue;
       }
-      const normalized = stripInvisibleAll(value).replace(leadingFilterInvisible, '').replace(/^'+/, '').replace(leadingFilterInvisible, '');
+      let normalized;
+      if (ascii) {
+        const c0 = value.charCodeAt(0);
+        normalized = (value.length === 0 || (c0 > 0x20 && c0 !== 0x27))
+          ? value
+          : value.replace(leadingFilterInvisible, '').replace(/^'+/, '').replace(leadingFilterInvisible, '');
+      } else {
+        normalized = stripInvisibleAll(value).replace(leadingFilterInvisible, '').replace(/^'+/, '').replace(leadingFilterInvisible, '');
+      }
       if (isUnsafePath(normalized)) return true;
     }
   }
@@ -220,31 +254,46 @@ function trimBomEdge(value) {
 
 export function filterStockConfig(name, text, overridden) {
   // Strip UTF-16 BOM, raw UTF-8 BOM bytes decoded as Latin-1, and invisible whitespace.
-  const body = text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '');
-  let section, sectionSpaced, corruptSection = false, changed = false;
+  const body = text.length > 0 && text.charCodeAt(0) >= 0x80
+    ? text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '')
+    : text;
+  const ascii = isAscii(body);
+  let section, sectionSpaced, sectionKey, sectionKeySpaced, sectionBlocked = false, corruptSection = false, changed = false;
+  const setSection = (s, spaced) => {
+    section = s;
+    sectionSpaced = spaced;
+    sectionKey = s !== undefined ? s.toLowerCase().split(/[\s\\/;#&=]/, 1)[0] : undefined;
+    sectionKeySpaced = spaced && spaced !== s
+      ? spaced.toLowerCase().split(/[\s\\/;#&=]/, 1)[0]
+      : undefined;
+    sectionBlocked = Boolean((s && blockedSection.test(s)) || (spaced && spaced !== s && blockedSection.test(spaced)));
+  };
   const selected = [];
   for (const rawLine of body.split(/\r\n?|\n/)) {
     const trimmed = rawLine.trim();
-    const line = stripFilterEdges(rawLine);
-    const policyLine = stripBidiFormat(line);
+    const line = ascii ? trimmed : stripFilterEdges(rawLine);
+    const policyLine = ascii ? line : stripBidiFormat(line);
     if (line !== trimmed) changed = true;
-    if (!policyLine || /^[;#]/.test(policyLine)) continue;
+    if (!policyLine || policyLine[0] === ';' || policyLine[0] === '#') continue;
     // Unlike '#' and ';', a leading '//' does not suppress directives, headers,
     // or assignments in the native parser. Track slash-prefixed headers and
     // trigger filtering on dangerous slash lines without breaking plain notes.
-    if (/^\/\//.test(policyLine)) {
-      const rest = policyLine.slice(2).replace(leadingFilterInvisible, '');
+    if (policyLine.startsWith('//')) {
+      const rest = ascii ? policyLine.slice(2).trimStart() : policyLine.slice(2).replace(leadingFilterInvisible, '');
       const slashHeader = /^\[([^\]\0]*)\]/.exec(rest);
       if (slashHeader) {
-        const cleanHeader = trimBomEdge(slashHeader[1]);
-        section = stripInvisibleAll(cleanHeader).trim();
-        sectionSpaced = stripInvisibleAll(rawUtf8SpaceToAscii(cleanHeader)).trim();
+        if (ascii) {
+          const clean = slashHeader[1].trim();
+          setSection(clean, clean);
+        } else {
+          const cleanHeader = trimBomEdge(slashHeader[1]);
+          setSection(stripInvisibleAll(cleanHeader).trim(), stripInvisibleAll(rawUtf8SpaceToAscii(cleanHeader)).trim());
+        }
         corruptSection = false;
         changed = true;
-      } else if (/^[[.]/.test(rest) || policyLine !== line || line.includes('=') || line.includes('&') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf') || rawUtf8Invisible.test(line)) {
-        if (/^\[/.test(rest)) {
-          section = '';
-          sectionSpaced = '';
+      } else if (/^[[.]/.test(rest) || policyLine !== line || line.includes('=') || line.includes('&') || line.includes('\0') || (!ascii && (line.includes('\ufeff') || line.includes('\xef\xbb\xbf') || rawUtf8Invisible.test(line)))) {
+        if (rest.startsWith('[')) {
+          setSection('', '');
           corruptSection = true;
         }
         changed = true;
@@ -260,25 +309,27 @@ export function filterStockConfig(name, text, overridden) {
       continue;
     }
     // The native parser stops at the first ']', including in a mixed login file.
-    const header = /^\[([^\]\0]*)\]/.exec(policyLine);
+    const header = policyLine[0] === '[' ? /^\[([^\]\0]*)\]/.exec(policyLine) : null;
     if (header) {
       const rawSection = header[1].trim();
-      const cleanHeader = trimBomEdge(header[1]);
-      section = stripInvisibleAll(cleanHeader).trim();
-      sectionSpaced = stripInvisibleAll(rawUtf8SpaceToAscii(cleanHeader)).trim();
-      if (section !== rawSection || policyLine !== line) changed = true;
+      if (ascii) {
+        setSection(rawSection, rawSection);
+      } else {
+        const cleanHeader = trimBomEdge(header[1]);
+        setSection(stripInvisibleAll(cleanHeader).trim(), stripInvisibleAll(rawUtf8SpaceToAscii(cleanHeader)).trim());
+        if (section !== rawSection || policyLine !== line) changed = true;
+      }
       corruptSection = false;
     } else if (policyLine.startsWith('[')) {
       // Never leave the previous section active after a malformed or unclosed header.
-      section = '';
-      sectionSpaced = '';
+      setSection('', '');
       corruptSection = true;
       changed = true;
       continue;
     }
     // Keep the original bloom and PostProcessingEffectsManager sections.
     // This separate group configures the enhanced tone mapper and camera.
-    if (corruptSection || (section && blockedSection.test(section)) || (sectionSpaced && sectionSpaced !== section && blockedSection.test(sectionSpaced))) {
+    if (corruptSection || sectionBlocked) {
       changed = true;
       continue;
     }
@@ -290,22 +341,20 @@ export function filterStockConfig(name, text, overridden) {
     // A quoted value can contain an ampersand without assigning another key.
     // Trailing '//' comments are only allowed when they carry no '=' or '&'.
     const chained = (line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*|\/\/[^=&]*)?$/i.test(line)) ||
-      hasUnsafeSlashTrailer(policyLine);
+      (policyLine.includes('//') && hasUnsafeSlashTrailer(policyLine));
     // Keep existing native preferences. The stock mount table is authoritative.
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
     const suspectMatch = !key ? /^([^=]+)=/.exec(policyLine)?.[1] : undefined;
     const suspectKey = suspectMatch
       ? stripFilterTrailing(stripFilterLeading(suspectMatch, true), true, true)
       : undefined;
-    const normalizedSuspect = suspectKey ? stripInvisibleAll(suspectKey).trim() : undefined;
+    const normalizedSuspect = suspectKey ? (ascii ? suspectKey.trim() : stripInvisibleAll(suspectKey).trim()) : undefined;
     const matchKey = key ?? (normalizedSuspect && /^[a-z0-9_]+$/i.test(normalizedSuspect) ? normalizedSuspect : undefined);
-    const altSuspect = !matchKey && suspectKey ? stripInvisibleAll(stripFilterLeading(suspectKey, true, true)).trim() : undefined;
-    const altKey = altSuspect && /^[a-z0-9_]+$/i.test(altSuspect) ? altSuspect : undefined;
-    const sectionKey = section?.toLowerCase().split(/[\s\\/;#&=]/, 1)[0];
-    const sectionKeySpaced = sectionSpaced && sectionSpaced !== section
-      ? sectionSpaced.toLowerCase().split(/[\s\\/;#&=]/, 1)[0]
+    const altSuspect = !matchKey && suspectKey
+      ? (ascii ? stripFilterLeading(suspectKey, true, true).trim() : stripInvisibleAll(stripFilterLeading(suspectKey, true, true)).trim())
       : undefined;
-    const hasUnsafePath = hasUnsafePathValue(line);
+    const altKey = altSuspect && /^[a-z0-9_]+$/i.test(altSuspect) ? altSuspect : undefined;
+    const hasUnsafePath = hasUnsafePathValue(line, ascii);
     if (isForbiddenKey(sectionKey, matchKey) ||
         (altKey && isForbiddenKey(sectionKey, altKey)) ||
         (sectionKeySpaced && sectionKeySpaced !== sectionKey && (isForbiddenKey(sectionKeySpaced, matchKey) || (altKey && isForbiddenKey(sectionKeySpaced, altKey)))) ||
@@ -323,21 +372,49 @@ export function filterStockConfig(name, text, overridden) {
 
 // Preserve every byte of an unchanged save. Decode Latin-1 directly because
 // browser TextDecoder aliases it to Windows-1252 and remaps bytes 80..9f.
-export function mapStockRestore(path, bytes) {
-  const parts = [];
-  let escaped = false;
-  for (const rawSeg of path.replaceAll('\\', '/').split('/')) {
-    let seg = stripFilterEdges(stripBidiFormat(rawSeg));
-    if (seg && seg !== '.' && seg !== '..' && /[^.]/.test(seg)) seg = stripFilterTrailing(seg, true, false, true);
-    if (!seg || seg === '.') continue;
-    if (seg === '..') {
-      if (parts.length) parts.pop();
-      else escaped = true;
-      continue;
+function fastStockPath(path) {
+  const len = path.length;
+  let segStart = 0;
+  let count = 0;
+  let singleStart = 0, singleEnd = 0;
+  for (let i = 0; i <= len; i++) {
+    const c = i < len ? path.charCodeAt(i) : 0x2f;
+    if (c === 0x2f || c === 0x5c) {
+      if (i > segStart) {
+        const first = path.charCodeAt(segStart);
+        const last = path.charCodeAt(i - 1);
+        if (first === 0x20 || last === 0x20 || last === 0x2e) return null;
+        count++;
+        if (count === 1) { singleStart = segStart; singleEnd = i; }
+      }
+      segStart = i + 1;
+    } else if (c < 0x20 || c >= 0x80) {
+      return null;
     }
-    parts.push(seg);
   }
-  const name = (escaped ? '../' : '') + parts.join('/').toLowerCase();
+  if (count === 0 || count >= 2) return '';
+  return (singleStart === 0 && singleEnd === len ? path : path.slice(singleStart, singleEnd)).toLowerCase();
+}
+
+export function mapStockRestore(path, bytes) {
+  if (bytes?.buffer?.detached) throw new TypeError('Source buffer is detached');
+  let name = fastStockPath(path);
+  if (name === null) {
+    const parts = [];
+    let escaped = false;
+    for (const rawSeg of path.replaceAll('\\', '/').split('/')) {
+      let seg = stripFilterEdges(stripBidiFormat(rawSeg));
+      if (seg && seg !== '.' && seg !== '..' && /[^.]/.test(seg)) seg = stripFilterTrailing(seg, true, false, true);
+      if (!seg || seg === '.') continue;
+      if (seg === '..') {
+        if (parts.length) parts.pop();
+        else escaped = true;
+        continue;
+      }
+      parts.push(seg);
+    }
+    name = (escaped ? '../' : '') + parts.join('/').toLowerCase();
+  }
   if (!startup.has(name)) return bytes;
   let text = '';
   for (let i = 0; i < bytes.length; i += 8192)
