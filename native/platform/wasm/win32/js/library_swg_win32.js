@@ -80,7 +80,14 @@ var LibrarySwgWin32 = {
       'PrintScreen': 0x137, 'AltRight': 0x138, 'Pause': 0x45, 'Home': 0x147, 'ArrowUp': 0x148,
       'PageUp': 0x149, 'ArrowLeft': 0x14B, 'ArrowRight': 0x14D, 'End': 0x14F, 'ArrowDown': 0x150,
       'PageDown': 0x151, 'Insert': 0x152, 'Delete': 0x153, 'MetaLeft': 0x15B, 'MetaRight': 0x15C,
-      'OSLeft': 0x15B, 'OSRight': 0x15C, 'ContextMenu': 0x15D
+      'OSLeft': 0x15B, 'OSRight': 0x15C, 'ContextMenu': 0x15D,
+      // INP-24: the rest of the Windows set-1 table (USB HID -> scan code, as user32 reports them in lParam)
+      'NumpadEqual': 0x59, 'NumpadComma': 0x7E, 'MediaTrackPrevious': 0x110, 'MediaTrackNext': 0x119,
+      'AudioVolumeMute': 0x120, 'LaunchApp2': 0x121, 'MediaPlayPause': 0x122, 'MediaStop': 0x124,
+      'AudioVolumeDown': 0x12E, 'AudioVolumeUp': 0x130, 'BrowserHome': 0x132, 'Power': 0x15E, 'Sleep': 0x15F,
+      'WakeUp': 0x163, 'BrowserSearch': 0x165, 'BrowserFavorites': 0x166, 'BrowserRefresh': 0x167,
+      'BrowserStop': 0x168, 'BrowserForward': 0x169, 'BrowserBack': 0x16A, 'LaunchApp1': 0x16B,
+      'LaunchMail': 0x16C, 'MediaSelect': 0x16D
     },
 
     // keyCode -> Windows VK. Chromium reports Windows VKs on every platform;
@@ -125,7 +132,14 @@ var LibrarySwgWin32 = {
     // the characters a key-down produces (ToUnicode with the page's layout)
     chars: function(e) {
       var key = e.key || '';
-      if (key === 'Dead' || key === 'Unidentified') return [];
+      if (key === 'Dead') {
+        // INP-22: Windows posts WM_DEADCHAR with the dead key's own spacing character (French '^', German '´').
+        // The browser names it only through the layout map (unshifted level), so shifted/AltGr dead keys and
+        // browsers without a map post none, as before; the composed character follows on the next key either way.
+        var base = (!e.shiftKey && !e.altKey && !e.ctrlKey && SWGWIN32.layoutMap) ? SWGWIN32.layoutMap.get(e.code || '') : undefined;
+        return (typeof base == 'string' && base.length === 1) ? [base.charCodeAt(0)] : [];
+      }
+      if (key === 'Unidentified') return [];
       if (e.ctrlKey && !e.altKey) return SWGWIN32.ctrlChars(SWGWIN32.vk(e), e.shiftKey);
       if (key === 'Enter') return [13];
       if (key === 'Backspace') return [8];
@@ -194,6 +208,40 @@ var LibrarySwgWin32 = {
     },
     // ShellExecute("open", url): a new tab, opened from the next user gesture
     // when the browser blocks pop-ups outside one
+    // INP-32 (Claude INPUT lane): SetClipboardData -> the OS clipboard. navigator.clipboard.writeText called from the
+    // game thread has no user activation and can be refused; a refused write stays pending and is retried on the
+    // next user gesture (key, click, focus), so the copy still reaches the OS clipboard as natively.
+    clipboardOut: null,
+    writeClipboard: function(s) {
+      SWGWIN32.clipboardText = s;
+      SWGWIN32.clipboardOut = s;
+      SWGWIN32.flushClipboard();
+    },
+    flushClipboard: function() {
+      var s = SWGWIN32.clipboardOut;
+      if (s === null) return;
+      var c = (typeof navigator != 'undefined') ? navigator.clipboard : null;
+      if (!c || !c.writeText) { SWGWIN32.clipboardOut = null; return; }
+      try {
+        c.writeText(s).then(function() { if (SWGWIN32.clipboardOut === s) SWGWIN32.clipboardOut = null; }, function() {});
+      } catch (e) {}
+    },
+    // INP-31: the OS clipboard can change while the game is in the background (native GetClipboardData reads it
+    // live). When the page already holds clipboard-read permission, regaining focus re-reads it without a prompt;
+    // otherwise the paste shortcut's paste event refreshes it as before.
+    refreshClipboard: function(fromPage) {
+      var c = (typeof navigator != 'undefined') ? navigator.clipboard : null;
+      var perm = (typeof navigator != 'undefined') ? navigator.permissions : null;
+      if (!c || !c.readText || !perm || !perm.query || SWGWIN32.clipboardOut !== null) return;
+      try {
+        perm.query({ name: 'clipboard-read' }).then(function(st) {
+          if (!st || st.state !== 'granted') return;
+          return c.readText().then(function(t) {
+            if (typeof t == 'string' && t !== SWGWIN32.clipboardText && SWGWIN32.clipboardOut === null) fromPage(t);
+          });
+        }).catch(function() {});
+      } catch (e) {}
+    },
     pendingUrls: [],
     openUrl: function(url) {
       var w = null;
@@ -238,7 +286,7 @@ var LibrarySwgWin32 = {
   swg_win32_js_attach__deps: ['$SWGWIN32', '$addOnExit', '$stringToUTF8OnStack', '$withStackSave', 'malloc', 'free',
     'swg_win32_input_key', 'swg_win32_input_mouse_move', 'swg_win32_input_mouse_relative',
     'swg_win32_input_mouse_button', 'swg_win32_input_wheel', 'swg_win32_input_focus',
-    'swg_win32_input_close', 'swg_win32_input_geometry', 'swg_win32_input_ime',
+    'swg_win32_main_window', 'swg_win32_input_close', 'swg_win32_input_geometry', 'swg_win32_input_ime',
     'swg_win32_input_ime_available', 'swg_win32_input_ime_candidates', 'swg_win32_clipboard_from_page',
     'swg_win32_clipboard_pending'],
   swg_win32_js_attach: function() {
@@ -266,11 +314,25 @@ var LibrarySwgWin32 = {
     SWGWIN32.detach = detach;
     addOnExit(detach);
 
+    // INP-20: a different layout (map contents, or the page's SWG_KEYBOARD_LAYOUT KLID) is a Windows input-language
+    // change: WM_INPUTLANGCHANGE to the main window. Checked on focus and, at most once a second, on key presses
+    // (a layout switch inside the focused page fires no DOM event).
+    var layoutSig = null, layoutCheckedAt = 0;
+    function layoutChanged(m) {
+      var sig = String(SWGWIN32.config('SWG_KEYBOARD_LAYOUT', '')) + '|';
+      if (m && typeof m.forEach == 'function') { var e = []; m.forEach(function(v, k) { e.push(k + '=' + v); }); e.sort(); sig += e.join(','); }
+      // looked up, not a link dependency: runners that pair this file with an older sharedFoundation.a still link
+      var notify = (typeof wasmExports != 'undefined' && wasmExports) ? wasmExports['swg_win32_input_lang_change'] : null;
+      if (layoutSig !== null && sig !== layoutSig && alive() && notify) notify();
+      layoutSig = sig;
+    }
     // the layout's own characters per key position (Chromium), for AltGr
     function refreshLayoutMap() {
+      layoutCheckedAt = Date.now();
       try {
         if (typeof navigator != 'undefined' && navigator.keyboard && navigator.keyboard.getLayoutMap)
-          navigator.keyboard.getLayoutMap().then(function(m) { SWGWIN32.layoutMap = m; }, function() {});
+          navigator.keyboard.getLayoutMap().then(function(m) { SWGWIN32.layoutMap = m; layoutChanged(m); }, function() {});
+        else layoutChanged(null);
       } catch (e) {}
     }
     refreshLayoutMap();
@@ -280,7 +342,11 @@ var LibrarySwgWin32 = {
       if (!canvas) return;
       var r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
       var w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
-      _swg_win32_input_geometry(w, h, Math.round(w * dpr), Math.round(h * dpr));
+      // The "monitor" (SM_CXSCREEN, GetMonitorInfo, the display-mode list) is the physical screen the page is on:
+      // window.screen CSS size x devicePixelRatio (W32-01/02). A page without window.screen keeps the canvas box.
+      var s = window.screen, mw = Math.round(w * dpr), mh = Math.round(h * dpr);
+      if (s && s.width > 0 && s.height > 0) { mw = Math.round(s.width * dpr); mh = Math.round(s.height * dpr); }
+      _swg_win32_input_geometry(w, h, mw, mh);
     }
     geometry();
     if (canvas && typeof ResizeObserver != 'undefined') {
@@ -322,7 +388,8 @@ var LibrarySwgWin32 = {
       if ((e.ctrlKey || e.metaKey) && /^Key[CVX]$/.test(code)) return true;
       if (code === 'Insert' && (e.ctrlKey || e.shiftKey)) return true;
       if (code === 'Delete' && e.shiftKey && !e.ctrlKey) return true;
-      return code === 'F12';
+      // INP-15: F12 is an ordinary game key natively; DevTools keeps it only when the page opts in
+      return code === 'F12' && !!SWGWIN32.config('SWG_F12_DEVTOOLS', false);
     }
     listen(window, 'keydown', function(e) {
       // a paste shortcut: the clipboard is read only after the browser's
@@ -334,6 +401,8 @@ var LibrarySwgWin32 = {
       }
       if (SWGWIN32.fullscreenWanted && SWGWIN32.fullscreenPending && document.fullscreenElement !== canvas) SWGWIN32.enterFullscreen();
       if (SWGWIN32.pendingUrls.length) SWGWIN32.flushUrls();
+      if (SWGWIN32.clipboardOut !== null) SWGWIN32.flushClipboard();
+      if (Date.now() - layoutCheckedAt >= 1000) refreshLayoutMap();
       key(e, true);
       if (!wantsDefault(e)) e.preventDefault();
     }, true);
@@ -353,6 +422,7 @@ var LibrarySwgWin32 = {
         _swg_win32_input_mouse_move(e.clientX - r.left, e.clientY - r.top);
       }
     }, true);
+    var xPressed = {};   // INP-08: X buttons pressed on the game
     listen((canvas || document), 'mousedown', function(e) {
       if (!SWGWIN32.locked() && canvas) {
         var r = canvas.getBoundingClientRect();
@@ -362,12 +432,18 @@ var LibrarySwgWin32 = {
       // fullscreen game restores it after Alt+Tab)
       if (SWGWIN32.fullscreenWanted && document.fullscreenElement !== canvas) SWGWIN32.enterFullscreen();
       if (SWGWIN32.pendingUrls.length) SWGWIN32.flushUrls();
+      if (SWGWIN32.clipboardOut !== null) SWGWIN32.flushClipboard();
       _swg_win32_input_mouse_button(e.button | 0, 1);
+      // INP-08: XButton1/2 (DOM 3/4) belong to the game (WM_XBUTTON*, DIMOFS_BUTTON3/4), not browser Back/Forward
+      if (e.button === 3 || e.button === 4) { xPressed[e.button] = true; e.preventDefault(); }
       if (SWGWIN32.ime && SWGWIN32.imeIsOpen) SWGWIN32.ime.focus();
     }, true);
     listen(document, 'mouseup', function(e) {
       _swg_win32_input_mouse_button(e.button | 0, 0);
+      // (a press that started on the game keeps its release, as the window keeps the capture on Windows)
+      if ((e.button === 3 || e.button === 4) && (xPressed[e.button] || e.target === canvas || SWGWIN32.locked())) { xPressed[e.button] = false; e.preventDefault(); }
     }, true);
+    if (canvas) listen(canvas, 'auxclick', function(e) { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
     listen((canvas || document), 'wheel', function(e) {
       var d;
       if (typeof e.wheelDeltaY == 'number' && e.wheelDeltaY !== 0) d = e.wheelDeltaY | 0;
@@ -375,7 +451,13 @@ var LibrarySwgWin32 = {
       else if (e.deltaMode === 2) d = Math.round(-(e.deltaY || 0) * 120);
       else d = Math.round(-(e.deltaY || 0) * 120 / 100);
       if (d) _swg_win32_input_wheel(d, 0);
-      if (e.deltaX) _swg_win32_input_wheel(Math.round((e.deltaX || 0) * 120 / 100), 1);
+      // INP-10: WM_MOUSEHWHEEL (positive = tilt right) with the same unit rules as the vertical wheel
+      var h;
+      if (typeof e.wheelDeltaX == 'number' && e.wheelDeltaX !== 0) h = -(e.wheelDeltaX | 0);
+      else if (e.deltaMode === 1) h = Math.round((e.deltaX || 0) * 40);
+      else if (e.deltaMode === 2) h = Math.round((e.deltaX || 0) * 120);
+      else h = Math.round((e.deltaX || 0) * 120 / 100);
+      if (h) _swg_win32_input_wheel(h, 1);
     }, { capture: true, passive: true });
 
     // ---------------------------------------------------------------- fullscreen
@@ -392,6 +474,7 @@ var LibrarySwgWin32 = {
       if (fg === lastFg) return;
       lastFg = fg;
       if (fg) refreshLayoutMap();
+      if (fg) { if (SWGWIN32.clipboardOut !== null) SWGWIN32.flushClipboard(); else SWGWIN32.refreshClipboard(fromPage); }
       _swg_win32_input_focus(fg);
     }
     listen(window, 'focus', updateForeground);
@@ -400,12 +483,19 @@ var LibrarySwgWin32 = {
     updateForeground();
 
     // ---------------------------------------------------------------- close
-    // Closing the tab is the window's close button: SC_CLOSE starts the
-    // client's own exit (WM_CLOSE, WM_DESTROY, PostQuitMessage, exit chain).
-    // The browser's leave-page prompt holds the tab while that runs; once the
-    // runtime has exited the listener is gone and the tab closes at once.
+    // beforeunload only asks for confirmation. The user can stay. Starting
+    // native shutdown here would destroy a window the browser still shows.
+    var closeSent = false;
     listen(window, 'beforeunload', function(e) {
-      if (_swg_win32_input_close()) { e.preventDefault(); e.returnValue = ''; return ''; }
+      if (closeSent || !_swg_win32_main_window()) return;
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    });
+    // A page in the back/forward cache may resume. Only request close for
+    // a committed, non-persisted departure. Existing save hooks run separately.
+    listen(window, 'pagehide', function(e) {
+      if (!e.persisted && !closeSent) closeSent = !!_swg_win32_input_close();
     });
 
     // ---------------------------------------------------------------- clipboard
@@ -434,7 +524,7 @@ var LibrarySwgWin32 = {
       _swg_win32_input_ime_available(1);
       // kind 0 start, 1 update (composition + caret), 2 commit ('' = cancelled)
       var ime = function(kind, s, caret) {
-        var n = Math.min(s.length, 256), p = _malloc(Math.max(2, n * 2));
+        var n = Math.min(s.length, 2048 /* INP-29: Win32User cs_imeTextMax */), p = _malloc(Math.max(2, n * 2));
         for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
         _swg_win32_input_ime(kind, {{{ to64('p') }}}, n, caret);
         _free(p);

@@ -34,10 +34,13 @@
 //   - destinations the relay refuses (not loopback/RFC 1918, port 0) fail
 //     here with WSAENETUNREACH / WSAEADDRNOTAVAIL instead of disappearing.
 //   - IP_TTL is recorded and returned, but the relay sends with its own TTL.
-//   - ICMP errors are not relayed: no WSAECONNRESET from recvfrom.
-//   - while the WebSocket connects, sends are queued in JS (up to 4 MiB);
-//     after it closed or failed, sendto fails with WSAENETDOWN and an empty
-//     recvfrom with WSAENETDOWN.
+//   - ICMP port-unreachable reaches recvfrom as WSAECONNRESET only when the relay
+//     reports it (control frame "SWG-ICMP/1 unreach a.b.c.d port" from 0.0.0.0:0,
+//     NET-05 relay contract); today's relay does not, so it never arrives.
+//   - while the WebSocket connects, sends are queued in JS (up to 4 MiB); when
+//     it closes or fails the JS side reopens it with backoff and the socket
+//     stays N_CONNECTING (NET-03); only a relay URL that cannot be created at
+//     all fails the socket (sendto WSAENETDOWN, empty recvfrom WSAENETDOWN).
 //   - no TCP transport (network lane, 2026-12-21): SOCK_STREAM sockets exist with
 //     Windows' local semantics (bind, listen, options, WSAEventSelect,
 //     WSAEnumNetworkEvents, I/O completion ports, AcceptEx pending), but no
@@ -46,8 +49,12 @@
 //     TcpClient always passes), otherwise the attempt completes as "nothing
 //     listens there" (WSAECONNREFUSED / FD_CONNECT error); no inbound connection
 //     ever arrives. See NOTES.md (TCP).
-//   - name resolution: dotted IPv4, "localhost" and the local host name only
-//     (a browser page has no resolver); gethostname returns "localhost".
+//   - name resolution: dotted IPv4, "localhost" and the local host name are
+//     answered here; any other name goes to the page's resolver hook
+//     SWG_UDP_RESOLVE (NET-02: the gateway resolves it, see
+//     library_swg_winsock.js) and gethostbyname blocks for its answer, as the
+//     Windows resolver blocks; without the hook (or on the browser main thread)
+//     it fails WSAHOST_NOT_FOUND. gethostname returns "localhost".
 //   - a blocking wait cannot run on the browser main thread (the WebSocket
 //     producer runs there): there a blocking recvfrom reports WSAEWOULDBLOCK
 //     and select() returns what is ready without waiting.
@@ -81,10 +88,13 @@ extern "C"
 	// library_swg_winsock.js
 	void swg_winsock_js_open(int slot, int gen);                       // proxied async
 	void swg_winsock_js_close(int slot, int gen);                      // proxied async
+	void swg_winsock_js_resolve(void *request);                        // proxied async (NET-02)
+	int  swg_winsock_js_allow(unsigned *rules, int max);               // proxied sync (NET-01)
 
 	// producer entry points (called by the JS library on the main thread)
 	EMSCRIPTEN_KEEPALIVE unsigned char *swg_winsock_web_reserve(int slot, int gen, int len, unsigned ip, int port);
 	EMSCRIPTEN_KEEPALIVE void swg_winsock_web_commit(int slot);
+	EMSCRIPTEN_KEEPALIVE int swg_winsock_web_unreachable(int slot, int gen, unsigned ip, int port);   // NET-05
 	EMSCRIPTEN_KEEPALIVE void swg_winsock_web_state(int slot, int gen, int state);
 	EMSCRIPTEN_KEEPALIVE unsigned char *swg_winsock_web_outq();  // outgoing queue block (see OutQueue)
 
@@ -112,8 +122,9 @@ namespace
 		unsigned len;    // payload bytes, or cs_wrap
 		unsigned ip;     // sin_addr.s_addr (network order)
 		unsigned short port; // sin_port (network order)
-		unsigned short pad;
+		unsigned short pad;  // cs_recordUnreachable: an ICMP port-unreachable for ip:port (len 0), NET-05
 	};
+	unsigned short const cs_recordUnreachable = 1;
 	int const cs_headerSize = static_cast<int>(sizeof(RecordHeader)); // 12
 
 	struct Socket
@@ -494,10 +505,25 @@ namespace
 		return false;
 	}
 
+	// NET-01 (shim half): besides loopback/RFC 1918, the destinations the page's relay was configured to allow
+	// (SWG_UDP_ALLOW: the deployment's own login/game servers, exact addresses or CIDR blocks; never "any"). Read
+	// once from the page at the first WSAStartup; the relay enforces the same list (relay contract, COLLABORATION.md).
+	int const cs_maxAllowRules = 32;
+	unsigned s_allowRules[cs_maxAllowRules * 2];   // host-order network, mask pairs
+	int      s_allowCount;
+	bool     s_allowLoaded;
+
 	bool relayAllowed(unsigned ipNet)
 	{
 		unsigned char const *b = reinterpret_cast<unsigned char const *>(&ipNet);
-		return b[0] == 127 || b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+		if (b[0] == 127 || b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168))
+			return true;
+		unsigned const host = ntohl(ipNet);
+		int const n = aload(&s_allowCount);
+		for (int i = 0; i < n; ++i)
+			if ((host & s_allowRules[2 * i + 1]) == s_allowRules[2 * i])
+				return true;
+		return false;
 	}
 
 	// Time left for a wait; -1 = infinite.
@@ -676,6 +702,22 @@ unsigned char *swg_winsock_web_reserve(int slot, int gen, int len, unsigned ip, 
 	return k.ring + pos + cs_headerSize; // busy stays held until commit
 }
 
+// NET-05: the relay reports that a datagram sent to ip:port drew an ICMP port unreachable. Windows puts such errors
+// in line with the datagrams: the next recvfrom fails WSAECONNRESET with from = that address, which UdpManager turns
+// into UdpConnection::PortUnreachable. Queued as a zero-length record in arrival order. Returns 1 if queued.
+int swg_winsock_web_unreachable(int slot, int gen, unsigned ip, int port)
+{
+	unsigned char *const p = swg_winsock_web_reserve(slot, gen, 0, ip, port);
+	if (!p)
+		return 0;
+	RecordHeader h;
+	memcpy(&h, p - cs_headerSize, sizeof(h));
+	h.pad = cs_recordUnreachable;
+	memcpy(p - cs_headerSize, &h, sizeof(h));
+	swg_winsock_web_commit(slot);
+	return 1;
+}
+
 void swg_winsock_web_commit(int slot)
 {
 	if (slot < 0 || slot >= cs_maxSockets)
@@ -743,6 +785,14 @@ int PASCAL WSAStartup(WORD wVersionRequired, LPWSADATA lpWSAData)
 	{
 		lpWSAData->iMaxSockets = 32767;
 		lpWSAData->iMaxUdpDg = 65467;
+	}
+	if (!__atomic_exchange_n(&s_allowLoaded, true, __ATOMIC_SEQ_CST))
+	{
+		unsigned rules[cs_maxAllowRules * 2];
+		int const n = swg_winsock_js_allow(rules, cs_maxAllowRules);
+		int const count = n < 0 ? 0 : (n > cs_maxAllowRules ? cs_maxAllowRules : n);
+		memcpy(s_allowRules, rules, sizeof(unsigned) * 2 * static_cast<size_t>(count));
+		astore(&s_allowCount, count);
 	}
 	Lock lock;
 	++s_startupCount;
@@ -1150,6 +1200,21 @@ int PASCAL swg_ws_recvfrom(SOCKET s, char *buf, int len, int flags, struct socka
 				popRecord(*k, tail, h); // WSAConnect: datagrams from other sources are discarded
 				continue;
 			}
+			if (h.pad == cs_recordUnreachable)
+			{
+				if (from)
+				{
+					struct sockaddr_in a;
+					memset(&a, 0, sizeof(a));
+					a.sin_family = AF_INET;
+					a.sin_port = h.port;
+					a.sin_addr.s_addr = h.ip;
+					memcpy(from, &a, sizeof(a));
+					*fromlen = sizeof(a);
+				}
+				popRecord(*k, tail, h);   // reported once, even with MSG_PEEK (the Windows error is consumed)
+				return fail(WSAECONNRESET);
+			}
 			int const n = static_cast<int>(h.len) < len ? static_cast<int>(h.len) : len;
 			if (n > 0)
 				memcpy(buf, payload, n);
@@ -1283,6 +1348,43 @@ int PASCAL swg_ws_select(int, fd_set *readfds, fd_set *writefds, fd_set *exceptf
 	}
 }
 
+// NET-02: one host-name lookup handed to the page (library_swg_winsock.js swg_winsock_js_resolve). The page writes
+// addr (network order) then state (1 found, 2 not found) and notifies. A lookup that times out leaves its request to
+// the page (never freed), so a late answer writes into memory nobody else uses.
+namespace
+{
+	struct ResolveRequest
+	{
+		int      state;       // 0 pending, 1 found, 2 not found (Atomics on the page side)
+		unsigned addr;        // IPv4, network byte order
+		char     name[256];
+	};
+	double const cs_resolveTimeoutMs = 10000.0;   // Windows' resolver gives up on an unreachable DNS server in ~10 s
+
+	bool resolveThroughPage(const char *name, unsigned &addr)
+	{
+		if (!canWait() || strlen(name) >= sizeof(static_cast<ResolveRequest *>(0)->name))
+			return false;
+		ResolveRequest *const r = static_cast<ResolveRequest *>(calloc(1, sizeof(ResolveRequest)));
+		if (!r)
+			return false;
+		strcpy(r->name, name);
+		swg_winsock_js_resolve(r);
+		double const deadline = emscripten_get_now() + cs_resolveTimeoutMs;
+		while (aload(&r->state) == 0)
+		{
+			double const left = deadline - emscripten_get_now();
+			if (left <= 0)
+				return false;   // the page may still answer: r stays allocated
+			emscripten_futex_wait(&r->state, 0, left);
+		}
+		bool const found = aload(&r->state) == 1;
+		addr = r->addr;
+		free(r);
+		return found;
+	}
+}
+
 struct hostent *PASCAL swg_ws_gethostbyname(const char *name)
 {
 	{
@@ -1300,7 +1402,7 @@ struct hostent *PASCAL swg_ws_gethostbyname(const char *name)
 		addr = htonl(INADDR_LOOPBACK);
 		canonical = cs_localHostName;
 	}
-	else if (!parseIpv4(name, addr))
+	else if (!parseIpv4(name, addr) && !resolveThroughPage(name, addr))
 	{
 		SetLastError(WSAHOST_NOT_FOUND);
 		return 0;

@@ -69,6 +69,12 @@ namespace WasmWin32
 		// file mapping (read-only): own descriptor and size
 		int            mapFd;
 		unsigned long long mapSize;
+		// file (W32-08): access and share mode of this open, the file identity, FILE_FLAG_DELETE_ON_CLOSE path
+		DWORD          fileAccess;    // FILE_READ_DATA | FILE_WRITE_DATA | DELETE bits this open holds
+		DWORD          fileShare;     // FILE_SHARE_* given to CreateFile
+		unsigned long long fileDev;
+		unsigned long long fileIno;
+		char          *deleteOnClose; // FS path to unlink when the object is destroyed (malloc), or NULL
 	};
 
 	HANDLE  insertObject(Object *object);              // takes one reference
@@ -100,10 +106,11 @@ namespace WasmWin32
 	DWORD eventTickCount(double monotonicMs);
 
 	// ------------------------------------------------------------------
-	// code page 1252 (CP_ACP and CP_OEMCP of an en-US Windows/Wine install)
+	// the ANSI code page (CP_ACP; W32-20): 1252 on an en-US page, else the single-byte Windows code page of the
+	// browser language or SWG_CODEPAGE (Win32Kernel.cpp "Code pages"). Names kept from the 1252-only layer.
 
-	int  cp1252ToUnicode(unsigned char c);
-	int  unicodeToCp1252(unsigned int u);              // -1 if unmappable
+	int  cp1252ToUnicode(unsigned char c);             // ACP byte -> Unicode
+	int  unicodeToCp1252(unsigned int u);              // Unicode -> ACP byte, -1 if unmappable
 
 	// ------------------------------------------------------------------
 	// user32 state the kernel side needs

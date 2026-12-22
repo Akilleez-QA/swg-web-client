@@ -61,13 +61,16 @@ var LibrarySwgDInput = {
       'F11': 0x57, 'F12': 0x58, 'F13': 0x64, 'F14': 0x65, 'F15': 0x66,
       'KanaMode': 0x70 /* DIK_KANA */, 'IntlRo': 0x73 /* DIK_ABNT_C1 */,
       'Convert': 0x79, 'NonConvert': 0x7B /* DIK_NOCONVERT */, 'IntlYen': 0x7D /* DIK_YEN */,
+      // INP-25: USB keypad comma (code NumpadComma) is set-1 scan 0x7E on Windows, i.e. DIK_ABNT_C2 (the ABNT2 numpad
+      // '.'); DIK_NUMPADCOMMA (0xB3) is the NEC PC-98 key no USB keyboard produces
+      'NumpadComma': 0x7E /* DIK_ABNT_C2 */,
       'NumpadEqual': 0x8D /* DIK_NUMPADEQUALS */,
       'MediaTrackPrevious': 0x90 /* DIK_PREVTRACK */, 'MediaTrackNext': 0x99 /* DIK_NEXTTRACK */,
       'NumpadEnter': 0x9C, 'ControlRight': 0x9D,
       'AudioVolumeMute': 0xA0 /* DIK_MUTE */, 'LaunchApp2': 0xA1 /* DIK_CALCULATOR */,
       'MediaPlayPause': 0xA2 /* DIK_PLAYPAUSE */, 'MediaStop': 0xA4 /* DIK_MEDIASTOP */,
       'AudioVolumeDown': 0xAE /* DIK_VOLUMEDOWN */, 'AudioVolumeUp': 0xB0 /* DIK_VOLUMEUP */,
-      'BrowserHome': 0xB2 /* DIK_WEBHOME */, 'NumpadComma': 0xB3 /* DIK_NUMPADCOMMA */,
+      'BrowserHome': 0xB2 /* DIK_WEBHOME */,
       'NumpadDivide': 0xB5, 'PrintScreen': 0xB7 /* DIK_SYSRQ */, 'AltRight': 0xB8 /* DIK_RMENU */,
       'Pause': 0xC5, 'Home': 0xC7, 'ArrowUp': 0xC8, 'PageUp': 0xC9 /* DIK_PRIOR */,
       'ArrowLeft': 0xCB, 'ArrowRight': 0xCD, 'End': 0xCF, 'ArrowDown': 0xD0,
@@ -112,21 +115,13 @@ var LibrarySwgDInput = {
     requestLock: function() {
       var c = SWGDI.canvas;
       if (!c || !c.requestPointerLock || SWGDI.locked()) return;
-      var p;
-      try {
-        // unadjustedMovement: raw counts without OS pointer acceleration,
-        // the closest match to DirectInput's raw mouse data.
-        p = c.requestPointerLock({ unadjustedMovement: true });
-      } catch (err) {
-        p = undefined;
-      }
-      if (p && typeof p.catch == 'function') {
-        p.catch(function() {
-          // unadjustedMovement unsupported or no user activation: plain request;
-          // a refusal is retried on the next mousedown while confinement is wanted.
-          try { var q = c.requestPointerLock(); if (q && q.catch) q.catch(function() {}); } catch (err2) {}
-        });
-      }
+      // INP-05/06 (with W32-32): a plain lock, not unadjustedMovement. Movement then always carries the player's own
+      // OS pointer settings (speed, "enhance pointer precision"), and SPI_GETMOUSE answers MouseSpeed 0 so
+      // MouseCursor does not accelerate again: acceleration happens once, by the player's setting, as natively
+      // (raw mickeys + the engine's copy of that setting). Raw counts would arrive only on some browsers, and only
+      // after SetupClientObject had already read SPI_GETMOUSE, so they would lose the acceleration entirely.
+      // A refusal (no user activation) is retried on the next mousedown while confinement is wanted.
+      try { var p = c.requestPointerLock(); if (p && typeof p.catch == 'function') p.catch(function() {}); } catch (err) {}
     },
 
     // ---- game controllers -------------------------------------------------
@@ -262,27 +257,53 @@ var LibrarySwgDInput = {
 
   swg_dinput_js_attach__proxy: 'sync',
   swg_dinput_js_attach__sig: 'v',   // all C entry points here take int/unsigned only: identical on wasm32 and wasm64 (Memory64)
-  swg_dinput_js_attach__deps: ['$SWGDI', 'swg_win32_tick_at', 'swg_dinput_web_key', 'swg_dinput_web_mouse_move',
+  swg_dinput_js_attach__deps: ['$SWGDI', '$addOnExit', 'swg_win32_tick_at', 'swg_dinput_web_key', 'swg_dinput_web_mouse_move',
     'swg_dinput_web_mouse_button', 'swg_dinput_web_mouse_wheel', 'swg_dinput_web_focus',
     'swg_dinput_web_pad_stage', 'swg_dinput_web_pad_connect', 'swg_dinput_web_pad_state',
     'swg_graphics_display_mode_changed'],
   swg_dinput_js_attach: function() {
     if (SWGDI.attached || typeof document == 'undefined' || typeof window == 'undefined') return;
     SWGDI.attached = true;
+    // INP-33/34: every DOM listener, the ResizeObserver and the pad poll stop with the runtime (exit or abort), as
+    // library_swg_win32.js's listen() does, so no event calls into a dead module.
+    var listeners = [];
+    function alive() { return !ABORT && !(typeof runtimeExited != 'undefined' && runtimeExited); }
+    function detach() {
+      var l = listeners; listeners = [];
+      for (var i = 0; i < l.length; i++) { try { l[i][0].removeEventListener(l[i][1], l[i][2], l[i][3]); } catch (e) {} }
+    }
+    function on(target, type, fn, options) {
+      var guarded = function(e) { if (!alive()) { detach(); return; } return fn.call(this, e); };
+      target.addEventListener(type, guarded, options);
+      listeners.push([target, type, guarded, options]);
+    }
+    SWGDI.alive = alive;
+    SWGDI.detach = detach;
+    addOnExit(detach);
     var canvas = document.querySelector(SWGDI.config('SWG_CANVAS', '#canvas'));
     SWGDI.canvas = canvas;
 
     // keyboard: physical transitions only (DirectInput does not report auto-repeat).
     // Default actions are left alone: the window-message layer (WM_KEYDOWN/WM_CHAR)
     // decides what to prevent.
-    window.addEventListener('keydown', function(e) {
+    // INP-13 (Claude INPUT lane): browsers deliver PrintScreen (and, on some systems, other OS-reserved keys) as a
+    // keyup with no keydown; DirectInput reports the press too (DIK_SYSRQ pressed is the client's screenshot key).
+    // A release of a key not seen pressed is reported as press + release at the same time, in that order.
+    var held = {};
+    on(window, 'keydown', function(e) {
       if (e.repeat) return;
       var k = SWGDI.dik[e.code];
-      if (k) _swg_dinput_web_key(k, 1, SWGDI.time(e));
+      if (!k) return;
+      held[k] = true;
+      _swg_dinput_web_key(k, 1, SWGDI.time(e));
     }, true);
-    window.addEventListener('keyup', function(e) {
+    on(window, 'keyup', function(e) {
       var k = SWGDI.dik[e.code];
-      if (k) _swg_dinput_web_key(k, 0, SWGDI.time(e));
+      if (!k) return;
+      var t = SWGDI.time(e);
+      if (!held[k] && k === 0xB7 /* DIK_SYSRQ */) _swg_dinput_web_key(k, 1, t);
+      held[k] = false;
+      _swg_dinput_web_key(k, 0, t);
     }, true);
 
     // mouse movement: a foreground window receives relative motion wherever the
@@ -290,29 +311,34 @@ var LibrarySwgDInput = {
     // data is produced here (raw movementX/Y, no devicePixelRatio scaling: these
     // are device counts, not cursor pixels). The system cursor (GetCursorPos)
     // is moved by library_swg_win32.js alone.
-    document.addEventListener('mousemove', function(e) {
-      var dx = e.movementX | 0, dy = e.movementY | 0;
+    // INP-07: movementX/Y may be fractional (high-DPI pointers); DirectInput reports whole counts, so the
+    // fraction carries into the next event instead of being dropped (the win32 cursor path carries the same way).
+    var restX = 0, restY = 0;
+    on(document, 'mousemove', function(e) {
+      var fx = (+e.movementX || 0) + restX, fy = (+e.movementY || 0) + restY;
+      var dx = Math.trunc(fx), dy = Math.trunc(fy);
+      restX = fx - dx; restY = fy - dy;
       if (dx || dy) _swg_dinput_web_mouse_move(dx, dy, SWGDI.time(e));
     }, true);
 
     var target = canvas || document;
-    target.addEventListener('mousedown', function(e) {
+    on(target, 'mousedown', function(e) {
       if (SWGDI.wantLock && !SWGDI.locked()) SWGDI.requestLock();
       var b = SWGDI.button[e.button];
       if (b !== undefined) _swg_dinput_web_mouse_button(b, 1, SWGDI.time(e));
     }, true);
     // releases are reported even outside the canvas (a press inside keeps the
     // capture, as on Windows), so a button never sticks
-    document.addEventListener('mouseup', function(e) {
+    on(document, 'mouseup', function(e) {
       var b = SWGDI.button[e.button];
       if (b !== undefined) _swg_dinput_web_mouse_button(b, 0, SWGDI.time(e));
     }, true);
-    target.addEventListener('wheel', function(e) {
+    on(target, 'wheel', function(e) {
       var dz = SWGDI.wheelDelta(e);
       if (dz) _swg_dinput_web_mouse_wheel(dz, SWGDI.time(e));
       e.preventDefault(); // the page must not scroll under the game
     }, { capture: true, passive: false });
-    if (canvas) canvas.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);
+    if (canvas) on(canvas, 'contextmenu', function(e) { e.preventDefault(); }, true);
 
     // foreground: focus + visibility; blur loses DISCL_FOREGROUND acquisition
     var lastFg = -1;
@@ -322,32 +348,34 @@ var LibrarySwgDInput = {
       lastFg = fg;
       _swg_dinput_web_focus(fg);
     }
-    window.addEventListener('focus', updateForeground);
-    window.addEventListener('blur', updateForeground);
-    document.addEventListener('visibilitychange', updateForeground);
+    on(window, 'focus', updateForeground);
+    on(window, 'blur', updateForeground);
+    on(document, 'visibilitychange', updateForeground);
     updateForeground();
 
     // game controllers
     if (typeof navigator != 'undefined' && navigator.getGamepads) {
-      window.addEventListener('gamepadconnected', function() { SWGDI.pollPads(); });
-      window.addEventListener('gamepaddisconnected', function() { SWGDI.pollPads(); });
+      on(window, 'gamepadconnected', function() { SWGDI.pollPads(); });
+      on(window, 'gamepaddisconnected', function() { SWGDI.pollPads(); });
       var poll = SWGDI.config('SWG_GAMEPAD_POLL', 'raf');
       if (poll === 'raf' && typeof requestAnimationFrame == 'function') {
-        var frame = function() { SWGDI.pollPads(); requestAnimationFrame(frame); };
+        var frame = function() { if (!alive()) return; SWGDI.pollPads(); requestAnimationFrame(frame); };
         requestAnimationFrame(frame);
       } else if (typeof poll == 'number' && poll > 0) {
-        setInterval(function() { SWGDI.pollPads(); }, poll);
+        var timer = setInterval(function() { if (!alive()) { clearInterval(timer); return; } SWGDI.pollPads(); }, poll);
       }
       SWGDI.pollPads();
     }
 
     // display mode: canvas size or fullscreen state changed
     function displayModeChanged() { _swg_graphics_display_mode_changed(); }
-    document.addEventListener('fullscreenchange', displayModeChanged);
+    on(document, 'fullscreenchange', displayModeChanged);
     if (canvas && typeof ResizeObserver != 'undefined') {
-      new ResizeObserver(displayModeChanged).observe(canvas);
+      var observer = new ResizeObserver(function() { if (alive()) displayModeChanged(); else observer.disconnect(); });
+      observer.observe(canvas);
+      listeners.push([{ removeEventListener: function() { observer.disconnect(); } }, 'resize-observer', null, undefined]);
     } else {
-      window.addEventListener('resize', displayModeChanged);
+      on(window, 'resize', displayModeChanged);
     }
   },
 

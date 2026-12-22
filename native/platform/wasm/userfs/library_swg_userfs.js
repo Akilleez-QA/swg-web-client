@@ -28,7 +28,7 @@
 // The page must not FS.mkdir/FS.writeFile into the mountpoint before attach (a mount hides them).
 
 addToLibrary({
-  $SWGUSERFS__deps: ['$FS', '$MEMFS', '$PATH', 'swg_userfs_generation'],
+  $SWGUSERFS__deps: ['$FS', '$MEMFS', '$PATH', '$stringToUTF8', '$lengthBytesUTF8', 'swg_userfs_generation'],
   $SWGUSERFS__postset: "Module['SWGUSERFS'] = SWGUSERFS;",
   $SWGUSERFS: {
     STORE: 'files',
@@ -40,17 +40,27 @@ addToLibrary({
       var root = MEMFS.mount(mount);
       var state = mount.swg = {
         mountpoint: mount.mountpoint, namespace: mount.opts?.namespace || '', tracking: false,
-        db: null, ops: [], timer: 0, flushing: null, waiters: [], keys: new Set(), inputs: new Map(),
-        stats: { puts: 0, deletes: 0, flushes: 0, skipped: 0 },
+        db: null, ops: [], timer: 0, flushing: null, waiters: [], keys: new Set(), inputs: new Map(), failures: 0,
+        chunks: new Map(),   // lowercase path -> chunk rows persisted for a large file (FILES-14)
+        stats: { puts: 0, deletes: 0, flushes: 0, skipped: 0, failed: 0, bytes: 0 },
       };
       var memDir = root.node_ops;
       var dirOps = { ...memDir };
       var wrapFile = node => {
         var memStream = node.stream_ops, memNode = node.node_ops;
         node.stream_ops = { ...memStream };
+        // FILES-10: native data is in the OS cache once WriteFile returns, so it survives the process. Every write
+        // is now persisted with its turn's batch ('sync': no onFileWritten), not only at close; close still queues
+        // 'write' (onFileWritten fires for complete files only). FILES-14: the lowest offset written since the
+        // last persisted batch (swgDirtyFrom) lets a large file rewrite only its chunks from there on.
         node.stream_ops.write = (stream, buffer, offset, length, position, canOwn) => {
-          stream.node.swgDirty = true;
-          return memStream.write(stream, buffer, offset, length, position, canOwn);
+          var n = stream.node;
+          n.swgDirty = true;
+          var at = typeof position === 'number' && position >= 0 ? position : 0;
+          if (state.tracking) n.swgDirtyFrom = Math.min(n.swgDirtyFrom ?? Infinity, at);   // restore/staging: already stored
+          var wrote = memStream.write(stream, buffer, offset, length, position, canOwn);
+          if (!n.swgPending && state.tracking) { n.swgPending = true; SWGUSERFS.queue(state, 'sync', n); }
+          return wrote;
         };
         node.stream_ops.close = stream => {
           var n = stream.node;
@@ -59,8 +69,10 @@ addToLibrary({
         };
         node.node_ops = { ...memNode };
         node.node_ops.setattr = (n, attr) => {
+          var before = n.usedBytes ?? 0;
           memNode.setattr(n, attr);
-          if (attr.size !== undefined) SWGUSERFS.queue(state, 'write', n);
+          // A truncate changes bytes from the shorter of the two sizes on (growing fills zeros).
+          if (attr.size !== undefined) { n.swgDirtyFrom = Math.min(n.swgDirtyFrom ?? Infinity, before, attr.size); SWGUSERFS.queue(state, 'write', n); }
         };
       };
       // NTFS: names compare case-insensitively. FS.lookupNode tries the exact name in its hash first
@@ -75,7 +87,7 @@ addToLibrary({
         if (FS.isDir(node.mode)) node.node_ops = dirOps;
         else if (FS.isFile(node.mode)) wrapFile(node);
         SWGUSERFS.queue(state, 'put', node);
-        SWGUSERFS.bump();
+        SWGUSERFS.bump(state, FS.isFile(node.mode) ? 'add' : 'none', SWGUSERFS.relative(state, FS.getPath(parent), name));
         return node;
       };
       // FS found the node case-insensitively; MEMFS removes parent.contents[name], so pass the stored name.
@@ -90,14 +102,14 @@ addToLibrary({
         var path = SWGUSERFS.relative(state, FS.getPath(parent), name);
         memDir.unlink(parent, name);
         SWGUSERFS.queue(state, 'del', path);
-        SWGUSERFS.bump();
+        SWGUSERFS.bump(state, 'del', path);
       };
       dirOps.rmdir = (parent, name) => {
         name = stored(parent, name);
         var path = SWGUSERFS.relative(state, FS.getPath(parent), name);
         memDir.rmdir(parent, name);
         SWGUSERFS.queue(state, 'del', path);
-        SWGUSERFS.bump();
+        SWGUSERFS.bump(state, 'none', path);   // MEMFS rmdir needs an empty directory: no file leaves the index
       };
       dirOps.rename = (oldNode, newDir, newName) => {
         var oldPath = SWGUSERFS.relative(state, FS.getPath(oldNode.parent), oldNode.name);
@@ -110,12 +122,18 @@ addToLibrary({
             FS.hashRemoveNode(other);
             delete newDir.contents[key];
             SWGUSERFS.queue(state, 'del', SWGUSERFS.relative(state, FS.getPath(newDir), key));
+            SWGUSERFS.bump(state, FS.isFile(other.mode) ? 'del' : 'full', SWGUSERFS.relative(state, FS.getPath(newDir), key));
           }
         }
+        var isFile = FS.isFile(oldNode.mode);
         memDir.rename(oldNode, newDir, newName);
         SWGUSERFS.queue(state, 'del', oldPath);
         SWGUSERFS.queue(state, 'tree', oldNode);
-        SWGUSERFS.bump();
+        // A file moves as one delete and one add; a directory moves its whole subtree: full rescan.
+        if (isFile) {
+          SWGUSERFS.bump(state, 'del', oldPath);
+          SWGUSERFS.bump(state, 'add', SWGUSERFS.relative(state, FS.getPath(newDir), newName));
+        } else SWGUSERFS.bump(state, 'full');
       };
       dirOps.symlink = () => { throw new FS.ErrnoError({{{ cDefs.EPERM }}}); };
       root.node_ops = dirOps;
@@ -160,10 +178,29 @@ addToLibrary({
         state.db = await SWGUSERFS.openDb(namespace);
         var rows = await SWGUSERFS.readAll(state.db);
         rows.sort((a, b) => a.path.split('/').length - b.path.split('/').length || (a.path < b.path ? -1 : 1));
+        // FILES-14: a large file is one row { kind: 'file', size, chunks: n } plus n rows { kind: 'chunk', path,
+        // index, bytes } keyed '<lowercase path>\0<index>'. Reassemble; a file missing a chunk is dropped whole.
+        var chunkRows = new Map(), used = new Set();
+        for (var row of rows) if (row?.kind === 'chunk' && typeof row.path === 'string' && Number.isInteger(row.index) && SWGUSERFS.bytes(row.bytes)) {
+          var ck = row.path.toLowerCase();
+          if (!chunkRows.has(ck)) chunkRows.set(ck, []);
+          chunkRows.get(ck)[row.index] = SWGUSERFS.bytes(row.bytes);
+        }
         for (var row of rows) {
+          if (row?.kind === 'chunk') continue;
+          if (row?.kind === 'file' && Number.isInteger(row.chunks) && row.chunks > 0 && !row.contents) {
+            var parts = chunkRows.get(String(row.path).toLowerCase()) || [], total = 0, whole = null;
+            for (var i = 0; i < row.chunks && parts[i]; i++) total += parts[i].length;
+            if (i === row.chunks && total === row.size) {
+              whole = new Uint8Array(total);
+              for (var i = 0, at = 0; i < row.chunks; at += parts[i].length, i++) whole.set(parts[i], at);
+            }
+            row = { ...row, contents: whole };
+          } else if (row?.kind === 'file') row = { ...row, contents: SWGUSERFS.bytes(row.contents) };
           // Rows only ever name paths inside the folder; anything else is not ours to restore.
           var rel = SWGUSERFS.clean(row?.path);
           if (!rel || rel !== row.path || (row.kind !== 'dir' && !(row.contents instanceof Uint8Array))) { stale.push(row?.path); continue; }
+          if (row.chunks) { used.add(rel.toLowerCase()); state.chunks.set(rel.toLowerCase(), row.chunks); }
           // A file the page also stages (e.g. nextgen.cfg, which the native options page rewrites) is the
           // client's copy only while the folder's copy is still the one it replaced (row.base). If the
           // folder's file changed since (launcher, user, other edition tools), the folder is newer: as on
@@ -184,12 +221,17 @@ addToLibrary({
           }
           if (row.mtime) FS.utime(full, row.mtime, row.mtime);
           state.keys.add(row.path.toLowerCase());
+          for (var i = 0; i < (row.chunks || 0); i++) state.keys.add(row.path.toLowerCase() + '\0' + i);
         }
+        // Chunk rows of a file that was not restored (dropped, stale, ignored) or beyond its count are orphans.
+        for (var [ck, parts] of chunkRows) parts.forEach((_, i) => {
+          if (!used.has(ck) || i >= state.chunks.get(ck)) stale.push(ck + '\0' + i);
+        });
         if (stale.length) await SWGUSERFS.dropRows(state.db, stale.filter(p => typeof p === 'string').map(p => p.toLowerCase()));
-        try { persistent = await navigator.storage?.persist?.() ?? false; } catch (_) {}
+        persistent = await SWGUSERFS.askPersist(state, true);
       }
       state.tracking = true;
-      SWGUSERFS.bump();
+      SWGUSERFS.bump(state, 'full');
       return { restored, persistent, rows: state.keys.size, skipped: stale.length };
     },
 
@@ -233,10 +275,30 @@ addToLibrary({
     },
 
     // ---- internals -------------------------------------------------------------------------------
-    bump() {
+    // Publishes one change of the set of names to OsFile (FILES-17): the journal entry for the next generation
+    // (OsFile.cpp userfs::Change {int seq; int op; char path[512]}, kJournal entries), then the generation itself.
+    // op: 'add' / 'del' (a regular file, path relative to the mount), 'none' (a directory), anything else or no
+    // state = full rescan. Paths are only usable when the mount is OsFile's current directory.
+    JOURNAL: 256, JOURNAL_PATH: 512,
+    bump(state, op, path) {
       // A fresh view each time: the shared memory may have grown since the last bump.
-      var p = Number(_swg_userfs_generation());
-      Atomics.add(new Int32Array(wasmMemory.buffer), p / 4, 1);
+      var i32 = new Int32Array(wasmMemory.buffer), g = Number(_swg_userfs_generation()) / 4;
+      var next = (Atomics.load(i32, g) + 1) | 0;
+      // An OsFile without the journal export (older sharedFile) just sees the generation and rescans.
+      var journal = wasmExports['swg_userfs_journal'];
+      if (typeof journal !== 'function') { Atomics.store(i32, g, next); return; }
+      var code = op === 'add' ? 1 : op === 'del' ? 2 : op === 'none' ? 0 : 3;
+      if (code === 1 || code === 2) {
+        if (!state || FS.cwd() !== state.mountpoint || typeof path !== 'string' || !path ||
+            lengthBytesUTF8(path) >= SWGUSERFS.JOURNAL_PATH) code = 3;
+      }
+      var size = 8 + SWGUSERFS.JOURNAL_PATH;
+      var entry = Number(journal()) + (((next % SWGUSERFS.JOURNAL) + SWGUSERFS.JOURNAL) % SWGUSERFS.JOURNAL) * size;
+      Atomics.store(i32, entry / 4, -1);   // torn while rewritten
+      i32[entry / 4 + 1] = code;
+      if (code === 1 || code === 2) stringToUTF8(path, entry + 8, SWGUSERFS.JOURNAL_PATH);
+      Atomics.store(i32, entry / 4, next);
+      Atomics.store(i32, g, next);
     },
 
     // A relative folder path in canonical '/' form, or '' if it is empty, absolute or leaves the folder.
@@ -279,8 +341,38 @@ addToLibrary({
     },
 
     // A timer-started flush has no caller to report to; its failure is already logged by flushState.
-    schedule(state) {
-      if (state.db && !state.timer && state.ops.length) state.timer = setTimeout(() => SWGUSERFS.flushState(state).catch(() => {}), 0);
+    // delay: 0 for a new turn's batch; the retry backoff after a failed batch (a pending retry timer is kept).
+    schedule(state, delay) {
+      if (state.db && !state.timer && state.ops.length) state.timer = setTimeout(() => { state.timer = 0; SWGUSERFS.flushState(state).catch(() => {}); }, delay || 0);
+    },
+
+    // FILES-13: native files persist on disk; IndexedDB without persist() is best-effort storage the browser may evict.
+    // Browsers grant persist() on engagement (time on site, interaction), which a game session builds up, so a
+    // refusal at attach is not final: ask again after a successful save, at most every PERSIST_MS, until granted.
+    // state.persistent and the onPersistChange(granted) hook tell the page.
+    PERSIST_MS: 60000,
+    async askPersist(state, now) {
+      if (state.persistent) return true;
+      var t = Date.now();
+      if (!now && t - (state.persistAsked || 0) < SWGUSERFS.PERSIST_MS) return false;
+      state.persistAsked = t;
+      var granted = false;
+      try { granted = (await globalThis.navigator?.storage?.persist?.()) === true; } catch (_) {}
+      if (granted && !state.persistent) { state.persistent = true; try { SWGUSERFS.onPersistChange?.(true); } catch (_) {} }
+      return granted;
+    },
+
+    // FILES-14: files above this size persist as chunk rows of this size.
+    // FILES-27: MEMFS keeps a file first written at offset 0 as HEAP8.slice(), an Int8Array. Rows always store a
+    // Uint8Array; restore also takes any byte view, so rows saved by 200516 (Int8Array) still come back.
+    bytes: v => ArrayBuffer.isView(v) && v.BYTES_PER_ELEMENT === 1 && !(v instanceof DataView)
+      ? (v instanceof Uint8Array ? v : new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) : null,
+    CHUNK: 16384,
+
+    // FILES-12 retry backoff after the n-th consecutive failed batch: RETRY_MS, doubling, at most 30 s.
+    RETRY_MS: 250,
+    retryDelay(n) {
+      return Math.min(30000, SWGUSERFS.RETRY_MS * 2 ** Math.min(n - 1, 16));
     },
 
     flushState(state) {
@@ -288,12 +380,14 @@ addToLibrary({
       if (state.flushing) return state.flushing.then(() => SWGUSERFS.flushState(state));
       clearTimeout(state.timer); state.timer = 0;
       if (!state.ops.length) return Promise.resolve();
-      var ops = state.ops.splice(0), written = [];
+      state.chunks ||= new Map();
+      var ops = state.ops.splice(0), written = [], removed = [], dirty = [], chunkCounts = [], done = new Set();
       state.flushing = new Promise((ok, bad) => {
         var tx = state.db.transaction(SWGUSERFS.STORE, 'readwrite'), store = tx.objectStore(SWGUSERFS.STORE);
         var del = path => {
-          var lower = path.toLowerCase(), below = lower + '/';
-          for (var key of [...state.keys]) if (key === lower || key.startsWith(below)) { store.delete(key); state.keys.delete(key); state.stats.deletes++; }
+          var lower = path.toLowerCase(), below = lower + '/', chunk = lower + '\0';
+          for (var key of [...state.keys]) if (key === lower || key.startsWith(below) || key.startsWith(chunk)) { store.delete(key); state.keys.delete(key); removed.push(key); state.stats.deletes++; }
+          for (var ck of [...state.chunks.keys()]) if (ck === lower || ck.startsWith(below)) { chunkCounts.push([ck, state.chunks.get(ck)]); state.chunks.delete(ck); }
         };
         var put = (node, notify) => {
           var full = FS.getPath(node);
@@ -301,31 +395,69 @@ addToLibrary({
           // Skip nodes that are gone (unlinked or replaced) by the time this turn flushes.
           var current; try { current = FS.lookupPath(full).node; } catch (_) {}
           if (!path || current !== node) return;
+          var lower = path.toLowerCase();
+          if (notify && FS.isFile(node.mode)) written.push(path);
+          if (done.has(node)) return;   // one row per node per batch ('sync' + 'write' of one turn)
+          done.add(node);
           var row = { path, kind: FS.isDir(node.mode) ? 'dir' : 'file', mtime: node.mtime };
-          if (row.kind === 'file') { row.contents = MEMFS.getFileDataAsTypedArray(node).slice(); if (notify) written.push(path); }
-          var input = state.inputs.get(path.toLowerCase());
+          var input = state.inputs.get(lower);
           if (input !== undefined) row.base = input;
-          store.put(row, path.toLowerCase()); state.keys.add(path.toLowerCase()); state.stats.puts++;
+          if (row.kind === 'file') {
+            var data = SWGUSERFS.bytes(MEMFS.getFileDataAsTypedArray(node)), from = node.swgDirtyFrom ?? 0, C = SWGUSERFS.CHUNK;
+            node.swgPending = false; dirty.push([node, from]); node.swgDirtyFrom = Infinity;
+            var had = state.chunks.get(lower) || 0;
+            if (data.length <= C) {
+              row.contents = data.slice(); state.stats.bytes += data.length;
+              for (var i = 0; i < had; i++) store.delete(lower + '\0' + i);
+              if (had) { chunkCounts.push([lower, had]); state.chunks.delete(lower); }
+            } else {
+              // FILES-14: only the chunks from the first changed byte on are rewritten (a chat log append rewrites
+              // its last chunk, not the whole log). A file not chunked before writes every chunk.
+              var n = Math.ceil(data.length / C), first = had ? Math.min(Math.floor(Math.max(0, from) / C), n - 1) : 0;
+              if (!Number.isFinite(from)) first = Math.min(had ? n - 1 : 0, n - 1);   // no write since: mtime/size only
+              first = Math.min(first, had);   // chunks the store does not have yet are always written
+              row.size = data.length; row.chunks = n;
+              for (var i = first; i < n; i++) {
+                var bytes = data.slice(i * C, Math.min(data.length, (i + 1) * C));
+                store.put({ path, kind: 'chunk', index: i, bytes }, lower + '\0' + i); state.keys.add(lower + '\0' + i);
+                state.stats.bytes += bytes.length;
+              }
+              for (var i = n; i < had; i++) { store.delete(lower + '\0' + i); state.keys.delete(lower + '\0' + i); }
+              chunkCounts.push([lower, had]); state.chunks.set(lower, n);
+            }
+          }
+          store.put(row, lower); state.keys.add(lower); state.stats.puts++;
         };
         var tree = node => { put(node); if (FS.isDir(node.mode)) for (var k in node.contents) tree(node.contents[k]); };
         for (var [op, what] of ops) {
           if (op === 'del') del(what);
           else if (op === 'tree') tree(what);
-          else put(what, op === 'write');   // onFileWritten: after a write+close or truncate, not a bare create
+          else put(what, op === 'write');   // onFileWritten: after a write+close or truncate, not a bare create or 'sync'
         }
         tx.oncomplete = () => ok();
         tx.onerror = tx.onabort = () => bad(tx.error || Error('SWGUSERFS: IndexedDB write failed'));
+        // Commit now rather than when this task ends, so a flush started from pagehide reaches the disk sooner.
+        try { tx.commit?.(); } catch (_) {}
       }).then(() => {
-        state.flushing = null; state.stats.flushes++;
+        state.flushing = null; state.stats.flushes++; state.failures = 0;
+        SWGUSERFS.askPersist?.(state)?.catch(() => {});
         for (var path of new Set(written)) try { SWGUSERFS.onFileWritten?.(path); } catch (e) { err('SWGUSERFS.onFileWritten: ' + e); }
         if (state.ops.length) return SWGUSERFS.flushState(state);
       }, e => {
         state.flushing = null;
-        // Ops queued while this transaction ran were left for its completion (queue() starts no timer during a
-        // flush): start their own flush, or they wait for an unrelated later write. The failed batch is not
-        // retried (a persistent IndexedDB failure would loop).
-        SWGUSERFS.schedule(state);
-        err('[userfs] ' + state.namespace + ': ' + e);
+        // FILES-12: native WriteFile either lands or fails to the caller; here the engine already saw success, so
+        // the failed batch (quota, abort) must not be dropped, or those files revert at the next reload. It goes
+        // back to the head of the queue, ahead of the ops queued while it ran (queue() starts no timer during a
+        // flush), and the keys its deletes removed come back so the replay deletes them again. The retry waits a
+        // doubling backoff (retryDelay) so a persistent failure does not spin; an explicit flush() retries at once.
+        for (var key of removed) state.keys.add(key);
+        // The replay must rewrite what this batch would have: dirty offsets and persisted chunk counts come back.
+        for (var [node, from] of dirty) { node.swgDirtyFrom = Math.min(node.swgDirtyFrom ?? Infinity, from); node.swgPending = false; }
+        for (var i = chunkCounts.length - 1; i >= 0; i--) { var [ck, had] = chunkCounts[i]; if (had) state.chunks.set(ck, had); else state.chunks.delete(ck); }
+        state.ops.unshift(...ops);
+        state.failures++; state.stats.failed++;
+        SWGUSERFS.schedule(state, SWGUSERFS.retryDelay(state.failures));
+        err('[userfs] ' + state.namespace + ': ' + e + ' (batch of ' + ops.length + ' kept; retry ' + state.failures + ')');
         throw e;
       });
       return state.flushing;

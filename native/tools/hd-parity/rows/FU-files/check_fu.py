@@ -180,8 +180,14 @@ emit("div-branch-build-plumbing-c169fc36f169", "equal-forwarder", ok,
      "native-only %s wasm-only %s callers %s" % (sorted(nat - was), sorted(was - nat), callers[:3]))
 
 rel = "engine/shared/library/sharedFile/src/linux/OsFile.cpp"
-ls = lines(os.path.join(TREE, rel)); b = chain_at(ls, 14)
-ok = (not os.path.exists(os.path.join(HD, rel)) and b is not None and "__EMSCRIPTEN__" in b["branches"][0][0]
+# The row is the file's include-block chain. It was found by line number (14) until the files lane's FILES-01/02/03
+# landing added includes above it (now line 18); it is found by structure instead: the first #if chain of the file,
+# whose __EMSCRIPTEN__ branch holds only #include lines and whose #else only defines EMSCRIPTEN_KEEPALIVE empty.
+ls = lines(os.path.join(TREE, rel)); _bs = sorted(blocks(ls), key=lambda x: x["start"]); b = _bs[0] if _bs else None
+ok = (not os.path.exists(os.path.join(HD, rel)) and b is not None and len(b["branches"]) == 2
+      and "__EMSCRIPTEN__" in b["branches"][0][0]
+      and all(code(x).startswith("#include <emscripten/") or code(x).startswith("#include <math.h>")
+              for x in body(ls, b["branches"][0]) if code(x))
       and [code(x) for x in body(ls, b["branches"][1]) if code(x)] == ["#define EMSCRIPTEN_KEEPALIVE"])
 emit("div-branch-build-plumbing-51e4b927950d", "na-wasm-only-file", ok,
      "%s is a port-only file (HD base has no src/linux/OsFile.cpp; native uses win32/OsFile.cpp); the #else only defines "

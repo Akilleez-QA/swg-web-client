@@ -14,6 +14,16 @@ em++ $COMMON $TINC -DWIN32 ${TESTDEFS:-} $T/winsock_test.cpp $T/test_user32_stub
   --pre-js $T/test_pre.js -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE='$UTF8ToString' \
   $W/udplibrary.a $W/wasmWinsock.a $L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedFoundation.a $L/sharedThread.a $L/sharedLog.a $LDFLAGS 2>$OUT/link.err || { cat $OUT/link.err | head -40; exit 1; }
 node ${NODEFLAGS:-} $OUT/winsock_test.js || rc=1
+# NET-03 (Claude SYS lane): a dropped relay WebSocket is reopened with backoff; the socket survives.
+em++ $COMMON $TINC -DWIN32 $T/reconnect_test.cpp $T/test_user32_stubs.cpp -o $OUT/reconnect_test.js --js-library $R/wasm/winsock/library_swg_winsock.js \
+  --pre-js $T/reconnect_pre.js -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE='$UTF8ToString' \
+  $W/wasmWinsock.a $L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedFoundation.a $L/sharedThread.a $L/sharedLog.a $LDFLAGS 2>$OUT/link_reconnect.err || { head -20 $OUT/link_reconnect.err; exit 1; }
+node ${NODEFLAGS:-} $OUT/reconnect_test.js || rc=1
+# NET-02 (Claude SYS lane): host names resolve through the page's gateway resolver hook.
+em++ $COMMON $TINC -DWIN32 $T/resolve_test.cpp $T/test_user32_stubs.cpp -o $OUT/resolve_test.js --js-library $R/wasm/winsock/library_swg_winsock.js \
+  --pre-js $T/resolve_pre.js -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE='$UTF8ToString' \
+  $W/wasmWinsock.a $L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedFoundation.a $L/sharedThread.a $L/sharedLog.a $LDFLAGS 2>$OUT/link_resolve.err || { head -20 $OUT/link_resolve.err; exit 1; }
+node ${NODEFLAGS:-} $OUT/resolve_test.js || rc=1
 # Real gateway relay (lib/udp-relay.js, read-only) + node dgram echo.
 em++ $COMMON $TINC $T/relay_test.cpp $T/test_user32_stubs.cpp -o $OUT/relay_test.js --js-library $R/wasm/winsock/library_swg_winsock.js \
   --pre-js $T/relay_pre.js $W/wasmWinsock.a $L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a \

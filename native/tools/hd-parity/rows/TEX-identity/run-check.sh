@@ -32,10 +32,13 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; out=$D/check.log.tmp.$$; fail=0
   for o in Texture TextureList; do cmp -s $W/x/$o.o $Q/runs1/$o.o || { echo "FAIL set4 $o.o != runs1/$o.o"; f2=1; }
     cmp -s $W/x/$o.o $Q/new/$o.o || { echo "FAIL set4 $o.o != texture185/new/$o.o (not built from 185855)"; f2=1; }; done
   n=$(ls $Q/runs1/run-*.txt | wc -l); p=$(grep -l '^PASS ' $Q/runs1/run-*.txt | wc -l); [ $n = 6 ] && [ $p = 6 ] || { echo "FAIL runs1: $p of $n runs PASS"; f2=1; }
-  [ "$(basename $T)" = wasm64-20261221-185855 ] || { echo "skip set4-objects: set4 is built from wasm64-20261221-185855, not $(basename $T)"; f2=2; }
+  # set4's two objects were compiled from 185855's frozen Texture.cpp/TextureList.cpp: they prove a tree whose two files
+  # are byte-identical to those (185855 and later freezes that did not touch them); any other tree is skipped.
+  for o in Texture TextureList; do G=engine/client/library/clientGraphics/src/shared/$o.cpp
+    cmp -s $T/$G $M/.src-trees/wasm64-20261221-185855/$G || { echo "skip set4-objects: $(basename $T) $o.cpp differs from 185855 (set4's source)"; f2=2; }; done
   if [ $f2 = 0 ]; then echo "ok com-tu-diff-c4278cb94f33 set4-object: Texture.o == runs1/Texture.o == texture185/new (185855), 6/6 race PASS (result.sha b646a9f5)"
     echo "ok com-tu-diff-dbec36624eed set4-object: TextureList.o == runs1/TextureList.o == texture185/new (185855), 6/6 race PASS (result.sha b646a9f5)"
   elif [ $f2 = 1 ]; then fail=$((fail+1)); fi
-  echo "TEX-identity: $(( $(echo $KEYS | wc -w) + 2 )) checks, $fail failures (8 hd-identity hunks + 2 set4 objects)"
+  echo "TEX-identity: $(( $(echo $KEYS | wc -w) + (f2 == 2 ? 0 : 2) )) checks, $fail failures (8 hd-identity hunks$([ $f2 = 2 ] || echo " + 2 set4 objects"))"
 } > $out
 mv -f $out $D/check.log; tail -1 $D/check.log; exit $fail

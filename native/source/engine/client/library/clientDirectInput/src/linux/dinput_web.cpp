@@ -222,6 +222,37 @@ extern "C"
 	void swg_dinput_js_confine(int confine);            // proxied async: pointer lock
 }
 
+// ---- ClipCursor -> pointer lock (INP-01/02, Claude INPUT lane 21 Dec 2026) ----
+// Native ClipCursor confines the OS pointer; Graphics::constrainMouseCursor calls it with the client area whenever
+// the engine owns the window (ConfigClientGraphics constrainMouseCursorToWindow, default true). The page's only
+// equivalent is pointer lock, so a clip becoming active requests it (granted at once inside a user gesture, else on
+// the next click into the canvas, library_swg_dinput.js) and the clip going away exits it. Under the lock the win32
+// layer's virtual cursor follows movementX/Y inside the clip, so SetCursorPos warps hold (INP-03) and DirectInput keeps
+// getting motion at the screen edge (OS-adjusted counts, accelerated once; see SWGDI.requestLock).
+// weak: a test runner may pair this file with an older sharedFoundation.a (then no hook, as before)
+extern "C" __attribute__((weak)) void swg_win32_set_clip_changed_hook(void (*hook)(int active));   // Win32User.cpp
+
+namespace
+{
+	void clipChanged(int active)
+	{
+		swg_dinput_js_confine(active ? 1 : 0);
+	}
+
+	int s_clipHookInstalled = 0;
+}
+
+static void installClipHook()
+{
+	if (__atomic_exchange_n(&s_clipHookInstalled, 1, __ATOMIC_SEQ_CST))
+		return;
+	if (swg_win32_set_clip_changed_hook)
+		swg_win32_set_clip_changed_hook(clipChanged);
+	int l, t, r, b;
+	if (swg_win32_get_clip_cursor(&l, &t, &r, &b))
+		swg_dinput_js_confine(1);   // Graphics clipped before DirectInput was created
+}
+
 // ======================================================================
 // Shared device state (producer: DOM thread, consumer: DirectInput caller)
 
@@ -1315,6 +1346,7 @@ EXTERN_C HRESULT WINAPI DirectInput8Create(HINSTANCE hinst, DWORD dwVersion, REF
 
 	if (!__atomic_exchange_n(&s_attached, 1, __ATOMIC_SEQ_CST))
 		swg_dinput_js_attach();
+	installClipHook();
 
 	*ppvOut = static_cast<IDirectInput8A *>(new WebDirectInput());
 	return DI_OK;
@@ -1485,6 +1517,7 @@ EMSCRIPTEN_KEEPALIVE void swg_dinput_web_focus(int focused)
 
 void swg_input_confine(bool confine)
 {
+	installClipHook();
 	if (confine)
 	{
 		// Native Graphics clips to the constrained rectangle with ClipCursor.
@@ -1492,7 +1525,9 @@ void swg_input_confine(bool confine)
 		// area of the canvas window.
 		int l, t, r, b;
 		HWND const window = swg_win32_main_window();
-		if (!swg_win32_get_clip_cursor(&l, &t, &r, &b) && window)
+		if (swg_win32_get_clip_cursor(&l, &t, &r, &b))
+			swg_dinput_js_confine(1);   // already clipped (no ClipCursor change): lock now
+		else if (window)
 		{
 			RECT rect;
 			POINT topLeft = { 0, 0 };
@@ -1500,13 +1535,18 @@ void swg_input_confine(bool confine)
 			{
 				rect.left += topLeft.x; rect.right += topLeft.x;
 				rect.top += topLeft.y; rect.bottom += topLeft.y;
-				ClipCursor(&rect);
+				ClipCursor(&rect);   // -> clipChanged(1) -> pointer lock
 			}
 		}
 	}
 	else
-		ClipCursor(NULL);
-	swg_dinput_js_confine(confine ? 1 : 0);   // pointer lock: owned by this layer only
+	{
+		int l, t, r, b;
+		if (swg_win32_get_clip_cursor(&l, &t, &r, &b))
+			ClipCursor(NULL);   // -> clipChanged(0) -> exit pointer lock
+		else
+			swg_dinput_js_confine(0);
+	}
 }
 
 void swg_input_cursor_absolute(int x, int y)

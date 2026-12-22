@@ -442,6 +442,75 @@ void WasmWin32::waitLock()   { pthread_once(&s_waitOnce, initWaitMutex); pthread
 void WasmWin32::waitUnlock() { pthread_mutex_unlock(&s_waitMutex); }
 void WasmWin32::signalChanged() { pthread_cond_broadcast(&s_waitCondition); }
 
+// W32-04: WaitForSingle/MultipleObjects waiters sleep on their own condition variable and are registered with the
+// objects they wait for, so SetEvent/ReleaseSemaphore/ReleaseMutex/thread exit wake only that object's waiters
+// (native wakes only the object's wait list). s_waitMutex still makes multi-object checks atomic.
+// s_waitCondition stays for the internal waits (thread start/suspend, pipes) and signalChanged().
+namespace
+{
+	struct Waiter
+	{
+		pthread_cond_t  cond;
+		Object *const  *objects;
+		DWORD           count;
+		Waiter         *next;
+	};
+	Waiter         *s_waiters;             // guarded by s_waitMutex
+	unsigned        s_waitWakeups;         // waiter wakeups (diagnostic, swg_win32_wait_wakeups)
+	__thread Waiter t_waiter;
+	__thread bool   t_waiterReady;
+
+	Waiter *threadWaiter()
+	{
+		if (!t_waiterReady)
+		{
+			pthread_condattr_t c;
+			pthread_condattr_init(&c);
+			pthread_condattr_setclock(&c, CLOCK_MONOTONIC);   // timeouts count elapsed time, as on Windows
+			pthread_cond_init(&t_waiter.cond, &c);
+			pthread_condattr_destroy(&c);
+			t_waiterReady = true;
+		}
+		return &t_waiter;
+	}
+
+	// wake the waiters whose wait set contains an object matching o (caller holds waitLock())
+	void wakeWaitersOf(Object const *o)
+	{
+		for (Waiter *w = s_waiters; w; w = w->next)
+			for (DWORD i = 0; i < w->count; ++i)
+			{
+				Object const *const x = w->objects[i];
+				if (x == o || (o->kind == OK_thread && x->kind == OK_thread && x->thread == o->thread))
+				{
+					pthread_cond_signal(&w->cond);
+					break;
+				}
+			}
+	}
+
+	// thread exit: every waiter on a thread object that refers to record r
+	void wakeThreadWaiters(WasmWin32::ThreadRecord const *r)
+	{
+		for (Waiter *w = s_waiters; w; w = w->next)
+			for (DWORD i = 0; i < w->count; ++i)
+				if (w->objects[i]->kind == OK_thread && w->objects[i]->thread == r)
+				{
+					pthread_cond_signal(&w->cond);
+					break;
+				}
+	}
+
+	// W32-06: GetCurrentThread()/GetCurrentProcess() are waitable pseudo handles that are never signalled while
+	// the caller runs (a thread or process cannot outlive its own wait)
+	Object s_pseudoObject = { OK_process };
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE unsigned swg_win32_wait_wakeups()
+{
+	return __atomic_load_n(&s_waitWakeups, __ATOMIC_RELAXED);
+}
+
 static Object *newObject(ObjectKind kind)
 {
 	Object *const o = static_cast<Object *>(calloc(1, sizeof(Object)));
@@ -558,7 +627,10 @@ void WasmWin32::releaseObject(Object *o)
 		removeNamed(o);
 	switch (o->kind)
 	{
-		case OK_file:      if (o->file) fclose(o->file); break;
+		case OK_file:
+			if (o->file) fclose(o->file);
+			if (o->deleteOnClose) { unlink(o->deleteOnClose); free(o->deleteOnClose); }   // W32-08
+			break;
 		case OK_pipeRead:
 		case OK_pipeWrite: destroyPipeEnd(o); break;
 		case OK_thread:    destroyThread(o); break;
@@ -676,6 +748,7 @@ static void finishThread(DWORD exitCode)
 	r->finished = true;
 	r->exitCode = exitCode;
 	signalChanged();
+	wakeThreadWaiters(r);
 	dropRecord(r);
 	t_threadRecord = 0;
 	waitUnlock();
@@ -1133,7 +1206,7 @@ extern "C" BOOL ReleaseSemaphore(HANDLE semaphore, LONG releaseCount, LPLONG pre
 	if (previousCount)
 		*previousCount = o->count;
 	o->count += releaseCount;
-	signalChanged();
+	wakeWaitersOf(o);
 	waitUnlock();
 	return TRUE;
 }
@@ -1151,7 +1224,7 @@ extern "C" BOOL SetEvent(HANDLE event)
 		return FALSE;
 	waitLock();
 	o->signaled = true;
-	signalChanged();
+	wakeWaitersOf(o);
 	waitUnlock();
 	return TRUE;
 }
@@ -1176,7 +1249,7 @@ extern "C" BOOL PulseEvent(HANDLE event)
 		return FALSE;
 	waitLock();
 	o->signaled = true;
-	signalChanged();
+	wakeWaitersOf(o);
 	waitUnlock();
 	sched_yield();
 	waitLock();
@@ -1206,7 +1279,7 @@ extern "C" BOOL ReleaseMutex(HANDLE mutex)
 	if (--o->recursion == 0)
 	{
 		o->ownerThread = 0;
-		signalChanged();
+		wakeWaitersOf(o);
 	}
 	waitUnlock();
 	return TRUE;
@@ -1255,6 +1328,24 @@ static DWORD waitObjects(DWORD count, Object *const *objects, bool waitAll, DWOR
 		}
 	}
 	waitLock();
+	Waiter *const self = threadWaiter();
+	self->objects = objects;
+	self->count = count;
+	self->next = s_waiters;
+	s_waiters = self;
+	struct Unlist
+	{
+		Waiter *w;
+		~Unlist()
+		{
+			for (Waiter **p = &s_waiters; *p; p = &(*p)->next)
+				if (*p == w)
+				{
+					*p = w->next;
+					break;
+				}
+		}
+	};
 	for (;;)
 	{
 		if (waitAll)
@@ -1266,7 +1357,7 @@ static DWORD waitObjects(DWORD count, Object *const *objects, bool waitAll, DWOR
 			{
 				for (DWORD i = 0; i < count; ++i)
 					acquire(objects[i], thread);
-				signalChanged();
+				{ Unlist u = { self }; }
 				waitUnlock();
 				return WAIT_OBJECT_0;
 			}
@@ -1277,6 +1368,7 @@ static DWORD waitObjects(DWORD count, Object *const *objects, bool waitAll, DWOR
 				if (isSignaled(objects[i], thread))
 				{
 					acquire(objects[i], thread);
+					{ Unlist u = { self }; }
 					waitUnlock();
 					return WAIT_OBJECT_0 + i;
 				}
@@ -1284,11 +1376,13 @@ static DWORD waitObjects(DWORD count, Object *const *objects, bool waitAll, DWOR
 		if (milliseconds == 0)
 			break;
 		int const r = (milliseconds == INFINITE)
-			? pthread_cond_wait(&s_waitCondition, &s_waitMutex)
-			: pthread_cond_timedwait(&s_waitCondition, &s_waitMutex, &deadline);
+			? pthread_cond_wait(&self->cond, &s_waitMutex)
+			: pthread_cond_timedwait(&self->cond, &s_waitMutex, &deadline);
 		if (r == ETIMEDOUT)
 			break;
+		__atomic_fetch_add(&s_waitWakeups, 1u, __ATOMIC_RELAXED);
 	}
+	{ Unlist u = { self }; }
 	waitUnlock();
 	return WAIT_TIMEOUT;
 }
@@ -1303,8 +1397,11 @@ extern "C" DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL
 	Object *objects[64];
 	for (DWORD i = 0; i < count; ++i)
 	{
-		if (handles[i] == cs_currentThread)
-			objects[i] = 0;
+		if (handles[i] == cs_currentThread || handles[i] == cs_currentProcess)
+		{
+			objects[i] = &s_pseudoObject;   // W32-06: never signalled (was a dead store, then WAIT_FAILED)
+			continue;
+		}
 		objects[i] = lookupAny(handles[i]);
 		if (!objects[i])
 			return WAIT_FAILED;
@@ -1498,18 +1595,84 @@ namespace
 	}
 }
 
-extern "C" HANDLE CreateFileA(LPCSTR fileName, DWORD desiredAccess, DWORD, LPSECURITY_ATTRIBUTES, DWORD creationDisposition, DWORD, HANDLE)
+// W32-08: share modes. Every CreateFile open records its access and share mode with the file's identity; a new
+// open that the existing opens do not share (or that does not share what they hold) fails ERROR_SHARING_VIOLATION
+// before the file is created or truncated, as on Windows. Opens made outside CreateFile (stdio, OsFile) are not
+// tracked, as they are not Win32 handles.
+#ifndef ERROR_SHARING_VIOLATION
+#define ERROR_SHARING_VIOLATION 32L
+#endif
+namespace
+{
+	pthread_mutex_t s_shareMutex = PTHREAD_MUTEX_INITIALIZER;   // check + insert of one CreateFile are atomic
+
+	DWORD const cs_accessRead   = 0x0001;    // FILE_READ_DATA
+	DWORD const cs_accessWrite  = 0x0002;    // FILE_WRITE_DATA
+	DWORD const cs_accessDelete = 0x10000;   // DELETE
+
+	DWORD heldAccess(DWORD desiredAccess, DWORD flagsAndAttributes)
+	{
+		DWORD a = 0;
+		if (desiredAccess & (GENERIC_READ | GENERIC_ALL | 0x0001 /*FILE_READ_DATA*/ | 0x0020 /*FILE_EXECUTE*/))
+			a |= cs_accessRead;
+		if (desiredAccess & (GENERIC_WRITE | GENERIC_ALL | 0x0002 /*FILE_WRITE_DATA*/ | 0x0004 /*FILE_APPEND_DATA*/))
+			a |= cs_accessWrite;
+		if ((desiredAccess & (0x10000 /*DELETE*/ | GENERIC_ALL)) || (flagsAndAttributes & 0x04000000 /*FILE_FLAG_DELETE_ON_CLOSE*/))
+			a |= cs_accessDelete;
+		return a;
+	}
+
+	bool shareConflict(DWORD aAccess, DWORD aShare, DWORD bAccess, DWORD bShare)
+	{
+		return ((aAccess & cs_accessRead)   && !(bShare & FILE_SHARE_READ))
+		    || ((aAccess & cs_accessWrite)  && !(bShare & FILE_SHARE_WRITE))
+		    || ((aAccess & cs_accessDelete) && !(bShare & 0x00000004 /*FILE_SHARE_DELETE*/))
+		    || ((bAccess & cs_accessRead)   && !(aShare & FILE_SHARE_READ))
+		    || ((bAccess & cs_accessWrite)  && !(aShare & FILE_SHARE_WRITE))
+		    || ((bAccess & cs_accessDelete) && !(aShare & 0x00000004 /*FILE_SHARE_DELETE*/));
+	}
+
+	// caller holds s_shareMutex
+	bool sharingViolation(struct stat const &st, DWORD access, DWORD share)
+	{
+		bool conflict = false;
+		pthread_mutex_lock(&s_tableMutex);
+		for (int i = 0; i < s_tableSize && !conflict; ++i)
+		{
+			Object const *const o = s_table[i];
+			if (o && o->kind == OK_file && o->fileDev == static_cast<unsigned long long>(st.st_dev) && o->fileIno == static_cast<unsigned long long>(st.st_ino))
+				conflict = shareConflict(access, share, o->fileAccess, o->fileShare);
+		}
+		pthread_mutex_unlock(&s_tableMutex);
+		return conflict;
+	}
+
+	struct ShareLock
+	{
+		ShareLock()  { pthread_mutex_lock(&s_shareMutex); }
+		~ShareLock() { pthread_mutex_unlock(&s_shareMutex); }
+	};
+}
+
+extern "C" HANDLE CreateFileA(LPCSTR fileName, DWORD desiredAccess, DWORD shareMode, LPSECURITY_ATTRIBUTES, DWORD creationDisposition, DWORD flagsAndAttributes, HANDLE)
 {
 	WASM_PATH(path, fileName, INVALID_HANDLE_VALUE);
 
 	bool const canRead  = (desiredAccess & (GENERIC_READ | GENERIC_ALL)) != 0;
 	bool const canWrite = (desiredAccess & (GENERIC_WRITE | GENERIC_ALL)) != 0;
 
+	ShareLock const shareLock;
+	DWORD const access = heldAccess(desiredAccess, flagsAndAttributes);
 	struct stat st;
 	bool const existed = stat(path, &st) == 0;
 	if (existed && S_ISDIR(st.st_mode))
 	{
 		setError(ERROR_ACCESS_DENIED);   // a directory needs FILE_FLAG_BACKUP_SEMANTICS (not used by the client)
+		return INVALID_HANDLE_VALUE;
+	}
+	if (existed && creationDisposition != CREATE_NEW && sharingViolation(st, access, shareMode))
+	{
+		setError(ERROR_SHARING_VIOLATION);
 		return INVALID_HANDLE_VALUE;
 	}
 
@@ -1548,6 +1711,16 @@ extern "C" HANDLE CreateFileA(LPCSTR fileName, DWORD desiredAccess, DWORD, LPSEC
 	}
 	Object *const o = newObject(OK_file);
 	o->file = file;
+	o->fileAccess = access;
+	o->fileShare = shareMode;
+	struct stat opened;
+	if (fstat(fd, &opened) == 0)
+	{
+		o->fileDev = static_cast<unsigned long long>(opened.st_dev);
+		o->fileIno = static_cast<unsigned long long>(opened.st_ino);
+	}
+	if (flagsAndAttributes & 0x04000000 /*FILE_FLAG_DELETE_ON_CLOSE*/)
+		o->deleteOnClose = strdup(path);
 	HANDLE const h = insertObject(o);
 	// CREATE_ALWAYS / OPEN_ALWAYS on an existing file succeed with ERROR_ALREADY_EXISTS
 	setError((existed && (creationDisposition == CREATE_ALWAYS || creationDisposition == OPEN_ALWAYS)) ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
@@ -1629,6 +1802,13 @@ extern "C" BOOL WriteFile(HANDLE file, LPCVOID buffer, DWORD numberOfBytesToWrit
 	if (numberOfBytesWritten)
 		*numberOfBytesWritten = static_cast<DWORD>(written);
 	if (written != numberOfBytesToWrite)
+	{
+		setError(errorFromErrno(errno));
+		return FALSE;
+	}
+	// W32-09: native WriteFile data is in the OS cache on return (other handles, GetFileSize and a crash before
+	// CloseHandle all see it); push the stdio buffer into the file system now
+	if (fflush(o->file) != 0)
 	{
 		setError(errorFromErrno(errno));
 		return FALSE;
@@ -3052,42 +3232,253 @@ extern "C" HLOCAL LocalFree(HLOCAL memory)
 }
 
 // ======================================================================
-// Code pages. CP_ACP and CP_OEMCP are 1252 (en-US Windows and Wine's
-// default for an en-US locale); see NOTES-win32.md.
+// Code pages (W32-20). The ANSI code page is the system's, as natively: chosen once from the page's
+// SWG_CODEPAGE (a number) or else the browser language (navigator.language), the way a Windows install's system
+// locale picks it: Central European 1250, Cyrillic 1251, Greek 1253, Turkish 1254, Hebrew 1255, Arabic 1256,
+// Baltic 1257, Vietnamese 1258, Thai 874, everything else 1252 (en-US, Wine's default). Double-byte code pages
+// (932/936/949/950) are not emulated: CJK languages keep 1252 and en-US ids (their text comes through the IME as
+// Unicode). cp1252ToUnicode/unicodeToCp1252 (WasmWin32Internal.h) convert with this ACP; CP_OEMCP uses the same
+// table (console text only). The language ids follow the ACP language; 1252 keeps en-US 0x0409.
 
 namespace
 {
-	// 0x80..0x9F of Windows-1252 (0 = undefined byte; Windows maps those to the same code point)
+	// 0x80..0x9F of Windows-1252 (0x81 0x8D 0x8F 0x90 0x9D are undefined; Windows maps them to the same code point)
 	unsigned short const cs_cp1252High[32] =
 	{
 		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
 		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
 	};
+	// 0x80..0xFF of the single-byte Windows ANSI code pages (W32-20; generated from Python's codecs, Windows' own
+	// best-fit rule for undefined bytes: the byte maps to the same code point)
+	unsigned short const cs_cp874High[128] =
+	{
+		0x20AC, 0x0081, 0x0082, 0x0083, 0x0084, 0x2026, 0x0086, 0x0087, 0x0088, 0x0089, 0x008A, 0x008B, 0x008C, 0x008D, 0x008E, 0x008F,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x0099, 0x009A, 0x009B, 0x009C, 0x009D, 0x009E, 0x009F,
+		0x00A0, 0x0E01, 0x0E02, 0x0E03, 0x0E04, 0x0E05, 0x0E06, 0x0E07, 0x0E08, 0x0E09, 0x0E0A, 0x0E0B, 0x0E0C, 0x0E0D, 0x0E0E, 0x0E0F,
+		0x0E10, 0x0E11, 0x0E12, 0x0E13, 0x0E14, 0x0E15, 0x0E16, 0x0E17, 0x0E18, 0x0E19, 0x0E1A, 0x0E1B, 0x0E1C, 0x0E1D, 0x0E1E, 0x0E1F,
+		0x0E20, 0x0E21, 0x0E22, 0x0E23, 0x0E24, 0x0E25, 0x0E26, 0x0E27, 0x0E28, 0x0E29, 0x0E2A, 0x0E2B, 0x0E2C, 0x0E2D, 0x0E2E, 0x0E2F,
+		0x0E30, 0x0E31, 0x0E32, 0x0E33, 0x0E34, 0x0E35, 0x0E36, 0x0E37, 0x0E38, 0x0E39, 0x0E3A, 0x00DB, 0x00DC, 0x00DD, 0x00DE, 0x0E3F,
+		0x0E40, 0x0E41, 0x0E42, 0x0E43, 0x0E44, 0x0E45, 0x0E46, 0x0E47, 0x0E48, 0x0E49, 0x0E4A, 0x0E4B, 0x0E4C, 0x0E4D, 0x0E4E, 0x0E4F,
+		0x0E50, 0x0E51, 0x0E52, 0x0E53, 0x0E54, 0x0E55, 0x0E56, 0x0E57, 0x0E58, 0x0E59, 0x0E5A, 0x0E5B, 0x00FC, 0x00FD, 0x00FE, 0x00FF
+	};
+	unsigned short const cs_cp1250High[128] =
+	{
+		0x20AC, 0x0081, 0x201A, 0x0083, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
+		0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+		0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
+		0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7, 0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+		0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7, 0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+		0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7, 0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+		0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7, 0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9
+	};
+	unsigned short const cs_cp1251High[128] =
+	{
+		0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021, 0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
+		0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
+		0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7, 0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
+		0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7, 0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
+		0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
+		0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427, 0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+		0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+		0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, 0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F
+	};
+	unsigned short const cs_cp1253High[128] =
+	{
+		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x008A, 0x2039, 0x008C, 0x008D, 0x008E, 0x008F,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x009A, 0x203A, 0x009C, 0x009D, 0x009E, 0x009F,
+		0x00A0, 0x0385, 0x0386, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x2015,
+		0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x0384, 0x00B5, 0x00B6, 0x00B7, 0x0388, 0x0389, 0x038A, 0x00BB, 0x038C, 0x00BD, 0x038E, 0x038F,
+		0x0390, 0x0391, 0x0392, 0x0393, 0x0394, 0x0395, 0x0396, 0x0397, 0x0398, 0x0399, 0x039A, 0x039B, 0x039C, 0x039D, 0x039E, 0x039F,
+		0x03A0, 0x03A1, 0x00D2, 0x03A3, 0x03A4, 0x03A5, 0x03A6, 0x03A7, 0x03A8, 0x03A9, 0x03AA, 0x03AB, 0x03AC, 0x03AD, 0x03AE, 0x03AF,
+		0x03B0, 0x03B1, 0x03B2, 0x03B3, 0x03B4, 0x03B5, 0x03B6, 0x03B7, 0x03B8, 0x03B9, 0x03BA, 0x03BB, 0x03BC, 0x03BD, 0x03BE, 0x03BF,
+		0x03C0, 0x03C1, 0x03C2, 0x03C3, 0x03C4, 0x03C5, 0x03C6, 0x03C7, 0x03C8, 0x03C9, 0x03CA, 0x03CB, 0x03CC, 0x03CD, 0x03CE, 0x00FF
+	};
+	unsigned short const cs_cp1254High[128] =
+	{
+		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x008E, 0x008F,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x009E, 0x0178,
+		0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+		0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+		0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5, 0x00C6, 0x00C7, 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
+		0x011E, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7, 0x00D8, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x0130, 0x015E, 0x00DF,
+		0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF,
+		0x011F, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x0131, 0x015F, 0x00FF
+	};
+	unsigned short const cs_cp1255High[128] =
+	{
+		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x008A, 0x2039, 0x008C, 0x008D, 0x008E, 0x008F,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x009A, 0x203A, 0x009C, 0x009D, 0x009E, 0x009F,
+		0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x20AA, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00D7, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+		0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x00F7, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+		0x05B0, 0x05B1, 0x05B2, 0x05B3, 0x05B4, 0x05B5, 0x05B6, 0x05B7, 0x05B8, 0x05B9, 0x00CA, 0x05BB, 0x05BC, 0x05BD, 0x05BE, 0x05BF,
+		0x05C0, 0x05C1, 0x05C2, 0x05C3, 0x05F0, 0x05F1, 0x05F2, 0x05F3, 0x05F4, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x00DD, 0x00DE, 0x00DF,
+		0x05D0, 0x05D1, 0x05D2, 0x05D3, 0x05D4, 0x05D5, 0x05D6, 0x05D7, 0x05D8, 0x05D9, 0x05DA, 0x05DB, 0x05DC, 0x05DD, 0x05DE, 0x05DF,
+		0x05E0, 0x05E1, 0x05E2, 0x05E3, 0x05E4, 0x05E5, 0x05E6, 0x05E7, 0x05E8, 0x05E9, 0x05EA, 0x00FB, 0x00FC, 0x200E, 0x200F, 0x00FF
+	};
+	unsigned short const cs_cp1256High[128] =
+	{
+		0x20AC, 0x067E, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0679, 0x2039, 0x0152, 0x0686, 0x0698, 0x0688,
+		0x06AF, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x06A9, 0x2122, 0x0691, 0x203A, 0x0153, 0x200C, 0x200D, 0x06BA,
+		0x00A0, 0x060C, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x06BE, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+		0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x061B, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x061F,
+		0x06C1, 0x0621, 0x0622, 0x0623, 0x0624, 0x0625, 0x0626, 0x0627, 0x0628, 0x0629, 0x062A, 0x062B, 0x062C, 0x062D, 0x062E, 0x062F,
+		0x0630, 0x0631, 0x0632, 0x0633, 0x0634, 0x0635, 0x0636, 0x00D7, 0x0637, 0x0638, 0x0639, 0x063A, 0x0640, 0x0641, 0x0642, 0x0643,
+		0x00E0, 0x0644, 0x00E2, 0x0645, 0x0646, 0x0647, 0x0648, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x0649, 0x064A, 0x00EE, 0x00EF,
+		0x064B, 0x064C, 0x064D, 0x064E, 0x00F4, 0x064F, 0x0650, 0x00F7, 0x0651, 0x00F9, 0x0652, 0x00FB, 0x00FC, 0x200E, 0x200F, 0x06D2
+	};
+	unsigned short const cs_cp1257High[128] =
+	{
+		0x20AC, 0x0081, 0x201A, 0x0083, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x008A, 0x2039, 0x008C, 0x00A8, 0x02C7, 0x00B8,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x009A, 0x203A, 0x009C, 0x00AF, 0x02DB, 0x009F,
+		0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00D8, 0x00A9, 0x0156, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00C6,
+		0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00F8, 0x00B9, 0x0157, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00E6,
+		0x0104, 0x012E, 0x0100, 0x0106, 0x00C4, 0x00C5, 0x0118, 0x0112, 0x010C, 0x00C9, 0x0179, 0x0116, 0x0122, 0x0136, 0x012A, 0x013B,
+		0x0160, 0x0143, 0x0145, 0x00D3, 0x014C, 0x00D5, 0x00D6, 0x00D7, 0x0172, 0x0141, 0x015A, 0x016A, 0x00DC, 0x017B, 0x017D, 0x00DF,
+		0x0105, 0x012F, 0x0101, 0x0107, 0x00E4, 0x00E5, 0x0119, 0x0113, 0x010D, 0x00E9, 0x017A, 0x0117, 0x0123, 0x0137, 0x012B, 0x013C,
+		0x0161, 0x0144, 0x0146, 0x00F3, 0x014D, 0x00F5, 0x00F6, 0x00F7, 0x0173, 0x0142, 0x015B, 0x016B, 0x00FC, 0x017C, 0x017E, 0x02D9
+	};
+	unsigned short const cs_cp1258High[128] =
+	{
+		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x008A, 0x2039, 0x0152, 0x008D, 0x008E, 0x008F,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x009A, 0x203A, 0x0153, 0x009D, 0x009E, 0x0178,
+		0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+		0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+		0x00C0, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x00C5, 0x00C6, 0x00C7, 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x0300, 0x00CD, 0x00CE, 0x00CF,
+		0x0110, 0x00D1, 0x0309, 0x00D3, 0x00D4, 0x01A0, 0x00D6, 0x00D7, 0x00D8, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x01AF, 0x0303, 0x00DF,
+		0x00E0, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x00E5, 0x00E6, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x0301, 0x00ED, 0x00EE, 0x00EF,
+		0x0111, 0x00F1, 0x0323, 0x00F3, 0x00F4, 0x01A1, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x01B0, 0x20AB, 0x00FF
+	};
+
+	struct SbcsCodePage { UINT cp; unsigned short const *high; UINT oem; };
+	SbcsCodePage const cs_sbcs[] = {
+		{ 874, cs_cp874High, 874 }, { 1250, cs_cp1250High, 852 }, { 1251, cs_cp1251High, 866 }, { 1253, cs_cp1253High, 737 },
+		{ 1254, cs_cp1254High, 857 }, { 1255, cs_cp1255High, 862 }, { 1256, cs_cp1256High, 720 }, { 1257, cs_cp1257High, 775 },
+		{ 1258, cs_cp1258High, 1258 }
+	};
+
+	SbcsCodePage const *sbcs(UINT cp)
+	{
+		for (size_t i = 0; i < sizeof(cs_sbcs) / sizeof(cs_sbcs[0]); ++i)
+			if (cs_sbcs[i].cp == cp)
+				return &cs_sbcs[i];
+		return 0;
+	}
+
+	// ACP | (LANGID << 16), resolved once (0 = not yet). No lock: a racing first use computes the same value, and a
+	// lock could deadlock the browser main thread against a pthread proxying the lookup to it.
+	unsigned s_ansi;
+
+	unsigned ansi()
+	{
+		unsigned v = __atomic_load_n(&s_ansi, __ATOMIC_ACQUIRE);
+		if (v)
+			return v;
+		v = static_cast<unsigned>(MAIN_THREAD_EM_ASM_INT({ return (function() {   // (parenthesised: commas inside a macro argument)
+			var g = typeof globalThis != 'undefined' ? globalThis : {};
+			var cfg = (typeof Module != 'undefined' && Module['SWG_CODEPAGE'] !== undefined) ? Module['SWG_CODEPAGE'] : g['SWG_CODEPAGE'];
+			var lang = '';
+			try { lang = String((typeof navigator != 'undefined' && navigator.language) || '').toLowerCase(); } catch (e) {}
+			var p = lang.split(/[-_]/), pri = p[0], cyr = lang.indexOf('cyrl') >= 0, lat = lang.indexOf('latn') >= 0;
+			var t = { pl: [1250, 0x0415], cs: [1250, 0x0405], sk: [1250, 0x041B], hu: [1250, 0x040E], sl: [1250, 0x0424],
+			          hr: [1250, 0x041A], ro: [1250, 0x0418], sq: [1250, 0x041C], bs: [1250, 0x141A],
+			          ru: [1251, 0x0419], uk: [1251, 0x0422], be: [1251, 0x0423], bg: [1251, 0x0402], mk: [1251, 0x042F],
+			          kk: [1251, 0x043F], sr: lat ? [1250, 0x081A] : [1251, 0x0C1A],
+			          el: [1253, 0x0408], tr: [1254, 0x041F], az: cyr ? [1251, 0x082C] : [1254, 0x042C], he: [1255, 0x040D],
+			          ar: [1256, 0x0401], fa: [1256, 0x0429], ur: [1256, 0x0420], lt: [1257, 0x0427], lv: [1257, 0x0426],
+			          et: [1257, 0x0425], vi: [1258, 0x042A], th: [874, 0x041E] };
+			var e = t[pri] || [1252, 0x0409];
+			var cp = +cfg;
+			if (cfg !== undefined && cfg !== null && [874, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258].indexOf(cp) >= 0 && cp !== e[0])
+				e = [cp, cp === 1252 ? 0x0409 : 0];   // a forced code page keeps only the language that matches it
+			return (e[0] | (e[1] << 16)) >>> 0;
+		})(); }));
+		UINT const cp = v & 0xFFFF;
+		if (cp != 1252 && !sbcs(cp))
+			v = 1252 | (0x0409u << 16);
+		if ((v >> 16) == 0)
+			v |= 0x0409u << 16;
+		__atomic_store_n(&s_ansi, v, __ATOMIC_RELEASE);
+		return v;
+	}
+
+	// a single-byte code page byte -> Unicode; high == 0: Windows-1252
+	int sbcsToUnicode(unsigned short const *high, unsigned char c)
+	{
+		if (c < 0x80)
+			return c;
+		if (!high)
+			return c < 0xA0 ? cs_cp1252High[c - 0x80] : c;
+		return high[c - 0x80];
+	}
+
+	int unicodeToSbcs(unsigned short const *high, unsigned int u)
+	{
+		if (u < 0x80)
+			return static_cast<int>(u);
+		if (!high)
+		{
+			if (u >= 0xA0 && u < 0x100)
+				return static_cast<int>(u);
+			for (int i = 0; i < 32; ++i)
+				if (cs_cp1252High[i] == u)
+					return 0x80 + i;
+			return -1;
+		}
+		for (int i = 0; i < 128; ++i)
+			if (high[i] == u)
+				return 0x80 + i;
+		return -1;
+	}
+
+	unsigned short const *acpTable()
+	{
+		SbcsCodePage const *const p = sbcs(ansi() & 0xFFFF);
+		return p ? p->high : 0;
+	}
+
+	// the conversion table of a code page: CP_ACP/CP_OEMCP/CP_THREAD_ACP and the single-byte Windows pages 874 and
+	// 1250-1258 (W32-20, acp_test); false for any other page (DBCS 932/936/949/950 are not emulated)
+	bool tableFor(UINT codePage, unsigned short const *&high)
+	{
+		if (codePage == CP_ACP || codePage == CP_OEMCP || codePage == 3 /*CP_THREAD_ACP*/)
+		{
+			high = acpTable();
+			return true;
+		}
+		if (codePage == 1252)
+		{
+			high = 0;
+			return true;
+		}
+		SbcsCodePage const *const p = sbcs(codePage);
+		high = p ? p->high : 0;
+		return p != 0;
+	}
 }
 
 int WasmWin32::cp1252ToUnicode(unsigned char c)
 {
-	return (c >= 0x80 && c < 0xA0) ? cs_cp1252High[c - 0x80] : c;
+	return sbcsToUnicode(acpTable(), c);
 }
 
 int WasmWin32::unicodeToCp1252(unsigned int u)
 {
-	if (u < 0x80 || (u >= 0xA0 && u < 0x100))
-		return static_cast<int>(u);
-	for (int i = 0; i < 32; ++i)
-		if (cs_cp1252High[i] == u)
-			return 0x80 + i;
-	return -1;
+	return unicodeToSbcs(acpTable(), u);
 }
 
-extern "C" UINT GetACP()   { return 1252; }
-extern "C" UINT GetOEMCP() { return 437; }   // en-US OEM code page (used only for console text)
+extern "C" UINT GetACP()   { return ansi() & 0xFFFF; }
+extern "C" UINT GetOEMCP()
+{
+	SbcsCodePage const *const p = sbcs(ansi() & 0xFFFF);
+	return p ? p->oem : 437;   // en-US OEM code page (used only for console text)
+}
 
-extern "C" LANGID GetUserDefaultLangID()     { return 0x0409; }
-extern "C" LANGID GetSystemDefaultLangID()   { return 0x0409; }
-extern "C" LCID   GetUserDefaultLCID()       { return 0x0409; }
-extern "C" LCID   GetSystemDefaultLCID()     { return 0x0409; }
-extern "C" LANGID GetUserDefaultUILanguage() { return 0x0409; }
+extern "C" LANGID GetUserDefaultLangID()     { return static_cast<LANGID>(ansi() >> 16); }
+extern "C" LANGID GetSystemDefaultLangID()   { return static_cast<LANGID>(ansi() >> 16); }
+extern "C" LCID   GetUserDefaultLCID()       { return static_cast<LCID>(ansi() >> 16); }
+extern "C" LCID   GetSystemDefaultLCID()     { return static_cast<LCID>(ansi() >> 16); }
+extern "C" LANGID GetUserDefaultUILanguage() { return static_cast<LANGID>(ansi() >> 16); }
 
 static int decodeUtf8(unsigned char const *s, int n, int &consumed)
 {
@@ -3136,7 +3527,8 @@ extern "C" int MultiByteToWideChar(UINT codePage, DWORD flags, LPCSTR multiByte,
 	unsigned char const *const s = reinterpret_cast<unsigned char const *>(multiByte);
 	int out = 0;
 	bool const utf8 = codePage == CP_UTF8;
-	if (!utf8 && codePage != CP_ACP && codePage != CP_OEMCP && codePage != 1252)
+	unsigned short const *high = 0;
+	if (!utf8 && !tableFor(codePage, high))
 	{
 		setError(ERROR_INVALID_PARAMETER);
 		return 0;
@@ -3162,7 +3554,7 @@ extern "C" int MultiByteToWideChar(UINT codePage, DWORD flags, LPCSTR multiByte,
 			i += consumed;
 		}
 		else
-			u = static_cast<unsigned int>(cp1252ToUnicode(s[i++]));
+			u = static_cast<unsigned int>(sbcsToUnicode(high, s[i++]));
 		int const units = (u >= 0x10000) ? 2 : 1;
 		if (wideCharCount)
 		{
@@ -3201,6 +3593,9 @@ extern "C" int WideCharToMultiByte(UINT codePage, DWORD, LPCWSTR wideChar, int w
 		++n;
 	}
 	bool const utf8 = codePage == CP_UTF8;
+	unsigned short const *high = 0;
+	if (!utf8 && !tableFor(codePage, high))
+		high = acpTable();   // a code page without a table (DBCS) converts with the ACP table, as before W32-20; never fails
 	if (usedDefaultChar)
 		*usedDefaultChar = FALSE;
 	int out = 0;
@@ -3223,7 +3618,7 @@ extern "C" int WideCharToMultiByte(UINT codePage, DWORD, LPCWSTR wideChar, int w
 		}
 		else
 		{
-			int const c = unicodeToCp1252(u);
+			int const c = unicodeToSbcs(high, u);
 			if (c < 0)
 			{
 				bytes[0] = static_cast<unsigned char>(defaultChar ? *defaultChar : '?');
@@ -3540,6 +3935,8 @@ extern "C" HFILE OpenFile(LPCSTR fileName, LPOFSTRUCT ofs, UINT style)
 	if ((style & 3) == OF_WRITE) access = GENERIC_WRITE;
 	else if ((style & 3) == OF_READWRITE) access = GENERIC_READ | GENERIC_WRITE;
 	DWORD const disposition = (style & OF_CREATE) ? CREATE_ALWAYS : OPEN_EXISTING;
+	if ((style & OF_EXIST) && !(style & OF_CREATE))
+		access = 0;   // an existence probe holds no data access, so no share mode of another open refuses it (W32-08)
 	HANDLE const h = CreateFileA(full, (style & OF_CREATE) ? (access | GENERIC_WRITE) : access, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, disposition, FILE_ATTRIBUTE_NORMAL, 0);
 	if (h == INVALID_HANDLE_VALUE)
 	{

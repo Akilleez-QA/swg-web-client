@@ -257,6 +257,9 @@ namespace
 	};
 
 	enum { cs_maxQueues = 32, cs_maxTimers = 32 };
+	// INP-29 (Claude INPUT lane): composition/result strings up to 2048 UTF-16 units (was 256); a native input
+	// context grows as needed, and long CJK phrase or pasted-in-IME input passed 256
+	enum { cs_imeTextMax = 2048 };
 
 	struct Queue
 	{
@@ -279,7 +282,7 @@ namespace
 		bool          lastKeyDead;
 		bool          lastKeyValid;
 		// IME result string waiting for DefWindowProc(WM_IME_COMPOSITION)
-		unsigned short imeResult[256];
+		unsigned short imeResult[cs_imeTextMax];
 		int           imeResultLength;
 	};
 
@@ -2157,7 +2160,7 @@ extern "C" LRESULT DefWindowProcA(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 			{
 				// DefWindowProc sends WM_IME_CHAR for each result character (ANSI window: CP_ACP bytes)
 				Queue *const q = currentQueue();
-				unsigned short result[256];
+				unsigned short result[cs_imeTextMax];
 				int length = 0;
 				{
 					Guard g;
@@ -2266,10 +2269,47 @@ extern "C" int GetDeviceCaps(HDC, int index)
 }
 
 // ----------------------------------------------------------------------
-// Display settings: the "monitor" is the page area given to the canvas
-// (CSS size * devicePixelRatio), one mode at 32 bpp / 60 Hz.
+// Display settings (W32-01). The "monitor" is the screen the page is on (window.screen x devicePixelRatio,
+// reported by the page; the canvas box when the page has no window.screen). A browser cannot change the display
+// mode, but a fullscreen canvas shows any backbuffer size scaled to the screen, as a GPU-scaled mode does natively.
+// So the list is what a Windows driver offers for that monitor: the common modes that fit inside it plus the
+// monitor's own, each at 32 bpp / 60 Hz, ascending (Graphics.cpp resolutionSupported walks the list by index).
 
-static void fillMode(LPDEVMODE mode)
+namespace
+{
+	struct ModeSize { int w, h; };
+	ModeSize const cs_commonModes[] = {
+		{ 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1152, 864 }, { 1280, 720 }, { 1280, 768 }, { 1280, 800 },
+		{ 1280, 960 }, { 1280, 1024 }, { 1360, 768 }, { 1366, 768 }, { 1440, 900 }, { 1600, 900 }, { 1600, 1200 },
+		{ 1680, 1050 }, { 1920, 1080 }, { 1920, 1200 }, { 2048, 1152 }, { 2560, 1080 }, { 2560, 1440 }, { 2560, 1600 },
+		{ 3440, 1440 }, { 3840, 1600 }, { 3840, 2160 }, { 5120, 1440 }, { 5120, 2160 }, { 5120, 2880 }, { 7680, 4320 }
+	};
+	int const cs_maxModes = static_cast<int>(sizeof(cs_commonModes) / sizeof(cs_commonModes[0])) + 1;
+
+	// the monitor's mode list, ascending by width then height (every listed mode fits inside the monitor, so the
+	// monitor's own mode, when it is not a common one, sorts last); returns the count
+	int displayModes(ModeSize *out)
+	{
+		int const mw = s_monitorWidth, mh = s_monitorHeight;
+		int n = 0;
+		bool nativeListed = false;
+		for (size_t i = 0; i < sizeof(cs_commonModes) / sizeof(cs_commonModes[0]); ++i)
+		{
+			ModeSize const m = cs_commonModes[i];
+			if (m.w > mw || m.h > mh)
+				continue;
+			nativeListed = nativeListed || (m.w == mw && m.h == mh);
+			out[n++] = m;
+		}
+		if (!nativeListed)
+		{
+			out[n].w = mw; out[n].h = mh; ++n;
+		}
+		return n;
+	}
+}
+
+static void fillMode(LPDEVMODE mode, int width, int height)
 {
 	WORD const size = mode->dmSize ? mode->dmSize : static_cast<WORD>(sizeof(DEVMODEA));
 	memset(mode, 0, sizeof(DEVMODEA));
@@ -2278,8 +2318,8 @@ static void fillMode(LPDEVMODE mode)
 	mode->dmSpecVersion = 0x0401;
 	mode->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
 	mode->dmBitsPerPel = 32;
-	mode->dmPelsWidth = static_cast<DWORD>(s_monitorWidth);
-	mode->dmPelsHeight = static_cast<DWORD>(s_monitorHeight);
+	mode->dmPelsWidth = static_cast<DWORD>(width);
+	mode->dmPelsHeight = static_cast<DWORD>(height);
 	mode->dmDisplayFrequency = 60;
 }
 
@@ -2287,25 +2327,33 @@ extern "C" BOOL EnumDisplaySettingsA(LPCSTR, DWORD modeNum, LPDEVMODE mode)
 {
 	if (!mode)
 		return FALSE;
-	if (modeNum == ENUM_CURRENT_SETTINGS || modeNum == ENUM_REGISTRY_SETTINGS || modeNum == 0)
+	if (modeNum == ENUM_CURRENT_SETTINGS || modeNum == ENUM_REGISTRY_SETTINGS)
 	{
-		fillMode(mode);
+		fillMode(mode, s_monitorWidth, s_monitorHeight);   // the desktop runs at the monitor's own mode
 		return TRUE;
 	}
-	return FALSE;
+	ModeSize modes[cs_maxModes];
+	int const n = displayModes(modes);
+	if (modeNum >= static_cast<DWORD>(n))
+		return FALSE;
+	fillMode(mode, modes[modeNum].w, modes[modeNum].h);
+	return TRUE;
 }
 
 extern "C" LONG ChangeDisplaySettingsA(LPDEVMODE mode, DWORD)
 {
 	if (!mode)
 		return DISP_CHANGE_SUCCESSFUL;   // restore the registry mode: already current
-	if ((mode->dmFields & DM_PELSWIDTH) && mode->dmPelsWidth != static_cast<DWORD>(s_monitorWidth))
-		return DISP_CHANGE_BADMODE;
-	if ((mode->dmFields & DM_PELSHEIGHT) && mode->dmPelsHeight != static_cast<DWORD>(s_monitorHeight))
-		return DISP_CHANGE_BADMODE;
 	if ((mode->dmFields & DM_BITSPERPEL) && mode->dmBitsPerPel != 32)
 		return DISP_CHANGE_BADMODE;
-	return DISP_CHANGE_SUCCESSFUL;
+	DWORD const w = (mode->dmFields & DM_PELSWIDTH) ? mode->dmPelsWidth : static_cast<DWORD>(s_monitorWidth);
+	DWORD const h = (mode->dmFields & DM_PELSHEIGHT) ? mode->dmPelsHeight : static_cast<DWORD>(s_monitorHeight);
+	ModeSize modes[cs_maxModes];
+	int const n = displayModes(modes);
+	for (int i = 0; i < n; ++i)
+		if (static_cast<DWORD>(modes[i].w) == w && static_cast<DWORD>(modes[i].h) == h)
+			return DISP_CHANGE_SUCCESSFUL;   // the page scales the backbuffer to the screen; the monitor keeps its mode
+	return DISP_CHANGE_BADMODE;
 }
 
 // ----------------------------------------------------------------------
@@ -2381,9 +2429,21 @@ namespace
 	STICKYKEYS s_stickyKeys = { sizeof(STICKYKEYS), 0x00000002 /*SKF_AVAILABLE*/ };
 	TOGGLEKEYS s_toggleKeys = { sizeof(TOGGLEKEYS), 0x00000002 /*TKF_AVAILABLE*/ };
 	FILTERKEYS s_filterKeys = { sizeof(FILTERKEYS), 0x00000002 /*FKF_AVAILABLE*/, 0, 0, 0, 0 };
-	// SPI_GETMOUSE: { MouseThreshold1, MouseThreshold2, MouseSpeed }, the Windows defaults (HKCU\Control Panel\Mouse
-	// 6, 10, 1: "enhance pointer precision" on). A page cannot read the OS setting; SetupClientObject reads this.
-	int s_mouseParams[3] = { 6, 10, 1 };
+	// SPI_GETMOUSE: { MouseThreshold1, MouseThreshold2, MouseSpeed } (W32-32). SetupClientObject feeds it to
+	// MouseCursor::setAcceleration, which doubles/quadruples deltas when MouseSpeed > 0. Natively those deltas are
+	// raw DirectInput mickeys, so the engine applies the player's "Enhance pointer precision" once. A page's
+	// pointer deltas (DOM movementX/Y, pointer lock without unadjustedMovement) are already OS-adjusted with the
+	// player's own setting, so the engine must not accelerate again: MouseSpeed 0 (EPP off). When the input layer
+	// delivers raw counts instead (unadjustedMovement), it calls swg_win32_set_mouse_raw(1) before the client
+	// installs, and the Windows default { 6, 10, 1 } (EPP on) is answered. SPI_SETMOUSE overrides either.
+	int const cs_mouseAdjusted[3] = { 0, 0, 0 };
+	int const cs_mouseRaw[3] = { 6, 10, 1 };
+	int s_mouseParams[3] = { 0, 0, 0 };
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void swg_win32_set_mouse_raw(int raw)
+{
+	memcpy(s_mouseParams, raw ? cs_mouseRaw : cs_mouseAdjusted, sizeof(s_mouseParams));
 }
 
 extern "C" BOOL SystemParametersInfoA(UINT action, UINT param, PVOID data, UINT)
@@ -3033,23 +3093,41 @@ extern "C" BOOL GetCursorInfo(PCURSORINFO info)
 	return TRUE;
 }
 
+// INP-01/02 (Claude INPUT lane, 21 Dec 2026): native ClipCursor confines the OS pointer (Graphics::constrainMouseCursor
+// clips to the client area whenever constrainMouseCursorToWindow is on, the default). A page can only do that with
+// pointer lock, which the DirectInput layer owns (library_swg_dinput.js); it registers this hook and hears every
+// change of "a clip is active", outside the user lock.
+namespace { void (*volatile s_clipChangedHook)(int active); }
+extern "C" void swg_win32_set_clip_changed_hook(void (*hook)(int active))
+{
+	s_clipChangedHook = hook;
+}
+
 extern "C" BOOL ClipCursor(const RECT *rect)
 {
-	Guard g;
-	if (!rect)
-		s_clipActive = false;
-	else
+	bool was, now;
 	{
-		RECT const bounds = cursorBounds();
-		s_clip = *rect;
-		if (s_clip.left < bounds.left) s_clip.left = bounds.left;
-		if (s_clip.top < bounds.top) s_clip.top = bounds.top;
-		if (s_clip.right > bounds.right) s_clip.right = bounds.right;
-		if (s_clip.bottom > bounds.bottom) s_clip.bottom = bounds.bottom;
-		s_clipActive = s_clip.right > s_clip.left && s_clip.bottom > s_clip.top;
-		if (s_clipActive)
-			clampToClip(s_cursor);
+		Guard g;
+		was = s_clipActive;
+		if (!rect)
+			s_clipActive = false;
+		else
+		{
+			RECT const bounds = cursorBounds();
+			s_clip = *rect;
+			if (s_clip.left < bounds.left) s_clip.left = bounds.left;
+			if (s_clip.top < bounds.top) s_clip.top = bounds.top;
+			if (s_clip.right > bounds.right) s_clip.right = bounds.right;
+			if (s_clip.bottom > bounds.bottom) s_clip.bottom = bounds.bottom;
+			s_clipActive = s_clip.right > s_clip.left && s_clip.bottom > s_clip.top;
+			if (s_clipActive)
+				clampToClip(s_cursor);
+		}
+		now = s_clipActive;
 	}
+	void (*const hook)(int) = s_clipChangedHook;
+	if (hook && was != now)
+		hook(now ? 1 : 0);
 	return TRUE;
 }
 
@@ -3405,6 +3483,8 @@ extern "C" HANDLE SetClipboardData(UINT format, HANDLE memory)
 	utf8[u > 0 ? u : 0] = '\0';
 	MAIN_THREAD_EM_ASM({
 		var s = UTF8ToString($0);
+		// INP-32: library_swg_win32.js retries a refused write on the next user gesture
+		if (typeof SWGWIN32 !== 'undefined' && SWGWIN32.writeClipboard) { SWGWIN32.writeClipboard(s); return; }
 		if (typeof SWGWIN32 !== 'undefined') SWGWIN32.clipboardText = s;
 		try { if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(s).catch(function() {}); } catch (e) {}
 	}, utf8);
@@ -3924,7 +4004,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE DWORD swg_win32_tick_at(double monotonicMs)
 
 namespace
 {
-	enum { cs_imeMax = 256 };
+	enum { cs_imeMax = cs_imeTextMax };
 	HIMC const cs_imeContext = reinterpret_cast<HIMC>(static_cast<uintptr_t>(0x60001));
 	bool           s_imeAvailable;        // page SWG_IME: the layout has an IME
 	bool           s_imeOpen = true;      // ImmGet/SetOpenStatus
@@ -4355,6 +4435,21 @@ extern "C" BOOL swg_win32_imm_notify(HIMC himc, DWORD action, DWORD index, DWORD
 
 // Page focus (window focus/blur, visibility): activation messages are sent
 // to the window thread in Windows' order.
+// INP-20 (Claude INPUT lane, 21 Dec 2026): the page saw the keyboard layout change (navigator.keyboard layout map or
+// SWG_KEYBOARD_LAYOUT). Windows then sends WM_INPUTLANGCHANGE (wParam = character set, lParam = the new HKL) to the
+// active top-level window; Os.cpp:1089 runs its input-language hook (the DirectInput translation table,
+// SetupClientDirectInput.cpp:40, and IMEManager's SetupImeApi). Delivered to the main window's thread, not waited for.
+extern "C" EMSCRIPTEN_KEEPALIVE void swg_win32_input_lang_change()
+{
+	HWND main;
+	{
+		Guard g;
+		main = s_mainWindow;
+	}
+	if (main)
+		sendTo(main, WM_INPUTLANGCHANGE, 0 /* ANSI_CHARSET */, reinterpret_cast<LPARAM>(layoutHandle()), false);
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE void swg_win32_input_focus(int focused)
 {
 	HWND main;

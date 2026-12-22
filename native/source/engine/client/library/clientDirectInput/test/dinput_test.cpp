@@ -80,7 +80,7 @@ static CodeDik const s_codes[] =
 	{ "Numpad4", DIK_NUMPAD4 }, { "Numpad5", DIK_NUMPAD5 }, { "Numpad6", DIK_NUMPAD6 }, { "NumpadAdd", DIK_ADD },
 	{ "Numpad1", DIK_NUMPAD1 }, { "Numpad2", DIK_NUMPAD2 }, { "Numpad3", DIK_NUMPAD3 }, { "Numpad0", DIK_NUMPAD0 },
 	{ "NumpadDecimal", DIK_DECIMAL }, { "NumpadEnter", DIK_NUMPADENTER }, { "NumpadDivide", DIK_DIVIDE },
-	{ "NumpadEqual", DIK_NUMPADEQUALS }, { "NumpadComma", DIK_NUMPADCOMMA }, { "IntlBackslash", DIK_OEM_102 },
+	{ "NumpadEqual", DIK_NUMPADEQUALS }, { "NumpadComma", DIK_ABNT_C2 } /* INP-25: USB keypad comma = scan 0x7E */, { "IntlBackslash", DIK_OEM_102 },
 	{ "ControlRight", DIK_RCONTROL }, { "AltRight", DIK_RMENU }, { "PrintScreen", DIK_SYSRQ }, { "Pause", DIK_PAUSE },
 	{ "Home", DIK_HOME }, { "End", DIK_END }, { "PageUp", DIK_PRIOR }, { "PageDown", DIK_NEXT },
 	{ "Insert", DIK_INSERT }, { "Delete", DIK_DELETE }, { "ArrowUp", DIK_UP }, { "ArrowDown", DIK_DOWN },

@@ -15,7 +15,10 @@ G = os.path.abspath(os.environ.get("RATCHET_GEN_ROOT", H))          # where <cen
 S = os.path.abspath(os.environ.get("RATCHET_STATE", H))             # ledger/state dir (fixtures use their own)
 TESTS_SRC = os.environ.get("RATCHET_TESTS_SRC", os.path.join(M, "app", "tests"))
 TESTS_LOG = os.environ.get("RATCHET_TESTS_LOG", os.path.join(M, "logs", "wasm64-tests"))
-CENSUSES = ["compile", "divergence", "config"]                      # P14, P15, P16
+CENSUSES = ["compile", "divergence", "config", "runtime"]           # P14, P15, P16, runtime parity (logs/runtime-census)
+# Optional censuses: skipped (no rows, no failure) when the generator root has no <census>/run.sh and no
+# RATCHET_TSV_<CENSUS> is set (fixtures, older generator roots). runtime = live-server browser-vs-native galaxy census.
+OPTIONAL_CENSUSES = {"runtime"}
 OWNERS = {"material10", "terrain10", "critic10", "codex", "P2-audio", "P3-wasm64", "P6P7-load-camera",
           "P11-input-window", "P12-files", "P13-system", "video", "network", "gateway", "unowned"}
 CANON = {o.lower(): o for o in OWNERS}
@@ -121,6 +124,8 @@ def census_tsv(census, tree, install, workdir):
         return [env]
     gen = os.path.join(G, census, "run.sh")
     if not os.path.isfile(gen):
+        if census in OPTIONAL_CENSUSES:
+            return []
         die(2, f"{census}: generator {gen} missing")
     args = ["bash", gen, tree] + ([install] if census == "config" and install else [])
     start = time.time() - 1

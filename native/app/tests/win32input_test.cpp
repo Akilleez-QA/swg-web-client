@@ -652,22 +652,49 @@ static void ime(HWND hwnd)
 
 static void closeTab()
 {
-	// tab close = the close button: SC_CLOSE to the window, and the page holds the tab
+	reset();
+	// A cancelled navigation leaves native input and the client window alive.
+	CHECK(js("swgT.unload()") == 1);
+	pump();
+	CHECK(countOf(WM_SYSCOMMAND) == 0);
+	js("swgT.k(1,'w','KeyW',87);swgT.k(0,'w','KeyW',87)");
+	pump();
+	CHECK(find(WM_KEYDOWN, 'W') >= 0 && find(WM_KEYUP, 'W') >= 0);
 	reset();
 	CHECK(js("swgT.unload()") == 1);
 	pump();
+	CHECK(countOf(WM_SYSCOMMAND) == 0);
+	// Backgrounding and the back/forward cache do not dispose of the instance.
+	js("document.visibilityState='hidden';document.dispatchEvent(new Event('visibilitychange'))");
+	js("document.visibilityState='visible';document.dispatchEvent(new Event('visibilitychange'))");
+	js("window.dispatchEvent(Object.assign(new Event('pagehide'),{persisted:true}))");
+	js("window.dispatchEvent(Object.assign(new Event('pageshow'),{persisted:true}))");
+	pump();
+	CHECK(countOf(WM_SYSCOMMAND) == 0);
+	CHECK(js("swgT.unload()") == 1);
+	pump();
+	CHECK(countOf(WM_SYSCOMMAND) == 0);
+	// A committed close sends exactly one SC_CLOSE, even after duplicate events.
+	js("window.dispatchEvent(Object.assign(new Event('pagehide'),{persisted:false}))");
+	pump();
 	CHECK(find(WM_SYSCOMMAND, SC_CLOSE) >= 0);
+	CHECK(countOf(WM_SYSCOMMAND) == 1);
+	js("window.dispatchEvent(new Event('pagehide'))");
+	pump();
+	CHECK(countOf(WM_SYSCOMMAND) == 1);
+	CHECK(js("swgT.unload()") == 0);
 	reset();
 }
 
 static void shellAndDevices()
 {
-	// SetupClientObject.cpp:70-75 reads SPI_GETMOUSE { threshold1, threshold2, speed } into MouseCursor::setAcceleration;
-	// the layer answers with the Windows defaults (6, 10, 1), so native default pointer acceleration applies
+	// SetupClientObject.cpp:70-75 reads SPI_GETMOUSE { threshold1, threshold2, speed } into MouseCursor::setAcceleration.
+	// W32-32 (SYS lane): page pointer deltas are already OS-adjusted, so the layer answers speed 0 (no second
+	// acceleration); the Windows defaults (6, 10, 1) apply only after swg_win32_set_mouse_raw(1) (sys_lane_test)
 	{
-		DWORD mouseData[3] = { 0, 0, 0 };
+		DWORD mouseData[3] = { 9, 9, 9 };
 		CHECK(SystemParametersInfo(SPI_GETMOUSE, 0, mouseData, 0) == TRUE);
-		CHECK(mouseData[0] == 6 && mouseData[1] == 10 && mouseData[2] == 1);
+		CHECK(mouseData[2] == 0);
 		int set[3] = { 4, 12, 2 };
 		CHECK(SystemParametersInfo(SPI_SETMOUSE, 0, set, 0) == TRUE);
 		int got[3] = { 0, 0, 0 };
