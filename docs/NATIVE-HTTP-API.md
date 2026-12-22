@@ -309,6 +309,7 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
 ```
 
 - `loose` is omitted when empty (and never emitted for `historical`).
+- `playerFiles` (`[{ name, id, bytes }]`, omitted when empty): separate game files from the player's folder, see [NATIVE.md](NATIVE.md).
 - **Stable opaque archive IDs:** `archiveIdMinter()` derives each 32-hex ID as `HMAC-SHA256(secret, "swg-archive-id-v1\0" + realPath + "\0" + size + "\0" + mtimeNs).slice(0, 32)` using a 32-byte mode-`0600` local key loaded or created once at `SWG_NATIVE_ID_KEY` (default `runtime/native-archive-id.key`). Unchanged files keep the same ID across gateway restarts, edition switches, and catalog rebuilds without revealing host paths; modified files get a new ID so stale IDs never serve changed bytes. If the key is unavailable or invalid, the gateway falls back to per-process `randomBytes(16)` IDs.
 - A matching `X-SWG-Boot` on an HD Memory64 launch also checks optional
   [artwork updates](NATIVE.md#pick-up-a-published-change-by-refreshing-the-game-tab).

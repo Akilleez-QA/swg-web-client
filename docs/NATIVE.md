@@ -187,7 +187,7 @@ The profile is synced out on exit and on `pagehide`.
   keep their existing headers.
 - No path comes from the client. App files are looked up in the startup allow-list. Cfgs come from a fixed name list
   joined to the folder `GameFiles` has selected. Archives are reached only through opaque ids from the current catalog.
-  Anything else returns 404. HD packs, loose files and app files must match their pins; every read checks that the file is still the same.
+  Anything else returns 404. HD packs, `loose.json` files and app files must match their pins; every read checks that the file is still the same.
 - The local gateway sets `followGame` (`lib/player-archives.js`): the client gets what the native program would use. It starts at `client.cfg`,
   follows its includes and serves the archives the `[SharedFile]` lines name, with their priorities, plus the archives listed inside a mounted `.toc`.
   Any server's archives work; no name is required. Upper and lower case in names do not matter. Like the native program, it skips a search line whose
@@ -201,7 +201,11 @@ The profile is synced out on exit and on `pagehide`.
   open), `altered` (differ from the pins), `serverTable` (no server archive has the table without which this client stops). The page says the first
   two while the game runs, and all of them if it stops.
 - Still not accepted: paths outside the game folder in settings files, network paths (`\\\\server\\...`), names with other characters than `a-z 0-9 _ . -`, archives of 2 GiB or more, more than
-  512 archives, settings files over 1 MiB. Loose files next to the archives, which the native program reads, are not served.
+  512 archives, settings files over 1 MiB.
+- Separate game files in the folder (`texture/x.dds`) win over every archive, as in the native program. The manifest lists them in `playerFiles`: names
+  in subfolders with a file type the game's own archives hold, at most 3,584, never from `profiles/` or `screenshots/`. Folders of `searchPath` lines
+  count too if they are in the game folder and no archive has a higher priority. `looseMore` in `X-SWG-Game-Files` counts what did not fit.
+  `loose.json` is not used then.
 - Catalog admission mirrors the archive adapter. Only rows for the chosen edition are included: `historical` = stock only (excluding `source` and `hd` rows);
   `hd` adds `source` (when present in the install and pinned) and `hd` rows; the GameFiles `historical`/`hd` choice maps directly. Server and seasonal `source` archives are not part of the clean HD packs: without `swgsource_3.0.tre`, SWG Source servers are missing server-specific strings, objects, and datatables (which come from that server's own files); without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar). Each file must exist with the pinned size,
   and its pinned head (whole TOCs, TRE headers) and optional index block must match SHA-256. Each Range read checks

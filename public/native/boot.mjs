@@ -56,6 +56,17 @@ function validateLoose(rows, edition) {
   }
   return rows;
 }
+// The player's own separate game files (lib/player-archives.js LOOSE_NAME).
+const PLAYER_FILE_RE = /^(?:[a-z0-9_-][a-z0-9_.-]*\/)+[a-z0-9_-][a-z0-9_.-]*\.(?:iff|dds|msh|sht|mgn|stf|ans|wav|snd|lod|cdf|apt|flr|lmg|sat|prt|cef|spr|psh|qst|vsh|eft|pal|mp3|tga|pob|inc|skt|ilf|lat|cmp|sfp|swh|trn|lay|ltn|ssa|lsb|pst|ffe|pln|mkr|ws|ash|trt|ui)$/;
+function validatePlayerFiles(rows, edition) {
+  if (rows === undefined) return [];
+  if (edition === 'historical' || !Array.isArray(rows) || !rows.length || rows.length > 3584) throw Error('invalid game file list');
+  for (const { name, bytes } of rows)
+    if (typeof name !== 'string' || name.length >= 260 || name.includes('..') || !Number.isInteger(bytes) || bytes < 1 || bytes > 2147483647 ||
+        (fixedLooseSizes.has(name) ? bytes !== fixedLooseSizes.get(name) && !looseProgramAltSizes.get(name)?.includes(bytes) : !PLAYER_FILE_RE.test(name)))
+      throw Error('invalid game file');
+  return rows;
+}
 const ARCHIVE_NAME_RE = /^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre|toc)$/;
 const HEX32_RE = /^[0-9a-f]{32}$/;
 const PROFILE_NS_HD_RE = /^swg-v1-hd-[0-9a-f]{12}$/;
@@ -82,7 +93,7 @@ export function bindArchives(m, catalog, onTelemetry) {
       mounts.push({ name, priority });
     }
   }
-  const loose = validateLoose(catalog.loose, catalog.edition);
+  const loose = [...validateLoose(catalog.loose, catalog.edition), ...validatePlayerFiles(catalog.playerFiles, catalog.edition)];
   for (const { name, id } of loose) {
     if (typeof id !== 'string' || !HEX32_RE.test(id) || paths.has(name) || ids.has(id))
       throw Error('invalid loose resource identity');
@@ -751,6 +762,7 @@ function gameFileNotes(headers) {
   const clash = names(notes?.clash), skipped = names(notes?.skipped), altered = names(notes?.altered);
   if (clash.length) start.push(`Your game folder has files whose names differ only in upper and lower case: ${list(clash)}. Only one of each is used; remove the other.`);
   if (skipped.length) start.push(`Your settings files name files this page cannot use: ${list(skipped)}. The game starts without them.`);
+  if (Number.isInteger(notes?.looseMore)) start.push(`Your game folder has more separate game files than this page can use. ${notes.looseMore} of them are left out.`);
   if (notes?.serverTable === 'datatables/commodity/advanced_search_attribute.iff')
     stop.push('None of your server archives has ' + notes.serverTable + '. The usual one with it is swgsource_3.0.tre.');
   if (altered.length) stop.push('Your game files differ from the ones this client was tested with: ' + list(altered, Number.isInteger(notes.of) ? notes.of : altered.length) + '.');

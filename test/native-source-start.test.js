@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { gateway } from '../server.js';
 import { SERVER_TABLE } from '../lib/player-archives.js';
 import { GameFiles, listFolders } from '../lib/game-files.js';
-import { attachUserProfile, checkLaunch, launchText } from '../public/native/boot.mjs';
+import { attachUserProfile, bindArchives, checkLaunch, launchText } from '../public/native/boot.mjs';
 
 const { blockedServerText, fatalLine, stopReason, watchBlockedServer } = launchText;
 
@@ -222,6 +222,56 @@ test('linked archives and settings files are used; a link to nothing is an absen
 });
 
 const files = (t, root) => { const g = new GameFiles({ file: join(root, 'settings.json'), client: '', native: true }); t.after(() => g.close()); return g; };
+
+const put = (folder, list) => { for (const [name, data] of Object.entries(list)) { mkdirSync(join(folder, name, '..'), { recursive: true }); writeFileSync(join(folder, name), data); } };
+
+test('separate game files in the folder are used, and nothing else in it is', async t => {
+  let folder;
+  const get = await start(t, usual(), { change: (dir, root) => {
+    folder = dir;
+    put(dir, { 'Texture/My_Wall.DDS': 'wall', 'object/a/b.iff': 'object', 'ui/ui_root.ui': 'ui', 'notes/private.txt': 'x', 'texture/tool.exe': 'x', 'texture/two words.dds': 'x',
+      'profiles/name/galaxy/a.iff': 'x', 'screenshots/a.tga': 'x', 'top.iff': 'x', 'shaders_nextgen/gl07_parity/ssao_fast_ps30.cso': 'x' });
+    put(root, { 'elsewhere/hum.wav': 'hum' });
+    symlinkSync(join(root, 'elsewhere'), join(dir, 'sample'));
+    symlinkSync(dir, join(dir, 'again'));
+  } });
+  const { body, notes } = await get.launch();
+  assert.deepEqual(Object.fromEntries(body.playerFiles.map(f => [f.name, f.bytes])), { 'texture/my_wall.dds': 4, 'object/a/b.iff': 6, 'ui/ui_root.ui': 2, 'sample/hum.wav': 3 });
+  assert.equal(notes, null);
+  const { id } = body.playerFiles.find(f => f.name === 'texture/my_wall.dds');
+  const read = () => fetch(get.origin + '/native/archive/' + id, { headers: { Origin: get.origin, 'Sec-Fetch-Site': 'same-origin', 'X-SWG-Archive': 'range-v1', Range: 'bytes=0-3' } });
+  assert.equal(await (await read()).text(), 'wall');
+
+  const added = [], memory = new Uint8Array(4096), text = at => Buffer.from(memory.subarray(at, memory.indexOf(0, at))).toString();
+  bindArchives({ HEAPU8: memory, _malloc: () => 8, _free() {}, _swg_archive_count: () => 0, _swg_archive_seal: () => added.length,
+    _swg_archive_add: name => added.push(text(name)) && 1 }, body);
+  assert.ok(added.includes('texture/my_wall.dds') && added.includes('sku0_client.toc'));
+
+  writeFileSync(join(folder, 'Texture/My_Wall.DDS'), 'new wall');
+  assert.equal((await get.launch()).body.playerFiles.find(f => f.name === 'texture/my_wall.dds').bytes, 8);
+});
+
+test('folders of searchPath lines are used like the game folder', async t => {
+  const files = usual();
+  files['client.cfg'] = mounts(['searchTree_00_8=' + USUAL, 'searchPath_00_20=Override', 'searchPath_00_3=low', 'searchPath_00_9=not_there', 'searchPath_00_19=../outside']);
+  const get = await start(t, files, { change: (dir, root) => {
+    put(dir, { 'override/texture/a.dds': 'over', 'texture/a.dds': 'own', 'override/texture/b.dds': 'b', 'low/texture/c.dds': 'c' });
+    put(root, { 'outside/texture/d.dds': 'd' });
+  } });
+  const { body, notes } = await get.launch();
+  const at = Object.fromEntries(body.playerFiles.map(f => [f.name, f.bytes]));
+  assert.equal(at['texture/a.dds'], 3);
+  assert.equal(at['texture/b.dds'], 1);
+  assert.ok(!at['texture/c.dds'] && !at['texture/d.dds']);
+  assert.deepEqual(notes.skipped.sort(), ['../outside', 'low']);
+});
+
+test('more separate game files than the client can hold', async t => {
+  const get = await start(t, usual(), { change: dir => put(dir, Object.fromEntries(Array.from({ length: 3590 }, (_, i) => [`texture/t${i}.dds`, 'x']))) });
+  const { body, notes } = await get.launch();
+  assert.equal(body.playerFiles.length, 3584);
+  assert.equal(notes.looseMore, 6);
+});
 
 test('with the native client, any folder it can start from is accepted, also through a link', async t => {
   const plain = { [USUAL]: tre([SERVER_TABLE]), 'client.cfg': mounts(['searchTree_00_8=' + USUAL, 'searchTree_00_9=optional.tre']) };
