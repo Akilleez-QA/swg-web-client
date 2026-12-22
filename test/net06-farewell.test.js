@@ -69,6 +69,7 @@ async function openWs(t, port) {
     sock, got,
     send: (ip, p, payload) => sock.write(datagram(ip, p, payload)),
     farewell: (ip, p, payload) => sock.write(farewell(ip, p, payload)),
+    resume: id => sock.write(datagram('0.0.0.0', 0, 'SWG-RESUME/1 ' + id)),   // NET-03 page socket id
     closeFrame: () => sock.write(masked(8, Buffer.from([0x03, 0xe9]))),   // 1001 going away (tab closed)
     crash: () => sock.destroy(),                                          // no close frame
   };
@@ -76,7 +77,7 @@ async function openWs(t, port) {
 // A UDP "login server" that answers and records everything it receives with the source port.
 async function setup(t) {
   const srv = createSocket('udp4');
-  srv.bind(0, '127.0.0.2');
+  srv.bind(0, '127.0.0.1');
   await once(srv, 'listening');
   const seen = [];
   srv.on('message', (m, r) => {
@@ -84,26 +85,28 @@ async function setup(t) {
     srv.send(Buffer.concat([Buffer.from('ok:'), m]), r.port, r.address);
   });
   const server = createServer();
-  const relay = attachUdpRelay(server, { allow: ip => ip === '127.0.0.2' });
+  const relay = attachUdpRelay(server, { allow: ip => ip === '127.0.0.1' });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { relay.close(); server.close(); srv.close(); });
   const port = srv.address().port;
-  const connectPage = async () => {
+  const connectPage = async (id = randomBytes(16).toString('hex')) => {
     const ws = await openWs(t, server.address().port);
-    ws.send('127.0.0.2', port, 'hello');
+    ws.resume(id);
+    ws.id = id;
+    ws.send('127.0.0.1', port, 'hello');
     await waitFor(() => ws.got.includes('ok:hello'));
     return ws;
   };
   const terms = () => seen.filter(s => s.text === 'TERM');
   const portOf = text => seen.find(s => s.text === text)?.from;
-  return { relay, port, connectPage, seen, terms, portOf };
+  return { relay, port, connectPage, seen, terms, portOf, serverPort: async () => server.address().port };
 }
 
 test('tab closed or reloaded (close frame): the Terminate leaves at once from the connection\'s own port', async t => {
   const env = await setup(t);
   const ws = await env.connectPage();
-  ws.farewell('127.0.0.2', env.port, 'TERM');
+  ws.farewell('127.0.0.1', env.port, 'TERM');
   await sleep(30);
   const t0 = Date.now();
   ws.closeFrame();
@@ -118,7 +121,7 @@ test('tab closed or reloaded (close frame): the Terminate leaves at once from th
 test('crash or lost connection (no close frame): the Terminate follows after the short grace', async t => {
   const env = await setup(t);
   const ws = await env.connectPage();
-  ws.farewell('127.0.0.2', env.port, 'TERM');
+  ws.farewell('127.0.0.1', env.port, 'TERM');
   await sleep(30);
   const t0 = Date.now();
   ws.crash();
@@ -132,12 +135,12 @@ test('crash or lost connection (no close frame): the Terminate follows after the
 test('the same connection comes back within the grace: nothing is sent', async t => {
   const env = await setup(t);
   const first = await env.connectPage();
-  first.farewell('127.0.0.2', env.port, 'TERM');
+  first.farewell('127.0.0.1', env.port, 'TERM');
   await sleep(30);
   first.crash();
   await sleep(200);
-  const again = await env.connectPage();
-  again.farewell('127.0.0.2', env.port, 'TERM');   // the shim repeats it on reopen
+  const again = await env.connectPage(first.id);
+  again.farewell('127.0.0.1', env.port, 'TERM');   // the shim repeats it on reopen
   await sleep(2500);
   assert.equal(env.terms().length, 0);
   assert.equal(env.relay.farewellStats().resumed, 1);
@@ -149,15 +152,15 @@ test('the same connection comes back within the grace: nothing is sent', async t
 test('no farewell is owed after the client ended the connection itself, or withdrew it', async t => {
   const env = await setup(t);
   const ws = await env.connectPage();
-  ws.farewell('127.0.0.2', env.port, 'TERM');
-  ws.send('127.0.0.2', env.port, 'TERM');   // the client's own Terminate
+  ws.farewell('127.0.0.1', env.port, 'TERM');
+  ws.send('127.0.0.1', env.port, 'TERM');   // the client's own Terminate
   await waitFor(() => env.terms().length === 1);
   ws.closeFrame();
   await sleep(300);
   assert.equal(env.terms().length, 1, 'not sent twice');
   const ws2 = await env.connectPage();
-  ws2.farewell('127.0.0.2', env.port, 'TERM');
-  ws2.farewell('127.0.0.2', env.port, '');   // withdrawn (silent disconnect, timeout)
+  ws2.farewell('127.0.0.1', env.port, 'TERM');
+  ws2.farewell('127.0.0.1', env.port, '');   // withdrawn (silent disconnect, timeout)
   await sleep(30);
   ws2.closeFrame();
   await sleep(300);
@@ -179,4 +182,36 @@ test('without a farewell (older client) nothing changes, and refused addresses a
   assert.equal(env.terms().length, 0);
   assert.deepEqual(Object.keys(env.relay.stats()).sort(),
     ['activeSessions', 'bytesIn', 'bytesOut', 'droppedPackets', 'packetsIn', 'packetsOut', 'rejectedOrigins']);
+});
+
+test('SHARED 3c: the same page socket reopens but registers nothing yet (idle client): its session is not ended', async t => {
+  const env = await setup(t);
+  const first = await env.connectPage();
+  first.farewell('127.0.0.1', env.port, 'TERM');
+  await sleep(30);
+  first.crash();
+  await sleep(200);
+  const again = await openWs(t, await env.serverPort());
+  again.resume(first.id);                           // reopen names the same page socket, nothing else sent
+  await sleep(2500);
+  assert.equal(env.terms().length, 0);
+});
+
+test('SHARED 6b: another tab holding identical bytes never suppresses a crashed tab\'s farewell', async t => {
+  const env = await setup(t);
+  const victim = await env.connectPage();
+  const other = await env.connectPage();
+  victim.farewell('127.0.0.1', env.port, 'TERM');
+  other.farewell('127.0.0.1', env.port, 'TERM');    // a copy of the same bytes in another live page
+  await sleep(30);
+  victim.crash();
+  await waitFor(() => env.terms().length === 1, 4000);
+  // A third page that registers the same bytes after a crash does not cancel it either.
+  const v2 = await env.connectPage();
+  v2.farewell('127.0.0.1', env.port, 'TERM2');
+  await sleep(30);
+  v2.crash();
+  await sleep(100);
+  other.farewell('127.0.0.1', env.port, 'TERM2');
+  await waitFor(() => env.terms().length === 1 && env.seen.some(x => x.text === 'TERM2'), 4000);
 });
