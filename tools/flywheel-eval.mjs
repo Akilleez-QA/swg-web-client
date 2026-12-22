@@ -575,8 +575,8 @@ async function runGateNativeProbe() {
     const first = overlay && await readFirst(overlay);
     checks.overlayRange = first?.status === 206 && first.body.equals(detail.subarray(0, 1));
 
-    // Switch editions in the same gateway, including the return trip. Neither
-    // the previous profile nor its opaque file handles may follow the switch.
+    // Switch editions in the same gateway, including the return trip. The previous profile
+    // does not follow the switch; opaque file handles stay valid while their files are unchanged.
     edition = 'historical';
     const readConfig = async () => JSON.parse((await httpGet(port, '/native/config.json')).body);
     const stock = await readConfig();
@@ -587,7 +587,8 @@ async function runGateNativeProbe() {
     const stockMan = JSON.parse((await manifest(stock)).body);
     checks.stockOnly = stockMan.edition === 'historical' && !stockMan.loose &&
       stockMan.files.length === 1 && stockMan.files[0].name === 'sku0_client.toc';
-    checks.retiredOverlay = !!overlay && (await readFirst(overlay)).status === 404;
+    // R2-FILES-08: a running HD client keeps its unchanged overlay after another tab switches.
+    checks.retiredOverlay = !!overlay && (await readFirst(overlay)).status === 206;
     const mounts = await cfgRead(stock, 'historical.cfg');
     checks.stockMounts = mounts.status === 200 && mounts.body.toString() ===
       '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0_client.toc\n';
@@ -599,7 +600,7 @@ async function runGateNativeProbe() {
     checks.hdRestored = again.profileNamespace === cfg.profileNamespace && again.bootId !== cfg.bootId &&
       (await manifest(stock)).status === 409 && (await cfgRead(again, 'nextgen.cfg')).status === 200 &&
       restored.loose?.length === 4 && restored.files.some(file => file.name === 'detail.tre' && file.id !== overlay?.id) &&
-      (await readFirst(stockMan.files[0])).status === 404;
+      (await readFirst(stockMan.files[0])).status === 206;
 
     const ok = Object.values(checks).every(Boolean);
     return { ok, checks };

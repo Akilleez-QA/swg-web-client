@@ -235,8 +235,8 @@ test('the catalog follows the edition and refuses a changed install', async t =>
   state.edition = 'historical';
   const historical = await (await archive('manifest')).json();
   assert.equal(historical.files.length, 2);
-  // Old ids die with the old catalog.
-  assert.equal((await archive(hd.files[1].id, { Range: 'bytes=0-1' })).status, 404);
+  // R2-FILES-08: a running HD client keeps reading its unchanged files after another tab switches.
+  assert.equal((await archive(hd.files[1].id, { Range: 'bytes=0-1' })).status, 206);
   const id = historical.files[1].id;
   writeFileSync(join(f.game, 'data_test_00.tre'), Buffer.alloc(f.tre.length));
   assert.equal((await archive(id, { Range: 'bytes=0-1' })).status, 409);
@@ -426,7 +426,8 @@ test('HD loose resources use opaque ranges with the native priority and edition 
   const hist = await (await archive('manifest')).json();
   assert.equal(hist.files.length, 2);
   assert.equal(hist.loose, undefined);
-  assert.equal((await archive(row.id, testRange)).status, 404);
+  // R2-FILES-08: the HD client that holds this id keeps its edition's unchanged file.
+  assert.equal((await archive(row.id, testRange)).status, 206);
   state.edition = 'hd';
   const other = await (await archive('manifest')).json();
   assert.notEqual(other.loose.at(-1).id, row.id);
@@ -508,7 +509,8 @@ test('HD native reads its 24-byte lights file, material and audio tables, and se
   assert.deepEqual(added.slice(catalog.files.length), rows.map(r => [r.name, r.bytes]));
   state.edition = 'historical';
   assert.equal((await (await archive('manifest')).json()).loose, undefined);
-  assert.equal((await archive(picked.id, { Range: 'bytes=0-23' })).status, 404);
+  // R2-FILES-08: the running HD client keeps its unchanged loose file.
+  assert.equal((await archive(picked.id, { Range: 'bytes=0-23' })).status, 206);
 });
 
 test('HD resource selection rejects machine state, arbitrary root files and extension or size mismatches', async t => {

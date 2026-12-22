@@ -10,7 +10,7 @@ import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
 import { attachUdpRelay, parseRelayAllowList, relayPolicy } from './lib/udp-relay.js';
-import { DEFAULT_NATIVE_PRESENT, createNativeApp, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
+import { DEFAULT_NATIVE_PRESENT, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { previewScene } from './lib/scene.js';
 import { loadEditionSurveys,studyFor } from './lib/rori-editions.js';
@@ -723,6 +723,9 @@ if (isMain) {
   const native = nativeApp ? {
     appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
     artworkUrl: process.env.SWG_NATIVE_ARTWORK_URL,
+    // R2-FILES-08: archive ids stay valid across gateway restarts while their files are unchanged.
+    archiveIdSecret: loadArchiveIdSecret(process.env.SWG_NATIVE_ID_KEY ||
+      fileURLToPath(new URL('./runtime/native-archive-id.key', import.meta.url))),
   } : undefined;
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {
