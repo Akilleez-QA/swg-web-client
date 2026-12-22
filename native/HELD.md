@@ -48,7 +48,7 @@ Proprietary or unlicensed vendor SDKs are not published; see README.md "Third-pa
 - `external/3rd/application/UiFontBuilder`
 - `external/3rd/application/UnicodeTester`
 
-## Files held (741)
+## Files held (740)
 
 | Path | Why held |
 |---|---|
@@ -528,7 +528,6 @@ Proprietary or unlicensed vendor SDKs are not published; see README.md "Third-pa
 | `source/engine/client/library/clientTerrain/src/shared/appearance/ClientProceduralTerrainAppearance.cpp` | undecided QA control |
 | `source/engine/client/library/clientTerrain/src/shared/appearance/GroundEnvironment.cpp` | undecided QA control |
 | `source/engine/client/library/clientTerrain/src/shared/flora/ClientDynamicRadialFloraManager.cpp` | undecided QA control |
-| `source/engine/client/library/clientTerrain/src/shared/flora/ClientStaticRadialFloraManager.cpp` | undecided QA control |
 | `source/engine/shared/application/AddressToLine/DbgHelp.Lib` | asset/data/binary type .lib |
 | `source/engine/shared/application/CoreWeaponExporterTool/build/win32/VTune/WeaponExporterTool.vpj` | binary content |
 | `source/engine/shared/application/hash_plugin/hash_plugin.aps` | binary content |
