@@ -146,14 +146,14 @@ test('Degenerate spheres and points: negative/zero/huge radius, NaN, and ±Infin
   assert.equal(testSphereFrustum(planes, 1e6, -1e6, -1e6, 1e9), CULL_INTERSECT);
   assert.equal(testSphereFrustum(planes, 0, 0, -10, Infinity), CULL_INTERSECT);
   assert.equal(testSphereFrustum(planes, 1e30, 0, 0, Infinity), CULL_INTERSECT);
-  assert.equal(testSphereFrustum(planes, 0, 0, -10, -Infinity), CULL_INSIDE);
+  assert.equal(testSphereFrustum(planes, 0, 0, -10, -Infinity), CULL_INTERSECT);
 
-  // NaN center or NaN radius never falsely culls (NaN comparisons evaluate false -> CULL_INSIDE).
-  assert.equal(testSphereFrustum(planes, NaN, 0, -10, 1), CULL_INSIDE);
-  assert.equal(testSphereFrustum(planes, 0, NaN, -10, 1), CULL_INSIDE);
-  assert.equal(testSphereFrustum(planes, 0, 0, NaN, 1), CULL_INSIDE);
-  assert.equal(testSphereFrustum(planes, 0, 0, -10, NaN), CULL_INSIDE);
-  assert.equal(testSphereFrustum(planes, NaN, NaN, NaN, NaN), CULL_INSIDE);
+  // NaN center or NaN radius never falsely culls and never claims CULL_INSIDE (returns CULL_INTERSECT).
+  assert.equal(testSphereFrustum(planes, NaN, 0, -10, 1), CULL_INTERSECT);
+  assert.equal(testSphereFrustum(planes, 0, NaN, -10, 1), CULL_INTERSECT);
+  assert.equal(testSphereFrustum(planes, 0, 0, NaN, 1), CULL_INTERSECT);
+  assert.equal(testSphereFrustum(planes, 0, 0, -10, NaN), CULL_INTERSECT);
+  assert.equal(testSphereFrustum(planes, NaN, NaN, NaN, NaN), CULL_INTERSECT);
 
   // ±Infinity centers along a non-zero normal axis return CULL_OUTSIDE on the violated plane.
   assert.equal(testSphereFrustum(planes, Infinity, 0, -10, 1), CULL_OUTSIDE);
@@ -181,9 +181,8 @@ test('Degenerate AABBs: zero-volume, huge, inverted (min > max), NaN, and ±Infi
 
   // Huge and infinite encompassing AABBs never falsely cull without throwing.
   assert.equal(testAabbFrustum(planes, -1e9, -1e9, -1e9, 1e9, 1e9, 1e9), CULL_INTERSECT);
-  // Document ortho-plane 0 * Infinity = NaN behavior: NaN < tol is false on every plane,
-  // so an all-infinite box evaluates to CULL_INSIDE (still conservatively kept, never culled).
-  assert.equal(testAabbFrustum(planes, -Infinity, -Infinity, -Infinity, Infinity, Infinity, Infinity), CULL_INSIDE);
+  // Non-finite ortho-plane products (0 * Infinity = NaN) never claim CULL_INSIDE -> CULL_INTERSECT.
+  assert.equal(testAabbFrustum(planes, -Infinity, -Infinity, -Infinity, Infinity, Infinity, Infinity), CULL_INTERSECT);
   assert.equal(testAabbFrustum(planes, 1e9, 1e9, 1e9, 2e9, 2e9, 2e9), CULL_OUTSIDE);
   assert.equal(testAabbFrustum(planes, Infinity, 0, -10, Infinity, 1, -9), CULL_OUTSIDE);
   assert.equal(testAabbFrustum(planes, -Infinity, -1, -10, -Infinity, 1, -9), CULL_OUTSIDE);
@@ -197,13 +196,11 @@ test('Degenerate AABBs: zero-volume, huge, inverted (min > max), NaN, and ±Infi
   //   selects minX=12 (< -tol), producing CULL_OUTSIDE even though center is at x=10.
   assert.equal(testAabbFrustum(planes, 12, -1, -12, 8, 1, -8), CULL_OUTSIDE);
 
-  // All-NaN AABB stays conservative (CULL_INSIDE, never throws).
-  assert.equal(testAabbFrustum(planes, NaN, NaN, NaN, NaN, NaN, NaN), CULL_INSIDE);
+  // All-NaN AABB stays conservative (CULL_INTERSECT, never CULL_INSIDE, never throws).
+  assert.equal(testAabbFrustum(planes, NaN, NaN, NaN, NaN, NaN, NaN), CULL_INTERSECT);
 
-  // Mixed finite/NaN AABB: document asymmetric p/n selection on axis-aligned plane normals.
-  // For PLANE_LEFT (nx=+1), p selects maxX (NaN -> skipped) and q selects minX (-5 -> inside).
-  // For PLANE_RIGHT (nx=-1), p selects minX (-5 -> inside) and q selects maxX (NaN -> skipped).
-  assert.equal(testAabbFrustum(planes, -5, -1, -12, NaN, 1, -8), CULL_INSIDE);
+  // Mixed finite/NaN AABB: non-finite dot product forces CULL_INTERSECT instead of CULL_INSIDE.
+  assert.equal(testAabbFrustum(planes, -5, -1, -12, NaN, 1, -8), CULL_INTERSECT);
   // With finite minX=15 outside right plane, PLANE_RIGHT (nx=-1) picks minX=15 and culls.
   assert.equal(testAabbFrustum(planes, 15, -1, -12, NaN, 1, -8), CULL_OUTSIDE);
 });
@@ -261,9 +258,7 @@ test('Hi-Z projection and occlusion handle inverted, zero-volume, huge, NaN, and
   }
   assert.equal(testSphereHiZ(hiz, cam.viewProj, 0, 0, -25, NaN).occluded, false);
 
-  // ±Infinity bounds never throw. Document exact behavior for [0,0,-Infinity]..[1,1,-20]:
-  // w = +Infinity yields ndcZ = NaN, which is not caught by (ndcZ < -1.0) and is skipped by
-  // (depth < nearestDepth), so nearestDepth comes solely from the finite z=-20 corners (behind wall).
+  // ±Infinity bounds never throw and never falsely occlude (non-finite ndcZ returns behindNear).
   const nonOccludingInfCases = [
     [-Infinity, -1, -25, Infinity, 1, -20],
     [0, 0, Infinity, 1, 1, Infinity],
@@ -274,7 +269,8 @@ test('Hi-Z projection and occlusion handle inverted, zero-volume, huge, NaN, and
     assert.equal(res.occluded, false);
   }
   const infZBehindWall = testAabbHiZ(hiz, cam.viewProj, 0, 0, -Infinity, 1, 1, -20);
-  assert.equal(infZBehindWall.occluded, true);
+  assert.equal(infZBehindWall.occluded, false);
+  assert.equal(infZBehindWall.reason, 'behind-near');
   assert.equal(testSphereHiZ(hiz, cam.viewProj, 0, 0, -25, Infinity).occluded, false);
   assert.equal(testSphereHiZ(hiz, cam.viewProj, 0, 0, -Infinity, 1).occluded, false);
   assert.equal(testSphereHiZ(hiz, cam.viewProj, Infinity, 0, -25, 1).occluded, false);

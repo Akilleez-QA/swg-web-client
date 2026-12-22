@@ -177,7 +177,7 @@ describe('FILES-06 lib/native-cfg-includes.js', () => {
 
         writeCfg(root, 'real.cfg', 'ok=1\n');
         linkSync(join(root, 'real.cfg'), join(root, 'hard.cfg'));
-        mkdirSync(join(root, 'subdir'));
+        mkdirSync(join(root, 'subdir.cfg'));
         symlinkSync(join(outside, 'secret.cfg'), join(root, 'sym-out.cfg'));
         symlinkSync(join(root, 'real.cfg'), join(root, 'sym-in.cfg'));
         symlinkSync(join(outside, 'dir'), join(root, 'sym-dir'));
@@ -194,7 +194,7 @@ describe('FILES-06 lib/native-cfg-includes.js', () => {
           '.include "sym-out.cfg"',
           '.include "sym-in.cfg"',
           '.include "sym-dir/in.cfg"',
-          '.include "subdir"',
+          '.include "subdir.cfg"',
           '.include "hard.cfg"',
           ...(hasFifo ? ['.include "pipe.cfg"'] : []),
         ];
@@ -209,7 +209,7 @@ describe('FILES-06 lib/native-cfg-includes.js', () => {
             ['sym-out.cfg', 'symlink'],
             ['sym-in.cfg', 'symlink'],
             ['sym-dir/in.cfg', 'symlink'],
-            ['subdir', 'directory'],
+            ['subdir.cfg', 'directory'],
             ['hard.cfg', 'hardlink'],
             ...(hasFifo ? [['pipe.cfg', 'fifo']] : []),
           ],

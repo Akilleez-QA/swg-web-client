@@ -215,7 +215,7 @@ test('prototype-pollution resistance across raw JSON keys, inherited properties,
   assert.deepEqual(inhRes.errors, []);
   assert.deepEqual(inhRes.warnings, []);
 
-  // Inherited passDef fields are still read via property lookup (locked behavior)
+  // Inherited passDef fields are ignored via ownProp() (prototype-pollution hardened)
   const protoPass = Object.create({
     id: 'InheritedPassId',
     inputs: { 0: 'mat_slot_0' },
@@ -223,7 +223,7 @@ test('prototype-pollution resistance across raw JSON keys, inherited properties,
   });
   const protoRes = validatePassBindings(protoPass);
   assert.equal(protoRes.ok, true);
-  assert.equal(protoRes.passId, 'InheritedPassId');
+  assert.equal(protoRes.passId, null);
 
   // Fully null-prototype graph objects and options validate cleanly
   const nullProtoInputs = Object.create(null);

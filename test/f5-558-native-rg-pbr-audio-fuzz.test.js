@@ -297,9 +297,8 @@ test('Object.prototype pollution cannot poison render-graph-slots, v3, or v4 opt
     shared_resource: 'proto_res',
   };
 
-  // render-graph-slots intentionally preserves inherited passDef fields (locked
-  // by native-render-graph-slots-edge.test.js), so verify options.strictReservedUbos
-  // pollution immunity separately from v3/v4 full-graph pollution immunity.
+  // Verify render-graph-slots ignores inherited strictReservedUbos option
+  // (including null-prototype options) separately from v3/v4 full-graph pollution immunity.
   withPollutedPrototype({ strictReservedUbos: true }, () => {
     const sRes = validatePassBindings({ ubos: [19] });
     assert.equal(sRes.ok, true);

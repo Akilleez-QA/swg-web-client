@@ -104,6 +104,10 @@ export const RENDER_GRAPH_PASSES = Object.freeze([
 
 const UINT_KEY_RE = /^\d+$/;
 
+function ownProp(obj, key) {
+  return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -168,9 +172,11 @@ export function validatePassBindings(passDef, options = {}) {
     };
   }
 
-  const passId = typeof passDef.id === 'string'
-    ? passDef.id
-    : (typeof passDef.name === 'string' ? passDef.name : null);
+  const rawId = ownProp(passDef, 'id');
+  const rawName = ownProp(passDef, 'name');
+  const passId = typeof rawId === 'string'
+    ? rawId
+    : (typeof rawName === 'string' ? rawName : null);
 
   /** @type {Map<number, { source: string, name: string | null, resource: string | null, samplerTypes: string[] | null }>} */
   const seenUnits = new Map();
@@ -263,11 +269,12 @@ export function validatePassBindings(passDef, options = {}) {
     seenUnits.set(unit, { source, name, resource: resource ?? null, samplerTypes });
   }
 
-  if (passDef.inputs !== undefined) {
-    if (!isPlainObject(passDef.inputs)) {
+  const passInputs = ownProp(passDef, 'inputs');
+  if (passInputs !== undefined) {
+    if (!isPlainObject(passInputs)) {
       errors.push({ code: 'invalid-field', field: 'inputs', message: 'passDef.inputs must be a plain object' });
     } else {
-      for (const [key, value] of Object.entries(passDef.inputs)) {
+      for (const [key, value] of Object.entries(passInputs)) {
         if (!UINT_KEY_RE.test(key)) {
           errors.push({
             code: 'texture-unit-out-of-range',
@@ -279,11 +286,15 @@ export function validatePassBindings(passDef, options = {}) {
         }
         const unit = Number(key);
         if (isPlainObject(value)) {
+          const vName = ownProp(value, 'name');
+          const vRes = ownProp(value, 'resource');
+          const vSampler = ownProp(value, 'samplerType');
+          const vGlsl = ownProp(value, 'glsl_type');
           checkTextureBinding(unit, {
             source: 'inputs',
-            name: typeof value.name === 'string' ? value.name : null,
-            resource: typeof value.resource === 'string' ? value.resource : null,
-            rawSamplerType: value.samplerType ?? value.glsl_type,
+            name: typeof vName === 'string' ? vName : null,
+            resource: typeof vRes === 'string' ? vRes : null,
+            rawSamplerType: vSampler ?? vGlsl,
           });
         } else {
           checkTextureBinding(unit, {
@@ -295,12 +306,13 @@ export function validatePassBindings(passDef, options = {}) {
     }
   }
 
-  if (passDef.textures !== undefined) {
-    if (!Array.isArray(passDef.textures)) {
+  const passTextures = ownProp(passDef, 'textures');
+  if (passTextures !== undefined) {
+    if (!Array.isArray(passTextures)) {
       errors.push({ code: 'invalid-field', field: 'textures', message: 'passDef.textures must be an array' });
     } else {
-      for (let i = 0; i < passDef.textures.length; i++) {
-        const entry = passDef.textures[i];
+      for (let i = 0; i < passTextures.length; i++) {
+        const entry = Object.hasOwn(passTextures, i) ? passTextures[i] : undefined;
         if (!isPlainObject(entry)) {
           errors.push({
             code: 'texture-unit-out-of-range',
@@ -310,22 +322,27 @@ export function validatePassBindings(passDef, options = {}) {
           });
           continue;
         }
-        checkTextureBinding(entry.unit, {
+        const eName = ownProp(entry, 'name');
+        const eRes = ownProp(entry, 'resource');
+        const eSampler = ownProp(entry, 'samplerType');
+        const eGlsl = ownProp(entry, 'glsl_type');
+        checkTextureBinding(ownProp(entry, 'unit'), {
           source: `textures[${i}]`,
-          name: typeof entry.name === 'string' ? entry.name : null,
-          resource: typeof entry.resource === 'string' ? entry.resource : null,
-          rawSamplerType: entry.samplerType ?? entry.glsl_type,
+          name: typeof eName === 'string' ? eName : null,
+          resource: typeof eRes === 'string' ? eRes : null,
+          rawSamplerType: eSampler ?? eGlsl,
         });
       }
     }
   }
 
-  if (passDef.samplers !== undefined) {
-    if (!Array.isArray(passDef.samplers)) {
+  const passSamplers = ownProp(passDef, 'samplers');
+  if (passSamplers !== undefined) {
+    if (!Array.isArray(passSamplers)) {
       errors.push({ code: 'invalid-field', field: 'samplers', message: 'passDef.samplers must be an array' });
     } else {
-      for (let i = 0; i < passDef.samplers.length; i++) {
-        const entry = passDef.samplers[i];
+      for (let i = 0; i < passSamplers.length; i++) {
+        const entry = Object.hasOwn(passSamplers, i) ? passSamplers[i] : undefined;
         if (!isPlainObject(entry)) {
           errors.push({
             code: 'texture-unit-out-of-range',
@@ -335,32 +352,41 @@ export function validatePassBindings(passDef, options = {}) {
           });
           continue;
         }
-        const unit = entry.unit !== undefined ? entry.unit : entry.composite_unit;
+        const eUnit = ownProp(entry, 'unit');
+        const unit = eUnit !== undefined ? eUnit : ownProp(entry, 'composite_unit');
+        const eName = ownProp(entry, 'name');
+        const eRes = ownProp(entry, 'resource');
+        const eSharedRes = ownProp(entry, 'shared_resource');
+        const eSampler = ownProp(entry, 'samplerType');
+        const eGlsl = ownProp(entry, 'glsl_type');
         checkTextureBinding(unit, {
           source: `samplers[${i}]`,
-          name: typeof entry.name === 'string' ? entry.name : null,
-          resource: typeof entry.resource === 'string'
-            ? entry.resource
-            : (typeof entry.shared_resource === 'string' ? entry.shared_resource : null),
-          rawSamplerType: entry.samplerType ?? entry.glsl_type,
+          name: typeof eName === 'string' ? eName : null,
+          resource: typeof eRes === 'string'
+            ? eRes
+            : (typeof eSharedRes === 'string' ? eSharedRes : null),
+          rawSamplerType: eSampler ?? eGlsl,
         });
       }
     }
   }
 
-  if (passDef.ubos !== undefined) {
-    if (!Array.isArray(passDef.ubos)) {
+  const passUbos = ownProp(passDef, 'ubos');
+  if (passUbos !== undefined) {
+    if (!Array.isArray(passUbos)) {
       errors.push({ code: 'invalid-field', field: 'ubos', message: 'passDef.ubos must be an array' });
     } else {
       /** @type {Map<number, { source: string, blockName: string | null }>} */
       const seenUbos = new Map();
-      for (let i = 0; i < passDef.ubos.length; i++) {
-        const entry = passDef.ubos[i];
-        const binding = isPlainObject(entry) ? entry.binding : entry;
+      for (let i = 0; i < passUbos.length; i++) {
+        const entry = Object.hasOwn(passUbos, i) ? passUbos[i] : undefined;
+        const binding = isPlainObject(entry) ? ownProp(entry, 'binding') : entry;
+        const eBlockName = isPlainObject(entry) ? ownProp(entry, 'blockName') : undefined;
+        const eBlockSnake = isPlainObject(entry) ? ownProp(entry, 'block_name') : undefined;
         const blockName = isPlainObject(entry)
-          ? (typeof entry.blockName === 'string'
-            ? entry.blockName
-            : (typeof entry.block_name === 'string' ? entry.block_name : null))
+          ? (typeof eBlockName === 'string'
+            ? eBlockName
+            : (typeof eBlockSnake === 'string' ? eBlockSnake : null))
           : null;
         const source = `ubos[${i}]`;
 

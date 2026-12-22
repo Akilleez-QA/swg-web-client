@@ -357,8 +357,9 @@ export function planeSignedDistance(planes, planeIndex, x, y, z) {
  * Returns CULL_OUTSIDE (0), CULL_INTERSECT (1), or CULL_INSIDE (2).
  */
 export function testSphereFrustum(planes, cx, cy, cz, radius, epsilon = DEFAULT_PLANE_EPSILON) {
+  const radiusFinite = Number.isFinite(radius);
   if (radius < 0) radius = 0;
-  let allInside = true;
+  let allInside = radiusFinite;
   for (let i = 0; i < 6; i++) {
     const o = i * 4;
     const nx = planes[o];
@@ -367,6 +368,9 @@ export function testSphereFrustum(planes, cx, cy, cz, radius, epsilon = DEFAULT_
     const d = planes[o + 3];
     const dist = nx * cx + ny * cy + nz * cz + d;
     const tol = epsilon * (1.0 + Math.abs(d));
+    if (!Number.isFinite(dist)) {
+      allInside = false;
+    }
     if (dist < -radius - tol) {
       return CULL_OUTSIDE;
     }
@@ -401,7 +405,11 @@ export function testAabbFrustum(
     const py = ny >= 0 ? maxY : minY;
     const pz = nz >= 0 ? maxZ : minZ;
     const tol = epsilon * (1.0 + Math.abs(d));
-    if (nx * px + ny * py + nz * pz + d < -tol) {
+    const pDist = nx * px + ny * py + nz * pz + d;
+    if (!Number.isFinite(pDist)) {
+      allInside = false;
+    }
+    if (pDist < -tol) {
       return CULL_OUTSIDE;
     }
 
@@ -410,7 +418,8 @@ export function testAabbFrustum(
     const qx = nx >= 0 ? minX : maxX;
     const qy = ny >= 0 ? minY : maxY;
     const qz = nz >= 0 ? minZ : maxZ;
-    if (nx * qx + ny * qy + nz * qz + d < tol) {
+    const qDist = nx * qx + ny * qy + nz * qz + d;
+    if (!Number.isFinite(qDist) || qDist < tol) {
       allInside = false;
     }
   }
@@ -555,7 +564,7 @@ export class HiZPyramid {
    * using the selected mip level (sampling all texels touched by the rect for NPOT safety).
    */
   queryMaxDepth(minU, minV, maxU, maxV, levelOverride = -1) {
-    const clampUnit = (v, fallback) => (Number.isNaN(v) ? fallback : Math.max(0.0, Math.min(1.0, v)));
+    const clampUnit = (v, fallback) => (typeof v === 'number' && !Number.isNaN(v) ? Math.max(0.0, Math.min(1.0, v)) : fallback);
     let cMinU = clampUnit(minU, 0.0);
     let cMaxU = clampUnit(maxU, 1.0);
     let cMinV = clampUnit(minV, 0.0);
@@ -563,7 +572,7 @@ export class HiZPyramid {
     if (cMinU > cMaxU) { const t = cMinU; cMinU = cMaxU; cMaxU = t; }
     if (cMinV > cMaxV) { const t = cMinV; cMinV = cMaxV; cMaxV = t; }
 
-    let level = Number.isFinite(levelOverride) ? Math.trunc(levelOverride) : -1;
+    let level = typeof levelOverride === 'number' && Number.isFinite(levelOverride) ? Math.trunc(levelOverride) : -1;
     if (level < 0) {
       const spanPx = Math.max(
         (cMaxU - cMinU) * this.width,
@@ -573,6 +582,7 @@ export class HiZPyramid {
     } else {
       level = Math.max(0, Math.min(this.mips.length - 1, level));
     }
+    level = Number.isFinite(level) ? level : 0;
 
     const mip = this.mips[level];
     const w = mip.width;
@@ -656,7 +666,9 @@ export function projectAabbToScreenRect(
         const ndcZ = tmp[2] * invW;
         if (
           !Number.isFinite(invW) ||
-          (Number.isFinite(w) && (!Number.isFinite(ndcX) || !Number.isFinite(ndcY) || !Number.isFinite(ndcZ)))
+          !Number.isFinite(ndcX) ||
+          !Number.isFinite(ndcY) ||
+          !Number.isFinite(ndcZ)
         ) {
           return { valid: false, behindNear: true, offscreen: false };
         }
@@ -772,7 +784,9 @@ export function testDistanceCull(camPos, cx, cy, cz, radius, maxDistance) {
   const dy = cy - camPos[1];
   const dz = cz - camPos[2];
   const distSq = dx * dx + dy * dy + dz * dz;
-  const distCenter = Number.isFinite(distSq) ? Math.sqrt(distSq) : Math.hypot(dx, dy, dz);
+  const distCenter = (!Number.isFinite(distSq) || (distSq === 0 && (dx !== 0 || dy !== 0 || dz !== 0)))
+    ? Math.hypot(dx, dy, dz)
+    : Math.sqrt(distSq);
   const nearestDist = Math.max(0.0, distCenter - Math.max(0, radius));
   const culled = Number.isFinite(maxDistance) && maxDistance >= 0 && nearestDist > maxDistance;
   return { culled, distCenter, nearestDist, distSq };

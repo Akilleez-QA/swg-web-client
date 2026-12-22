@@ -519,49 +519,159 @@ function readRepeatableQuantifier(pattern, idx) {
   return -1;
 }
 
+function clampProfileScalars(profile, clampedFields) {
+  clampField(profile, 'roughness', PBR_ROUGHNESS_MIN, PBR_ROUGHNESS_MAX, clampedFields);
+  clampField(profile, 'metallic', 0.0, 1.0, clampedFields);
+  clampField(profile, 'F0', 0.0, 1.0, clampedFields);
+  clampField(profile, 'sss', 0.0, 1.0, clampedFields);
+  clampField(profile, 'coat', 0.0, 1.0, clampedFields);
+  clampField(profile, 'clearCoatRoughness', PBR_ROUGHNESS_MIN, PBR_ROUGHNESS_MAX, clampedFields);
+  clampField(profile, 'sheen', 0.0, 1.0, clampedFields);
+  clampField(profile, 'sheenRoughness', 0.05, 1.0, clampedFields);
+  clampField(profile, 'anisotropy', 0.0, 1.0, clampedFields);
+  clampField(profile, 'thinFilmWeight', 0.0, 1.0, clampedFields);
+  clampField(profile, 'emissiveScale', 0.0, EMISSIVE_SCALE_MAX, clampedFields);
+  clampField(profile, 'ior', 1.0, 4.0, clampedFields);
+  clampField(profile, 'thinFilmThicknessNm', 0.0, 2000.0, clampedFields);
+  clampField(profile, 'thinFilmIOR', 1.0, 4.0, clampedFields);
+  if (Array.isArray(profile.sss_radius_rgb)) {
+    let sssClamped = false;
+    profile.sss_radius_rgb = profile.sss_radius_rgb.map((v) => {
+      if (typeof v !== 'number' || Number.isNaN(v)) {
+        sssClamped = true;
+        return 0.0;
+      }
+      const c = clamp(v, 0.0, 10.0);
+      if (c !== v) sssClamped = true;
+      return c;
+    });
+    if (sssClamped) clampedFields.push('sss_radius_rgb');
+  }
+}
+
 function hasNestedQuantifier(pattern) {
-  const stack = [];
+  const stack = [{
+    hasQuantifier: false,
+    hasAlternation: false,
+    branchQuantifiers: 0,
+    maxBranchQuantifiers: 0,
+    prevRepeatableAtom: null,
+  }];
   let inClass = false;
+  let atomStart = -1;
+  let lastAtom = null;
+  let sawAtomSinceRepeatable = false;
+
+  const commitAtom = (atom) => {
+    const top = stack[stack.length - 1];
+    if (sawAtomSinceRepeatable) {
+      top.prevRepeatableAtom = null;
+    }
+    lastAtom = atom;
+    sawAtomSinceRepeatable = true;
+  };
+
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];
     if (ch === '\\') {
+      atomStart = i;
       i += 1;
+      commitAtom(i < pattern.length ? pattern.slice(atomStart, i + 1) : ch);
       continue;
     }
     if (inClass) {
-      if (ch === ']') inClass = false;
+      if (ch === ']') {
+        inClass = false;
+        commitAtom(pattern.slice(atomStart, i + 1));
+      }
       continue;
     }
     if (ch === '[') {
       inClass = true;
+      atomStart = i;
       continue;
     }
     if (ch === '(') {
-      stack.push({ hasQuantifier: false, hasAlternation: false });
+      stack.push({
+        hasQuantifier: false,
+        hasAlternation: false,
+        branchQuantifiers: 0,
+        maxBranchQuantifiers: 0,
+        prevRepeatableAtom: null,
+      });
+      lastAtom = null;
+      sawAtomSinceRepeatable = false;
       continue;
     }
     if (ch === '|') {
-      if (stack.length > 0) stack[stack.length - 1].hasAlternation = true;
+      const top = stack[stack.length - 1];
+      top.hasAlternation = true;
+      if (top.branchQuantifiers > top.maxBranchQuantifiers) {
+        top.maxBranchQuantifiers = top.branchQuantifiers;
+      }
+      top.branchQuantifiers = 0;
+      top.prevRepeatableAtom = null;
+      lastAtom = null;
+      sawAtomSinceRepeatable = false;
       continue;
     }
     if (ch === ')') {
-      const frame = stack.length > 0 ? stack.pop() : null;
+      const frame = stack.length > 1 ? stack.pop() : null;
+      const top = stack[stack.length - 1];
       const qEnd = readRepeatableQuantifier(pattern, i + 1);
       if (qEnd > 0) {
         if (frame && (frame.hasQuantifier || frame.hasAlternation)) return true;
-        if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+        top.hasQuantifier = true;
+        top.branchQuantifiers += 1;
+        if (top.branchQuantifiers >= 4) return true;
+        top.prevRepeatableAtom = null;
         i = qEnd - 1;
-      } else if (frame && stack.length > 0) {
-        if (frame.hasQuantifier) stack[stack.length - 1].hasQuantifier = true;
-        if (frame.hasAlternation) stack[stack.length - 1].hasAlternation = true;
+      } else if (frame) {
+        if (frame.hasQuantifier) top.hasQuantifier = true;
+        if (frame.hasAlternation) top.hasAlternation = true;
+        const groupQ = Math.max(frame.maxBranchQuantifiers, frame.branchQuantifiers);
+        top.branchQuantifiers += groupQ;
+        if (top.branchQuantifiers >= 4) return true;
+        top.prevRepeatableAtom = null;
       }
+      lastAtom = null;
+      sawAtomSinceRepeatable = false;
       continue;
     }
     const qEnd = readRepeatableQuantifier(pattern, i);
     if (qEnd > 0) {
-      if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+      const top = stack[stack.length - 1];
+      if (sawAtomSinceRepeatable && top.prevRepeatableAtom !== null) {
+        if (lastAtom === top.prevRepeatableAtom || lastAtom === '.' || top.prevRepeatableAtom === '.') {
+          return true;
+        }
+      }
+      top.hasQuantifier = true;
+      top.branchQuantifiers += 1;
+      if (top.branchQuantifiers >= 4) return true;
+      top.prevRepeatableAtom = lastAtom;
+      lastAtom = null;
+      sawAtomSinceRepeatable = false;
       i = qEnd - 1;
+      continue;
     }
+    if (ch === '^' || ch === '$') {
+      stack[stack.length - 1].prevRepeatableAtom = null;
+      lastAtom = null;
+      sawAtomSinceRepeatable = false;
+      continue;
+    }
+    if (ch === '?') {
+      // Non-repeatable '?' (optional or group prefix like '(?:') breaks strict atom equality
+      // only after a standalone atom; keep prevRepeatableAtom cleared when preceded by another atom.
+      if (sawAtomSinceRepeatable) {
+        stack[stack.length - 1].prevRepeatableAtom = null;
+        lastAtom = null;
+        sawAtomSinceRepeatable = false;
+      }
+      continue;
+    }
+    commitAtom(ch);
   }
   return false;
 }
@@ -675,10 +785,7 @@ export function createPbrProfileResolver(sidecar) {
   function resolveFamily(familyName) {
     const { key, profile } = getFamilyBase(familyName);
     const clampedFields = [];
-    clampField(profile, 'roughness', PBR_ROUGHNESS_MIN, PBR_ROUGHNESS_MAX, clampedFields);
-    clampField(profile, 'metallic', 0.0, 1.0, clampedFields);
-    clampField(profile, 'F0', 0.0, 1.0, clampedFields);
-    clampField(profile, 'coat', 0.0, 1.0, clampedFields);
+    clampProfileScalars(profile, clampedFields);
     const alphaState = resolveAlphaState(profile);
     const fresnelState = computeEffectiveF0(profile, null);
     const charClassId = Object.hasOwn(FAMILY_TO_CHAR_CLASS, key)
@@ -868,17 +975,7 @@ export function createPbrProfileResolver(sidecar) {
 
     // 6. Clamp all derived scalars after modifiers (fixes E5-46 Finding #6 overflows).
     const clampedFields = [];
-    clampField(profile, 'roughness', PBR_ROUGHNESS_MIN, PBR_ROUGHNESS_MAX, clampedFields);
-    clampField(profile, 'metallic', 0.0, 1.0, clampedFields);
-    clampField(profile, 'F0', 0.0, 1.0, clampedFields);
-    clampField(profile, 'sss', 0.0, 1.0, clampedFields);
-    clampField(profile, 'coat', 0.0, 1.0, clampedFields);
-    clampField(profile, 'clearCoatRoughness', PBR_ROUGHNESS_MIN, PBR_ROUGHNESS_MAX, clampedFields);
-    clampField(profile, 'sheen', 0.0, 1.0, clampedFields);
-    clampField(profile, 'sheenRoughness', 0.05, 1.0, clampedFields);
-    clampField(profile, 'anisotropy', 0.0, 1.0, clampedFields);
-    clampField(profile, 'thinFilmWeight', 0.0, 1.0, clampedFields);
-    clampField(profile, 'emissiveScale', 0.0, EMISSIVE_SCALE_MAX, clampedFields);
+    clampProfileScalars(profile, clampedFields);
 
     const alphaState = resolveAlphaState(profile);
     const fresnelState = computeEffectiveF0(profile, ownProp(opts, 'albedoLinear') ?? null);

@@ -250,7 +250,7 @@ test('mapEfxToWebAudio handles NaN, ±Infinity, negative, huge, and non-object i
   assert.equal(negGains.roomRolloffFactor, 0.0);
   assert.ok(Math.abs(negGains.lowpassHz - 800 * Math.pow(25, 0.001)) < 1e-9);
 
-  // Huge finite gains overflow rawTotalWet (1e308 + 1e308 = Infinity) while output buses stay clamped.
+  // Huge finite gains clamp rawTotalWet to finite Number.MAX_VALUE while output buses stay clamped.
   const huge = mapEfxToWebAudio(
     {
       reflectionsGain: 1e308,
@@ -266,7 +266,8 @@ test('mapEfxToWebAudio handles NaN, ±Infinity, negative, huge, and non-object i
     1.0
   );
   assertAudioMappedGainsFinite(huge, 'huge finite EFX');
-  assert.equal(huge.rawTotalWet, Infinity);
+  assert.equal(Number.isFinite(huge.rawTotalWet), true);
+  assert.equal(huge.rawTotalWet, Number.MAX_VALUE);
   assert.equal(huge.earlyGain, 1.0);
   assert.equal(huge.wetGain, 1.0);
   assert.equal(huge.dryGain, 0.65);
@@ -483,14 +484,14 @@ test('createFootstepResolver resists prototype-pollution keys and malformed maps
     surface: 'stone',
     matchedBy: 'fallback',
   });
-  // prefix_lookup own keys whose target is not an own surface class do not throw when checking excludes.
+  // prefix_lookup own keys whose target is not an own surface class fall back to fallback_surface.
   assert.deepEqual(guardedResolver.resolveTexture('evil_ctor_tile.dds'), {
-    surface: 'constructor',
-    matchedBy: 'prefix-fallback:evil_ctor_',
+    surface: 'stone',
+    matchedBy: 'fallback',
   });
   assert.deepEqual(guardedResolver.resolveTexture('evil_proto_tile.dds'), {
-    surface: '__proto__',
-    matchedBy: 'prefix-fallback:evil_proto_',
+    surface: 'stone',
+    matchedBy: 'fallback',
   });
 
   // Own "__proto__" key parsed from JSON in aliases/classes stays isolated from Object.prototype.
@@ -685,10 +686,10 @@ test('createPbrProfileResolver clamps extreme numeric fields, deltas, and priori
     assert.ok(base.clampedFields.includes(field), `missing ${field} in clampedFields`);
   }
 
-  // resolveFamily clamps only roughness, metallic, F0, coat (documented behavior).
+  // resolveFamily shares the full scalar clamp helper with resolve().
   const fam = resolver.resolveFamily('default_dielectric');
   assert.equal(fam.coat, 1.0);
-  assert.equal(fam.emissiveScale, 1e308);
+  assert.equal(fam.emissiveScale, EMISSIVE_SCALE_MAX);
 
   const pos = resolver.resolve('plain', { shaderTags: ['HUGE_POS'] });
   assert.equal(pos.roughness, PBR_ROUGHNESS_MAX);

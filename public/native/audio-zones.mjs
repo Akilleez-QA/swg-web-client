@@ -122,7 +122,10 @@ export function mapEfxToWebAudio(
 
   const rawEarly = g * readFinite(src, 'reflectionsGain', 0.0);
   const rawLate = g * readFinite(src, 'lateReverbGain', 0.0);
-  const rawTotalWet = rawEarly + rawLate;
+  const rawTotalWetSum = rawEarly + rawLate;
+  const rawTotalWet = isFiniteNum(rawTotalWetSum)
+    ? rawTotalWetSum
+    : (Number.isNaN(rawTotalWetSum) ? 0.0 : (rawTotalWetSum > 0 ? Number.MAX_VALUE : -Number.MAX_VALUE));
 
   const wetGain = clamp(rawLate, 0.0, cap);
   const earlyGain = clamp(rawEarly, 0.0, cap);
@@ -226,7 +229,7 @@ export function createFootstepResolver(footstepMap) {
         const cls = clsKey && Object.hasOwn(classes, clsKey) ? classes[clsKey] : null;
         const excludes = cls && Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
         const excluded = excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex));
-        if (!excluded) return { surface: clsKey, matchedBy: `prefix-fallback:${pfx}` };
+        if (cls && !excluded) return { surface: clsKey, matchedBy: `prefix-fallback:${pfx}` };
       }
     }
 

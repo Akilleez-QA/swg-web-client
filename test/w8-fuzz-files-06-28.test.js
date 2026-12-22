@@ -267,7 +267,7 @@ describe('W8 fuzz FILES-06: lib/native-cfg-includes.js', () => {
         linkSync(join(root, 'regular.cfg'), join(root, 'hard-in.cfg'));
         linkSync(join(outside, 'secret.cfg'), join(root, 'hard-out.cfg'));
 
-        mkdirSync(join(root, 'adir'));
+        mkdirSync(join(root, 'adir.cfg'));
         symlinkSync(join(outside, 'secret.cfg'), join(root, 'sym-out.cfg'));
         symlinkSync(join(root, 'regular.cfg'), join(root, 'sym-in.cfg'));
         symlinkSync(join(outside, 'dir'), join(root, 'sym-dir'));
@@ -282,7 +282,7 @@ describe('W8 fuzz FILES-06: lib/native-cfg-includes.js', () => {
           'sym-in.cfg',
           'sym-dir/nested.cfg',
           'sym-dangling.cfg',
-          'adir',
+          'adir.cfg',
           'regular.cfg/child.cfg',
           ...(fifoCreated ? ['fifo.cfg'] : []),
         ];
@@ -300,7 +300,7 @@ describe('W8 fuzz FILES-06: lib/native-cfg-includes.js', () => {
             ['sym-in.cfg', 'symlink'],
             ['sym-dir/nested.cfg', 'symlink'],
             ['sym-dangling.cfg', 'symlink'],
-            ['adir', 'directory'],
+            ['adir.cfg', 'directory'],
             ['regular.cfg/child.cfg', 'not-directory'],
             ...(fifoCreated ? [['fifo.cfg', 'fifo']] : []),
           ],
@@ -317,7 +317,7 @@ describe('W8 fuzz FILES-06: lib/native-cfg-includes.js', () => {
             ['sym-in.cfg', 'symlink'],
             ['sym-dir/nested.cfg', 'symlink'],
             ['sym-dangling.cfg', 'symlink'],
-            ['adir', 'directory'],
+            ['adir.cfg', 'directory'],
             ['regular.cfg/child.cfg', 'not-directory'],
             ...(fifoCreated ? [['fifo.cfg', 'fifo']] : []),
           ],

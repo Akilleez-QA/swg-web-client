@@ -794,6 +794,19 @@ export function validateGraphV4(
           message: `Dedicated UBO slot ${binding} cannot hold multiple blocks (conflict on "${blockName}")`,
         });
       }
+      if (aliasingMode === 'stage_disjoint') {
+        const entryPasses = ownProp(entry, 'passes');
+        const hasValidPasses = Array.isArray(entryPasses) && entryPasses.length > 0 &&
+          entryPasses.every((p, pi) => Object.hasOwn(entryPasses, pi) && typeof p === 'string' && p.length > 0);
+        if (!hasValidPasses) {
+          errors.push({
+            code: 'ubo-stage-disjoint-invalid-passes',
+            binding,
+            blockName,
+            message: `Stage-disjoint UBO "${blockName}" (slot ${binding}) must declare a non-empty array of pass ID strings`,
+          });
+        }
+      }
     }
 
     for (const [binding, list] of uboBySlot.entries()) {
@@ -809,11 +822,12 @@ export function validateGraphV4(
         } else {
           const passOwners = new Map();
           for (const entry of list) {
-            if (!Array.isArray(entry.passes)) continue;
+            const entryPasses = ownProp(entry, 'passes');
+            if (!Array.isArray(entryPasses) || entryPasses.length === 0) continue;
             const seenInEntry = new Set();
-            for (let pi = 0; pi < entry.passes.length; pi++) {
-              if (!Object.hasOwn(entry.passes, pi)) continue;
-              const passId = entry.passes[pi];
+            for (let pi = 0; pi < entryPasses.length; pi++) {
+              if (!Object.hasOwn(entryPasses, pi)) continue;
+              const passId = entryPasses[pi];
               if (typeof passId !== 'string' || !passId || seenInEntry.has(passId)) continue;
               seenInEntry.add(passId);
               const existing = passOwners.get(passId);
@@ -1116,30 +1130,29 @@ export function validateGraphV4(
                 allowedBlockNames: slotEntries.map((e) => e.blockName),
                 message: `Pass "${id}" UBO slot ${binding} does not allow block "${safeStr(blockName)}"`,
               });
-            } else if (
-              match.aliasingMode === 'stage_disjoint' &&
-              Array.isArray(match.passes) &&
-              !includesOwn(match.passes, id)
-            ) {
-              errors.push({
-                code: 'ubo-stage-disjoint-violation',
-                passId: id,
-                binding,
-                blockName,
-                allowedPasses: [...match.passes],
-                message: `Stage-disjoint UBO "${blockName}" (slot ${binding}) is not assigned to pass "${id}"`,
-              });
+            } else if (match.aliasingMode === 'stage_disjoint') {
+              const allowedPasses = Array.isArray(ownProp(match, 'passes')) ? match.passes : [];
+              if (allowedPasses.length === 0 || !includesOwn(allowedPasses, id)) {
+                errors.push({
+                  code: 'ubo-stage-disjoint-violation',
+                  passId: id,
+                  binding,
+                  blockName,
+                  allowedPasses: [...allowedPasses],
+                  message: `Stage-disjoint UBO "${blockName}" (slot ${binding}) is not assigned to pass "${id}"`,
+                });
+              }
             }
           } else if (
             slotEntries.length > 0 &&
-            slotEntries.every((e) => e.aliasingMode === 'stage_disjoint' && Array.isArray(e.passes) && !includesOwn(e.passes, id))
+            slotEntries.every((e) => e.aliasingMode === 'stage_disjoint' && (!Array.isArray(ownProp(e, 'passes')) || !includesOwn(e.passes, id)))
           ) {
             errors.push({
               code: 'ubo-stage-disjoint-violation',
               passId: id,
               binding,
               blockName: null,
-              allowedPasses: slotEntries.flatMap((e) => (Array.isArray(e.passes) ? e.passes : [])),
+              allowedPasses: slotEntries.flatMap((e) => (Array.isArray(ownProp(e, 'passes')) ? e.passes : [])),
               message: `Stage-disjoint UBO slot ${binding} is not assigned to pass "${id}"`,
             });
           }
