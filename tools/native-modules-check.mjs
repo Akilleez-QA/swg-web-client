@@ -21,29 +21,46 @@ function safeText(value) {
 }
 
 function redactSecrets(text) {
+  const redactUrl = url => {
+    const schemeEnd = url.indexOf('://') + 3;
+    let rest = url.slice(schemeEnd);
+    const slash = rest.search(/[/\\?#]/);
+    const authority = slash >= 0 ? rest.slice(0, slash) : rest;
+    const at = authority.lastIndexOf('@');
+    if (at >= 0) rest = '[REDACTED]@' + rest.slice(at + 1);
+    const qf = rest.search(/[?#]/);
+    if (qf >= 0) rest = rest.slice(0, qf) + '[REDACTED]';
+    return url.slice(0, schemeEnd) + rest;
+  };
   return safeText(text)
-    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>]*)/gi, url => {
-      const schemeEnd = url.indexOf('://') + 3;
-      let rest = url.slice(schemeEnd);
-      const slash = rest.search(/[/\\?#]/);
-      const authority = slash >= 0 ? rest.slice(0, slash) : rest;
-      const at = authority.lastIndexOf('@');
-      if (at >= 0) rest = '[REDACTED]@' + rest.slice(at + 1);
-      const qf = rest.search(/[?#]/);
-      if (qf >= 0) rest = rest.slice(0, qf) + '[REDACTED]';
-      return url.slice(0, schemeEnd) + rest;
-    })
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x90\x98\x9c\x9e\x9f]*(?:\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
+    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>]*)/gi, redactUrl)
+    .replace(/(?<=--)([a-z][a-z0-9+.]*(?:-[a-z0-9+.]+)*:\/\/[^\s'"`<>]*)/gi, redactUrl)
     .replace(/(?<![^\s@:/'"`<>])[^\s@:/'"`<>]+:[^\s@:/'"`<>]+@/g, '[REDACTED]@')
     .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
+    .replace(/((?:Authorization|Proxy-Authorization)"\s*:\s*")(?:\\.|[^\r\n"\\])*/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
+    .replace(/((?:Authorization|Proxy-Authorization)'\s*:\s*')(?:\\.|[^\r\n'\\])*/gi, (m, prefix) => {
       const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
       return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
     })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
-    .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
+    .replace(/(^|[\s'"`(\[\x7b<,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|session|security_token|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])\x7d]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/]|\\\\)(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'")
+    .replace(/(^|[\s'"`(\[\x7b<=,:;])(?:\/(?!\/)[^\s/'"`<>#,;\])\x7d]+(?:\/[^\s/'"`<>#,;\])\x7d]*)+|[A-Za-z]:[\\/][^\s'"`<>#,;\])\x7d]*|\\\\[^\s\\'"`<>#,;\])\x7d]+\\[^\s'"`<>#,;\])\x7d]*)/g, '$1[PATH]')
+    .replace(/[\r\n]+/g, '');
 }
 
 const USAGE = `Usage: node tools/native-modules-check.mjs [options]
@@ -169,20 +186,59 @@ function safeFormatIssue(value) {
   }
 }
 
+function extractOwnMapBody(stripped) {
+  const len = stripped.length;
+  const closeAt = new Int32Array(len).fill(-1);
+  const stack = [];
+  for (let i = 0; i < len; i += 1) {
+    const ch = stripped[i];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      i += 1;
+      while (i < len) {
+        const c = stripped[i];
+        if (c === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (c === quote) break;
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      stack.push(i);
+    } else if (ch === ']' && stack.length > 0) {
+      closeAt[stack.pop()] = i;
+    }
+  }
+  const headerRe = /(?<![\w$.])(?:export\s+)?const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[/g;
+  const tailRe = /\s*\)\s*;/y;
+  let headerMatch;
+  while ((headerMatch = headerRe.exec(stripped)) !== null) {
+    const openIdx = headerMatch.index + headerMatch[0].length - 1;
+    const closeIdx = closeAt[openIdx];
+    if (closeIdx === -1) continue;
+    tailRe.lastIndex = closeIdx + 1;
+    if (tailRe.test(stripped)) {
+      return stripped.slice(openIdx + 1, closeIdx);
+    }
+  }
+  return null;
+}
+
 // Parse `const OWN = new Map([ [route, [relPath, mimeType]], ... ])` from lib/native-app.js.
 export function parseOwnMap(sourceText) {
   if (typeof sourceText !== 'string') {
     throw new Error('OWN map source must be a string');
   }
-  const stripped = stripComments(sourceText);
-  const blockMatch = /(?:export\s+)?const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[([\s\S]*?)\]\s*\)\s*;/.exec(stripped);
-  if (!blockMatch) {
+  const body = extractOwnMapBody(stripComments(sourceText));
+  if (body === null) {
     throw new Error('Could not locate OWN Map declaration in lib/native-app.js');
   }
-  const body = blockMatch[1];
   const entries = [];
   const byTarget = new Map();
-  const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*,?\s*\]\s*,?\s*\]/g;
+  const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*(?:,\s*)?\]\s*(?:,\s*)?\]/g;
   let match;
   while ((match = entryRe.exec(body)) !== null) {
     const route = match[2];
@@ -712,7 +768,7 @@ export function checkAsmConsts(source) {
   return { entries: ids.size, maxArgs, error: firstError ?? null };
 }
 
-const GLOBAL_BRACKET_LIVE_RE = /^globalThis\s*(?:\?\.)?\s*\[\s+\]$/;
+const GLOBAL_BRACKET_LIVE_RE = /^globalThis\s*(?:\?\.\s*)?\[\s+\]$/;
 
 const NODE_ONLY_RULES = [
   { rule: 'node-specifier', regex: /\bnode:[a-z][a-z0-9_/-]*/gi, scan: 'withoutComments' },
@@ -728,7 +784,7 @@ const NODE_ONLY_RULES = [
   { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*\??\.\s*(?:process|Buffer|require|module|exports|__dirname|__filename|global)\b/g, scan: 'codeOnly' },
   // Verify the outer expression (`globalThis`, optional `?.`, `[`, `]`) is live in codeOnly
   // so plain string/template/regex literals containing `globalThis["process"]` do not match.
-  { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*(?:\?\.)?\s*\[\s*(['"`])(?:process|Buffer|require|module|exports|__dirname|__filename|global)\1\s*\]/g, scan: 'withoutComments', liveCodeRe: GLOBAL_BRACKET_LIVE_RE },
+  { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*(?:\?\.\s*)?\[\s*(['"`])(?:process|Buffer|require|module|exports|__dirname|__filename|global)\1\s*\]/g, scan: 'withoutComments', liveCodeRe: GLOBAL_BRACKET_LIVE_RE },
 ];
 
 function buildLineStarts(text) {
@@ -1135,7 +1191,6 @@ export async function auditNativeModules(options = {}) {
   return {
     ok,
     strict: Boolean(strict),
-    root: resolvedRoot,
     nativeDir: NATIVE_DIR_REL,
     ownMapPath: OWN_MAP_REL,
     moduleCount: modules.length,
@@ -1191,7 +1246,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   try {
     opts = parseArgs(argv);
   } catch (err) {
-    io.stderr.write(`${redactSecrets(err.message)}\n`);
+    io.stderr.write(`${redactSecrets(err?.message ?? err)}\n`);
     return 2;
   }
   if (opts.help) {

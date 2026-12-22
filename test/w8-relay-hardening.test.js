@@ -634,3 +634,326 @@ test('W8 fix 7: bindLockedUdp() catches sync throws in probe.close/onErr and kee
     process.removeListener('unhandledRejection', onRejection);
   }
 });
+
+test('Commit 15f: udp.on("error") keeps session/peer on EMSGSIZE/ENOBUFS, evicts only primary on EHOSTUNREACH, and closes on EIO', async () => {
+  const created = [];
+  let primarySock = null;
+  let secondarySock = null;
+  const restore = withMockCreateSocket(() => {
+    const sock = new MockUdpSocket(created.length + 1);
+    created.push(sock);
+    if (created.length === 2) primarySock = sock;
+    else if (created.length === 3) secondarySock = sock;
+    return sock;
+  });
+
+  try {
+    const server = makeFakeServer(44570);
+    const relay = attachUdpRelay(server, { idleTimeoutMs: 0 });
+    const socket = makeFakeSocket();
+    emitUpgrade(server, socket, 44570);
+
+    await waitFor(() => primarySock !== null && primarySock.bindCalls.length === 1);
+    await new Promise(r => setImmediate(r));
+
+    const p1Port = 41010;
+    const s1Port = 42010;
+    socket.emit('data', Buffer.concat([
+      makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', p1Port), Buffer.from('p1-init')])),
+      makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', s1Port), Buffer.from('s1-init')])),
+    ]));
+    await waitFor(() => primarySock.sent.length === 1 && secondarySock !== null && secondarySock.sent.length === 1);
+    assert.equal(primarySock.connectCalls.length, 1);
+
+    // EMSGSIZE and ENOBUFS are recoverable: keep session, primary peer, and secondary peer intact.
+    primarySock.emit('error', Object.assign(new Error('EMSGSIZE'), { code: 'EMSGSIZE' }));
+    primarySock.emit('error', Object.assign(new Error('ENOBUFS'), { code: 'ENOBUFS' }));
+    assert.equal(relay.stats().activeSessions, 1);
+    assert.equal(primarySock.closed, false);
+    assert.equal(primarySock.disconnectCount, 0);
+    assert.equal(secondarySock.closed, false);
+
+    socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', p1Port), Buffer.from('p1-still-connected')])));
+    await waitFor(() => primarySock.sent.length === 2);
+    assert.equal(primarySock.connectCalls.length, 1, 'EMSGSIZE/ENOBUFS must not evict or reconnect primary peer');
+    assert.equal(created.length, 3);
+
+    // EHOSTUNREACH evicts only the primary peer without killing session or secondary peers.
+    primarySock.emit('error', Object.assign(new Error('EHOSTUNREACH'), { code: 'EHOSTUNREACH' }));
+    assert.equal(relay.stats().activeSessions, 1, 'EHOSTUNREACH must not kill session');
+    assert.equal(primarySock.closed, false);
+    assert.equal(primarySock.disconnectCount, 1, 'EHOSTUNREACH must disconnect evicted primary peer');
+    assert.equal(secondarySock.closed, false, 'EHOSTUNREACH must not evict secondary peer');
+
+    // Evicted primary peer inbound is dropped, while secondary peer inbound still forwards.
+    const droppedBefore = relay.stats().droppedPackets;
+    primarySock.emit('message', Buffer.from('p1-late'), { address: '127.0.0.1', port: p1Port });
+    assert.equal(relay.stats().droppedPackets, droppedBefore + 1);
+    secondarySock.emit('message', Buffer.from('s1-reply'), { address: '127.0.0.1', port: s1Port });
+    assert.equal(relay.stats().packetsOut, 1);
+
+    // Primary slot is released so a new peer reuses primarySock without allocating a new socket.
+    socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', 41011), Buffer.from('p2-reclaim')])));
+    await waitFor(() => primarySock.sent.length === 3);
+    assert.equal(created.length, 3);
+    assert.equal(primarySock.connectCalls.length, 2);
+
+    // Fatal EIO closes the session and all sockets.
+    primarySock.emit('error', Object.assign(new Error('EIO'), { code: 'EIO' }));
+    assert.equal(relay.stats().activeSessions, 0, 'EIO must close session');
+    assert.equal(primarySock.closed, true);
+    assert.equal(secondarySock.closed, true);
+    assert.equal(socket.destroyed, true);
+  } finally {
+    restore();
+  }
+});
+
+test('Commit 15f: forwardInbound() refreshes peer LRU so inbound-heavy peers survive 64 new peers', async () => {
+  const created = [];
+  let primarySock = null;
+  const restore = withMockCreateSocket(() => {
+    const sock = new MockUdpSocket(created.length + 1);
+    created.push(sock);
+    if (created.length === 2) primarySock = sock;
+    return sock;
+  });
+
+  try {
+    const server = makeFakeServer(44571);
+    const relay = attachUdpRelay(server, { idleTimeoutMs: 0 });
+    const socket = makeFakeSocket();
+    try {
+      emitUpgrade(server, socket, 44571);
+      await waitFor(() => primarySock !== null && primarySock.bindCalls.length === 1);
+      await new Promise(r => setImmediate(r));
+
+      // Seed primary peer P and secondary peer S.
+      const pPort = 41020;
+      const sPort = 41021;
+      socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', pPort), Buffer.from('p-init')])));
+      await waitFor(() => primarySock.sent.length === 1);
+      primarySock.emit('message', Buffer.from('p-ack'), { address: '127.0.0.1', port: pPort });
+      await waitFor(() => primarySock.disconnectCount === 1);
+
+      socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', sPort), Buffer.from('s-init')])));
+      await waitFor(() => created.length === 3 && created[2].sent.length === 1);
+      const sSock = created[2];
+
+      // Add 62 new peers (peers.size reaches MAX_PEERS = 64: [P, S, B0..B61]).
+      for (let i = 0; i < MAX_PEERS - 2; i++) {
+        socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', 45000 + i), Buffer.from(`b${i}`)])));
+      }
+      await waitFor(() => relay.stats().packetsIn === MAX_PEERS);
+      const b0Sock = created[3];
+      const b1Sock = created[4];
+
+      // Inbound traffic on P and S must refresh their LRU position via touchPeer().
+      primarySock.emit('message', Buffer.from('p-in'), { address: '127.0.0.1', port: pPort });
+      sSock.emit('message', Buffer.from('s-in'), { address: '127.0.0.1', port: sPort });
+
+      // Add 2 more new peers (64 new peers total since P/S last sent outbound):
+      // B0 and B1 must be evicted, NOT P or S.
+      socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', 45062), Buffer.from('b62')])));
+      socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', 45063), Buffer.from('b63')])));
+      await waitFor(() => relay.stats().packetsIn === MAX_PEERS + 2);
+
+      assert.equal(b0Sock.closed, true, 'oldest idle peer B0 must be evicted');
+      assert.equal(b1Sock.closed, true, 'second oldest idle peer B1 must be evicted');
+      assert.equal(sSock.closed, false, 'inbound-refreshed secondary peer S must not be evicted');
+      assert.equal(primarySock.sent.length, 1, 'inbound-refreshed primary peer P must not be evicted/reclaimed');
+
+      primarySock.emit('message', Buffer.from('p-still-live'), { address: '127.0.0.1', port: pPort });
+      sSock.emit('message', Buffer.from('s-still-live'), { address: '127.0.0.1', port: sPort });
+      assert.equal(relay.stats().droppedPackets, 0);
+      const payloads = decodeServerFrames(socket.written).map(f => f.data.subarray(6).toString('ascii'));
+      assert.ok(payloads.includes('p-still-live'));
+      assert.ok(payloads.includes('s-still-live'));
+    } finally {
+      socket.destroy();
+    }
+  } finally {
+    restore();
+  }
+});
+
+test('Commit 15f: disconnectPrimary() clears stuck udpConnected on ERR_SOCKET_DGRAM_NOT_CONNECTED', async () => {
+  const created = [];
+  let primarySock = null;
+  const restore = withMockCreateSocket(() => {
+    const sock = new MockUdpSocket(created.length + 1);
+    created.push(sock);
+    if (created.length === 2) {
+      primarySock = sock;
+      sock.onDisconnect = () => {
+        sock.connected = null;
+        throw Object.assign(new Error('Not running'), { code: 'ERR_SOCKET_DGRAM_NOT_CONNECTED' });
+      };
+    }
+    return sock;
+  });
+
+  try {
+    const server = makeFakeServer(44572);
+    const relay = attachUdpRelay(server, { idleTimeoutMs: 0 });
+    const socket = makeFakeSocket();
+    emitUpgrade(server, socket, 44572);
+
+    await waitFor(() => primarySock !== null && primarySock.bindCalls.length === 1);
+    await new Promise(r => setImmediate(r));
+
+    const primaryPort = 41030;
+    socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', primaryPort), Buffer.from('one')])));
+    await waitFor(() => primarySock.sent.length === 1);
+    assert.equal(primarySock.sent[0].isConnected, true);
+
+    // Reply triggers disconnectPrimary(), which throws ERR_SOCKET_DGRAM_NOT_CONNECTED.
+    primarySock.emit('message', Buffer.from('reply'), { address: '127.0.0.1', port: primaryPort });
+    assert.equal(primarySock.disconnectCount, 1);
+
+    // udpConnected must be cleared so subsequent sends use unconnected send(payload, port, ip).
+    socket.emit('data', makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', primaryPort), Buffer.from('two')])));
+    await waitFor(() => primarySock.sent.length === 2);
+    assert.equal(primarySock.sent[1].isConnected, false, 'must clear udpConnected on ERR_SOCKET_DGRAM_NOT_CONNECTED');
+    assert.equal(primarySock.sent[1].port, primaryPort);
+    assert.equal(primarySock.sent[1].ip, '127.0.0.1');
+
+    // udpConnectedPeer must also be cleared (no stray unreach on ECONNREFUSED).
+    const framesBefore = decodeServerFrames(socket.written).length;
+    primarySock.emit('error', Object.assign(new Error('ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    assert.equal(decodeServerFrames(socket.written).length, framesBefore);
+    assert.equal(relay.stats().activeSessions, 1);
+
+    socket.destroy();
+  } finally {
+    restore();
+  }
+});
+
+test('Commit 15f: emitUnreach() recovers immediately after backward Date.now() jump', async () => {
+  const origNow = Date.now;
+  let now = 200_000;
+  Date.now = () => now;
+  const created = [];
+  let primarySock = null;
+  const restore = withMockCreateSocket(() => {
+    const sock = new MockUdpSocket(created.length + 1);
+    created.push(sock);
+    if (created.length === 2) {
+      primarySock = sock;
+      sock.onSend = (_payload, _isConn, _port, _ip, cb) => {
+        queueMicrotask(() => cb(Object.assign(new Error('ECONNREFUSED'), { code: 'ECONNREFUSED' })));
+      };
+    }
+    return sock;
+  });
+
+  try {
+    const server = makeFakeServer(44573);
+    attachUdpRelay(server, { idleTimeoutMs: 0 });
+    const socket = makeFakeSocket();
+    emitUpgrade(server, socket, 44573);
+
+    await waitFor(() => primarySock !== null && primarySock.bindCalls.length === 1);
+    await new Promise(r => setImmediate(r));
+
+    const targetPort = 41040;
+    const head = addrHeader('127.0.0.1', targetPort);
+    const countUnreach = () => decodeServerFrames(socket.written)
+      .filter(f => f.opcode === 2 && f.data.subarray(6).toString('ascii') === `SWG-ICMP/1 unreach 127.0.0.1 ${targetPort}`).length;
+
+    // Exhaust UNREACH_BURST (2) at now = 200_000.
+    socket.emit('data', Buffer.concat(Array.from({ length: 5 }, (_, i) => makeClientFrame(Buffer.concat([head, Buffer.from(`a${i}`)])))));
+    await waitFor(() => primarySock.sent.length === 5);
+    await new Promise(r => setImmediate(r));
+    assert.equal(countUnreach(), 2);
+
+    // Step wall clock backward: emitUnreach() must reset its window instead of wedging until 200_000.
+    now = 50_000;
+    socket.emit('data', Buffer.concat(Array.from({ length: 3 }, (_, i) => makeClientFrame(Buffer.concat([head, Buffer.from(`b${i}`)])))));
+    await waitFor(() => primarySock.sent.length === 8);
+    await new Promise(r => setImmediate(r));
+    assert.equal(countUnreach(), 4, 'backward Date.now() jump must reset window and allow fresh burst of 2');
+
+    // Cooldown from new windowStart (50_000 + 250ms) works normally.
+    now = 50_300;
+    socket.emit('data', makeClientFrame(Buffer.concat([head, Buffer.from('after-cooldown')])));
+    await waitFor(() => primarySock.sent.length === 9);
+    await new Promise(r => setImmediate(r));
+    assert.equal(countUnreach(), 5);
+
+    socket.destroy();
+  } finally {
+    Date.now = origNow;
+    restore();
+  }
+});
+
+test('Commit 15f: socket.on("end") after close(1002) preserves buffered WS Close frame until CLOSE_FLUSH_MS', async () => {
+  const origSetTimeout = globalThis.setTimeout;
+  const flushTimers = [];
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 25) {
+      let unreffed = false;
+      const handle = origSetTimeout(() => {}, 60_000);
+      const origUnref = handle.unref?.bind(handle);
+      handle.unref = () => { unreffed = true; return origUnref?.(); };
+      flushTimers.push({ handle, fn: () => fn(...args), isUnreffed: () => unreffed });
+      return handle;
+    }
+    return origSetTimeout(fn, ms, ...args);
+  };
+
+  const created = [];
+  let primarySock = null;
+  const restore = withMockCreateSocket(() => {
+    const sock = new MockUdpSocket(created.length + 1);
+    created.push(sock);
+    if (created.length === 2) primarySock = sock;
+    return sock;
+  });
+
+  try {
+    const server = makeFakeServer(44574);
+    const relay = attachUdpRelay(server, { idleTimeoutMs: 0 });
+    const socket = makeFakeSocket();
+    emitUpgrade(server, socket, 44574);
+
+    await waitFor(() => primarySock !== null && primarySock.bindCalls.length === 1);
+    await new Promise(r => setImmediate(r));
+
+    // Invalid reserved opcode 3 triggers close(1002), writing WS Close 1002 and arming CLOSE_FLUSH_MS (25ms).
+    socket.emit('data', makeClientFrame(Buffer.from('bad'), { opcode: 3 }));
+    assert.equal(relay.stats().activeSessions, 0);
+    assert.equal(primarySock.closed, true);
+    const closeFrame = decodeServerFrames(socket.written).find(f => f.opcode === 8);
+    assert.equal(closeFrame?.data.readUInt16BE(0), 1002);
+    assert.equal(flushTimers.length, 1, 'must arm CLOSE_FLUSH_MS timer');
+    assert.equal(flushTimers[0].isUnreffed(), true, 'CLOSE_FLUSH_MS timer must be unref()\'d');
+    assert.equal(socket.destroyed, false);
+    assert.equal(socket.destroyCount, 0);
+
+    // Peer FIN ('end') before CLOSE_FLUSH_MS must NOT destroy the socket prematurely.
+    socket.emit('end');
+    assert.equal(socket.destroyed, false, 'socket.on("end") must not destroy buffered WS Close frame before CLOSE_FLUSH_MS');
+    assert.equal(socket.destroyCount, 0);
+
+    // Once CLOSE_FLUSH_MS fires, socket is destroyed cleanly.
+    clearTimeout(flushTimers[0].handle);
+    flushTimers[0].fn();
+    assert.equal(socket.destroyed, true);
+    assert.ok(socket.destroyCount >= 1);
+
+    // Sanity check: socket.on('end') on an open session still closes and destroys immediately.
+    const socket2 = makeFakeSocket();
+    emitUpgrade(server, socket2, 44574);
+    assert.equal(relay.stats().activeSessions, 1);
+    socket2.emit('end');
+    assert.equal(relay.stats().activeSessions, 0);
+    assert.equal(socket2.destroyed, true);
+  } finally {
+    for (const t of flushTimers) clearTimeout(t.handle);
+    globalThis.setTimeout = origSetTimeout;
+    restore();
+  }
+});

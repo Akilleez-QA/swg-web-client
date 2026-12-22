@@ -643,3 +643,328 @@ test('W10/7: sameRealPath accepts win32 NTFS case diffs in loadPins, loadLoosePi
     Object.defineProperty(realpathSync, 'native', { value: origNative, configurable: true });
   }
 });
+
+test('Commit 15f: readLaunch stat-keyed cache hits, invalidates on cfg/selectedServer changes, and handles win32 mixed-case paths', async t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'swg-15f-launch-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const appDir = join(root, 'app');
+  const gameDir = join(root, 'game');
+  mkdirSync(appDir);
+  mkdirSync(gameDir);
+  writeFileSync(join(appDir, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
+  writeFileSync(join(appDir, 'SwgClient.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+  writeFileSync(join(gameDir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n[Client]\nmaxFps=60\n');
+  writeFileSync(join(gameDir, 'custom.cfg'), '[ClientGraphics]\nscreenWidth=1280\n');
+  writeFileSync(join(gameDir, 'remaster_gfx.cfg'), '[ClientGraphics]\nscreenHeight=720\n');
+  writeFileSync(join(root, 'outside.cfg'), '[ClientGraphics]\nscreenHeight=1080\n');
+
+  let selected = { host: 'srv1.example', ip: '127.0.0.1', port: 44453 };
+  const route = createNativeApp({
+    appDir,
+    game: { status: async () => ({ ready: true, folder: gameDir, edition: 'hd' }) },
+    selectedServer: () => selected,
+  });
+  t.after(() => route.close());
+
+  const require = createRequire(import.meta.url);
+  const cjsFs = require('node:fs');
+  const origOpenSync = cjsFs.openSync;
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const origNative = realpathSync.native;
+  let cfgOpens = 0;
+  cjsFs.openSync = function wrappedOpenSync(p, ...rest) {
+    if (typeof p === 'string' && p.startsWith(gameDir) && p.endsWith('.cfg')) cfgOpens++;
+    return origOpenSync.call(this, p, ...rest);
+  };
+  syncBuiltinESMExports();
+
+  const getConfig = async () => {
+    const m = makeMockReqRes({ url: '/native/config.json' });
+    assert.equal(await route(m.req, m.res), true);
+    assert.equal(m.status, 200);
+    return JSON.parse(m.body.toString('utf8'));
+  };
+  const getCfg = async name => {
+    const m = makeMockReqRes({ url: `/native/cfg/${name}` });
+    assert.equal(await route(m.req, m.res), true);
+    assert.equal(m.status, 200);
+    return m.body.toString('utf8');
+  };
+
+  try {
+    // Initial read populates launchCache; repeat read hits cache with zero cfg re-opens.
+    const c1 = await getConfig();
+    assert.ok(cfgOpens >= 3, 'initial readLaunch must read cfg files');
+    const opensAfterC1 = cfgOpens;
+    const c2 = await getConfig();
+    assert.equal(cfgOpens, opensAfterC1, 'repeat readLaunch must hit stat-keyed cache');
+    assert.equal(c2.bootId, c1.bootId);
+    assert.match(await getCfg('client.cfg'), /maxFps=60/);
+    assert.equal(cfgOpens, opensAfterC1, 'unheadered cfg read must also hit readLaunch cache');
+
+    // Overwrite client.cfg (size change) -> immediate cache invalidation.
+    writeFileSync(join(gameDir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n[Client]\nmaxFps=1440\n');
+    const c3 = await getConfig();
+    assert.ok(cfgOpens > opensAfterC1, 'cfg overwrite must invalidate readLaunch cache');
+    assert.notEqual(c3.bootId, c1.bootId);
+    assert.match(await getCfg('client.cfg'), /maxFps=1440/);
+
+    // Delete custom.cfg -> immediate cache invalidation.
+    const opensBeforeDel = cfgOpens;
+    cjsFs.unlinkSync(join(gameDir, 'custom.cfg'));
+    const c4 = await getConfig();
+    assert.ok(cfgOpens > opensBeforeDel, 'cfg delete must invalidate readLaunch cache');
+    assert.notEqual(c4.bootId, c3.bootId);
+    assert.equal(c4.cfgs.includes('custom.cfg'), false);
+
+    // Replace remaster_gfx.cfg with symlink -> immediate cache invalidation and rejection.
+    const opensBeforeSym = cfgOpens;
+    cjsFs.unlinkSync(join(gameDir, 'remaster_gfx.cfg'));
+    symlinkSync(join(root, 'outside.cfg'), join(gameDir, 'remaster_gfx.cfg'));
+    const c5 = await getConfig();
+    assert.ok(cfgOpens > opensBeforeSym, 'cfg symlink replacement must invalidate readLaunch cache');
+    assert.notEqual(c5.bootId, c4.bootId);
+    assert.equal(c5.cfgs.includes('remaster_gfx.cfg'), false);
+
+    // Change selectedServer -> immediate cache invalidation.
+    const opensBeforeSel = cfgOpens;
+    selected = { host: 'srv2.example', ip: '127.0.0.2', port: 44454 };
+    const c6 = await getConfig();
+    assert.ok(cfgOpens > opensBeforeSel, 'selectedServer change must invalidate readLaunch cache');
+    assert.notEqual(c6.bootId, c5.bootId);
+    assert.deepEqual(c6.selectedServer, { host: '127.0.0.2', port: 44454 });
+    assert.deepEqual(c6.udpAllow, ['127.0.0.2/32']);
+
+    // Windows mixed-case realpath in probeLaunchCfgStamps: must store real stat identity (not 'x')
+    // so hits work and subsequent overwrites still invalidate the cache.
+    const clientCfg = join(gameDir, 'client.cfg');
+    const upperClientCfg = join(gameDir, 'CLIENT.CFG');
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    Object.defineProperty(realpathSync, 'native', {
+      value(p) { return p === clientCfg ? upperClientCfg : origNative.call(this, p); },
+      configurable: true,
+    });
+
+    writeFileSync(clientCfg, '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n[Client]\nmaxFps=24000\n');
+    const w1 = await getConfig();
+    const opensAfterW1 = cfgOpens;
+    const w2 = await getConfig();
+    assert.equal(cfgOpens, opensAfterW1, 'win32 mixed-case cfg must hit readLaunch cache');
+    assert.equal(w2.bootId, w1.bootId);
+    assert.equal(w2.cfgs.includes('client.cfg'), true);
+
+    writeFileSync(clientCfg, '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n[Client]\nmaxFps=360000\n');
+    const w3 = await getConfig();
+    assert.ok(cfgOpens > opensAfterW1, 'win32 mixed-case cfg overwrite must invalidate cache');
+    assert.notEqual(w3.bootId, w1.bootId);
+    assert.match(await getCfg('client.cfg'), /maxFps=360000/);
+  } finally {
+    Object.defineProperty(realpathSync, 'native', { value: origNative, configurable: true });
+    Object.defineProperty(process, 'platform', origPlatform);
+    cjsFs.openSync = origOpenSync;
+    syncBuiltinESMExports();
+  }
+});
+
+test('Commit 15f: GET /native/ pre-warms appEntityTag and nativeRoute.close() cancels in-flight pre-warm cleanly', async t => {
+  const { appEntityTag } = await import('../lib/native-app.js');
+  const require = createRequire(import.meta.url);
+  const cjsFs = require('node:fs');
+  const cjsFsp = require('node:fs/promises');
+  const origOpen = cjsFsp.open;
+  const stampOf = p => {
+    const st = cjsFs.lstatSync(p, { bigint: true });
+    return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':');
+  };
+  const neverReadHandle = {
+    async read() { throw new Error('expected APP_TAGS cache hit'); },
+    async stat() { throw new Error('expected APP_TAGS cache hit'); },
+  };
+
+  try {
+    // Part A: GET /native/ best-effort pre-warms SwgClient.wasm and entry SwgClient.mjs.
+    const f1 = makeFixture(t);
+    const appDir1 = realpathSync.native(f1.appDir);
+    const wasmPath1 = join(appDir1, 'SwgClient.wasm');
+    const mjsPath1 = join(appDir1, 'SwgClient.mjs');
+    const wasmBytes1 = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0x15, 0xf0]);
+    const mjsBytes1 = Buffer.from('export default async function SwgClient(){ return 15; }\n');
+    writeFileSync(wasmPath1, wasmBytes1);
+    writeFileSync(mjsPath1, mjsBytes1);
+
+    const warmedPaths = new Set();
+    let resolveWarmed;
+    const bothWarmed = new Promise(resolve => { resolveWarmed = resolve; });
+    cjsFsp.open = async function wrappedOpenA(p, ...rest) {
+      const h = await origOpen.call(this, p, ...rest);
+      if (p !== wasmPath1 && p !== mjsPath1) return h;
+      const origClose = h.close.bind(h);
+      h.close = async () => {
+        try { return await origClose(); }
+        finally {
+          warmedPaths.add(p);
+          if (warmedPaths.has(wasmPath1) && warmedPaths.has(mjsPath1)) resolveWarmed();
+        }
+      };
+      return h;
+    };
+    syncBuiltinESMExports();
+
+    const route1 = createNativeApp({
+      appDir: appDir1,
+      game: { status: async () => ({ ready: true, folder: f1.gameDir, edition: 'historical' }) },
+    });
+    t.after(() => route1.close());
+    const page1 = makeMockReqRes({ url: '/native/' });
+    assert.equal(await route1(page1.req, page1.res), true);
+    assert.equal(page1.status, 200);
+    await bothWarmed;
+
+    const expectedWasmTag = '"' + createHash('sha256').update(wasmBytes1).digest('base64url') + '"';
+    const expectedMjsTag = '"' + createHash('sha256').update(mjsBytes1).digest('base64url') + '"';
+    assert.equal(await appEntityTag(neverReadHandle, stampOf(wasmPath1), wasmBytes1.length), expectedWasmTag);
+    assert.equal(await appEntityTag(neverReadHandle, stampOf(mjsPath1), mjsBytes1.length), expectedMjsTag);
+
+    // Part B: nativeRoute.close() cancels in-flight pre-warm, closes its handle, and resolves cleanly.
+    const f2 = makeFixture(t);
+    const appDir2 = realpathSync.native(f2.appDir);
+    const wasmPath2 = join(appDir2, 'SwgClient.wasm');
+    const mjsPath2 = join(appDir2, 'SwgClient.mjs');
+    const wasmBytes2 = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0xca, 0xfe]);
+    writeFileSync(wasmPath2, wasmBytes2);
+
+    let markReadStarted;
+    let releaseRead;
+    const readStarted = new Promise(resolve => { markReadStarted = resolve; });
+    const readGate = new Promise(resolve => { releaseRead = resolve; });
+    let wasmClosed = false;
+    let mjsOpened = false;
+
+    cjsFsp.open = async function wrappedOpenB(p, ...rest) {
+      if (p === mjsPath2) mjsOpened = true;
+      const h = await origOpen.call(this, p, ...rest);
+      if (p !== wasmPath2) return h;
+      const origRead = h.read.bind(h);
+      const origClose = h.close.bind(h);
+      h.read = async (...args) => {
+        markReadStarted();
+        await readGate;
+        return origRead(...args);
+      };
+      h.close = async () => {
+        wasmClosed = true;
+        return origClose();
+      };
+      return h;
+    };
+    syncBuiltinESMExports();
+
+    const route2 = createNativeApp({
+      appDir: appDir2,
+      game: { status: async () => ({ ready: true, folder: f2.gameDir, edition: 'historical' }) },
+    });
+    const page2 = makeMockReqRes({ url: '/native/' });
+    assert.equal(await route2(page2.req, page2.res), true);
+    assert.equal(page2.status, 200);
+    await readStarted;
+
+    let closeSettled = false;
+    const closePromise = route2.close().then(() => { closeSettled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closeSettled, false, 'route.close() must await in-flight warmTask');
+
+    releaseRead();
+    await closePromise;
+    assert.equal(closeSettled, true);
+    assert.equal(wasmClosed, true, 'cancelled pre-warm must close its open FileHandle');
+    assert.equal(mjsOpened, false, 'cancelled pre-warm must stop before opening subsequent targets');
+    await assert.rejects(
+      () => appEntityTag(neverReadHandle, stampOf(wasmPath2), wasmBytes2.length),
+      /expected APP_TAGS cache hit/,
+    );
+  } finally {
+    cjsFsp.open = origOpen;
+    syncBuiltinESMExports();
+  }
+});
+
+test('Commit 15f: archive handle pool rejects detached target ArrayBuffer before acquisition and falls back to async verify on handle.fd = -1', async t => {
+  const { createArchiveHandlePool, formatStamp } = await import('../lib/native-archive-handles.js');
+  const require = createRequire(import.meta.url);
+  const cjsFs = require('node:fs');
+  const cjsFsp = require('node:fs/promises');
+  const origOpen = cjsFsp.open;
+
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'swg-15f-handles-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const archivePath = join(root, 'archive.tre');
+  const payload = Buffer.from('0123456789abcdef');
+  writeFileSync(archivePath, payload);
+  const st = cjsFs.lstatSync(archivePath, { bigint: true });
+  const entry = { canonicalPath: archivePath, stamp: formatStamp(st), length: payload.length };
+
+  // Part A: detached ArrayBuffer target rejects with ERR_ARCHIVE_BOUNDS before acquiring/opening any handle.
+  let openCalls = 0;
+  const poolA = createArchiveHandlePool({
+    openFn: async (...args) => { openCalls++; return origOpen(...args); },
+  });
+  t.after(() => poolA.closeAll());
+
+  const ab = new ArrayBuffer(16);
+  const detached = Buffer.from(ab);
+  ab.transfer();
+  assert.equal(detached.buffer.detached, true);
+
+  await assert.rejects(
+    () => poolA.readAt(entry, 0, 8, { target: detached }),
+    err => err?.code === 'ERR_ARCHIVE_BOUNDS',
+  );
+  await assert.rejects(
+    () => poolA.readAt(entry, 0, 8, { target: Buffer.alloc(4) }),
+    err => err?.code === 'ERR_ARCHIVE_BOUNDS',
+  );
+  assert.equal(openCalls, 0, 'invalid/detached target must reject before calling openFn');
+  assert.equal(poolA.stats().misses, 0, 'invalid/detached target must reject before pool acquisition');
+  assert.equal(poolA.stats().opens, 0);
+  assert.equal(poolA.stats().reads, 0);
+
+  // Part B: with syncStat: true and default open, real fd uses sync stat while handle.fd = -1 falls back to async verifyReadHandle.
+  let asyncStatCalls = 0;
+  let exposeNegFd = false;
+  cjsFsp.open = async function wrappedOpenFdMode(p, flags) {
+    const real = await origOpen.call(this, p, flags);
+    if (p !== archivePath) return real;
+    return {
+      fd: exposeNegFd ? -1 : real.fd,
+      stat(opts) { asyncStatCalls++; return real.stat(opts); },
+      read(...args) { return real.read(...args); },
+      close() { return real.close(); },
+    };
+  };
+  syncBuiltinESMExports();
+  let poolSyncOk;
+  let poolNegFd;
+  try {
+    // Baseline: fd >= 0 uses sync fstatSync (only 1 open-time handle.stat, 0 during readAt).
+    poolSyncOk = createArchiveHandlePool({ syncStat: true, verifyPathOnRead: true, lstatFn: cjsFs.lstatSync });
+    assert.deepEqual(await poolSyncOk.readAt(entry, 0, 4), Buffer.from('0123'));
+    assert.equal(asyncStatCalls, 1, 'real fd >= 0 with syncStat: true must use fstatSync during readAt');
+
+    // Fallback: handle.fd = -1 must skip fstatSync(-1) and fall back to async handle.stat before/after read.
+    asyncStatCalls = 0;
+    exposeNegFd = true;
+    poolNegFd = createArchiveHandlePool({ syncStat: true, verifyPathOnRead: true, lstatFn: cjsFs.lstatSync });
+    const slice1 = await poolNegFd.readAt(entry, 2, 6, { target: Buffer.alloc(8) });
+    assert.deepEqual(slice1, Buffer.from('234567'));
+    assert.equal(asyncStatCalls, 3, 'open stat (1) + pre/post async verify (2) when handle.fd === -1');
+
+    const slice2 = await poolNegFd.readAt(entry, 8, 4);
+    assert.deepEqual(slice2, Buffer.from('89ab'));
+    assert.equal(asyncStatCalls, 5, 'cached handle with fd === -1 must continue using async verify');
+  } finally {
+    await poolSyncOk?.closeAll();
+    await poolNegFd?.closeAll();
+    cjsFsp.open = origOpen;
+    syncBuiltinESMExports();
+  }
+});

@@ -468,3 +468,122 @@ test('OPT-125 flywheel-summary: escapeCell C0/C1/ANSI linear stripping, null-pro
   const sumSrc = readFileSync(join(REPO_ROOT, 'tools', 'flywheel-summary.mjs'), 'utf8');
   assert.doesNotMatch(sumSrc, /\b(writeFileSync|appendFileSync|mkdirSync|rmSync|unlinkSync|renameSync|copyFileSync)\b/);
 });
+
+test('d64bd026 CLI ReDoS fixes: globalThis bracket scan and OWN map parsers stay linear on 50k adversarial inputs', async () => {
+  const { parseOwnMap, scanNodeOnlyUsage } = await import('../tools/native-modules-check.mjs');
+  const { parseOwnRoutes } = await import('../tools/native-repo-summary.mjs');
+  const { parseOwnEntries } = await import('../tools/flywheel-doctor.mjs');
+
+  // 1. GLOBAL_BRACKET_LIVE_RE & NODE_ONLY_RULES[11]: no quadratic backtracking on spaces after globalThis.
+  const evilGlobalMiss = 'globalThis' + ' '.repeat(50_000) + 'x';
+  let t0 = performance.now();
+  assert.deepEqual(scanNodeOnlyUsage(evilGlobalMiss), []);
+  let dt = performance.now() - t0;
+  assert.ok(dt < 100, `scanNodeOnlyUsage took ${dt.toFixed(1)}ms on 50k globalThis spaces`);
+
+  const evilGlobalHit = 'globalThis' + ' '.repeat(50_000) + '["process"]';
+  t0 = performance.now();
+  const hits = scanNodeOnlyUsage(evilGlobalHit);
+  dt = performance.now() - t0;
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].rule, 'global-node-api');
+  assert.ok(dt < 100, `scanNodeOnlyUsage hit took ${dt.toFixed(1)}ms`);
+
+  // 2. parseOwnMap / parseOwnRoutes / parseOwnEntries: linear OWN block scan + trailing-comma whitespace.
+  const evilEntryWs1 = "const OWN = new Map([['a',['b','c'" + ' '.repeat(50_000) + 'x]);';
+  const evilEntryWs2 = "const OWN = new Map([['a',['b','c']" + ' '.repeat(50_000) + 'x]);';
+  const evilHeaders = 'const OWN = new Map(['.repeat(3000);
+  const spoofedOwn = [
+    'const note = "const OWN = new Map([[\x27fake\x27, [\x27native/fake.mjs\x27, \x27text/javascript\x27]]]);";',
+    "export const OWN = new Map([['ok.mjs', ['native/ok.mjs', 'text/javascript', ], ],]);",
+  ].join('\n');
+
+  for (const [label, fn, expectThrow] of [
+    ['parseOwnMap', parseOwnMap, true],
+    ['parseOwnRoutes', parseOwnRoutes, false],
+    ['parseOwnEntries', parseOwnEntries, false],
+  ]) {
+    for (const [caseName, input] of [
+      ['entry-ws-1', evilEntryWs1],
+      ['entry-ws-2', evilEntryWs2],
+      ['repeated-headers', evilHeaders],
+    ]) {
+      t0 = performance.now();
+      if (expectThrow) {
+        assert.throws(() => fn(input));
+      } else {
+        fn(input);
+      }
+      dt = performance.now() - t0;
+      assert.ok(dt < 100, `${label} took ${dt.toFixed(1)}ms on ${caseName}`);
+    }
+  }
+
+  assert.deepEqual(parseOwnMap(spoofedOwn).entries.map(e => e.route), ['ok.mjs']);
+  assert.deepEqual(parseOwnRoutes(spoofedOwn).entries.map(e => e.route), ['ok.mjs']);
+  assert.deepEqual(parseOwnEntries(spoofedOwn), [{ route: 'ok.mjs', file: 'native/ok.mjs' }]);
+  assert.equal(parseOwnEntries(Object.create(null)), null);
+});
+
+test('d64bd026 aligned redactSecrets across all 7 hardened CLI tools handles null-proto, --https://, session/security_token, C1, and paths linearly', () => {
+  const SEVEN_TOOLS = [
+    'native-modules-check.mjs',
+    'native-repo-summary.mjs',
+    'flywheel-doctor.mjs',
+    'native-render-graph-summary.mjs',
+    'export-native-artwork.mjs',
+    'index-release-artwork.mjs',
+    'flywheel-activity.mjs',
+  ];
+  const adversarial = [
+    ['50k-dash-a', '--a'.repeat(16666)],
+    ['50k-c1-osc', '\x9d'.repeat(50000)],
+    ['50k-c1-dcs', '\x90'.repeat(50000)],
+    ['50k-aquote', ", open '/" + "a'".repeat(25000)],
+    ['50k-slashes', '/a'.repeat(25000)],
+  ];
+
+  for (const fileName of SEVEN_TOOLS) {
+    const redact = extractRedactSecrets(fileName);
+    assert.equal(redact(Object.create(null)), '[unserializable]', `${fileName}: Object.create(null)`);
+    assert.equal(
+      redact('--https://alice:p@ss99@example.test/api?foo=secret#frag'),
+      '--https://[REDACTED]@example.test/api[REDACTED]',
+      `${fileName}: --https://`,
+    );
+    assert.equal(
+      redact('session=s1 --security_token=s2 {session=s3}'),
+      'session=[REDACTED] --security_token=[REDACTED] {session=[REDACTED]}',
+      `${fileName}: session/security_token`,
+    );
+    assert.equal(
+      redact('\x1b[31merr\x1b[0m\x9d0;title\x9c\x90dcs\x9c\x9b32mG\x00\r\n'),
+      'errG',
+      `${fileName}: C0/C1 OSC/DCS/CSI`,
+    );
+    assert.equal(
+      redact("EACCES, rename '/ho" + "me/o'brien/a' -> 'C:/Us" + "ers/alice/b'"),
+      "EACCES, rename '[PATH]' -> '[PATH]'",
+      `${fileName}: arrow + C:/`,
+    );
+    assert.equal(
+      redact("ENOENT, open '\\\\server\\share\\secret.txt'"),
+      "ENOENT, open '[PATH]'",
+      `${fileName}: quoted UNC`,
+    );
+    assert.equal(
+      redact('failed /var/private/secret.json and C:/Us' + 'ers/alice/k.pem and \\\\srv\\share\\f.txt'),
+      'failed [PATH] and [PATH] and [PATH]',
+      `${fileName}: standalone Unix/Windows/UNC paths`,
+    );
+
+    redact('https://alice:warm@example.test/p?k=1');
+    for (const [label, input] of adversarial) {
+      const t0 = performance.now();
+      const out = redact(input);
+      const dt = performance.now() - t0;
+      assert.equal(typeof out, 'string');
+      assert.ok(dt < 15, `${fileName} redactSecrets took ${dt.toFixed(2)}ms on ${label}`);
+    }
+  }
+});

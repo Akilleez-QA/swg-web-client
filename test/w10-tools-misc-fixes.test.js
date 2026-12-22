@@ -338,7 +338,7 @@ test('w10 check-native-presentation: readBoundedStdin enforces timeout, unrefs t
 test('w10 native-coverage: enforces MAX_TOC_BYTES (32 MiB) before readFileSync and rejects BOM watch lists', (t) => {
   const src = readFileSync(join(LIB_DIR, 'native-coverage.js'), 'utf8');
   assert.match(src, /const MAX_TOC_BYTES = 32 \* 1024 \* 1024;/);
-  assert.match(src, /file\.length > MAX_TOC_BYTES \|\| !indexToc\(readFileSync\(fd\)/);
+  assert.match(src, /file\.length > MAX_TOC_BYTES \|\| !indexToc\(readExactSync\(fd, file\.length\)/);
   assert.match(src, /new TextDecoder\('utf-8', \{ fatal: true, ignoreBOM: true \}\)\.decode\(raw\)/);
 
   // Sparse TOC of 32 MiB + 1 byte must fail closed without reading into memory.
@@ -380,4 +380,153 @@ test('w10 native-coverage: enforces MAX_TOC_BYTES (32 MiB) before readFileSync a
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr.trim(), 'Coverage unavailable: no manifest');
   assert.equal(res.stdout, '');
+});
+
+// --- 5. d64bd026 CLI hardening regressions (Findings #1-#6) ---
+
+test('d64bd026 native-modules-check: omits raw host root from auditNativeModules and --json output', async (t) => {
+  const { auditNativeModules } = await import('../tools/native-modules-check.mjs');
+  const root = makeTmp(t, 'd64-nm-root-');
+  mkdirSync(join(root, 'lib'), { recursive: true });
+  mkdirSync(join(root, 'public', 'native'), { recursive: true });
+  writeFileSync(
+    join(root, 'lib', 'native-app.js'),
+    "export const OWN = new Map([['native-ok.mjs', ['native/ok.mjs', 'text/javascript']]]);\n",
+  );
+  writeFileSync(join(root, 'public', 'native', 'ok.mjs'), 'export const ok = 1;\n');
+
+  const report = await auditNativeModules({ root, strict: true });
+  assert.equal(report.ok, true);
+  assert.equal('root' in report, false, 'report must not expose raw host root path');
+
+  const res = spawnSync(
+    process.execPath,
+    [join(TOOLS_DIR, 'native-modules-check.mjs'), '--json', '--strict', '--root', root],
+    { encoding: 'utf8', timeout: 10_000 },
+  );
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const parsed = JSON.parse(res.stdout);
+  assert.equal('root' in parsed, false);
+  assert.equal(res.stdout.includes(root), false, `leaked host root in JSON stdout: ${res.stdout}`);
+});
+
+test('d64bd026 flywheel-doctor: scrubs symlinked & relative host paths in nodeSyntaxCheck and uses import.meta.main/sameRealPath', async (t) => {
+  const { realpathSync } = await import('node:fs');
+  const { basename, dirname, relative } = await import('node:path');
+  const { checkOwnFiles, checkSyntax } = await import('../tools/flywheel-doctor.mjs');
+
+  const realRoot = realpathSync.native(makeTmp(t, 'd64-doc-real-'));
+  const linkBase = realpathSync.native(makeTmp(t, 'd64-doc-link-'));
+  const symRoot = join(linkBase, 'alias-repo');
+  symlinkSync(realRoot, symRoot);
+  mkdirSync(join(realRoot, 'tools'), { recursive: true });
+  writeFileSync(join(realRoot, 'tools', 'broken.mjs'), 'export const x = (;\n', 'utf8');
+
+  // Symlinked repoRoot must scrub BOTH symRoot and realRoot while preserving broken.mjs.
+  const symRes = await checkSyntax(symRoot, { targets: [{ dir: 'tools', ext: '.mjs' }], rootFiles: [] });
+  assert.equal(symRes.ok, false);
+  assert.equal(symRes.failures.length, 1);
+  assert.match(symRes.failures[0].error, /broken\.mjs/);
+  assert.equal(symRes.failures[0].error.includes(realRoot), false, `leaked realRoot: ${symRes.failures[0].error}`);
+  assert.equal(symRes.failures[0].error.includes(symRoot), false, `leaked symRoot: ${symRes.failures[0].error}`);
+
+  // Relative repoRoot must also scrub resolved/real host paths.
+  const relRoot = relative(process.cwd(), realRoot);
+  const relRes = await checkSyntax(relRoot, { targets: [{ dir: 'tools', ext: '.mjs' }], rootFiles: [] });
+  assert.equal(relRes.ok, false);
+  assert.equal(relRes.failures.length, 1);
+  assert.match(relRes.failures[0].error, /broken\.mjs/);
+  assert.equal(relRes.failures[0].error.includes(realRoot), false, `leaked realRoot on relative check: ${relRes.failures[0].error}`);
+
+  // Source guards + win32 NTFS mixed-case acceptance via sameRealPath in checkOwnFiles.
+  const docSrc = readFileSync(join(TOOLS_DIR, 'flywheel-doctor.mjs'), 'utf8');
+  assert.match(docSrc, /const isMain = import\.meta\.main \?\?/);
+  assert.match(docSrc, /realpathSync\.native\(publicDir\)/);
+  assert.match(docSrc, /!sameRealPath\(target, real\)/);
+
+  const ownRoot = realpathSync.native(makeTmp(t, 'd64-doc-own-'));
+  mkdirSync(join(ownRoot, 'lib'), { recursive: true });
+  mkdirSync(join(ownRoot, 'public', 'native'), { recursive: true });
+  writeFileSync(
+    join(ownRoot, 'lib', 'native-app.js'),
+    "const OWN = new Map([['ok.mjs', ['native/ok.mjs', 'text/javascript']]]);\n",
+  );
+  const okFile = join(ownRoot, 'public', 'native', 'ok.mjs');
+  writeFileSync(okFile, 'export const ok = 1;\n');
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const origNative = realpathSync.native;
+  const upperLeaf = p => join(dirname(p), basename(p).toUpperCase());
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  Object.defineProperty(realpathSync, 'native', {
+    value(p) { return p === okFile ? upperLeaf(p) : origNative.call(this, p); },
+    configurable: true,
+  });
+  try {
+    const winRes = checkOwnFiles(ownRoot);
+    assert.equal(winRes.ok, true, JSON.stringify(winRes));
+  } finally {
+    Object.defineProperty(realpathSync, 'native', { value: origNative, configurable: true });
+    Object.defineProperty(process, 'platform', origPlatform);
+  }
+});
+
+test('d64bd026 render-graph-summary formatMarkdown null-proto code, CLI null-proto guards, and export-native-artwork write() primaryError', async (t) => {
+  const { pathToFileURL } = await import('node:url');
+  const { formatMarkdown } = await import('../tools/native-render-graph-summary.mjs');
+
+  // 1. formatMarkdown handles Object.create(null) in err.code, warn.code, and message without throwing.
+  const summary = buildSummaryFromModule({
+    validateGraphV4: () => ({
+      ok: false,
+      errors: [{ code: Object.create(null), message: Object.create(null) }],
+      warnings: [{ code: Object.create(null), message: 'warn-msg' }],
+    }),
+  });
+  const md = formatMarkdown(summary);
+  assert.match(md, /\*\*ERROR\*\* \(`\[unserializable\]`\): \[unserializable\]/);
+  assert.match(md, /\*\*WARN\*\* \(`\[unserializable\]`\): warn-msg/);
+
+  // 2. Source guards for null-proto catch safety in native-repo-summary and flywheel-activity.
+  const repoSumSrc = readFileSync(join(TOOLS_DIR, 'native-repo-summary.mjs'), 'utf8');
+  assert.doesNotMatch(repoSumSrc, /err instanceof Error \? err\.message : String\(err\)/);
+  assert.match(repoSumSrc, /redactSecrets\(err\?\.message \?\? err\)/);
+
+  const actSrc = readFileSync(join(TOOLS_DIR, 'flywheel-activity.mjs'), 'utf8');
+  assert.match(actSrc, /redactSecrets\(error\?\.message \?\? error\)/);
+
+  // 3. export-native-artwork write() preserves primaryError when finally unlinkSync fails.
+  const work = makeTmp(t, 'd64-exp-write-');
+  const hookKey = '__d64ExportWriteHook';
+  let expSrc = readFileSync(join(TOOLS_DIR, 'export-native-artwork.mjs'), 'utf8')
+    .replace("'../lib/native-artwork.js'", JSON.stringify(pathToFileURL(join(LIB_DIR, 'native-artwork.js')).href))
+    .replace("'./native-artwork.mjs'", JSON.stringify(pathToFileURL(join(TOOLS_DIR, 'native-artwork.mjs')).href))
+    .replace(
+      'renameSync, rmdirSync, unlinkSync, writeFileSync,',
+      `renameSync as _renameSync, rmdirSync, unlinkSync as _unlinkSync, writeFileSync,`,
+    );
+  expSrc = expSrc.replace(
+    "import { isDeepStrictEqual } from 'node:util';",
+    `import { isDeepStrictEqual } from 'node:util';
+const renameSync = (...a) => globalThis.${hookKey}?.renameSync ? globalThis.${hookKey}.renameSync(_renameSync, ...a) : _renameSync(...a);
+const unlinkSync = (...a) => globalThis.${hookKey}?.unlinkSync ? globalThis.${hookKey}.unlinkSync(_unlinkSync, ...a) : _unlinkSync(...a);`,
+  );
+  expSrc += '\nexport { write };\n';
+  const modFile = join(work, 'exp-write-mod.mjs');
+  writeFileSync(modFile, expSrc, 'utf8');
+  const expMod = await import(pathToFileURL(modFile).href + `?t=${Date.now()}`);
+
+  const targetFile = join(work, 'active.json');
+  globalThis[hookKey] = {
+    renameSync: () => { const e = new Error('disk full'); e.code = 'ENOSPC'; throw e; },
+    unlinkSync: () => { const e = new Error('cleanup denied'); e.code = 'EACCES'; throw e; },
+  };
+  try {
+    assert.throws(
+      () => expMod.write(targetFile, '{"ok":true}', true),
+      err => err?.code === 'ENOSPC' && err.message === 'disk full',
+    );
+  } finally {
+    delete globalThis[hookKey];
+  }
 });

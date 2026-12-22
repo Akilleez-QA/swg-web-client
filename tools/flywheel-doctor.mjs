@@ -4,6 +4,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sameRealPath } from '../lib/native-cfg-includes.js';
 import { runGateRemotes } from './flywheel-remotes.mjs';
 
 const DEFAULT_REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -24,30 +25,53 @@ function readBoundedUtf8(fd, maxBytes = MAX_DOCTOR_READ_BYTES) {
   return Buffer.concat(chunks, total).toString('utf8');
 }
 
+function safeText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try { return String(value); } catch { return '[unserializable]'; }
+}
+
 function redactSecrets(text) {
-  return String(text ?? '')
-    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>]*)/gi, url => {
-      const schemeEnd = url.indexOf('://') + 3;
-      let rest = url.slice(schemeEnd);
-      const slash = rest.search(/[/\\?#]/);
-      const authority = slash >= 0 ? rest.slice(0, slash) : rest;
-      const at = authority.lastIndexOf('@');
-      if (at >= 0) rest = '[REDACTED]@' + rest.slice(at + 1);
-      const qf = rest.search(/[?#]/);
-      if (qf >= 0) rest = rest.slice(0, qf) + '[REDACTED]';
-      return url.slice(0, schemeEnd) + rest;
-    })
+  const redactUrl = url => {
+    const schemeEnd = url.indexOf('://') + 3;
+    let rest = url.slice(schemeEnd);
+    const slash = rest.search(/[/\\?#]/);
+    const authority = slash >= 0 ? rest.slice(0, slash) : rest;
+    const at = authority.lastIndexOf('@');
+    if (at >= 0) rest = '[REDACTED]@' + rest.slice(at + 1);
+    const qf = rest.search(/[?#]/);
+    if (qf >= 0) rest = rest.slice(0, qf) + '[REDACTED]';
+    return url.slice(0, schemeEnd) + rest;
+  };
+  return safeText(text)
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x90\x98\x9c\x9e\x9f]*(?:\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
+    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>]*)/gi, redactUrl)
+    .replace(/(?<=--)([a-z][a-z0-9+.]*(?:-[a-z0-9+.]+)*:\/\/[^\s'"`<>]*)/gi, redactUrl)
     .replace(/(?<![^\s@:/'"`<>])[^\s@:/'"`<>]+:[^\s@:/'"`<>]+@/g, '[REDACTED]@')
     .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
+    .replace(/((?:Authorization|Proxy-Authorization)"\s*:\s*")(?:\\.|[^\r\n"\\])*/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
+    .replace(/((?:Authorization|Proxy-Authorization)'\s*:\s*')(?:\\.|[^\r\n'\\])*/gi, (m, prefix) => {
       const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
       return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
     })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
-    .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
+    .replace(/(^|[\s'"`(\[\x7b<,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|session|security_token|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])\x7d]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/]|\\\\)(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'")
+    .replace(/(^|[\s'"`(\[\x7b<=,:;])(?:\/(?!\/)[^\s/'"`<>#,;\])\x7d]+(?:\/[^\s/'"`<>#,;\])\x7d]*)+|[A-Za-z]:[\\/][^\s'"`<>#,;\])\x7d]*|\\\\[^\s\\'"`<>#,;\])\x7d]+\\[^\s'"`<>#,;\])\x7d]*)/g, '$1[PATH]')
+    .replace(/[\r\n]+/g, '');
 }
 const FORK_PUSH_RE = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)Akilleez-QA\/swg-web-client(?:\.git)?\/?$/i;
 
@@ -128,7 +152,7 @@ function getPushUrls(repoRoot, remoteName) {
 }
 
 export function checkNodeVersion(versionString = process.versions.node) {
-  const raw = String(versionString || '').replace(/^v/, '');
+  const raw = safeText(versionString).replace(/^v/, '');
   const match = /^(\d+)/.exec(raw);
   const major = match ? Number(match[1]) : NaN;
   const ok = Number.isInteger(major) && major >= MIN_NODE_MAJOR;
@@ -254,14 +278,108 @@ export function checkForkRemote(repoRoot) {
   };
 }
 
+function stripOwnComments(source) {
+  const len = source.length;
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === '/' && next === '/') {
+      out += '  ';
+      i += 2;
+      while (i < len && source[i] !== '\n' && source[i] !== '\r' && source[i] !== '\u2028' && source[i] !== '\u2029') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        const sc = source[i];
+        out += (sc === '\n' || sc === '\r' || sc === '\u2028' || sc === '\u2029') ? sc : ' ';
+        i += 1;
+      }
+      if (i < len) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < len) {
+        const sc = source[i];
+        out += sc;
+        i += 1;
+        if (sc === '\\' && i < len) {
+          out += source[i];
+          i += 1;
+          continue;
+        }
+        if (sc === quote) break;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function extractOwnMapBody(stripped) {
+  const len = stripped.length;
+  const closeAt = new Int32Array(len).fill(-1);
+  const stack = [];
+  for (let i = 0; i < len; i += 1) {
+    const ch = stripped[i];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      i += 1;
+      while (i < len) {
+        const c = stripped[i];
+        if (c === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (c === quote) break;
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      stack.push(i);
+    } else if (ch === ']' && stack.length > 0) {
+      closeAt[stack.pop()] = i;
+    }
+  }
+  const headerRe = /(?<![\w$.])(?:export\s+)?const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[/g;
+  const tailRe = /\s*\)\s*;/y;
+  let headerMatch;
+  while ((headerMatch = headerRe.exec(stripped)) !== null) {
+    const openIdx = headerMatch.index + headerMatch[0].length - 1;
+    const closeIdx = closeAt[openIdx];
+    if (closeIdx === -1) continue;
+    tailRe.lastIndex = closeIdx + 1;
+    if (tailRe.test(stripped)) {
+      return stripped.slice(openIdx + 1, closeIdx);
+    }
+  }
+  return null;
+}
+
 export function parseOwnEntries(nativeAppSource) {
-  const mapMatch = /const\s+OWN\s*=\s*new\s+Map\s*\(\s*\[([\s\S]*?)\]\s*\)\s*;/.exec(String(nativeAppSource || ''));
-  if (!mapMatch) return null;
-  const entryRe = /\[\s*['"]([^'"]+)['"]\s*,\s*\[\s*['"]([^'"]+)['"]\s*,\s*['"][^'"]+['"]\s*,?\s*\]\s*,?\s*\]/g;
+  const body = extractOwnMapBody(stripOwnComments(safeText(nativeAppSource)));
+  if (body === null) return null;
+  const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])[^'"]+\5\s*(?:,\s*)?\]\s*(?:,\s*)?\]/g;
   const entries = [];
   let m;
-  while ((m = entryRe.exec(mapMatch[1])) !== null) {
-    entries.push({ route: m[1], file: m[2] });
+  while ((m = entryRe.exec(body)) !== null) {
+    entries.push({ route: m[2], file: m[4] });
   }
   return entries.length ? entries : null;
 }
@@ -327,7 +445,7 @@ export function checkOwnFiles(repoRoot) {
     if (pubSt.isSymbolicLink() || !pubSt.isDirectory()) {
       publicUnsafeReason = pubSt.isSymbolicLink() ? 'symlink' : 'not a regular file';
     } else {
-      publicBase = realpathSync(publicDir);
+      publicBase = realpathSync.native(publicDir);
     }
   } catch {
     publicBase = null;
@@ -371,9 +489,9 @@ export function checkOwnFiles(repoRoot) {
         invalid.push({ route, file, reason: st.isSymbolicLink() ? 'symlink' : 'not a regular file' });
         continue;
       }
-      const real = realpathSync(target);
+      const real = realpathSync.native(target);
       const relReal = relative(publicBase, real);
-      if (!relReal || relReal === '..' || relReal.startsWith('..' + sep) || isAbsolute(relReal) || real !== target) {
+      if (!relReal || relReal === '..' || relReal.startsWith('..' + sep) || isAbsolute(relReal) || !sameRealPath(target, real)) {
         invalid.push({ route, file, reason: 'symlink' });
         continue;
       }
@@ -482,13 +600,20 @@ export function checkTrackedSecretsAndTres(repoRoot) {
 }
 
 function nodeSyntaxCheck(fullPath) {
+  let resolvedPath;
+  let realPath = null;
   try {
     const st = lstatSync(fullPath);
     if (st.isSymbolicLink()) return Promise.resolve({ ok: false, error: 'symlink not permitted' });
     if (!st.isFile()) return Promise.resolve({ ok: false, error: 'not a regular file' });
+    resolvedPath = resolve(fullPath);
+    realPath = realpathSync.native(fullPath);
   } catch (err) {
     return Promise.resolve({ ok: false, error: redactSecrets(err?.code || err?.message || 'stat failed') });
   }
+  const baseName = basename(fullPath);
+  const pathVariants = [...new Set([realPath, resolvedPath, fullPath].filter(Boolean))]
+    .sort((a, b) => b.length - a.length);
   return new Promise(resolveCheck => {
     execFile(
       process.execPath,
@@ -499,11 +624,14 @@ function nodeSyntaxCheck(fullPath) {
           resolveCheck({ ok: true, error: null });
           return;
         }
-        const rawLine = String(stderr || err.message || 'syntax error')
+        let scrubbed = safeText(stderr || err?.message || 'syntax error')
           .split(/\r?\n/)
           .map(s => s.trim())
           .find(Boolean) || 'syntax error';
-        const firstLine = redactSecrets(rawLine.split(fullPath).join(basename(fullPath)));
+        for (const variant of pathVariants) {
+          scrubbed = scrubbed.split(variant).join(baseName);
+        }
+        const firstLine = redactSecrets(scrubbed);
         resolveCheck({ ok: false, error: firstLine });
       },
     );
@@ -730,11 +858,11 @@ async function main() {
   process.exit(report.ok ? 0 : 1);
 }
 
-const isMain = (() => {
+const isMain = import.meta.main ?? (() => {
   if (!process.argv[1]) return false;
   const selfPath = fileURLToPath(import.meta.url);
   try {
-    return realpathSync(process.argv[1]) === realpathSync(selfPath);
+    return sameRealPath(realpathSync.native(resolve(process.argv[1])), realpathSync.native(selfPath));
   } catch {
     return resolve(process.argv[1]) === selfPath;
   }
