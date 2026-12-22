@@ -25,7 +25,7 @@ test('hd pack page: shows the summary and rows, Start posts with the guard heade
   t.mock.method(globalThis, 'fetch', async (url, init) => { sent.push([url, init.method, init.headers]); return { ok: true, json: async () => answer }; });
   const win = { setTimeout: () => 1, clearTimeout() {} };
   await mount(doc, win);
-  assert.equal(doc.ids['hd-summary'].textContent, '1 HD pack is not built yet. Start downloads 12 MB of recipes and needs 2.1 GB of free disk space (40 GB free).');
+  assert.equal(doc.ids['hd-summary'].textContent, '1 HD pack is not built yet. Building it downloads 12 MB of recipes and needs 2.1 GB of free disk space (40 GB free).');
   assert.equal(doc.ids['hd-list'].hidden, false);
   const row = doc.ids['hd-list'].body.children[0];
   assert.deepEqual(row.children.slice(0, 2).map(c => c.textContent), ['akilleez_hd_test_a.tre', 'Not built']);
@@ -40,10 +40,10 @@ test('hd pack page: shows the summary and rows, Start posts with the guard heade
   assert.equal(doc.ids['hd-start'].disabled, true);
   assert.equal(doc.ids['hd-pause'].hidden, false);
   assert.equal(doc.ids['hd-message'].textContent, 'Downloading the recipe for akilleez_hd_test_a.tre.');
-  answer = status({ state: 'paused', message: 'Paused. Press Start to continue where it stopped.' });
+  answer = status({ state: 'paused', message: 'Paused. Press Continue building to go on where it stopped.' });
   await doc.ids['hd-pause'].listeners.click();
   await new Promise(r => setImmediate(r));
-  assert.equal(doc.ids['hd-start'].textContent, 'Continue');
+  assert.equal(doc.ids['hd-start'].textContent, 'Continue building');
   assert.equal(doc.ids['hd-pause'].hidden, true);
 });
 

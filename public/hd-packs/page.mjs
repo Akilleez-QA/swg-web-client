@@ -9,12 +9,18 @@ const SETTINGS = { missing: 'Not downloaded', ready: 'Downloaded to the HD pack 
   yours: 'Your own file is used, unchanged (it is in your game folder)' };
 const settingsText = s => (s.settings === 'missing' ? ' The graphics settings for new players are downloaded too (a few KB).' : '');
 
+// The words on the first button. The gateway's messages name the same button (lib/hd-recipe-packs.js).
+export function startLabel(s) {
+  if (s.state === 'paused' || s.state === 'stopped' || s.packs.some(p => p.state === 'interrupted')) return 'Continue building';
+  return !s.missing && s.partial ? 'Try again' : 'Download and build';
+}
+
 export function summary(s) {
-  if (!s.missing && s.settings === 'missing') return 'The graphics settings for new players are not downloaded yet. Press Download and build.';
+  if (!s.missing && s.settings === 'missing') return 'The graphics settings for new players are not downloaded yet. Press ' + startLabel(s) + '.';
   if (!s.missing) return 'All HD packs are built. You can start the game.' + (s.partial ? ' ' + s.partial + (s.partial === 1 ? ' pack is' : ' packs are') +
-    ' without some files because an original game file is missing or modified. After repairing your game folder, press Try again to complete ' +
+    ' without some files because an original game file is missing or modified. After repairing your game folder, press ' + startLabel(s) + ' to complete ' +
     (s.partial === 1 ? 'it.' : 'them.') : '');
-  return s.missing + ' HD pack' + (s.missing === 1 ? ' is' : 's are') + ' not built yet. Start downloads ' + s.downloadText +
+  return s.missing + ' HD pack' + (s.missing === 1 ? ' is' : 's are') + ' not built yet. Building ' + (s.missing === 1 ? 'it' : 'them') + ' downloads ' + s.downloadText +
     ' of recipes and needs ' + s.diskText + ' of free disk space' + (s.freeText ? ' (' + s.freeText + ' free).' : '.') + settingsText(s);
 }
 
@@ -54,7 +60,7 @@ function render(doc, s) {
   }));
   const start = doc.getElementById('hd-start'), pause = doc.getElementById('hd-pause');
   start.disabled = s.state === 'working' || !(s.missing || s.partial || s.settings === 'missing');
-  start.textContent = !s.missing && s.partial ? 'Try again' : s.state === 'paused' || s.state === 'stopped' ? 'Continue' : 'Download and build';
+  start.textContent = startLabel(s);
   pause.hidden = s.state !== 'working';
   doc.getElementById('hd-continue').textContent = s.missing ? 'Continue to game without them' : 'Continue to game';
 }

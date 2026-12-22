@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
 import { createHdPacks, releaseBase } from '../lib/hd-recipe-packs.js';
-import { rows, summary } from '../public/hd-packs/page.mjs';
+import { rows, startLabel, summary } from '../public/hd-packs/page.mjs';
 import { randomBytes } from 'node:crypto';
 import { recipeBytes, sha, simplePack, tre } from './hd-recipe-fixture.mjs';
 
@@ -84,7 +84,7 @@ test('hd packs: the page comes first, says what is missing, and downloads nothin
   const recipes = w.catalog.packs.reduce((n, p) => n + p.recipe.bytes, 0), packsBytes = w.catalog.packs.reduce((n, p) => n + p.bytes, 0);
   assert.equal(st.downloadLeft, recipes);
   assert.equal(st.diskNeed, recipes + packsBytes + 2 ** 30);
-  assert.match(summary(st), /^2 HD packs are not built yet\. Start downloads 1 MB of recipes and needs 1\.0 GB of free disk space \(1024 GB free\)\.$/);
+  assert.match(summary(st), /^2 HD packs are not built yet\. Building them downloads 1 MB of recipes and needs 1\.0 GB of free disk space \(1024 GB free\)\.$/);
   assert.deepEqual(rows(st).map(r => r.state), ['Not built', 'Not built']);
   assert.deepEqual(w.calls, []);
   assert.equal((await s.post('/native/hd-packs/start', {})).status, 403);
@@ -114,7 +114,7 @@ test('hd packs: pause keeps the work, Start continues it', async t => {
   packs.pause(w.game);
   const paused = await settle(packs, w.game);
   assert.equal(paused.state, 'paused');
-  assert.match(paused.message, /Paused\. Press Start to continue/);
+  assert.match(paused.message, /Paused\. Press Continue building to go on/);
   packs.start(w.game);
   const end = await settle(packs, w.game);
   assert.equal(end.state, 'ready', end.message);
@@ -135,7 +135,7 @@ test('hd packs: plain messages for a missing original, too little space, a damag
   packs = createHdPacks({ catalog: w.catalog, workDir: w.work, packDir: w.packs, fetcher: w.fetcher, freeBytes: () => 2 ** 40 });
   packs.start(w.game);
   st = await settle(packs, w.game);
-  assert.equal(st.message, 'The downloaded recipe for akilleez_hd_test_a.tre was damaged and has been removed. Press Start to download it again.');
+  assert.equal(st.message, 'The downloaded recipe for akilleez_hd_test_a.tre was damaged and has been removed. Press Continue building to download it again.');
   assert.deepEqual(readdirSync(w.work), []);
   w.files.set(w.catalog.packs[0].recipe.name, good);
   // missing original: named
@@ -448,4 +448,18 @@ test('hd packs: a player who has a remaster_gfx.cfg keeps theirs, unchanged; our
   assert.ok(!existsSync(join(w.packs, 'remaster_gfx.cfg')));
   assert.ok(Buffer.from(await (await s.get('/native/cfg/remaster_gfx.cfg')).arrayBuffer()).equals(theirs));
   assert.deepEqual(await snapshot(w.game), before);
+});
+
+test('hd packs: every message names a button that is on the page', async t => {
+  const label = 'Continue building';
+  for (const state of ['paused', 'stopped']) assert.equal(startLabel({ state, missing: 1, partial: 0, packs: [] }), label);
+  assert.equal(startLabel({ state: 'missing', missing: 1, partial: 0, packs: [{ state: 'interrupted' }] }), label, 'after a restart part way');
+  assert.equal(startLabel({ state: 'missing', missing: 1, partial: 0, packs: [{ state: 'missing' }] }), 'Download and build');
+  assert.match(readFileSync(new URL('../public/hd-packs/index.html', import.meta.url), 'utf8'), /until you press Download and build\./);
+  const source = readFileSync(new URL('../lib/hd-recipe-packs.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+  assert.doesNotMatch(source, /[Pp]ress Start/, 'there is no Start button');
+  const w = world(t);
+  const packs = createHdPacks({ catalog: w.catalog, workDir: w.work, packDir: w.packs, fetcher: w.fetcher, freeBytes: () => 2 ** 20 });
+  const st = packs.start(w.game);
+  assert.match(st.message, new RegExp('press ' + startLabel(st) + '\\.$'));
 });
