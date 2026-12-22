@@ -277,6 +277,7 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
             shortCircuit: true,
             source: \`
               export const DEFAULT_NATIVE_PRESENT = 'draw';
+              export const NATIVE_REQUIRED_ARCHIVES = [];
               export function loadArchiveIdSecret() { return undefined; }
               export function hasDuplicateHost() { return false; }
               export function nativeHeaders(port) {
@@ -546,6 +547,7 @@ test('W10 fix 3 & 4: localPort captured once from req.socket (surviving null ser
             shortCircuit: true,
             source: \`
               export const DEFAULT_NATIVE_PRESENT = 'draw';
+              export const NATIVE_REQUIRED_ARCHIVES = [];
               export function loadArchiveIdSecret() { return undefined; }
               export function hasDuplicateHost() { return false; }
               export function nativeHeaders(port) {

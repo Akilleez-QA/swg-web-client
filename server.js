@@ -12,7 +12,7 @@ import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
 import { attachUdpRelay, parseRelayAllowList, relayPolicy } from './lib/udp-relay.js';
-import { DEFAULT_NATIVE_PRESENT, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
+import { DEFAULT_NATIVE_PRESENT, NATIVE_REQUIRED_ARCHIVES, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { recipes as recipeCatalog } from './lib/hd-release.js';
 import { createHdPacks } from './lib/hd-recipe-packs.js';
@@ -571,6 +571,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   const selectTokens = new Map();
   let selectedServer = null;
   let lastBlocked = null;
+  let lastRefused = null;   // a game server address the player cannot approve (a private one, or outside SWG_UDP_ALLOW)
   let selectionEpoch = 0;
   const mintSelectToken = () => {
     const now = Date.now();
@@ -603,8 +604,10 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   const recordBlocked = (ip, port) => {
     if (!selectedServer || typeof ip !== 'string') return;
     if (ip === selectedServer.ip || ip === selectedServer.connectionIp) return;
-    if (!validHost(ip) || !checkServerIp(ip).ok) return;
+    if (!validHost(ip)) return;
     const validP = Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0;
+    const verdict = checkServerIp(ip);
+    if (!verdict.ok) { lastRefused = { ip, port: validP, reason: verdict.reason }; return; }
     const nextPort = validP || (lastBlocked?.ip === ip ? lastBlocked.port : 0);
     lastBlocked = { ip, port: nextPort, at: Date.now() };
   };
@@ -752,6 +755,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             ...(selectedServer.connectionIp && { connectionIp: selectedServer.connectionIp }),
           } : null,
           blocked,
+          ...(selectedServer && lastRefused && { refused: { ...lastRefused } }),
         });
       }
       if (req.url === '/api/parity') {
@@ -846,6 +850,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           }
           selectedServer = Object.freeze({ ...selectedServer, connectionIp: data.host });
           lastBlocked = null;
+          lastRefused = null;
           relay?.clearLastBlocked?.();
           nativeRoute?.invalidateSelection?.();
           relay?.policyChanged?.();
@@ -868,6 +873,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           selectionEpoch += 1;
           selectedServer = null;
           lastBlocked = null;
+          lastRefused = null;
           relay?.clearLastBlocked?.();
           nativeRoute?.invalidateSelection?.();
           relay?.policyChanged?.();
@@ -917,6 +923,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (myEpoch !== selectionEpoch) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
         selectedServer = Object.freeze({ host: named.host, ip: resolved.host, port: resolved.port, connectionIp: null });
         lastBlocked = null;
+        lastRefused = null;
         relay?.clearLastBlocked?.();
         nativeRoute?.invalidateSelection?.();
         relay?.policyChanged?.();
@@ -1124,7 +1131,7 @@ if (isMain) {
     }
   }
   const native = nativeApp ? {
-    appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
+    requiredArchives: NATIVE_REQUIRED_ARCHIVES, appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
     artworkUrl: process.env.SWG_NATIVE_ARTWORK_URL,
     // R2-FILES-08: archive ids stay valid across gateway restarts while their files are unchanged.
     archiveIdSecret: loadArchiveIdSecret(process.env.SWG_NATIVE_ID_KEY ||

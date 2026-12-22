@@ -554,6 +554,9 @@ test('Commit D3b red-team fixes: .255 broadcast, defaultHost DNS bypass, blocked
     headers: { 'Sec-Fetch-Site': 'same-origin' },
   })).text);
   assert.deepEqual(state.blocked, { ip: '198.51.100.20', port: 44463 });
+  // The page gets the last refused one, to explain why the game does not connect.
+  assert.equal(state.refused.ip, '127.0.0.1');
+  assert.equal(state.refused.reason, 'loopback');
 
   // POST /api/allow-server refuses 127.0.0.1 even though defaultHost is 127.0.0.1.
   const allowLoop = await postJson(port, origin, '/api/allow-server', { token, host: '127.0.0.1' });

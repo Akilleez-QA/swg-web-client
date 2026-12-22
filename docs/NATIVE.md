@@ -183,6 +183,11 @@ The profile is synced out on exit and on `pagehide`.
 - No path comes from the client. App files are looked up in the startup allow-list. Cfgs come from a fixed name list
   joined to the folder `GameFiles` has selected. Archives are reached only through opaque ids from the current catalog.
   Anything else returns 404. Symlinked cfgs and archives are refused (`lstat`, `O_NOFOLLOW`, realpath equality).
+- The local gateway passes `requiredArchives` (`swgsource_3.0.tre`): without HD the client runs in the `source` edition (original files plus the
+  server archives, the game's own settings, no `custom.cfg` or `remaster_gfx.cfg`), never in `historical`, which it cannot start with. A missing
+  required archive answers 409 `archives` with its name. An original or server archive that differs from its pin is used if it is a readable archive;
+  archives the game's settings files mount without a pin are added. Both are named in `X-SWG-Game-Files`, and in the message if the client stops.
+  An unreadable one answers 409 `damaged` with its name. HD packs always have to match their pins.
 - Catalog admission mirrors the archive adapter. Only rows for the chosen edition are included: `historical` = stock only (excluding `source` and `hd` rows);
   `hd` adds `source` (when present in the install and pinned) and `hd` rows; the GameFiles `historical`/`hd` choice maps directly. Server and seasonal `source` archives are not part of the clean HD packs: without `swgsource_3.0.tre`, SWG Source servers are missing server-specific strings, objects, and datatables (which come from that server's own files); without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar). Each file must exist with the pinned size,
   and its pinned head (whole TOCs, TRE headers) and optional index block must match SHA-256. Each Range read checks

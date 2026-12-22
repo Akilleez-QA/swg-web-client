@@ -60,6 +60,7 @@ const ARCHIVE_NAME_RE = /^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre|toc)$/;
 const HEX32_RE = /^[0-9a-f]{32}$/;
 const PROFILE_NS_HD_RE = /^swg-v1-hd-[0-9a-f]{12}$/;
 const PROFILE_NS_HISTORICAL_RE = /^swg-v1-historical-[0-9a-f]{12}$/;
+const PROFILE_NS_SOURCE_RE = /^swg-v1-source-[0-9a-f]{12}$/;
 
 // Same checks as the archive adapter's install.mjs: one sealed, immutable table
 // per module. Returns the mount summary sorted by priority.
@@ -219,8 +220,13 @@ function manifestError(error, edition) {
   }
   if (code === 'archives') {
     return edition === 'hd'
-      ? Error('The HD game archives could not be verified. Check that the selected folder contains the unmodified HD pack files matching indices.json and loose.json (no symlinks), or switch to Historical Preservation.')
+      ? Error('The HD game archives could not be verified. Check that the selected folder contains the unmodified HD pack files matching indices.json and loose.json (no symlinks).')
       : Error('The game archives could not be verified. Check that the selected folder contains the unmodified .tre/.toc files matching indices.json (no symlinks).');
+  }
+  if (code === 'damaged' && error?.missing?.length)
+    return Error(`This game file cannot be read: ${error.missing[0]}. It may be damaged or a link. Copy it again from your installation, then reload the page.`);
+  if (code === 'unlisted') {
+    return Error(`The list of game archives (indices.json) in the client folder has no entry for ${error?.missing?.join(', ') || 'a required archive'}. Use the indices.json that came with the client.`);
   }
   if (code === 'noCatalog') {
     return Error('The archive pin catalog (indices.json) is missing from the native app directory.');
@@ -304,6 +310,8 @@ export async function attachUserProfile(Module, config, inputs, { screenshots, s
       const { mapStockRestore } = await (stockPromise ?? loadStockModule());
       options.mapRestoredFile = mapStockRestore;
     }
+    if (config.edition === 'source')
+      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG, DISPLAY_CFG];
     if (config.edition === 'hd') {
       options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG, DISPLAY_CFG];
       // Both @files are in the HD command line even when removed from the
@@ -455,6 +463,46 @@ function validUdpUrl(value) {
   return true;
 }
 
+// The first cause in the client's own words, from its FATAL line. The handler's second FATAL says nothing new.
+function fatalLine(text) {
+  const m = /\bFATAL [0-9a-f]{8}: ([^\r\n]{1,300})/.exec(typeof text === 'string' ? text : '');
+  return m && !/^ExceptionHandler invoked/.test(m[1]) ? safeErrorText(m[1]).trim() : '';
+}
+function stopReason(what, fatal) {
+  const told = what == null ? '' : safeErrorText(what).trim();
+  const generic = !told || /^(unreachable|(Uncaught )?(RuntimeError|ErrorEvent)\b.*|\[object \w+\])$/.test(told);
+  if (fatal) return fatal + (generic || fatal.includes(told) ? '' : ' (' + told + ')');
+  return generic ? 'no reason was given' + (told ? ' (' + told + ')' : '') + '. The browser console has the details.' : told;
+}
+
+// A server picked on the start page may send players on to a second address. The relay refuses it until the player
+// allows it, and a private one always; without this line the game only says that it is connecting.
+function blockedServerText(state) {
+  const at = row => typeof row?.ip === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(row.ip)
+    ? row.ip + (Number.isInteger(row.port) && row.port > 0 ? ':' + row.port : '') : '';
+  if (!state?.selected) return '';
+  if (at(state.blocked))
+    return `This server sends players on to ${at(state.blocked)}, which is blocked until you allow it. Open the start page in another tab, allow the address there, then connect again.`;
+  if (at(state.refused))
+    return `This server sends players on to ${at(state.refused)}. That address is blocked: ` + (state.refused.reason === 'not-in-allow-list'
+      ? 'it is not in SWG_UDP_ALLOW.' : `it is a ${/^[a-z-]{1,20}$/.test(state.refused.reason) ? state.refused.reason : 'private'} address.`) +
+      ' If it is your own server, start the web client with both addresses in SWG_UDP_ALLOW.';
+  return '';
+}
+
+// Asks the gateway every few seconds while the game runs, and says each new blocked address once.
+async function watchBlockedServer(alive, tell, { every = 4000, get = () => getJson('/api/select-server') } = {}) {
+  let last = '';
+  while (alive()) {
+    const text = blockedServerText(await get().catch(() => null));
+    if (text && text !== last && alive()) tell(text);
+    last = text || last;
+    await new Promise(done => setTimeout(done, every)?.unref?.());
+  }
+}
+
+export const launchText = Object.freeze({ fatalLine, stopReason, blockedServerText, watchBlockedServer });
+
 // The profile namespace selects both persistent filesystems. A missing or
 // mismatched value must never silently mount the shared fallback profile.
 export function checkLaunch(config) {
@@ -462,7 +510,7 @@ export function checkLaunch(config) {
   const hd = edition === 'hd';
   const allowed = ['client.cfg', 'login.cfg', 'live.cfg', 'preload.cfg', 'options.cfg', 'user.cfg'];
   if (hd) allowed.push('custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg');
-  else allowed.push('historical.cfg');
+  else if (edition !== 'source') allowed.push('historical.cfg');
   const expected = hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'];
   if (!hd && Array.isArray(cfgs) && cfgs.includes('historical.cfg')) expected.push('@historical.cfg');
   const denseStrings = (list, ok) => {
@@ -473,8 +521,8 @@ export function checkLaunch(config) {
     return true;
   };
   if (!config?.ready || typeof config.bootId !== 'string' || !HEX32_RE.test(config.bootId) ||
-      (!hd && edition !== 'historical') || typeof profileNamespace !== 'string' ||
-      !(hd ? PROFILE_NS_HD_RE : PROFILE_NS_HISTORICAL_RE).test(profileNamespace) ||
+      (!hd && edition !== 'historical' && edition !== 'source') || typeof profileNamespace !== 'string' ||
+      !(hd ? PROFILE_NS_HD_RE : edition === 'source' ? PROFILE_NS_SOURCE_RE : PROFILE_NS_HISTORICAL_RE).test(profileNamespace) ||
       (entry !== undefined && (typeof entry !== 'string' || !SAFE_ENTRY.test(entry) || entry.includes('..'))) ||
       (present !== undefined && !SAFE_PRESENT.has(present)) ||
       !validUdpUrl(udp) ||
@@ -687,6 +735,14 @@ function setNativeStatus(status, text, state) {
 // The artwork notice, followed by what is missing of the HD model packs (if anything).
 export function artworkNotice(config, headers) {
   return artworkUpdateNotice(config, headers) + modelsNotice(config, headers) + builtNotice(config, headers);
+}
+// The player's game version has other archives than the usual ones. Said when the client stops, since it may be the cause.
+function alteredFiles(headers) {
+  const m = /^altered=([a-z0-9_.,-]+);of=(\d{1,3})$/.exec(headers?.get?.('X-SWG-Game-Files') ?? '');
+  const names = m ? m[1].split(',').filter(n => ARCHIVE_NAME_RE.test(n)) : [];
+  if (!names.length) return '';
+  const more = Number(m[2]) - Math.min(names.length, 3);
+  return 'Your game files differ from the ones this client was tested with: ' + names.slice(0, 3).join(', ') + (more > 0 ? ` and ${more} more` : '') + '.';
 }
 // HD packs built from recipes that could not be used: the game starts without them.
 const BUILT_NAME_RE = /^akilleez_hd_[a-z0-9_]{1,48}\.tre$/;
@@ -1757,7 +1813,7 @@ export async function boot(doc = document) {
   if (!isCurrent()) return null;
   activeBootAbort = bootAbort;
   const status = doc.getElementById('status');
-  let notice = '';
+  let notice = '', altered = '';
   const say = (text, state) => {
     if (isCurrent()) setNativeStatus(status, text + notice, state);
   };
@@ -1799,6 +1855,8 @@ export async function boot(doc = document) {
         getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId },
           headers => {
             if (!isCurrent()) return;
+            altered = alteredFiles(headers);
+            if (altered) console.warn('native client: ' + altered);
             const models = modelsNotice(config, headers) + builtNotice(config, headers);
             notice = artworkNotice(config, headers);
             if (notice && headers.get('X-SWG-Artwork') === 'offline') {
@@ -1862,7 +1920,7 @@ export async function boot(doc = document) {
   const safeText = safeErrorText;
   // R2-BH-01: one crash path for onAbort, a rejected callMain promise and errors that escape
   // the runtime (a trap in a pthread arrives as a window error from the Worker, not as onAbort).
-  let crashed = false, perf = null;
+  let crashed = false, perf = null, fatal = '';
   // The status always shows the latest report (onAbort may fire more than once); the
   // side effects run on the first.
   const crash = (mod, what) => {
@@ -1878,7 +1936,7 @@ export async function boot(doc = document) {
       stopHaptics();
       save();
     }
-    say('The native client stopped: ' + safeText(what), 'error');
+    say('The native client stopped: ' + stopReason(what, fatal) + (altered ? ' ' + altered : ''), 'error');
   };
   const klid = await klidPromise;
   assertCurrent();
@@ -1896,7 +1954,7 @@ export async function boot(doc = document) {
     thisProgram: '/swg/SwgClient_r.exe',
     locateFile: f => BASE + f,
     print: t => console.log(t),
-    printErr: t => console.error(t),
+    printErr: t => { fatal = fatalLine(t) || fatal; console.error(t); },
     onExit: code => {
       perf?.stop();
       unwatchCrash();
@@ -2103,7 +2161,10 @@ export async function boot(doc = document) {
       console.warn('native client:' + notice + ' TRE archives are not bound.');
     }
     FS.chdir('/swg');
-    if (!crashed && !runtimeEnded) say('Running (' + config.edition + ').', 'running');
+    if (!crashed && !runtimeEnded) say(config.edition === 'source'
+      ? 'Running.' + (config.historicalNotUsed ? ' Historical Preservation applies to the browser view only: this client cannot start without swgsource_3.0.tre, so it uses it.' : '')
+      : 'Running (' + config.edition + ').', 'running');
+    if (config.selectedServer) watchBlockedServer(() => isCurrent() && !crashed && !runtimeEnded, text => say(text, 'error'));
     publishTelemetry();
     if (config.present === 'draw') {
       installScreenReader(Module, screenEpoch);

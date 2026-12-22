@@ -411,7 +411,7 @@ test('native-diag: settles promptly when server closes response before end', asy
 
 test('docs/ARCHITECTURE-64BIT.md matches live boot.mjs exports, native/platform count, and native-modules-check validators', () => {
   const arch = readFileSync(join(REPO_ROOT, 'docs', 'ARCHITECTURE-64BIT.md'), 'utf8');
-  assert.match(arch, /\| `public\/native\/boot\.mjs` \| `\/native\/native-boot\.mjs` \| \d+,\d+ B \| 13 \|/);
+  assert.match(arch, /\| `public\/native\/boot\.mjs` \| `\/native\/native-boot\.mjs` \| \d+,\d+ B \| 14 \|/);
   assert.match(arch, /\*\*`native\/platform\/` \(`\d+` files\):\*\*/);
   assert.match(arch, /validateGraphV3\(\)` \/ `validateGraphV4\(\)/);
   const testCount = readdirSync(join(REPO_ROOT, 'test')).filter(n => n.endsWith('.test.js')).length;
