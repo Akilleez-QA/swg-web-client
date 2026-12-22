@@ -34,7 +34,7 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^\r\n]*'/gi, "$1'[PATH]'");
 }
 const empty = () => ({ commits: 0, added: 0, removed: 0, binaryFiles: 0, bulkCommits: 0,
   bulkLines: 0, testLines: 0, docLines: 0, otherLines: 0 });
@@ -93,19 +93,33 @@ export function summarize(rows) {
   if (!Array.isArray(rows)) throw Error('Invalid activity rows.');
   if (!rows.length) throw Error('The selected range contains no non-merge commits.');
   const keys = Object.keys(empty());
-  for (const r of rows) {
-    if (!r || typeof r !== 'object' || Array.isArray(r) || !Number.isSafeInteger(r.time) ||
-        !keys.every(k => Object.hasOwn(r, k) && Number.isSafeInteger(r[k]) && r[k] >= 0))
-      throw Error('Invalid activity row.');
-    const totalLines = r.added + r.removed;
-    const categoryLines = r.testLines + r.docLines + r.otherLines;
+  const snapshot = [];
+  const rowCount = rows.length;
+  for (let i = 0; i < rowCount; i++) {
+    if (!Object.hasOwn(rows, i)) throw Error('Invalid activity row.');
+    const r = rows[i];
+    if (!r || typeof r !== 'object' || Array.isArray(r)) throw Error('Invalid activity row.');
+    const time = r.time;
+    if (!Number.isSafeInteger(time)) throw Error('Invalid activity row.');
+    const snap = Object.create(null);
+    snap.time = time;
+    for (const k of keys) {
+      if (!Object.hasOwn(r, k)) throw Error('Invalid activity row.');
+      const v = r[k];
+      if (!Number.isSafeInteger(v) || v < 0) throw Error('Invalid activity row.');
+      snap[k] = v;
+    }
+    const totalLines = snap.added + snap.removed;
+    const categoryLines = snap.testLines + snap.docLines + snap.otherLines;
     if (!Number.isSafeInteger(totalLines) || !Number.isSafeInteger(categoryLines) ||
-        !Number.isSafeInteger(categoryLines + r.bulkLines) ||
-        r.bulkCommits > r.commits || r.bulkLines > totalLines ||
-        totalLines !== categoryLines + r.bulkLines)
+        !Number.isSafeInteger(categoryLines + snap.bulkLines) ||
+        snap.bulkCommits > snap.commits || snap.bulkLines > totalLines ||
+        (snap.bulkCommits === 0 && snap.bulkLines > 0) ||
+        totalLines !== categoryLines + snap.bulkLines)
       throw Error('Invalid activity row.');
+    snapshot.push(snap);
   }
-  const times = rows.map(r => r.time).sort((a, b) => a - b);
+  const times = snapshot.map(r => r.time).sort((a, b) => a - b);
   const first = times[0], last = times.at(-1);
   const duration = last - first;
   if (!Number.isSafeInteger(duration) || duration < 0) throw Error('Invalid activity time range.');
@@ -117,7 +131,7 @@ export function summarize(rows) {
     ?? Math.ceil(duration / (24 * 86400)) * 86400;
   const start = Math.floor(first / binSeconds) * binSeconds;
   const bins = Array.from({ length: 1 + Math.floor((last - start) / binSeconds) }, () => empty());
-  for (const row of rows) add(bins[Math.floor((row.time - start) / binSeconds)], row);
+  for (const row of snapshot) add(bins[Math.floor((row.time - start) / binSeconds)], row);
   const totals = bins.reduce(add, empty());
   if (!Number.isSafeInteger(totals.added + totals.removed) ||
       totals.added + totals.removed !== totals.testLines + totals.docLines + totals.otherLines + totals.bulkLines)

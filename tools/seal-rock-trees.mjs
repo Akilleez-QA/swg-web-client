@@ -163,10 +163,11 @@ async function main(args) {
   let pendingReceipt = null;
   let createdStamp = null;
   const onSignal = signal => {
-    if (pendingReceipt && createdStamp) {
+    if (pendingReceipt) {
       try {
         const current = lstatSync(pendingReceipt, { bigint: true });
-        if (current.isFile() && current.nlink === 1n && stamp(current) === createdStamp) {
+        if (current.isFile() && current.nlink === 1n &&
+            (createdStamp ? stamp(current) === createdStamp : current.size === 0n)) {
           unlinkSync(pendingReceipt);
         }
       } catch {}
@@ -213,6 +214,13 @@ async function main(args) {
       try {
         const current = lstatSync(pendingReceipt, { bigint: true });
         if (current.isFile() && current.nlink === 1n && stamp(current) === createdStamp) {
+          await unlink(pendingReceipt);
+        }
+      } catch {}
+    } else if (pendingReceipt) {
+      try {
+        const current = lstatSync(pendingReceipt, { bigint: true });
+        if (current.isFile() && current.nlink === 1n && current.size === 0n) {
           await unlink(pendingReceipt);
         }
       } catch {}
