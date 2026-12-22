@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { once } from 'node:events';
 import { createSocket } from 'node:dgram';
@@ -375,4 +376,14 @@ test('RT-14-11: status.js rejects negative/overflow state masks and non-integer 
     }),
     { revision: 2, values: [10, 99, 30] },
   );
+});
+
+test('review 69041397: the world stream line cap leaves room for the largest building view', () => {
+  // Measured on the stock archives: the floors alone of the largest view (cave cell r6 + 3 links) are
+  // 769,303 bytes of JSON; props, 80 nearby objects and inventory come on top. A cap near 1 MiB
+  // ends a valid session there (res.destroy()).
+  const src = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  const m = /const STREAM_MAX_LINE_BYTES = (\d+) \* 1024 \* 1024;/.exec(src);
+  assert.ok(m, 'STREAM_MAX_LINE_BYTES is set in MiB');
+  assert.ok(Number(m[1]) * 1024 * 1024 >= 4 * 769303, 'at least four times the largest measured floor set');
 });

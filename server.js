@@ -482,7 +482,11 @@ async function readBody(req, limit, signal) {
   }
 }
 
-const STREAM_MAX_LINE_BYTES = 1024 * 1024;
+// One world event per line. A building's view carries the floor triangles of the visible cells:
+// the largest stock case (cave cell r6 with its three links) is 0.77 MB for the floors alone,
+// before props, nearby objects and inventory, so 1 MiB could end a valid session. 8 MiB is far above
+// any real view and still bounds memory; the 1 MiB check on the queued buffer is unchanged.
+const STREAM_MAX_LINE_BYTES = 8 * 1024 * 1024;
 const STREAM_MAX_BUFFER_BYTES = 1024 * 1024;
 
 function streamWorld(res, ticket, target, release, assets) {
