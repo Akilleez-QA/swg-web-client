@@ -896,46 +896,21 @@ struct GameMovieStream
     {
         return ring[(readAt + frame*channels + (channels == 2 ? channel : 0)) % capacity] * (1.0f/32768.0f);
     }
-    // AV-10/AV-11: Bink's soundtrack is a Miles 2D sample on the 22050 Hz digital driver, so the stream renders on the
-    // bus like a 2D GameVoice at full volume: linear interpolation from the movie rate to the bus rate (the bus
-    // resampler then band-limits it as Miles' driver does), a stereo track on FL/FR, a mono track by the 2D mono rule
-    // (GameVoice::render, !spatial). An empty queue outputs silence and resumes where it stopped.
-    void renderBus(float *mix, unsigned frames, const Layout &layout)
+    void render(float *out, int stride, unsigned frames)
     {
+        // Linear interpolation from the movie rate to the device rate, like GameVoice.
+        // An empty queue outputs silence and resumes where it stopped. Movies play on FL/FR (both halves
+        // on a one-speaker configuration).
         if (paused) return;
-        int const n = layout.logical;
-        bool const stereoLayout = layout.table == nullptr;
-        float gains[maxSpeakers] = {};
-        bool fromRight[maxSpeakers] = {};
-        if (!stereoLayout)
-        {
-            float const front = frontLevel(1, 1), back = 1;
-            float const scale = float(pow(10.0, double(layout.dryDb) / 20));
-            for (int k = 0; k < n; ++k)
-            {
-                int const id = layout.ids[k], side = speakerSide(id);
-                fromRight[k] = side == sideRight;
-                float const g = channels != 1 ? (id == speakerFL || id == speakerFR ? 1.0f : 0.0f) :
-                    side == sideLeft || side == sideRight ? 1.0f : side == sideBack ? back : (front > 1 ? 1 : front);
-                gains[k] = g * scale;
-            }
-        }
         for (unsigned i = 0; i < frames; ++i)
         {
             if (queued < 2*channels) return;
             float const t = float(phase);
-            float const a0 = sample(0, 0), a1 = sample(1, 0), b0 = sample(0, 1), b1 = sample(1, 1);
-            float const a = a0 + (a1 - a0)*t, b = b0 + (b1 - b0)*t;
-            if (stereoLayout)
+            for (int c = 0; c < 2; ++c)
             {
-                mix[2*i] += a;
-                mix[2*i+1] += b;
-            }
-            else
-            {
-                float *o = mix + i*n;
-                float const m = 0.5f * (a + b);
-                for (int k = 0; k < n; ++k) o[k] += gains[k] * (n == 1 ? m : fromRight[k] ? b : a);
+                float const a = sample(0, c), b = sample(1, c);
+                if (stride == 1) out[i] += 0.5f * (a + (b - a)*t);
+                else out[i*stride + c] += a + (b - a)*t;
             }
             phase += step;
             while (phase >= 1 && queued >= 2*channels)
@@ -1562,10 +1537,6 @@ namespace GameAudio
         for (GameVoice *s = g.head; s; s = s->next)
             if (s->playing)
                 s->render(mix, reverb ? send : nullptr, n, g.scene, layout);
-#if defined(__EMSCRIPTEN__) || defined(SWG_MOVIE_AUDIO_HOOKS)
-        for (GameMovieStream *m = movies; m; m = m->next)
-            m->renderBus(mix, n, layout);
-#endif
         if (g.masterDry != 1)
             for (unsigned i = 0; i < n*logical; ++i) mix[i] *= g.masterDry;
         if (reverb)
@@ -1655,7 +1626,7 @@ namespace GameAudio
         if (!mixer) return;
         GameMixer &g = *mixer;
         int const physical = g.layout->physical;
-        // Physical channels in chunks (movies are on the bus, AV-10), then routed to the device and clamped.
+        // Physical channels in chunks, plus movies on FL/FR, then routed to the device and clamped.
         constexpr unsigned chunk = 256;
         float buffer[chunk*maxSpeakers];
         for (unsigned done = 0; done < frames; done += chunk)
@@ -1663,6 +1634,10 @@ namespace GameAudio
             unsigned const count = frames - done < chunk ? frames - done : chunk;
             float *phys = g.direct ? out + done*outputs : buffer;
             resample(phys, count);
+#if defined(__EMSCRIPTEN__) || defined(SWG_MOVIE_AUDIO_HOOKS)
+            for (GameMovieStream *m = movies; m; m = m->next)
+                m->render(phys, physical, count);
+#endif
             float *o = out + done*outputs;
             if (!g.direct)
                 for (unsigned i = 0; i < count; ++i)
@@ -2023,7 +1998,7 @@ void *swg_movie_audio_open(int rate, int channels)
     if (rate <= 0 || (channels != 1 && channels != 2)) return nullptr;
     GameMovieStream *m = new GameMovieStream;
     m->channels = channels;
-    m->step = double(rate) / mixRate;   // rendered on the 22050 Hz bus (AV-10)
+    m->step = double(rate) / outputRate;
     Guard guard;
     m->next = movies;
     movies = m;

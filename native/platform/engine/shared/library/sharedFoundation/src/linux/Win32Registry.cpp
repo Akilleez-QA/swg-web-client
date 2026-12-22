@@ -216,21 +216,79 @@ namespace
 	// (version 4) GUID in lower case, written at setup (Wine: wineboot). The
 	// login screen reads it (SwgCuiLoginScreen.cpp:251-258) and, when present,
 	// LoginConnection.cpp:68-71 sends it as the fourth LoginClientId field.
-	// Created once and kept in the hive (one per /profile).
+	// W32-21: natively it is one value per machine, whichever account logs in. The page's machine is the
+	// browser profile at this origin: the GUID lives in the origin's localStorage ("swg.machineGuid"), shared by
+	// every /profile and every run, and the hive copy follows it. Only a page without localStorage (storage
+	// blocked) keeps a GUID per hive (created once, kept with /profile).
+	bool validGuid(char const *g)
+	{
+		for (int i = 0; i < 36; ++i)
+		{
+			char const c = g[i];
+			if (i == 8 || i == 13 || i == 18 || i == 23 ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+				return false;
+		}
+		return g[36] == '\0';
+	}
+
+	void randomGuid(unsigned char const b0[16], char guid[37])
+	{
+		unsigned char b[16];
+		memcpy(b, b0, sizeof(b));
+		b[6] = static_cast<unsigned char>((b[6] & 0x0F) | 0x40);   // version 4
+		b[8] = static_cast<unsigned char>((b[8] & 0x3F) | 0x80);   // RFC 4122 variant
+		snprintf(guid, 37, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+			b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+	}
+
+	// the origin's machine GUID: read, or created from `fresh` and stored. false: no usable localStorage.
+	bool originMachineGuid(char const fresh[37], char out[37])
+	{
+		out[0] = '\0';
+		int const ok = MAIN_THREAD_EM_ASM_INT({
+			try {
+				var ls = (typeof localStorage !== 'undefined') ? localStorage : null;
+				if (!ls) return 0;
+				var g = ls.getItem('swg.machineGuid');
+				if (typeof g !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(g)) {
+					g = UTF8ToString($0);
+					ls.setItem('swg.machineGuid', g);
+					if (ls.getItem('swg.machineGuid') !== g) return 0;
+				}
+				stringToUTF8(g, $1, 37);
+				return 1;
+			} catch (e) { return 0; }
+		}, fresh, out);
+		out[36] = '\0';
+		return ok == 1 && validGuid(out);
+	}
+
 	void seedMachineValues()
 	{
 		Key *const k = walk(s_roots[2], "SOFTWARE\\Microsoft\\Cryptography", true, 0);
-		if (findValue(k, "MachineGuid"))
-			return;
+		Value const *const existing = findValue(k, "MachineGuid");
 		unsigned char b[16];
-		if (getentropy(b, sizeof(b)) != 0)
-			return;   // no random source: leave the value absent (the login then sends no GUID)
-		b[6] = static_cast<unsigned char>((b[6] & 0x0F) | 0x40);   // version 4
-		b[8] = static_cast<unsigned char>((b[8] & 0x3F) | 0x80);   // RFC 4122 variant
+		bool const entropy = getentropy(b, sizeof(b)) == 0;
+		char fresh[37];
+		if (entropy)
+			randomGuid(b, fresh);
+		else if (existing && existing->size == 37 && validGuid(reinterpret_cast<char const *>(existing->data)))
+			memcpy(fresh, existing->data, 37);
+		else
+			fresh[0] = '\0';
 		char guid[37];
-		snprintf(guid, sizeof(guid), "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-			b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
-		setValue(k, "MachineGuid", REG_SZ, reinterpret_cast<unsigned char const *>(guid), static_cast<DWORD>(sizeof(guid)));
+		if (fresh[0] && originMachineGuid(fresh, guid))
+		{
+			if (!existing || existing->size != 37 || memcmp(existing->data, guid, 37) != 0)
+			{
+				setValue(k, "MachineGuid", REG_SZ, reinterpret_cast<unsigned char const *>(guid), static_cast<DWORD>(sizeof(guid)));
+				s_dirty = true;
+			}
+			return;
+		}
+		if (existing || !entropy)
+			return;   // no origin storage: the hive's own value (or none without a random source: the login sends no GUID)
+		setValue(k, "MachineGuid", REG_SZ, reinterpret_cast<unsigned char const *>(fresh), static_cast<DWORD>(sizeof(fresh)));
 		s_dirty = true;
 	}
 

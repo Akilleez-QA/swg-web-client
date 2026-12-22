@@ -258,6 +258,70 @@ var LibrarySwgWin32 = {
         if (w) { try { w.opener = null; } catch (e) {} }
       }
     },
+    // W32-36: MessageBox (Win32User.cpp MessageBoxA; the calling thread waits on HEAP32[idx] = 1 + button index).
+    // Every native button set and icon: the page hook SWG_MESSAGEBOX(text, caption, labels[], icon) -> index or
+    // Promise of it, else an in-page modal dialog over the whole page, else alert/confirm (no document).
+    messageBoxOpen: null,
+    messageBox: function(text, caption, buttons, icon, def, idx) {
+      var labels = [['OK'], ['OK', 'Cancel'], ['Abort', 'Retry', 'Ignore'], ['Yes', 'No', 'Cancel'], ['Yes', 'No'],
+                    ['Retry', 'Cancel'], ['Cancel', 'Try Again', 'Continue']][buttons];
+      var done = function(i) {
+        i = (typeof i == 'number' && i >= 0 && i < labels.length) ? (i | 0) : labels.length - 1;
+        Atomics.store(HEAP32, idx, i + 1);
+        Atomics.notify(HEAP32, idx);
+      };
+      var cfg = function(n) {
+        if (typeof Module != 'undefined' && Module[n] !== undefined) return Module[n];
+        return (typeof globalThis != 'undefined') ? globalThis[n] : undefined;
+      };
+      try {
+        var hook = cfg('SWG_MESSAGEBOX');
+        if (typeof hook == 'function') {
+          Promise.resolve(hook(text, caption, labels.slice(), ['', 'error', 'question', 'warning', 'information'][icon] || ''))
+            .then(done, function() { done(-1); });
+          return;
+        }
+        if (typeof document == 'undefined' || !document.createElement || !document.body) {
+          if (typeof window == 'undefined') { done(0); return; }
+          var msg = caption + '\n\n' + text;
+          if (labels.length === 1) { window.alert(msg); done(0); return; }
+          done(window.confirm(msg) ? 0 : labels.length - 1);
+          return;
+        }
+        var glyph = ['', '\u26D4', '\u2753', '\u26A0', '\u2139'][icon] || '';
+        var shade = document.createElement('div');
+        shade.setAttribute('role', 'alertdialog');
+        shade.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;';
+        var box = document.createElement('div');
+        box.style.cssText = 'min-width:320px;max-width:640px;background:#f0f0f0;color:#000;font:13px Segoe UI,sans-serif;border:1px solid #888;box-shadow:0 4px 16px rgba(0,0,0,0.5);';
+        var title = document.createElement('div');
+        title.style.cssText = 'padding:6px 10px;background:#fff;border-bottom:1px solid #ddd;';
+        title.textContent = caption;
+        var body = document.createElement('div');
+        body.style.cssText = 'padding:16px 12px;white-space:pre-wrap;display:flex;gap:12px;';
+        if (glyph) { var g = document.createElement('span'); g.style.cssText = 'font-size:28px;'; g.textContent = glyph; body.appendChild(g); }
+        var t = document.createElement('span'); t.textContent = text; body.appendChild(t);
+        var row = document.createElement('div');
+        row.style.cssText = 'padding:8px 12px;display:flex;justify-content:flex-end;gap:8px;';
+        var finished = false, list = [];
+        var choose = function(i) { if (finished) return; finished = true; SWGWIN32.messageBoxOpen = null; try { document.body.removeChild(shade); } catch (e) {} done(i); };
+        labels.forEach(function(label, i) {
+          var b = document.createElement('button');
+          b.textContent = label;
+          b.style.cssText = 'min-width:80px;';
+          b.addEventListener('click', function() { choose(i); });
+          row.appendChild(b); list.push(b);
+        });
+        box.appendChild(title); box.appendChild(body); box.appendChild(row); shade.appendChild(box);
+        shade.addEventListener('keydown', function(e) {
+          e.stopPropagation();
+          if (e.key === 'Escape' && (labels.indexOf('Cancel') >= 0 || labels.length === 1)) choose(labels.length === 1 ? 0 : labels.indexOf('Cancel'));
+        }, true);
+        document.body.appendChild(shade);
+        if (list[def] && list[def].focus) list[def].focus();
+        SWGWIN32.messageBoxOpen = { labels: labels, choose: choose, icon: glyph, shade: shade };
+      } catch (e) { done(-1); }
+    },
     imeCandidates: function(list, selection, pageStart, pageSize) {
       list = list || [];
       var s = list.map(function(c) { return String(c); }).join('\0');
@@ -354,7 +418,28 @@ var LibrarySwgWin32 = {
       observer.observe(canvas);
       listeners.push([{ removeEventListener: function() { observer.disconnect(); } }, 'resize-observer', null, undefined]);
     }
-    listen(window, 'resize', geometry);
+    // W32-34: a browser-window resize is the player dragging the native window's frame: one
+    // WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE pair around a burst of resize events (quiet for 250 ms ends it).
+    // Fullscreen switches are display changes, not frame drags, and send none. Looked up, not linked, so this
+    // file still links with an older sharedFoundation.a.
+    var sizing = false, sizeTimer = 0, fullscreenAt = -1e9;
+    function sizemove(entering) {
+      var f = (typeof wasmExports != 'undefined' && wasmExports) ? wasmExports['swg_win32_input_sizemove'] : null;
+      if (f && alive()) f(entering ? 1 : 0);
+    }
+    listen(document, 'fullscreenchange', function() { fullscreenAt = Date.now(); });
+    listen(window, 'resize', function() {
+      geometry();
+      if (document.fullscreenElement || Date.now() - fullscreenAt < 1000) return;
+      if (!sizing) { sizing = true; sizemove(true); }
+      if (sizeTimer) clearTimeout(sizeTimer);
+      sizeTimer = setTimeout(function() { sizeTimer = 0; if (sizing) { sizing = false; sizemove(false); } }, 250);
+    });
+    // W32-35: the pointer leaving the canvas (no pointer lock) crosses the native window's frame: WM_NCMOUSEMOVE
+    if (canvas) listen(canvas, 'mouseleave', function() {
+      var f = (typeof wasmExports != 'undefined' && wasmExports) ? wasmExports['swg_win32_input_mouse_leave'] : null;
+      if (f && !SWGWIN32.locked()) f();
+    });
 
     // ---------------------------------------------------------------- keyboard
     var imeComposing = false;

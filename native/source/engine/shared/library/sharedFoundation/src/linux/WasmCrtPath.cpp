@@ -7,7 +7,7 @@
 // literally named "a\b". The MSVC-spelled names (_open, _access, _unlink, _stat ...) already map their path in
 // WasmCrt.cpp; these wrappers give the POSIX-spelled ones the same mapping through the one shared helper that
 // CreateFile and _stat use, swg_win32_path_to_unix (Win32Kernel.cpp: '\' -> '/', repeated separators collapsed,
-// C: -> /drive_c, Z: -> /, any other drive refused). '..' keeps its ordinary meaning, as on Windows; nothing here
+// C: -> /drive_c, Z: -> /, another letter X: -> /drive_x when the page mounted it, else refused). '..' keeps its ordinary meaning, as on Windows; nothing here
 // adds a new way out of a directory.
 //
 // Bound at link time with -Wl,--wrap=<name> (flags.sh SWG_CRT_WRAP). This TU holds only the __wrap_ definitions,

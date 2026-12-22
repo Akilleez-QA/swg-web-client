@@ -15,6 +15,8 @@ extern "C" int swg_winsock_debug_dropped(SOCKET s);
 #include <stdlib.h>
 #include <unistd.h>
 #include <vector>
+
+extern "C" BOOL WINAPI GetComputerNameA(LPSTR buffer, LPDWORD size) __attribute__((weak));
 #include <string>
 
 #ifndef SWG_ROUNDTRIP_MS
@@ -89,7 +91,16 @@ static void testApi()
 	in_addr ia; ia.s_addr = htonl(0xc0a80102);
 	CHECK(strcmp(inet_ntoa(ia), "192.168.1.2") == 0);
 	char name[64];
-	CHECK(gethostname(name, sizeof(name)) == 0 && strcmp(name, "localhost") == 0);
+	// NET-14: the machine name (GetComputerName when the Win32 layer is linked, as natively), resolvable locally
+	CHECK(gethostname(name, sizeof(name)) == 0 && name[0]);
+	{
+		char machine[64] = "localhost";
+		DWORD size = sizeof(machine);
+		if (GetComputerNameA) GetComputerNameA(machine, &size);
+		CHECK(strcmp(name, machine) == 0);
+		hostent *self = gethostbyname(name);
+		CHECK(self && *reinterpret_cast<unsigned *>(self->h_addr) == htonl(INADDR_LOOPBACK));
+	}
 	CHECK(gethostname(name, 4) == SOCKET_ERROR && WSAGetLastError() == WSAEFAULT);
 	hostent *h = gethostbyname("localhost");
 	CHECK(h && h->h_length == 4 && *reinterpret_cast<unsigned *>(h->h_addr) == htonl(INADDR_LOOPBACK));

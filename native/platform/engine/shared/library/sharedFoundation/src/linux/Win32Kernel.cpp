@@ -1316,11 +1316,20 @@ static DWORD waitObjects(DWORD count, Object *const *objects, bool waitAll, DWOR
 {
 	DWORD const thread = GetCurrentThreadId();
 	struct timespec deadline;
-	if (milliseconds != INFINITE)
+	if (milliseconds != INFINITE && milliseconds != 0)
 	{
+		// W32-05: a timed wait ends at the first clock interrupt at or after its due time, as Sleep does
+		// (the kernel checks wait timeouts on the interrupt): the due time is rounded up to the current
+		// timer period (timeBeginPeriod) on the same since-boot clock, then expressed on CLOCK_MONOTONIC,
+		// which the waiter's condition variable times out on.
+		unsigned long long const period = currentTimerPeriodMicroseconds();
+		unsigned long long const now = monotonicMicroseconds();
+		unsigned long long const due = now + static_cast<unsigned long long>(milliseconds) * 1000ULL;
+		unsigned long long const wake = (due + period - 1) / period * period;
+		unsigned long long const delta = wake - now;
 		clock_gettime(CLOCK_MONOTONIC, &deadline);   // s_waitCondition times out on CLOCK_MONOTONIC
-		deadline.tv_sec += static_cast<time_t>(milliseconds / 1000);
-		deadline.tv_nsec += static_cast<long>(milliseconds % 1000) * 1000000L;
+		deadline.tv_sec += static_cast<time_t>(delta / 1000000ULL);
+		deadline.tv_nsec += static_cast<long>(delta % 1000000ULL) * 1000L;
 		if (deadline.tv_nsec >= 1000000000L)
 		{
 			deadline.tv_nsec -= 1000000000L;
@@ -1422,10 +1431,13 @@ extern "C" DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds)
 // ======================================================================
 // Paths. The game directory is mounted in the Emscripten FS (default
 // /swg) and is the current directory at startup. Win32 names map the way
-// Wine maps them: Z:\ is the FS root, other drive letters are refused
-// (except C:, Wine's drive_c, at /drive_c), '\' and '/' are separators,
-// and a component that does not exist with the given case is looked up
-// case-insensitively (Wine's behaviour on case-sensitive Unix FSs).
+// Wine maps them: Z:\ is the FS root, C: is Wine's drive_c at /drive_c, and
+// any other letter X: is the drive the page mounted at /drive_x (W32-10, as
+// Wine's dosdevices map every configured drive); a letter with no such
+// directory is not a drive (ERROR_PATH_NOT_FOUND / ERROR_INVALID_NAME, as for
+// an unmapped drive on Windows). '\' and '/' are separators, and a component
+// that does not exist with the given case is looked up case-insensitively
+// (Wine's behaviour on case-sensitive Unix FSs).
 
 static bool componentLookup(char *path, size_t prefixLength)
 {
@@ -1474,15 +1486,17 @@ bool WasmWin32::toUnixPath(const char *win32Path, char *out, size_t outSize)
 	{
 		char const drive = static_cast<char>(toupper(static_cast<unsigned char>(p[0])));
 		p += 2;
-		if (drive == 'C')
+		if (drive != 'Z')
 		{
 			if (outSize < sizeof("/drive_c/"))   // E5-587: room for the prefix, a separator and the terminator
 				return false;
 			strcpy(out, "/drive_c");
+			out[7] = static_cast<char>(tolower(static_cast<unsigned char>(drive)));
 			o = strlen(out);
+			struct stat st;
+			if (drive != 'C' && (stat(out, &st) != 0 || !S_ISDIR(st.st_mode)))
+				return false;   // W32-10: no drive mounted at that letter
 		}
-		else if (drive != 'Z')
-			return false;
 		if (*p != '\\' && *p != '/')
 			out[o++] = '/';   // "Z:foo" (drive-relative) treated as Z:\foo (o + 1 < outSize: checked above / outSize >= 2)
 	}
@@ -1499,6 +1513,13 @@ bool WasmWin32::toUnixPath(const char *win32Path, char *out, size_t outSize)
 	if (o == 0)
 		return true;
 
+	// W32-11: a path that exists exactly as given needs no case resolution: one lstat instead of one per component
+	// (each a filesystem call proxied to the browser main thread). Only a miss walks the components.
+	{
+		struct stat st;
+		if (lstat(out, &st) == 0)
+			return true;
+	}
 	// case-insensitive resolution, component by component
 	size_t start = (out[0] == '/') ? 1 : 0;
 	while (start < o)
@@ -1522,9 +1543,9 @@ void WasmWin32::toWin32Path(const char *unixPath, char *out, size_t outSize)
 	size_t o = 0;
 	if (unixPath[0] == '/')
 	{
-		if (strncmp(unixPath, "/drive_c", 8) == 0 && (unixPath[8] == '/' || unixPath[8] == '\0'))
+		if (strncmp(unixPath, "/drive_", 7) == 0 && unixPath[7] >= 'a' && unixPath[7] <= 'y' && (unixPath[8] == '/' || unixPath[8] == '\0'))
 		{
-			out[o++] = 'C';
+			out[o++] = static_cast<char>(unixPath[7] - 'a' + 'A');   // W32-10: /drive_x is X:
 			unixPath += 8;
 		}
 		else

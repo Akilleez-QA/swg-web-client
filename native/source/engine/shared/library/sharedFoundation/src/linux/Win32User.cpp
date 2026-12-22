@@ -22,6 +22,7 @@
 
 #include <ctype.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,23 +36,48 @@ using namespace WasmWin32;
 extern "C" void swg_win32_js_attach();
 
 // ======================================================================
-// Lock: a spin lock, because the browser main thread (which may not block
-// in Atomics.wait) posts input. Critical sections are a few instructions.
+// Lock: the browser main thread (which may not block in Atomics.wait) posts
+// input, so it spins; critical sections are a few instructions. W32-38: a
+// game/loader thread that still finds the lock taken after a short spin
+// sleeps on it (futex, like a kernel lock) instead of burning its core, and
+// the owner wakes one sleeper at unlock. State: 0 free, 1 held, 2 held with
+// possible sleepers (Drepper's futex mutex).
 
 namespace
 {
 	volatile int s_spin;
+	unsigned     s_lockSleeps;   // atomic: futex sleeps taken (diagnostics: swg_win32_user_lock_sleeps)
 
 	void lock()
 	{
-		while (__atomic_exchange_n(&s_spin, 1, __ATOMIC_ACQUIRE))
-			while (__atomic_load_n(&s_spin, __ATOMIC_RELAXED))
-				;
+		int c = 0;
+		if (__atomic_compare_exchange_n(&s_spin, &c, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+			return;
+		for (int i = 0; i < 128; ++i)
+		{
+			c = 0;
+			if (__atomic_load_n(&s_spin, __ATOMIC_RELAXED) == 0 &&
+			    __atomic_compare_exchange_n(&s_spin, &c, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+				return;
+		}
+		bool const sleep = !emscripten_is_main_browser_thread();
+		while (__atomic_exchange_n(&s_spin, 2, __ATOMIC_ACQUIRE) != 0)
+		{
+			if (sleep)
+			{
+				__atomic_fetch_add(&s_lockSleeps, 1u, __ATOMIC_RELAXED);
+				emscripten_futex_wait(&s_spin, 2, INFINITY);
+			}
+			else
+				while (__atomic_load_n(&s_spin, __ATOMIC_RELAXED) != 0)
+					;
+		}
 	}
 
 	void unlock()
 	{
-		__atomic_store_n(&s_spin, 0, __ATOMIC_RELEASE);
+		if (__atomic_exchange_n(&s_spin, 0, __ATOMIC_RELEASE) == 2)
+			emscripten_futex_wake(&s_spin, 1);
 	}
 
 	struct Guard
@@ -59,6 +85,18 @@ namespace
 		Guard() { lock(); }
 		~Guard() { unlock(); }
 	};
+}
+
+// W32-38 diagnostics (tests): futex sleeps taken on the user32 lock, and holding it from a test thread.
+extern "C" unsigned swg_win32_user_lock_sleeps()
+{
+	return __atomic_load_n(&s_lockSleeps, __ATOMIC_RELAXED);
+}
+
+extern "C" void swg_win32_user_lock_hold(unsigned milliseconds)
+{
+	Guard g;
+	emscripten_thread_sleep(milliseconds);
 }
 
 // ======================================================================
@@ -1634,7 +1672,7 @@ static bool findMessage(Queue *q, MSG *msg, HWND hwnd, UINT minimum, UINT maximu
 		if (!matches(e.msg, hwnd, minimum, maximum))
 			continue;
 		*msg = e.msg;
-		if (isMouseMessage(e.msg.message))
+		if (isMouseMessage(e.msg.message) || e.msg.message == WM_NCMOUSEMOVE)
 		{
 			needsSetCursor = true;
 			needsMouseActivate = (e.msg.message == WM_LBUTTONDOWN || e.msg.message == WM_RBUTTONDOWN || e.msg.message == WM_MBUTTONDOWN) && s_activeWindow != e.msg.hwnd;
@@ -1712,7 +1750,8 @@ static void afterRetrieve(Queue *q, MSG const *msg, bool needsSetCursor, bool ne
 			SetActiveWindow(msg->hwnd);
 	}
 	if (needsSetCursor && msg->hwnd)
-		sendTo(msg->hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(msg->hwnd), MAKELPARAM(HTCLIENT, msg->message), true);
+		sendTo(msg->hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(msg->hwnd),
+		       MAKELPARAM(msg->message == WM_NCMOUSEMOVE ? static_cast<WORD>(msg->wParam) : HTCLIENT, msg->message), true);
 }
 
 // Message-pump heartbeat (diagnostics): shared-memory words the page reads
@@ -2682,6 +2721,14 @@ extern "C" BOOL SetKeyboardState(LPBYTE keyState)
 // The active keyboard layout identifier: the page's SWG_KEYBOARD_LAYOUT
 // (Module or global), default "00000409" (US). Same source and default as
 // the DirectInput layer (clientDirectInput/src/linux).
+namespace
+{
+	// W32-23 layout-name cache (lock): valid while s_layoutCachedGeneration == s_layoutGeneration
+	char     s_layoutName[KL_NAMELENGTH];
+	unsigned s_layoutGeneration = 1;
+	unsigned s_layoutCachedGeneration;
+}
+
 extern "C" BOOL GetKeyboardLayoutNameA(LPSTR name)
 {
 	if (!name)
@@ -2689,7 +2736,21 @@ extern "C" BOOL GetKeyboardLayoutNameA(LPSTR name)
 		setError(ERROR_INVALID_PARAMETER);
 		return FALSE;
 	}
-	char buffer[KL_NAMELENGTH] = "00000409";
+	// W32-23: the page's layout is read once and kept until the page reports a layout change
+	// (swg_win32_input_lang_change, which also sends WM_INPUTLANGCHANGE), as Windows keeps the active layout
+	// until an input-language switch. Only the first call after a change waits for the browser main thread.
+	char buffer[KL_NAMELENGTH];
+	unsigned gen;
+	{
+		Guard g;
+		gen = s_layoutGeneration;
+		if (s_layoutCachedGeneration == gen)
+		{
+			strcpy(name, s_layoutName);
+			return TRUE;
+		}
+	}
+	strcpy(buffer, "00000409");
 	MAIN_THREAD_EM_ASM({
 		var id = (typeof Module !== 'undefined' && Module['SWG_KEYBOARD_LAYOUT']) ||
 		         (typeof globalThis !== 'undefined' && globalThis['SWG_KEYBOARD_LAYOUT']) || '';
@@ -2698,6 +2759,14 @@ extern "C" BOOL GetKeyboardLayoutNameA(LPSTR name)
 			stringToUTF8(id, $0, 9);
 	}, buffer);
 	buffer[KL_NAMELENGTH - 1] = '\0';
+	{
+		Guard g;
+		if (s_layoutGeneration == gen)
+		{
+			strcpy(s_layoutName, buffer);
+			s_layoutCachedGeneration = gen;
+		}
+	}
 	strcpy(name, buffer);
 	return TRUE;
 }
@@ -3594,6 +3663,14 @@ extern "C" HINSTANCE ShellExecuteA(HWND, LPCSTR operation, LPCSTR file, LPCSTR, 
 		return reinterpret_cast<HINSTANCE>(static_cast<uintptr_t>(2));   // SE_ERR_FNF
 	if (operation && *operation && _stricmp(operation, "open") != 0)
 		return reinterpret_cast<HINSTANCE>(static_cast<uintptr_t>(31));  // SE_ERR_NOASSOC
+	// GU-30: the Windows shell guesses a scheme for a scheme-less "www." address (UrlApplyScheme
+	// URL_APPLY_GUESSSCHEME), so ShellExecute("open", "www.example.com") opens http://www.example.com natively.
+	char guessed[2048];
+	if (strncasecmp(file, "www.", 4) == 0 && strlen(file) + 8 < sizeof(guessed))
+	{
+		snprintf(guessed, sizeof(guessed), "http://%s", file);
+		file = guessed;
+	}
 	bool const url = strncasecmp(file, "http://", 7) == 0 || strncasecmp(file, "https://", 8) == 0 || strncasecmp(file, "mailto:", 7) == 0;
 	if (!url)
 	{
@@ -3744,6 +3821,44 @@ extern "C" EMSCRIPTEN_KEEPALIVE void swg_win32_input_geometry(int cssWidth, int 
 		// a display resolution change: WM_DISPLAYCHANGE is sent to top-level windows
 		sendTo(main, WM_DISPLAYCHANGE, 32, MAKELPARAM(monitorWidth, monitorHeight), false);
 	}
+}
+
+// W32-34: the player resizes the browser window (the page's frame). Natively a frame drag runs the modal
+// size/move loop: WM_ENTERSIZEMOVE first, WM_EXITSIZEMOVE when the drag ends (Os.cpp re-reads the other
+// adapters' rects, then reacquires focus and runs windowPositionChanged). The page debounces its resize events
+// into one such pair. Sent to the main window without waiting, as WM_DISPLAYCHANGE.
+extern "C" EMSCRIPTEN_KEEPALIVE void swg_win32_input_sizemove(int entering)
+{
+	HWND main;
+	{
+		Guard g;
+		main = s_mainWindow;
+	}
+	if (main)
+		sendTo(main, entering ? WM_ENTERSIZEMOVE : WM_EXITSIZEMOVE, 0, 0, false);
+}
+
+// W32-35: the pointer left the canvas without pointer lock or capture. Natively the cursor then crosses the
+// window frame: WM_NCMOUSEMOVE (with its WM_SETCURSOR, hit test outside the client area) reaches the window, so
+// Os.cpp clears ms_mouseMoveInClient and restores the arrow. The page has no frame; the crossing is reported
+// with HTNOWHERE at the last client position.
+extern "C" EMSCRIPTEN_KEEPALIVE void swg_win32_input_mouse_leave()
+{
+	Entry e;
+	memset(&e, 0, sizeof(e));
+	{
+		Guard g;
+		if (s_captureWindow || !s_mainWindow)
+			return;
+		e.msg.hwnd = s_mainWindow;
+		e.msg.pt = s_cursor;
+	}
+	e.kind = EK_input;
+	e.msg.message = WM_NCMOUSEMOVE;
+	e.msg.wParam = HTNOWHERE;
+	e.msg.lParam = static_cast<LPARAM>(packPoint(e.msg.pt));
+	e.msg.time = now();
+	postInput(e);
 }
 
 // Absolute pointer position in canvas CSS pixels (no pointer lock).
@@ -4445,6 +4560,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void swg_win32_input_lang_change()
 	{
 		Guard g;
 		main = s_mainWindow;
+		++s_layoutGeneration;   // W32-23: the cached layout name is stale
 	}
 	if (main)
 		sendTo(main, WM_INPUTLANGCHANGE, 0 /* ANSI_CHARSET */, reinterpret_cast<LPARAM>(layoutHandle()), false);
@@ -4496,9 +4612,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE int swg_win32_input_close()
 }
 
 // ======================================================================
-// MessageBox: a modal dialog on the page (window.alert / window.confirm on
-// the browser main thread; the calling thread waits, as MessageBox blocks).
-// The text also goes to stderr, so headless runs keep it.
+// MessageBox: a modal dialog on the page; the calling thread waits for the
+// player's button, as MessageBox blocks. W32-36: every button set and icon
+// natively offered is shown: a page hook SWG_MESSAGEBOX(text, caption,
+// buttons[], icon) answering the chosen button's index (or a Promise of it)
+// takes precedence; otherwise an in-page modal dialog over the whole page with
+// the icon glyph and one button per Windows button. A caller on the browser
+// main thread (which cannot wait for a click), or a page without a document,
+// uses window.alert/confirm (two-choice; Cancel/No/Abort picks the last
+// button). The text also goes to stderr, so headless runs keep it.
+
+namespace
+{
+	// button ids per MB_TYPEMASK value (0..6), in display order
+	int const cs_messageButtons[7][3] = {
+		{ IDOK, 0, 0 }, { IDOK, IDCANCEL, 0 }, { 3 /* IDABORT */, 4 /* IDRETRY */, 5 /* IDIGNORE */ },
+		{ 6 /* IDYES */, 7 /* IDNO */, IDCANCEL }, { 6, 7, 0 }, { 4, IDCANCEL, 0 }, { IDCANCEL, 10 /* IDTRYAGAIN */, 11 /* IDCONTINUE */ } };
+}
 
 extern "C" int MessageBoxA(HWND, LPCSTR text, LPCSTR caption, UINT type)
 {
@@ -4515,26 +4645,41 @@ extern "C" int MessageBoxA(HWND, LPCSTR text, LPCSTR caption, UINT type)
 	if (n <= 0) { wide[0] = 0; n = 1; }
 	WideCharToMultiByte(CP_UTF8, 0, wide, n, utf8Caption, sizeof(utf8Caption) - 1, 0, 0);
 	utf8Caption[sizeof(utf8Caption) - 1] = '\0';
-	UINT const buttons = type & 0x0F;
-	// 0 MB_OK, 1 MB_OKCANCEL, 2 MB_ABORTRETRYIGNORE, 3 MB_YESNOCANCEL, 4 MB_YESNO, 5 MB_RETRYCANCEL
-	int const confirmed = MAIN_THREAD_EM_ASM_INT({
-		var msg = UTF8ToString($1) + '\n\n' + UTF8ToString($0);
-		if (typeof window == 'undefined') return 1;
-		try {
-			if ($2 === 0) { window.alert(msg); return 1; }
-			return window.confirm(msg) ? 1 : 0;
-		} catch (e) { return 1; }
-	}, utf8Text, utf8Caption, buttons);
-	switch (buttons)
+	UINT const kind = type & 0x0F;
+	UINT const buttons = kind < 7 ? kind : 0;
+	int const count = cs_messageButtons[buttons][2] ? 3 : (cs_messageButtons[buttons][1] ? 2 : 1);
+	int const icon = static_cast<int>((type >> 4) & 0x0F);   // 1 hand/error, 2 question, 3 exclamation, 4 asterisk
+	// the default button (MB_DEFBUTTON2/3), focused in the dialog
+	int const defaultButton = static_cast<int>((type >> 8) & 0x0F) < count ? static_cast<int>((type >> 8) & 0x0F) : 0;
+	volatile int state = 0;   // 0 waiting, else 1 + chosen index
+	bool const canWait = !emscripten_is_main_browser_thread();
+	if (canWait)
 	{
-		case 0: return IDOK;
-		case 1: return confirmed ? IDOK : 2;      // IDCANCEL
-		case 2: return confirmed ? 4 : 3;         // IDRETRY : IDABORT
-		case 3: return confirmed ? 6 : 7;         // IDYES : IDNO
-		case 4: return confirmed ? 6 : 7;         // IDYES : IDNO
-		case 5: return confirmed ? 4 : 2;         // IDRETRY : IDCANCEL
-		default: return IDOK;
+		MAIN_THREAD_ASYNC_EM_ASM({
+			// library_swg_win32.js SWGWIN32.messageBox: page hook, else the in-page dialog, else alert/confirm
+			if (typeof SWGWIN32 != 'undefined' && SWGWIN32.messageBox)
+				SWGWIN32.messageBox(UTF8ToString($0), UTF8ToString($1), $2, $3, $4, $5 / 4);
+			else {
+				Atomics.store(HEAP32, $5 / 4, 1);
+				Atomics.notify(HEAP32, $5 / 4);
+			}
+		}, utf8Text, utf8Caption, static_cast<int>(buttons), icon, defaultButton, &state);
+		while (__atomic_load_n(&state, __ATOMIC_SEQ_CST) == 0)
+			emscripten_futex_wait(const_cast<int *>(&state), 0, INFINITY);
 	}
+	else
+	{
+		state = MAIN_THREAD_EM_ASM_INT({
+			var msg = UTF8ToString($1) + '\n\n' + UTF8ToString($0);
+			if (typeof window == 'undefined') return 1;
+			try {
+				if ($3 === 1) { window.alert(msg); return 1; }
+				return window.confirm(msg) ? 1 : $3;
+			} catch (e) { return 1; }
+		}, utf8Text, utf8Caption, static_cast<int>(buttons), count);
+	}
+	int const chosen = state - 1;
+	return cs_messageButtons[buttons][chosen >= 0 && chosen < count ? chosen : count - 1];
 }
 
 // ======================================================================

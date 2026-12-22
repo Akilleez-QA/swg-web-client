@@ -8,17 +8,30 @@
 // directions: IPv4 (4 bytes) + port (uint16 big-endian) + payload; outgoing
 // frames name the destination, incoming frames the source.
 //
-// Runs on the browser main thread. socket()/closesocket() reach it through async
-// proxied calls (order preserved). sendto() does not proxy: it appends the frame to
-// one shared outgoing ring (WasmWinsock.cpp OutQueue) and notifies `wake`; this side
-// waits with Atomics.waitAsync and drains it, so no datagram makes the main thread
-// enter malloc/free or the proxy queue. Received datagrams are written straight into
-// the socket's lock-free ring in shared memory (swg_winsock_web_reserve / _commit).
+// Runs on the network thread (NET-07/08): by default a dedicated pthread (its own Web
+// Worker) parked in its event loop, so receive latency does not follow the browser
+// main thread's load and sends are not held by its timers (background tabs throttle
+// main-thread timers to 1 s); SWG_UDP_WORKER = false keeps the browser main thread.
+// socket()/closesocket() reach it through the proxying queue (order preserved).
+// sendto() does not proxy: it appends the frame to one shared outgoing ring
+// (WasmWinsock.cpp OutQueue) and notifies `wake`; this side waits with
+// Atomics.waitAsync and drains it, so no datagram makes the network thread enter
+// malloc/free or the proxy queue. Received datagrams are written straight into the
+// socket's lock-free ring in shared memory (swg_winsock_web_reserve / _commit).
+//
+// Send buffer (NET-09): a frame leaves the ring only when its WebSocket can take it
+// (bufferedAmount, or the pre-open hold, under maxBuffered). Otherwise the ring keeps
+// it and fills, and sendto fails WSAEWOULDBLOCK (or waits, if blocking) as a full
+// native socket buffer does; nothing that sendto accepted is dropped silently.
 //
 // Page configuration (Module or global):
 //   SWG_UDP_RELAY_URL   relay URL (default ws[s]://<page host>/udp; the
 //                       relay accepts only the page origin http://127.0.0.1:<port>)
-//   SWG_UDP_WEBSOCKET   optional factory function(url) -> WebSocket (tests)
+//   SWG_UDP_WEBSOCKET   optional factory function(url) -> WebSocket (tests). A page-defined factory exists only
+//                       on the browser main thread, so it keeps the sockets there unless SWG_UDP_WORKER is true
+//                       (then the factory must also exist in the Worker, e.g. from a --pre-js).
+//   SWG_UDP_WORKER      false: run the relay WebSockets on the browser main thread instead of the network
+//                       Worker (NET-07/08). Read on the browser main thread at the first WSAStartup.
 //   SWG_UDP_RESOLVE     optional function(hostName) -> Promise<string | string[] | null>: resolves a host name
 //                       the client looks up (gethostbyname, NET-02) to dotted IPv4, normally through the
 //                       gateway (a page has no DNS); the relay's destination allow-list still applies to
@@ -51,11 +64,27 @@ var LibrarySwgWinsock = {
     out: 0,          // OutQueue block address (0 until the first socket exists)
     pumping: false,
     // Frames sent before the WebSocket opens are held (UDP sendto succeeds at once
-    // on Windows); after it opens, frames are dropped while the WebSocket already
-    // buffers more than this (a full socket buffer drops datagrams).
+    // on Windows); after it opens, a frame waits in the outgoing ring while the
+    // WebSocket already buffers more than this (NET-09: the ring is the send buffer).
     maxBuffered: 4 * 1024 * 1024,
+    stalled: false,  // the oldest frame waits for its WebSocket to drain: poll again soon
+    cfg: null,       // NetConfig copy on the network Worker (page settings live on the main thread)
+
+    // NET-07/08: page settings the network Worker cannot read itself (copied at the first WSAStartup)
+    worker: function() {
+      if (SWGWS.cfg) return SWGWS.cfg;
+      var p = {{{ from64Expr('_swg_winsock_web_config()') }}};
+      SWGWS.cfg = { mode: HEAP32[p / 4], resume: HEAP32[p / 4 + 1] !== 0, url: UTF8ToString(p + 8) };
+      return SWGWS.cfg;
+    },
 
     config: function(name, dflt) {
+      if (ENVIRONMENT_IS_PTHREAD && name !== 'SWG_UDP_WEBSOCKET') {
+        var c = SWGWS.worker();   // network Worker: the main thread's settings
+        if (name === 'SWG_UDP_RELAY_URL') return c.url || dflt;
+        if (name === 'SWG_UDP_RESUME') return c.resume;
+        return dflt;
+      }
       if (typeof Module != 'undefined' && Module[name] !== undefined) return Module[name];
       if (typeof globalThis != 'undefined' && globalThis[name] !== undefined) return globalThis[name];
       return dflt;
@@ -65,6 +94,7 @@ var LibrarySwgWinsock = {
     // record belongs to a socket whose open has not run here yet (the open drains again).
     drain: function() {
       var b = SWGWS.out;
+      SWGWS.stalled = false;
       if (!b) return;
       var u32 = HEAPU32, i32 = HEAP32, h = b / 4;
       var cap = u32[h + 3], ring = b + 16;
@@ -77,7 +107,9 @@ var LibrarySwgWinsock = {
         var s = SWGWS.socks[slot];
         if (!(SWGWS.opened[slot] >= gen)) break; // its open (and any earlier close) is still queued
         var start = ring + pos + 16;
-        if (s && s.gen === gen && !s.dead) SWGWS.send(s, HEAPU8.slice(start, start + len)); // copy out of shared memory
+        var live = s && s.gen === gen && !s.dead;
+        if (live && !SWGWS.room(s, len)) { SWGWS.stalled = true; break; } // NET-09: the ring holds it
+        if (live) SWGWS.send(s, HEAPU8.slice(start, start + len)); // copy out of shared memory
         tail = (tail + ((16 + len + 15) & ~15)) >>> 0;
         Atomics.store(u32, h + 1, tail);
         if (tail !== from && Atomics.load(u32, h) === tail) head = Atomics.load(u32, h); // pick up new frames
@@ -93,8 +125,8 @@ var LibrarySwgWinsock = {
         var seen = Atomics.load(HEAP32, idx);   // read before draining: a later push changes it
         SWGWS.drain();
         if (typeof Atomics.waitAsync == 'function') {
-          var w = Atomics.waitAsync(HEAP32, idx, seen);
-          if (w.async) w.value.then(step); else setTimeout(step, 0);
+          var w = Atomics.waitAsync(HEAP32, idx, seen, SWGWS.stalled ? 5 : Infinity);
+          if (w.async) w.value.then(step); else setTimeout(step, SWGWS.stalled ? 5 : 0);
         } else {
           setTimeout(step, 4);                  // no waitAsync: poll
         }
@@ -102,20 +134,26 @@ var LibrarySwgWinsock = {
       step();
     },
 
+    // can socket s take a frame of `len` bytes now? (NET-09)
+    room: function(s, len) {
+      if (s.open) return s.ws.bufferedAmount + len <= SWGWS.maxBuffered || s.ws.bufferedAmount === 0;
+      return s.pendingBytes + len <= SWGWS.maxBuffered || s.pendingBytes === 0;
+    },
+
     send: function(s, frame) {
-      if (s.open) {
-        if (s.ws.bufferedAmount <= SWGWS.maxBuffered) s.ws.send(frame);
-      } else if (s.pendingBytes + frame.length <= SWGWS.maxBuffered) {
-        s.pending.push(frame);
-        s.pendingBytes += frame.length;
-      }
+      if (s.open) s.ws.send(frame);
+      else { s.pending.push(frame); s.pendingBytes += frame.length; }
     },
 
     url: function() {
       var u = SWGWS.config('SWG_UDP_RELAY_URL', null);
       if (u) return u;
       var loc = globalThis.location;
-      return (loc.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + loc.host + '/udp';
+      // NET-20: the relay accepts the loopback page origin only and speaks plain ws. A loopback host is a
+      // secure context even over https, so ws:// is allowed there (no mixed-content block); elsewhere https
+      // pages need wss.
+      var loop = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/i.test(loc.hostname || '');
+      return (loc.protocol === 'https:' && !loop ? 'wss:' : 'ws:') + '//' + loc.host + '/udp';
     },
 
     create: function(url) {
@@ -124,9 +162,26 @@ var LibrarySwgWinsock = {
     }
   },
 
-  swg_winsock_js_open__proxy: 'async',
+  // NET-07/08: where the relay WebSockets live, decided on the browser main thread at the first WSAStartup;
+  // copies the page settings the network Worker needs into NetConfig {int mode, int resume, char url[2048]}.
+  swg_winsock_js_config__proxy: 'sync',
+  swg_winsock_js_config__sig: 'ip',
+  swg_winsock_js_config__deps: ['$SWGWS', '$stringToUTF8'],
+  swg_winsock_js_config: function(p) {
+    var w = SWGWS.config('SWG_UDP_WORKER', undefined);
+    var mode = 2;
+    if (w === false || typeof SharedArrayBuffer == 'undefined') mode = 1;
+    else if (w !== true && typeof SWGWS.config('SWG_UDP_WEBSOCKET', null) == 'function') mode = 1;
+    var url = SWGWS.config('SWG_UDP_RELAY_URL', null);
+    if (!url && mode === 2 && globalThis.location) url = SWGWS.url();
+    HEAP32[p / 4] = mode;
+    HEAP32[p / 4 + 1] = SWGWS.config('SWG_UDP_RESUME', false) ? 1 : 0;
+    stringToUTF8(url ? String(url) : '', p + 8, 2048);
+    return mode;
+  },
+
   swg_winsock_js_open__sig: 'vii',
-  swg_winsock_js_open__deps: ['$SWGWS', 'swg_winsock_web_reserve', 'swg_winsock_web_commit', 'swg_winsock_web_state', 'swg_winsock_web_unreachable',
+  swg_winsock_js_open__deps: ['$SWGWS', '$UTF8ToString', 'swg_winsock_web_config', 'swg_winsock_web_reserve', 'swg_winsock_web_commit', 'swg_winsock_web_state', 'swg_winsock_web_unreachable',
                                'swg_winsock_web_outq'],
   swg_winsock_js_open: function(slot, gen) {
     var s = { gen: gen, ws: null, open: false, dead: false, pending: [], pendingBytes: 0, backoff: 100, everOpen: false, sid: null };
@@ -244,7 +299,6 @@ var LibrarySwgWinsock = {
     return n;
   },
 
-  swg_winsock_js_close__proxy: 'async',
   swg_winsock_js_close__sig: 'vii',
   swg_winsock_js_close__deps: ['$SWGWS'],
   swg_winsock_js_close: function(slot, gen) {

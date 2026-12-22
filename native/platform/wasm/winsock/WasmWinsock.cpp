@@ -54,12 +54,15 @@
 //     SWG_UDP_RESOLVE (NET-02: the gateway resolves it, see
 //     library_swg_winsock.js) and gethostbyname blocks for its answer, as the
 //     Windows resolver blocks; without the hook (or on the browser main thread)
-//     it fails WSAHOST_NOT_FOUND. gethostname returns "localhost".
-//   - a blocking wait cannot run on the browser main thread (the WebSocket
-//     producer runs there): there a blocking recvfrom reports WSAEWOULDBLOCK
-//     and select() returns what is ready without waiting.
+//     it fails WSAHOST_NOT_FOUND. gethostname returns the machine name
+//     (GetComputerName; "localhost" without the Win32 layer), NET-14.
+//   - a blocking wait cannot run on the browser main thread (Atomics.wait is
+//     refused there): there a blocking recvfrom reports WSAEWOULDBLOCK and
+//     select() returns what is ready without waiting (NET-15).
+//   - the relay WebSockets live on a dedicated network thread (NET-07/08) unless
+//     the page keeps them on the browser main thread (SWG_UDP_WORKER = false).
 //
-// Threading: producer = browser main thread (WebSocket onmessage calls
+// Threading: producer = the network thread (WebSocket onmessage calls
 // swg_winsock_web_reserve/commit, lock-free, never blocks); consumers = any
 // thread calling the Winsock API (one mutex). A socket's ring is only freed or
 // resized after the producer is known to be out of it (busy counter, seq_cst).
@@ -86,8 +89,13 @@
 extern "C"
 {
 	// library_swg_winsock.js
-	void swg_winsock_js_open(int slot, int gen);                       // proxied async
-	void swg_winsock_js_close(int slot, int gen);                      // proxied async
+	void swg_winsock_js_open(int slot, int gen);                       // runs on the network thread (netCall)
+	void swg_winsock_js_close(int slot, int gen);                      // runs on the network thread (netCall)
+	int  swg_winsock_js_config(void *config);
+	// <emscripten/proxying.h> C API (the header's C++ half needs libc++, not STLport)
+	typedef struct em_proxying_queue em_proxying_queue;
+	em_proxying_queue *emscripten_proxy_get_system_queue(void);
+	bool emscripten_proxy_async(em_proxying_queue *q, pthread_t target_thread, void (*func)(void *), void *arg);                          // proxied sync: 2 = network Worker (NET-07/08)
 	void swg_winsock_js_resolve(void *request);                        // proxied async (NET-02)
 	int  swg_winsock_js_allow(unsigned *rules, int max);               // proxied sync (NET-01)
 
@@ -97,6 +105,8 @@ extern "C"
 	EMSCRIPTEN_KEEPALIVE int swg_winsock_web_unreachable(int slot, int gen, unsigned ip, int port);   // NET-05
 	EMSCRIPTEN_KEEPALIVE void swg_winsock_web_state(int slot, int gen, int state);
 	EMSCRIPTEN_KEEPALIVE unsigned char *swg_winsock_web_outq();  // outgoing queue block (see OutQueue)
+	EMSCRIPTEN_KEEPALIVE void *swg_winsock_web_config();         // NetConfig, read by the network Worker
+	BOOL WINAPI GetComputerNameA(LPSTR buffer, LPDWORD size) __attribute__((weak));   // NET-14 (Win32Kernel)
 
 	// diagnostics (tests)
 	EMSCRIPTEN_KEEPALIVE int swg_winsock_debug_dropped(SOCKET s);
@@ -106,7 +116,7 @@ extern "C"
 
 namespace
 {
-	int const cs_maxSockets      = 64;
+	int const cs_maxSockets      = 1024;    // NET-16: WSAStartup reports this as iMaxSockets
 	int const cs_handleBase      = 0x100;   // SOCKET = base + 4 * slot (never 0 or INVALID_SOCKET)
 	int const cs_maxDatagram     = 65507;   // IPv4 UDP payload limit (relay: MAX_DATAGRAM)
 	int const cs_defaultBuffer   = 65536;   // SO_RCVBUF / SO_SNDBUF before setsockopt
@@ -452,6 +462,8 @@ namespace
 		return 0;
 	}
 
+	void netCall(int slot, int gen, bool open);   // NET-07/08: below
+
 	void closeLocked(int slot)
 	{
 		Socket &k = s_sockets[slot];
@@ -465,7 +477,7 @@ namespace
 		k.eventMask = 0;
 		k.events = 0;
 		if (!k.stream)
-			swg_winsock_js_close(slot, gen);
+			netCall(slot, gen, false);
 		wakeAll();
 	}
 
@@ -524,6 +536,60 @@ namespace
 			if ((host & s_allowRules[2 * i + 1]) == s_allowRules[2 * i])
 				return true;
 		return false;
+	}
+
+	// NET-07/08: the thread that owns the relay WebSockets. By default a dedicated network thread (its own Web
+	// Worker, started at the first WSAStartup and parked in its event loop): received datagrams are written into
+	// the rings and sends drained there, so neither waits for the browser main thread (render/proxy work) nor for
+	// its timers, which background tabs throttle to 1 s. The page can keep the old placement on the browser main
+	// thread with SWG_UDP_WORKER = false (a SWG_UDP_WEBSOCKET factory defined only on the page implies it).
+	struct NetConfig
+	{
+		int  mode;          // 1 browser main thread, 2 network Worker
+		int  resume;        // SWG_UDP_RESUME
+		char url[2048];     // SWG_UDP_RELAY_URL (empty: derived from the page location)
+	};
+	NetConfig  s_netConfig;
+	pthread_t  s_netThread;
+	int        s_netMode;      // atomic: 0 until the first WSAStartup decided it
+
+	void *netThreadMain(void *)
+	{
+		emscripten_exit_with_live_runtime();   // stays in its event loop: WebSocket events and proxied open/close
+		return 0;
+	}
+
+	struct NetCall
+	{
+		int slot;
+		int gen;
+		int open;
+	};
+
+	void netCallRun(void *p)
+	{
+		NetCall *const c = static_cast<NetCall *>(p);
+		if (c->open)
+			swg_winsock_js_open(c->slot, c->gen);
+		else
+			swg_winsock_js_close(c->slot, c->gen);
+		free(c);
+	}
+
+	// open/close on the network thread, in call order (one proxying queue per target thread)
+	void netCall(int slot, int gen, bool open)
+	{
+		pthread_t const target = aload(&s_netMode) == 2 ? s_netThread : emscripten_main_runtime_thread_id();
+		NetCall *const c = static_cast<NetCall *>(malloc(sizeof(NetCall)));
+		if (!c)
+			return;
+		c->slot = slot;
+		c->gen = gen;
+		c->open = open ? 1 : 0;
+		if (pthread_equal(pthread_self(), target))
+			netCallRun(c);
+		else if (!emscripten_proxy_async(emscripten_proxy_get_system_queue(), target, netCallRun, c))
+			free(c);
 	}
 
 	// Time left for a wait; -1 = infinite.
@@ -631,7 +697,12 @@ namespace
 }
 
 // ======================================================================
-// Producer (browser main thread, from library_swg_winsock.js)
+// Producer (the network thread: the network Worker or the browser main thread, from library_swg_winsock.js)
+
+void *swg_winsock_web_config()
+{
+	return &s_netConfig;
+}
 
 unsigned char *swg_winsock_web_outq()
 {
@@ -783,7 +854,7 @@ int PASCAL WSAStartup(WORD wVersionRequired, LPWSADATA lpWSAData)
 	strcpy(lpWSAData->szSystemStatus, "Running");
 	if (major < 2)
 	{
-		lpWSAData->iMaxSockets = 32767;
+		lpWSAData->iMaxSockets = static_cast<unsigned short>(cs_maxSockets);   // NET-16: the real table size
 		lpWSAData->iMaxUdpDg = 65467;
 	}
 	if (!__atomic_exchange_n(&s_allowLoaded, true, __ATOMIC_SEQ_CST))
@@ -793,6 +864,12 @@ int PASCAL WSAStartup(WORD wVersionRequired, LPWSADATA lpWSAData)
 		int const count = n < 0 ? 0 : (n > cs_maxAllowRules ? cs_maxAllowRules : n);
 		memcpy(s_allowRules, rules, sizeof(unsigned) * 2 * static_cast<size_t>(count));
 		astore(&s_allowCount, count);
+		// NET-07/08: where the relay WebSockets live (decided once, before any socket exists)
+		int mode = swg_winsock_js_config(&s_netConfig);
+		if (mode == 2 && pthread_create(&s_netThread, 0, netThreadMain, 0) != 0)
+			mode = 1;
+		s_netConfig.mode = mode == 2 ? 2 : 1;
+		astore(&s_netMode, s_netConfig.mode);
 	}
 	Lock lock;
 	++s_startupCount;
@@ -915,7 +992,7 @@ SOCKET PASCAL swg_ws_socket(int af, int type, int protocol)
 	astore(&k.net, static_cast<int>(N_CONNECTING));
 	int const gen = aload(&k.gen);
 	astore(&k.inUse, 1);
-	swg_winsock_js_open(slot, gen); // the outgoing queue exists before the page side opens the socket
+	netCall(slot, gen, true); // the outgoing queue exists before the page side opens the socket
 	return handleOf(slot);
 }
 
@@ -1397,7 +1474,10 @@ struct hostent *PASCAL swg_ws_gethostbyname(const char *name)
 	}
 	unsigned addr;
 	char const *canonical = name;
-	if (!name || !*name || strcmp(name, cs_localHostName) == 0)
+	char host[64];
+	DWORD hostSize = sizeof(host);
+	bool const self = name && *name && GetComputerNameA && GetComputerNameA(host, &hostSize) && strcasecmp(name, host) == 0;
+	if (!name || !*name || strcmp(name, cs_localHostName) == 0 || self)   // NET-14: the machine's own name too
 	{
 		addr = htonl(INADDR_LOOPBACK);
 		canonical = cs_localHostName;
@@ -1429,9 +1509,16 @@ int PASCAL swg_ws_gethostname(char *name, int namelen)
 		if (!started())
 			return fail(WSANOTINITIALISED);
 	}
-	if (!name || namelen < static_cast<int>(sizeof(cs_localHostName)))
+	// NET-14: the machine name, as native (GetComputerName: the page's identity, swg_win32_set_identity);
+	// "localhost" only where no Win32 layer is linked
+	char host[64];
+	DWORD size = sizeof(host);
+	if (!GetComputerNameA || !GetComputerNameA(host, &size) || !host[0])
+		strcpy(host, cs_localHostName);
+	size_t const length = strlen(host) + 1;
+	if (!name || namelen < static_cast<int>(length))
 		return fail(WSAEFAULT);
-	memcpy(name, cs_localHostName, sizeof(cs_localHostName));
+	memcpy(name, host, length);
 	return 0;
 }
 

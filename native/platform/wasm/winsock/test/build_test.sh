@@ -24,6 +24,11 @@ em++ $COMMON $TINC -DWIN32 $T/resolve_test.cpp $T/test_user32_stubs.cpp -o $OUT/
   --pre-js $T/resolve_pre.js -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE='$UTF8ToString' \
   $W/wasmWinsock.a $L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedFoundation.a $L/sharedThread.a $L/sharedLog.a $LDFLAGS 2>$OUT/link_resolve.err || { head -20 $OUT/link_resolve.err; exit 1; }
 node ${NODEFLAGS:-} $OUT/resolve_test.js || rc=1
+# NET-07/08/09 (Claude SYS2 lane): relay WebSockets on the network Worker; the outgoing ring is the send buffer.
+em++ $COMMON $TINC -DWIN32 $T/worker_test.cpp $T/test_user32_stubs.cpp -o $OUT/worker_test.js --js-library $R/wasm/winsock/library_swg_winsock.js \
+  --pre-js $T/worker_pre.js -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE='$UTF8ToString' \
+  $W/wasmWinsock.a $L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedFoundation.a $L/sharedThread.a $L/sharedLog.a $LDFLAGS 2>$OUT/link_worker.err || { head -20 $OUT/link_worker.err; exit 1; }
+node ${NODEFLAGS:-} $OUT/worker_test.js || rc=1
 # Real gateway relay (lib/udp-relay.js, read-only) + node dgram echo.
 em++ $COMMON $TINC $T/relay_test.cpp $T/test_user32_stubs.cpp -o $OUT/relay_test.js --js-library $R/wasm/winsock/library_swg_winsock.js \
   --pre-js $T/relay_pre.js $W/wasmWinsock.a $L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a \

@@ -717,6 +717,10 @@ static void shellAndDevices()
 	js("swgT.gestureKey()");
 	CHECK(js("swgT.opened.length === 1 && swgT.opened[0] === 'https://example.invalid/kb'") && js("SWGWIN32.pendingUrls.length") == 0);
 	CHECK(reinterpret_cast<uintptr_t>(ShellExecuteA(0, "open", "C:\\setup.exe", 0, 0, SW_SHOWNORMAL)) == 31);   // SE_ERR_NOASSOC
+	// GU-30: a scheme-less "www." address opens as http:// (Windows shell scheme guessing)
+	CHECK(reinterpret_cast<uintptr_t>(ShellExecuteA(0, "open", "www.example.invalid/kb", 0, 0, SW_SHOWNORMAL)) > 32);
+	js("swgT.gestureKey()");
+	CHECK(js("swgT.opened.length === 2 && swgT.opened[1] === 'http://www.example.invalid/kb'"));
 	reset();
 
 	// ClientHeadTracking::install (ClientHeadTracking.cpp:55-80): a machine without TrackIR has no
