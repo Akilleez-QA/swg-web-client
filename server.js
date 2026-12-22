@@ -28,6 +28,11 @@ const ROOT_NOTICES = new Map([
   ['/THIRD-PARTY-NOTICES.txt', 'THIRD-PARTY-NOTICES.txt'],
   ['/COPYING.LGPLv2.1', 'COPYING.LGPLv2.1'],
 ]);
+const PREVIEW_ROUTES = new Set(['/api/game-files', '/api/preview', '/api/visual']);
+const POST_ROUTES = new Set([
+  '/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action',
+  '/api/visual', '/api/preview', '/api/select-server', '/api/allow-server',
+]);
 const utf8Fatal = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const files = new Map([
@@ -439,18 +444,24 @@ async function readBody(req, limit, signal) {
     return err;
   };
   if (req.aborted || signal?.aborted) throw abortError();
-  const chunks = [];
+  let first;
+  let chunks;
   let length = 0;
   try {
     for await (const chunk of req) {
       if (req.aborted || signal?.aborted) throw abortError();
+      if (chunk.length === 0) continue;
       length += chunk.length;
       if (length > limit) {
         const err = new LoginError('invalid');
         err.closeConnection = true;
         throw err;
       }
-      chunks.push(chunk);
+      if (first === undefined) first = chunk;
+      else {
+        chunks ??= [first];
+        chunks.push(chunk);
+      }
     }
   } catch (err) {
     if (err instanceof LoginError) throw err;
@@ -462,13 +473,17 @@ async function readBody(req, limit, signal) {
   }
   if (req.aborted || signal?.aborted) throw abortError();
   try {
-    const data = JSON.parse(utf8Fatal.decode(Buffer.concat(chunks)));
+    const body = chunks ? Buffer.concat(chunks, length) : (first ?? Buffer.alloc(0));
+    const data = JSON.parse(utf8Fatal.decode(body));
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
     return data;
   } catch {
     throw new LoginError('invalid');
   }
 }
+
+const STREAM_MAX_LINE_BYTES = 1024 * 1024;
+const STREAM_MAX_BUFFER_BYTES = 1024 * 1024;
 
 function streamWorld(res, ticket, target, release, assets) {
   if (res.destroyed || res.headersSent || res.writableEnded) {
@@ -480,23 +495,29 @@ function streamWorld(res, ticket, target, release, assets) {
   let heartbeat;
   let closed = false;
   let headersWritten = false;
+  let onClose;
   function emit(event) {
     if (!headersWritten || res.destroyed || res.writableEnded) return;
-    if (res.writableLength > 1024 * 1024) return res.destroy();
-    try { res.write(JSON.stringify(event, parityJsonReplacer) + '\n'); }
+    if (res.writableLength > STREAM_MAX_BUFFER_BYTES) return res.destroy();
+    let line;
+    try { line = JSON.stringify(event, parityJsonReplacer) + '\n'; }
+    catch { return res.destroy(); }
+    if (Buffer.byteLength(line, 'utf8') > STREAM_MAX_LINE_BYTES) return res.destroy();
+    try { res.write(line); }
     catch { res.destroy(); }
   }
   const world = new World(ticket, emit, reason => {
     closed = true;
     clearInterval(heartbeat);
     parityRates.delete(key);
+    if (onClose) res.off?.('close', onClose);
     release(key);
     if (headersWritten) {
       emit({ type: 'end', reason });
       if (!res.destroyed && !res.writableEnded) res.end();
     }
   }, assets);
-  const onClose = () => world.close();
+  onClose = () => world.close();
   res.once('close', onClose);
   try {
     res.writeHead(200, {
@@ -520,16 +541,6 @@ function streamWorld(res, ticket, target, release, assets) {
   try { world.start(target); }
   catch { world.close('gameOffline'); return; }
   return closed ? undefined : { key, world };
-}
-
-function hasDuplicateContentType(req) {
-  const raw = req.rawHeaders;
-  if (!Array.isArray(raw)) return false;
-  let seen = 0;
-  for (let i = 0; i < raw.length; i += 2) {
-    if (typeof raw[i] === 'string' && raw[i].toLowerCase() === 'content-type' && ++seen > 1) return true;
-  }
-  return false;
 }
 
 const ERROR_STATUS = new Map([
@@ -694,8 +705,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     try {
       if (nativeRoute && await nativeRoute(req, res, controller.signal)) return;
       applyBaselineHeaders();
-      if (req.method === 'GET' && files.has(req.url)) {
-        const [file, type] = files.get(req.url);
+      const staticEntry = req.method === 'GET' ? files.get(req.url) : undefined;
+      if (staticEntry) {
+        const [file, type] = staticEntry;
         let data = file.startsWith(THREE_PREFIX)
           ? await readConfinedFile(THREE_DIR, file.slice(THREE_PREFIX.length))
           : await readConfinedFile(PUBLIC_DIR, file);
@@ -703,12 +715,13 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (req.url === '/' && !previewOnly && isRootDocumentNavigation(req, origin)) {
           data = injectSelectToken(data, mintSelectToken());
         }
-        res.writeHead(200, { 'Content-Type': type });
+        res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length });
         return res.end(data);
       }
-      if (req.method === 'GET' && ROOT_NOTICES.has(req.url)) {
+      const noticeFile = req.method === 'GET' ? ROOT_NOTICES.get(req.url) : undefined;
+      if (noticeFile) {
         let data;
-        try { data = await readConfinedFile(ROOT_DIR, ROOT_NOTICES.get(req.url)); }
+        try { data = await readConfinedFile(ROOT_DIR, noticeFile); }
         catch { return json(404, { error: 'missing' }); }
         if (res.destroyed || res.headersSent || res.writableEnded) return;
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': data.length });
@@ -719,7 +732,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           ...(fixtureEditions.length && {fixtureEditions}) } : defaults);
       // Offline mode has no world, login, check or action endpoint. An empty
       // hostname alone would still permit selecting a target in a POST.
-      if (previewOnly && !['/api/game-files', '/api/preview', '/api/visual'].includes(req.url))
+      if (previewOnly && !PREVIEW_ROUTES.has(req.url))
         return json(404, { error: 'missing' });
       if (req.method === 'GET' && req.url === '/api/select-server') {
         const site = req.headers['sec-fetch-site'];
@@ -737,7 +750,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
       if (req.url === '/api/parity') {
         if (req.method !== 'GET' && req.method !== 'POST') return json(404, { error: 'missing' });
-        if (hasDuplicateHeader(req, 'x-world-session') || hasDuplicateContentType(req)) return json(400, { error: 'invalid' });
+        if (hasDuplicateHeader(req, 'x-world-session') || hasDuplicateHeader(req, 'content-type')) return json(400, { error: 'invalid' });
         const site = req.headers['sec-fetch-site'];
         if (site !== undefined && site !== 'same-origin') return json(403, { error: 'origin' });
         if (req.method === 'POST') {
@@ -748,11 +761,13 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           }
         }
         if (!active || req.headers['x-world-session'] !== active.key) return json(403, { error: 'session' });
-        if (!allowParityRequest(active.key)) return json(429, { error: 'busy' });
+        const sessionKey = active.key;
+        if (!allowParityRequest(sessionKey)) return json(429, { error: 'busy' });
         if (req.method === 'GET') {
           return jsonParity(res, 200, active.world.parityBridgeSnapshot(), req);
         }
         const data = await readBody(req, 2048, controller.signal);
+        if (!active || active.key !== sessionKey) return json(403, { error: 'session' });
         if (!data || typeof data !== 'object' || Array.isArray(data) || hasForbiddenParityKey(data)) {
           throw new LoginError('invalid');
         }
@@ -790,11 +805,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         }
         throw new LoginError('invalid');
       }
-      if (req.method !== 'POST' || !['/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action', '/api/visual', '/api/preview', '/api/select-server', '/api/allow-server'].includes(req.url)) {
+      if (req.method !== 'POST' || !POST_ROUTES.has(req.url)) {
         return json(404, { error: 'missing' });
       }
       const site = req.headers['sec-fetch-site'];
-      if (hasDuplicateContentType(req)) return json(400, { error: 'invalid' });
+      if (hasDuplicateHeader(req, 'content-type')) return json(400, { error: 'invalid' });
       if (req.headers.origin !== origin ||
           (site !== undefined && site !== 'same-origin') ||
           typeof req.headers['content-type'] !== 'string' ||
@@ -989,17 +1004,27 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       pending = req.url;
       try {
         const target = await resolveDestination(named, resolveHost);
-        const assets = req.url === '/api/check' ? undefined : await sceneAssets();
+        let assets = req.url === '/api/check' ? undefined : await sceneAssets();
         if (req.url === '/api/enter') {
           const { id, galaxyId, ...credentials } = payload;
           if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) || !Number.isInteger(galaxyId)) {
             throw new LoginError('character');
           }
           const ticket = await exchange(target, credentials, { signal: controller.signal, selection: { id, galaxyId } });
-          if (controller.signal.aborted) return ticket.token.fill(0);
-          try { await game.requireAssets(); }
+          if (controller.signal.aborted || res.destroyed) return ticket.token.fill(0);
+          if (closing) {
+            ticket.token.fill(0);
+            if (!res.headersSent && !res.writableEnded) res.setHeader('Connection', 'close');
+            return json(503, { error: 'offline' });
+          }
+          try { assets = await sceneAssets(); }
           catch (error) { ticket.token.fill(0); throw error; }
           if (controller.signal.aborted || res.destroyed) return ticket.token.fill(0);
+          if (closing) {
+            ticket.token.fill(0);
+            if (!res.headersSent && !res.writableEnded) res.setHeader('Connection', 'close');
+            return json(503, { error: 'offline' });
+          }
           active = streamWorld(res, ticket, { ...target, host: connectionHost(target.host, ticket.gameAddress, udpAllowList), gamePort: ticket.gamePort }, key => {
             if (active?.key === key) active = undefined;
           }, assets);
