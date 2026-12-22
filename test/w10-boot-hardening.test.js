@@ -66,8 +66,8 @@ function registerClientMock(t, entry, source) {
   t.after(() => hooks.deregister());
 }
 
-test('W10-1: boot.mjs preserves exactly 12 exports', () => {
-  assert.equal(Object.keys(bootMod).length, 12);
+test('W10-1: boot.mjs preserves exactly 13 exports', () => {
+  assert.equal(Object.keys(bootMod).length, 13);
 });
 
 test('W10-2: confirmSelection sends X-SWG-Boot header on config.json re-checks', async t => {

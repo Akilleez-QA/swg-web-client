@@ -595,6 +595,60 @@ export function renderSize(config, stage, { devicePixelRatio = globalThis.device
   if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1) return null;
   return { width: clamp(w, 0), height: clamp(h, 1), source: 'window' };
 }
+// Layout size. The engine saves the screen size with each character's window layout
+// (profiles/<login>/<cluster>/<id>.uis, CuiSettings; .cht, CuiChatHistory: FORM UIST|... >
+// FORM 0006|0003 > RESO int32 width, int32 height) and discards every saved window size and
+// position on load unless the current size matches exactly. So an HD start must use the size the
+// saved layouts were made at; only a profile without layouts may take the window size. Each
+// layout file is copied once to <name>.pre-fit.bak before the first start that reads it here.
+const LAYOUT_RE = /\.(?:uis|cht)$/, LAYOUT_BACKUP = '.pre-fit.bak', LAYOUT_MAX_FILES = 4096, LAYOUT_MAX_BYTES = 16 << 20;
+function layoutReso(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 40) return null;
+  const tag = o => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+  const be = o => ((bytes[o] << 24) | (bytes[o + 1] << 16) | (bytes[o + 2] << 8) | bytes[o + 3]) >>> 0;
+  const le = o => bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16) | (bytes[o + 3] << 24);
+  if (tag(0) !== 'FORM' || tag(12) !== 'FORM' || tag(24) !== 'RESO' || be(28) !== 8) return null;
+  if (!/^[A-Z]{4}$/.test(tag(8)) || !/^\d{4}$/.test(tag(20))) return null;
+  const width = le(32), height = le(36);
+  if (width < 64 || height < 64 || width > 16384 || height > 16384) return null;
+  return { width, height };
+}
+export function savedLayoutSize(FS, root = '/swg/profiles', { backup = true } = {}) {
+  const found = new Map();
+  let files = 0;
+  const walk = (dir, depth) => {
+    let names;
+    try { names = FS.readdir(dir); } catch { return; }
+    for (const name of names) {
+      if (name === '.' || name === '..' || files >= LAYOUT_MAX_FILES) continue;
+      const path = dir + '/' + name;
+      let st;
+      try { st = FS.lstat ? FS.lstat(path) : FS.stat(path); } catch { continue; }
+      if (FS.isDir?.(st.mode)) { if (depth < 3) walk(path, depth + 1); continue; }
+      if (!FS.isFile?.(st.mode) || !LAYOUT_RE.test(name) || st.size > LAYOUT_MAX_BYTES) continue;
+      files++;
+      let bytes;
+      try { bytes = FS.readFile(path); } catch { continue; }
+      const reso = layoutReso(bytes);
+      if (!reso) continue;
+      if (backup) {
+        try { FS.stat(path + LAYOUT_BACKUP); } catch {
+          try { FS.writeFile(path + LAYOUT_BACKUP, bytes); } catch (error) { console.warn('native client: layout backup failed:', safeErrorText(error)); }
+        }
+      }
+      const key = reso.width + 'x' + reso.height;
+      const at = Number(st.mtime?.getTime?.() ?? st.mtime) || 0;
+      const seen = found.get(key) ?? { ...reso, count: 0, at: 0 };
+      seen.count++;
+      seen.at = Math.max(seen.at, at);
+      found.set(key, seen);
+    }
+  };
+  walk(root, 0);
+  // Several sizes (characters last played at different sizes): the most common, then the newest.
+  const best = [...found.values()].sort((a, b) => b.count - a.count || b.at - a.at)[0];
+  return best ? { width: best.width, height: best.height, source: 'layout' } : null;
+}
 export function displayFitCfg(size) {
   return new TextEncoder().encode('[ClientGraphics]\n\tscreenWidth=' + size.width + '\n\tscreenHeight=' + size.height + '\n');
 }
@@ -954,7 +1008,7 @@ export async function boot(doc = document) {
   assertCurrent();
   status.hidden = true;
   // PERF-02: measured once the status bar is hidden and the stage has its full 100vh.
-  const fit = renderSize(config, doc.getElementById('stage'));
+  let fit = renderSize(config, doc.getElementById('stage'));
   input.focus({ preventScroll: true });
   let userProfile, haptics, frameDetach;
   const detachFrame = () => {
@@ -1074,6 +1128,13 @@ export async function boot(doc = document) {
       const staged = FS.readFile('/swg/' + TERRAIN_CFG);
       if (staged.length !== terrain.length || terrain.some((b, i) => b !== staged[i]))
         throw Error('Cannot confirm the mounted terrain settings. Reload with installed settings.');
+    }
+    // Saved window layouts pin the size (see savedLayoutSize); an explicit ?render=WxH still wins.
+    const layout = config.edition === 'hd' && fit?.source !== 'choice' ? savedLayoutSize(FS) : null;
+    if (layout && (layout.width !== fit?.width || layout.height !== fit?.height)) {
+      fit = layout;
+      inputs[DISPLAY_CFG] = displayFitCfg(fit);
+      FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
     }
     if (fit) {
       const staged = FS.readFile('/swg/' + DISPLAY_CFG), want = inputs[DISPLAY_CFG];

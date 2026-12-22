@@ -367,7 +367,7 @@ test('full 10-module public/native graph exports cleanly with zero timers or lis
   for (const mod of modules) {
     assert.ok(Object.keys(mod).length > 0);
   }
-  assert.equal(Object.keys(bootMod).length, 12);
+  assert.equal(Object.keys(bootMod).length, 13);
   assert.equal(rgV3.validateGraphV3().ok, true);
   assert.equal(rgV3.validateGraphV3().errors.length, 0);
   assert.equal(rgV3.validateGraphV3().warnings.length, 1);
