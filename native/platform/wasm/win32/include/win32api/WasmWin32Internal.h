@@ -97,6 +97,7 @@ namespace WasmWin32
 	// CLOCK_MONOTONIC, the same clock as QueryPerformanceCounter.
 
 	unsigned long long monotonicMicroseconds();
+	DWORD eventTickCount(double monotonicMs);
 
 	// ------------------------------------------------------------------
 	// code page 1252 (CP_ACP and CP_OEMCP of an en-US Windows/Wine install)

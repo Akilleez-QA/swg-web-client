@@ -9,8 +9,12 @@
 # gate (check-format64.sh: no printf/scanf argument whose size or value differs from native x64); SWG_FORMAT_GATE=0
 # skips it and BUILDINFO records that.
 set -uo pipefail
+# wasm64-only guard (the owner: wasm64 only; integrator incident 21 Dec 19:02, a run without SWG_WASM64=1 built wasm32 and
+# repointed build/current). First logic: no overlay, lock, build or publish happens without SWG_WASM64=1, and nothing
+# below may write build/sets or build/current (wasm32; not ours). Exit 2 = refused.
+[ "${SWG_WASM64:-}" = 1 ] || { echo "build-all: refused: wasm64 only, set SWG_WASM64=1 (build/sets and build/current are wasm32 and never touched)" >&2; exit 2; }
 M=${SWG_PORT_ROOT}; cd $M
-if [ "${SWG_WASM64:-0}" = 1 ]; then W=64; else W=""; fi
+W=64
 exec 9>$M/.build-all$W.lock; flock 9
 if [ -n "$W" ] && [ -n "${SWG_SRC_TREE:-}" ]; then tree=$(readlink -f "$SWG_SRC_TREE"); else ./overlay.sh || exit 1; tree=$(readlink -f src); fi
 pin=$tree/.pin-build-all$W-$$; touch $pin; trap "rm -f $pin" EXIT
@@ -84,10 +88,12 @@ if [ -n "$W" ] && [ "${SWG_PARITY:-1}" != 0 ]; then
   [ "$(jq -r '.diff_vs_baseline.reopened // 0' logs/hd-parity/counts.json 2>/dev/null || echo 0)" != 0 ] && { prc=1; parity="$parity; FAIL: closed rows reopened"; }
   [ "${SWG_PARITY_GATE:-1}" = 1 ] && [ $prc != 0 ] && { echo "parity gate failed (see logs/hd-parity/STATUS.md); not publishing"; exit 1; }
 fi
-stamp=$(date +%Y%m%d-%H%M%S)${CORE:+-core}; S=build/sets$W/$stamp; mkdir -p $S
+stamp=$(date +%Y%m%d-%H%M%S)${CORE:+-core}; S=build/sets$W/$stamp
+case "$S" in build/sets64/*) ;; *) echo "build-all: refused: publish path $S is not build/sets64 (wasm64 only)" >&2; exit 2;; esac
+mkdir -p $S
 if [ -n "$ONLY" ]; then for a in $(awk '{print $2}' $prev/MANIFEST.sha256); do [ "$a" = libstlport.a ] && cp -p $SWG_STLPORT_LIB $S/ || cp -p $SWG_BLD/lib/$a $S/; done
 else cp -p $SWG_BLD/lib/*.a $SWG_STLPORT_LIB $S/; fi
 { echo "tree=$(basename $tree)"; echo "flags=$SWG_FLAGS_FILE"; echo "flags_sha=$(sha256sum $SWG_FLAGS_FILE|cut -d' ' -f1)"; [ -n "$W" ] && echo "variant=wasm64 (MEMORY64, LP64)"; [ -n "$W" ] && echo "$gate"; [ -n "$W" ] && echo "$parity"; [ -n "$partial" ] && echo "$partial"; [ -n "${prepub:-}" ] && echo "$prepub"; echo "CXXFLAGS=$CXXFLAGS"; } > $S/BUILDINFO
 (cd $S && sha256sum *.a > MANIFEST.sha256)
 chmod -R a-w $S
-touch $tree/.pin-published$W-$stamp; ln -sfn sets$W/$stamp build/current$W; echo "PUBLISHED $S"
+touch $tree/.pin-published$W-$stamp; [ "$W" = 64 ] && ln -sfn sets$W/$stamp build/current$W; echo "PUBLISHED $S"

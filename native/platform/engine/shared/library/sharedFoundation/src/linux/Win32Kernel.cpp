@@ -175,10 +175,34 @@ extern "C" BOOL QueryPerformanceFrequency(LARGE_INTEGER *frequency)
 // count changed its retransmission behaviour (parity/net, 2026-12-21).
 static unsigned long long const cs_clockInterruptMicroseconds = 15625ULL;
 
+static unsigned long long interruptMilliseconds(unsigned long long microseconds)
+{
+	unsigned long long const interrupts = microseconds / cs_clockInterruptMicroseconds;
+	return interrupts * cs_clockInterruptMicroseconds / 1000ULL;
+}
+
 extern "C" ULONGLONG GetTickCount64()
 {
-	unsigned long long const interrupts = monotonicMicroseconds() / cs_clockInterruptMicroseconds;
-	return interrupts * cs_clockInterruptMicroseconds / 1000ULL;
+	return interruptMilliseconds(monotonicMicroseconds());
+}
+
+DWORD WasmWin32::eventTickCount(double monotonicMs)
+{
+	// Both the page event and CLOCK_MONOTONIC use performance.timeOrigin + performance.now().
+	// Reuse captureBoot's immutable origin. A pause between two separate readings must never
+	// move every subsequent event stamp into the future.
+	unsigned long long boot = __atomic_load_n(&s_bootNanoseconds, __ATOMIC_ACQUIRE);
+	if (!boot)
+	{
+		nanosecondsSinceBoot();
+		boot = __atomic_load_n(&s_bootNanoseconds, __ATOMIC_ACQUIRE);
+	}
+	// Subtract in nanoseconds as in Emscripten's clock_time_get. The origin may
+	// precede zero if the host supplies a process-relative clock.
+	double const elapsedNs = monotonicMs * 1000000.0 - static_cast<double>(static_cast<long long>(boot));
+	if (!(elapsedNs > 0.0 && elapsedNs < static_cast<double>(~0ULL)))
+		return 0;
+	return static_cast<DWORD>(interruptMilliseconds(static_cast<unsigned long long>(elapsedNs) / 1000ULL));
 }
 
 extern "C" DWORD GetTickCount()

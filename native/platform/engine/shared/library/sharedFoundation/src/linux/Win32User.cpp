@@ -3890,30 +3890,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE void swg_win32_input_key(int down, int vk, int s
 // performance.timeOrigin + performance.now(). swg_win32_tick_at maps a
 // CLOCK_MONOTONIC moment in milliseconds (the page passes
 // performance.timeOrigin + event.timeStamp) to the tick count of that moment.
-// The offset between the two clocks is fixed, so it is measured once.
-
-namespace
-{
-	double s_monotonicMsAtBoot;   // CLOCK_MONOTONIC (ms) of the boot moment; 0 until measured
-}
+// Use the kernel's captured origin and interrupt steps for both paths.
 
 extern "C" EMSCRIPTEN_KEEPALIVE DWORD swg_win32_tick_at(double monotonicMs)
 {
-	double boot;
-	__atomic_load(&s_monotonicMsAtBoot, &boot, __ATOMIC_ACQUIRE);
-	if (boot == 0.0)
-	{
-		boot = emscripten_get_now() - static_cast<double>(WasmWin32::monotonicMicroseconds()) / 1000.0;
-		double expected = 0.0;
-		if (!__atomic_compare_exchange(&s_monotonicMsAtBoot, &expected, &boot, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-			boot = expected;
-	}
-	double const sinceBoot = monotonicMs - boot;
-	if (!(sinceBoot > 0.0))
-		return 0;
-	unsigned long long const microseconds = static_cast<unsigned long long>(sinceBoot * 1000.0);
-	unsigned long long const interrupts = microseconds / 15625ULL;   // GetTickCount's 15.625 ms steps
-	return static_cast<DWORD>(interrupts * 15625ULL / 1000ULL);
+	return WasmWin32::eventTickCount(monotonicMs);
 }
 
 // ----------------------------------------------------------------------

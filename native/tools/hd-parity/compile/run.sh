@@ -42,6 +42,8 @@ PORT_BASE=${PORT_BASE:-$M/rebase/hd-cut-f53d6ec7}; PORTDIFF=${PORTDIFF:-$M/logs/
 # into work/, the sets are sealed and carry no paths file):
 #  live133/set1 (MANIFEST 70a7598d): live132927 renderer, frozen132927/clean terrain, live133/base1 clientGraphics.
 #  freeze44/p11/set3 (MANIFEST 7e449899): set1 with Graphics.o replaced by planet/cursor64/132927 (graphics/linux/Graphics.cpp).
+#  texture185/set4 (MANIFEST 5cf421b7; Codex 19:21, integrator 19:5x): set3 with Texture.o and TextureList.o rebuilt from
+#    tree wasm64-20261221-185855 (texture lock c14dae84, texture185/rebuild); every other member is set3's.
 # Any other graphics set is refused: its member->source mapping is unknown.
 L133=${L133:-$Q/desktop/memory64/production/live133}
 GFX=${GFX:-$L133/set1}; GFX=$(realpath "$GFX")
@@ -52,10 +54,12 @@ SHADER=${SHADER:-$GFX/shader1/libswg_shader.a}
 TERRAIN=${TERRAIN:-$Q/naboo/terrain64/frozen132927}
 GFX_PATHS=${GFX_PATHS:-}; UNITS=${UNITS:-$UNITS_DEFAULT}
 P11S3=${P11S3:-$Q/desktop/freeze44/p11/set3}; CUR64=${CUR64:-$Q/planet/cursor64/132927}
+TEX185=${TEX185:-$Q/desktop/texture185}; TEX185T=${TEX185T:-$M/.src-trees/wasm64-20261221-185855}
 case "$GFX" in
   "$(realpath "$L133/set1")") GKIND=set1; GPIN=70a7598d883a88e5f2522eb08aef4c1deb84dd4568347e6e693ab063cae9df5a ;;
   "$(realpath "$P11S3" 2>/dev/null)") GKIND=set3; GPIN=7e4498992678ff34b533d8cdc70760bb403b97cc71273ab2cbbf7ecd1c180167 ;;
-  *) echo "compile census: graphics set $GFX is not a known Codex set (live133/set1, freeze44/p11/set3); refusing" >&2; exit 3 ;;
+  "$(realpath "$TEX185/set4" 2>/dev/null)") GKIND=set4; GPIN=5cf421b72f6187b11f934be053009dcf667fdc047aed5907a6f3eb846e552c51 ;;
+  *) echo "compile census: graphics set $GFX is not a known Codex set (live133/set1, freeze44/p11/set3, texture185/set4); refusing" >&2; exit 3 ;;
 esac
 STUBS=${STUBS:-$([ -f "$GFX/required" ] && echo "$GFX/required" || echo "$M/app/graphics-stub64/symbols.txt")}
 echo "compile census: graphics $GKIND $GFX, stubs $STUBS" >&2
@@ -66,9 +70,17 @@ if true; then
   { sed -E 's|^[0-9a-f]{64}  .*/\.src-trees/[^/]+/||' "$L133/base1/sources.sha"
     echo engine/client/library/clientGraphics/src/linux/Graphics.cpp
     cat "$TERRAIN/set/paths"; } > "$W/paths"
-  if [ $GKIND = set3 ]; then   # the one member set3 changes: Graphics.o must be cursor64's object, then its source applies
+  if [ $GKIND = set3 ] || [ $GKIND = set4 ]; then   # the one member set3 changes: Graphics.o must be cursor64's object, then its source applies
     ar=${AR:-$HOME/emsdk/upstream/bin/llvm-ar}; mkdir -p "$W/x"; (cd "$W/x" && "$ar" x "$GFX/clientGraphics.a" Graphics.o)
-    cmp -s "$W/x/Graphics.o" "$CUR64/Graphics.o" || { echo "compile census: set3 Graphics.o != $CUR64/Graphics.o" >&2; exit 3; }
+    cmp -s "$W/x/Graphics.o" "$CUR64/Graphics.o" || { echo "compile census: $GKIND Graphics.o != $CUR64/Graphics.o" >&2; exit 3; }
+    if [ $GKIND = set4 ]; then   # set4 also changes Texture.o/TextureList.o: Codex's rebuild of tree 185855's frozen layer files
+      (cd "$W/x" && "$ar" x "$GFX/clientGraphics.a" Texture.o TextureList.o)
+      for o in Texture TextureList; do
+        cmp -s "$W/x/$o.o" "$TEX185/new/$o.o" || { echo "compile census: set4 $o.o != $TEX185/new/$o.o" >&2; exit 3; }
+        grep -q "  $TEX185T/FROZEN.sha256\$" "$TEX185/compile.sha" || { echo "compile census: set4 not built from $TEX185T" >&2; exit 3; }
+        ln -s "$TEX185T/engine/client/library/clientGraphics/src/shared/$o.cpp" "$W/units/$o.cpp"
+      done
+    fi
     rm -rf "$W/x"; ln -s "$CUR64/graphics/linux/Graphics.cpp" "$W/units/Graphics.cpp"
   else ln -s "$L133/base1/graphics/linux/Graphics.cpp" "$W/units/Graphics.cpp"; fi
   ln -s "$L133/base1/graphics/shared/RenderWorldCommander.cpp" "$W/units/RenderWorldCommander.cpp"

@@ -146,10 +146,26 @@ if A.stubs and os.path.exists(A.stubs):
     for s in open(A.stubs):
         for c in re.findall(r'\d+([A-Z][A-Za-z0-9_]+)', s.strip()): stubs.add(c)
 
+_FROZEN_LAYERS = None
+def frozen_layers():
+    """<tree>/FROZEN.layers (freeze64.sh, 21 Dec 2026): path<TAB>layer of every layer file as frozen. None for a tree
+    frozen before it existed (then the live master layers are the fallback, as before)."""
+    global _FROZEN_LAYERS
+    if _FROZEN_LAYERS is None:
+        f = os.path.join(TREE, 'FROZEN.layers'); _FROZEN_LAYERS = {}
+        if os.path.isfile(f):
+            for l in open(f):
+                p, _, lay = l.rstrip('\n').partition('\t')
+                if p: _FROZEN_LAYERS[p[2:] if p.startswith('./') else p] = lay
+        else: _FROZEN_LAYERS = False
+    return _FROZEN_LAYERS
+
 def origin(rel):
     p = os.path.join(TREE, rel)
     if not os.path.exists(p): return 'absent'
     if os.path.islink(p): return 'upstream-link:' + os.path.realpath(p).split('/source/')[-1]
+    fl = frozen_layers()   # the frozen tree's own layer list, never the live master layers (they move between freezes)
+    if fl is not False: return ('wasm-' + fl[rel]) if rel in fl else 'tree-regular'
     for layer in ('patches', 'platform', 'proposed'):
         if os.path.exists(os.path.join(A.master, layer, rel)): return 'wasm-' + layer
     return 'tree-regular'

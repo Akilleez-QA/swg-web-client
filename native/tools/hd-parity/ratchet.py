@@ -49,6 +49,10 @@ try:
     import slot as _slot
 except ImportError:
     _slot = None
+try:
+    import stamp as _stamp   # test-source sha (staleness by sha, integrator 21 Dec 2026)
+except ImportError:
+    _stamp = None
 SLOTS = _slot is not None and "RATCHET_TESTS_LOG" not in os.environ
 
 
@@ -197,7 +201,15 @@ def verify_proof(proof, checks, tree_name=None):
             return False, f"{os.path.basename(log)} has no pass line"
         if FAIL_RE.search(text):
             return False, f"{os.path.basename(log)} reports a failure"
-        if os.path.getmtime(log) < newest(src):
+        # Staleness (integrator, 21 Dec 2026): a log stamped src=<sha> is the proof of the test source this freeze ran;
+        # a later edit of app/tests does not make it stale (it applies when the freeze is proven again). Only a log
+        # without src= falls back to the old rule (older than the test source = stale).
+        ran = (read_stamp(log) or {}).get("src")
+        srcnote = ""
+        if ran:
+            cur = _stamp.src_sha(name, TESTS_SRC) if _stamp else None
+            srcnote = f", test source {ran}" + ("" if cur == ran else f" (since edited to {cur})")
+        elif os.path.getmtime(log) < newest(src):
             return False, f"{os.path.basename(log)} is older than the test source (stale run)"
         if REQUIRE_STAMP and tree_name:
             st = read_stamp(log)
@@ -208,7 +220,7 @@ def verify_proof(proof, checks, tree_name=None):
             want_set = os.environ.get("RATCHET_SET", "").strip()
             if want_set and st.get("set") != want_set:
                 return False, f"{os.path.basename(log)} was produced against set {st.get('set')}, not {want_set} (stale)"
-            return True, f"{os.path.basename(log)} passed (tree {st.get('tree')}, set {st.get('set')})"
+            return True, f"{os.path.basename(log)} passed (tree {st.get('tree')}, set {st.get('set')}{srcnote})"
         return True, f"{os.path.basename(log)} passed"
     if kind == "check":
         c = checks.get(name)

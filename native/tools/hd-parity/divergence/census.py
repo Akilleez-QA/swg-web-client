@@ -720,7 +720,10 @@ def main():
             # freezes: the HD rebase rewrote it while 115844 was being measured, changing 20 rows of a frozen tree).
             # A patches/ file added after the freeze is not in the tree and is skipped.
             fz = os.path.join(TREE, rel)
-            if not os.path.isfile(fz): continue
+            # (wasm64 integrator, 21 Dec 19:2x) ...and a path the tree holds only as an upstream symlink (the freeze
+            # materializes every layer file as a real copy) is upstream there, not a patch: 174007 was charged 9
+            # Texture.cpp rows for a patches/ file that first froze in 185855.
+            if not os.path.isfile(fz) or os.path.islink(fz): continue
             p = fz
             up = os.path.join(NS, rel)
             if not os.path.exists(up):

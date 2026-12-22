@@ -251,11 +251,11 @@ static void keyboard()
 	int const d = find(WM_KEYDOWN, 'A');
 	CHECK(d >= 0 && ((s_rec[d].l >> 16) & 0xFF) == 0x1E && (s_rec[d].l & 0xFFFF) == 1);
 	CHECK(find(WM_CHAR, 'a') > d && find(WM_KEYUP, 'A') > d);
-	// MSG.time is the GetTickCount clock
+	// MSG.time is on the GetTickCount clock, including the initial 3600000 ms tick.
 	DWORD const before = GetTickCount();
 	MSG msg;
 	key(true, "b", "KeyB", 66);
-	CHECK(PeekMessageA(&msg, 0, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE) && msg.time <= GetTickCount() && msg.time + 16 >= before && msg.time > 3600000);
+	CHECK(PeekMessageA(&msg, 0, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE) && msg.time <= GetTickCount() && msg.time + 16 >= before && msg.time >= 3600000);
 	key(false, "b", "KeyB", 66);
 	reset();
 
@@ -701,11 +701,12 @@ static void shellAndDevices()
 
 static void tickClock()
 {
-	// event stamps: swg_win32_tick_at maps CLOCK_MONOTONIC ms to the GetTickCount clock
+	// Win32Kernel::captureBoot starts the synthetic clock at 3600000 ms.
+	// The first 15.625 ms interrupt interval legitimately returns that exact value.
 	DWORD const before = GetTickCount();
 	DWORD const t = swg_win32_tick_at(emscripten_get_now());
 	DWORD const after = GetTickCount();
-	CHECK(t + 16 >= before && t <= after + 16 && t > 3600000);
+	CHECK(t + 16 >= before && t <= after + 16 && t >= 3600000);
 	CHECK(swg_win32_tick_at(emscripten_get_now() - 1000.0) + 1000 <= t + 32);
 }
 
