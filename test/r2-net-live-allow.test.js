@@ -5,10 +5,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { createSocket } from 'node:dgram';
+import dgram, { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -185,12 +186,46 @@ test('malformed asks are dropped; other control frames are not routed', async t 
   assert.equal(stats.packetsIn, 0);
 });
 
+// Two UDP servers on two loopback addresses. Linux and Windows accept all of 127/8. macOS
+// configures only 127.0.0.1, so there both servers bind that address and the sockets the relay
+// opens translate: the relay still sees, checks and names two addresses, and every datagram
+// still goes through the kernel.
+async function twoLoopbackServers(t, firstIp, secondIp) {
+  const first = createSocket('udp4');
+  const second = createSocket('udp4');
+  t.after(() => { first.close(); second.close(); });
+  const mac = process.platform === 'darwin';
+  await new Promise(r => first.bind(0, mac ? '127.0.0.1' : firstIp, r));
+  await new Promise(r => second.bind(0, mac ? '127.0.0.1' : secondIp, r));
+  if (!mac) return [first, second];
+  const ports = new Map([[firstIp, first.address().port], [secondIp, second.address().port]]);
+  // Only the exact pair exists; anything else goes out unchanged, as it would elsewhere.
+  const real = (port, ip) => (ports.get(ip) === port ? '127.0.0.1' : ip);
+  const original = dgram.createSocket;
+  dgram.createSocket = (...args) => {
+    const sock = original(...args);
+    const { connect: open, send, emit } = sock;
+    sock.connect = (port, ip, ...rest) => open.call(sock, port, real(port, ip), ...rest);
+    sock.send = (data, ...rest) => {
+      if (typeof rest[0] === 'number') rest[1] = real(rest[0], rest[1]);
+      return send.call(sock, data, ...rest);
+    };
+    sock.emit = (event, data, from, ...rest) => {
+      if (event === 'message') {
+        const named = [...ports].find(([, port]) => port === from.port);
+        if (named) from = { ...from, address: named[0] };
+      }
+      return emit.call(sock, event, data, from, ...rest);
+    };
+    return sock;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { dgram.createSocket = original; syncBuiltinESMExports(); });
+  return [first, second];
+}
+
 test('relay level: login redirect approved later, then revoked, follows policyChanged live', async t => {
-  const login = createSocket('udp4');
-  const gameSrv = createSocket('udp4');
-  await new Promise(r => login.bind(0, '127.0.0.2', r));
-  await new Promise(r => gameSrv.bind(0, '127.0.0.3', r));
-  t.after(() => { login.close(); gameSrv.close(); });
+  const [login, gameSrv] = await twoLoopbackServers(t, '127.0.0.2', '127.0.0.3');
   login.on('message', (m, r) => login.send(Buffer.concat([Buffer.from('L:'), m]), r.port, r.address));
   let gameHits = 0;
   gameSrv.on('message', (m, r) => { gameHits++; gameSrv.send(Buffer.concat([Buffer.from('G:'), m]), r.port, r.address); });

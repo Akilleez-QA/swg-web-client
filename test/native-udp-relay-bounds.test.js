@@ -119,6 +119,8 @@ async function closeEchoSocket(echo) {
 async function startEchoSocket() {
   const echo = createSocket('udp4');
   await new Promise(resolve => echo.bind(0, '127.0.0.1', resolve));
+  // The largest datagram a macOS socket sends is its send buffer size, 9216 bytes by default.
+  if (process.platform === 'darwin') echo.setSendBufferSize(MAX_DATAGRAM);
   return { echo, port: echo.address().port };
 }
 
@@ -532,9 +534,10 @@ test('live relay enforces empty, non-binary, max-datagram, and oversized fragmen
   const { echo, port: echoPort } = await startEchoSocket();
   const { server, relay, port } = await startRelayServer();
   echo.on('message', (msg, rinfo) => echo.send(msg, rinfo.port, rinfo.address));
+  let ws, wsCont;
 
   try {
-    const ws = await openRawWs(port);
+    ws = await openRawWs(port);
     await waitFor(() => relay.stats().activeSessions === 1);
 
     // Empty ping yields empty pong.
@@ -569,7 +572,7 @@ test('live relay enforces empty, non-binary, max-datagram, and oversized fragmen
     await waitFor(() => relay.stats().activeSessions === 0);
 
     // Unstarted continuation frame (opcode 0, FIN=1, 0 bytes) triggers RFC 6455 Close 1002.
-    const wsCont = await openRawWs(port);
+    wsCont = await openRawWs(port);
     await waitFor(() => relay.stats().activeSessions === 1);
     wsCont.socket.write(makeClientFrame(Buffer.alloc(0), { opcode: 0, fin: true }));
     const closeFrame = await wsCont.nextFrame();
@@ -588,6 +591,9 @@ test('live relay enforces empty, non-binary, max-datagram, and oversized fragmen
       rejectedOrigins: 0,
     });
   } finally {
+    // server.close() waits for open sessions, so a failure above would hang here.
+    ws?.socket.destroy();
+    wsCont?.socket.destroy();
     await closeEchoSocket(echo);
     await closeServer(server);
   }
