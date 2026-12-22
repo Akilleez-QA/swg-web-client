@@ -197,7 +197,7 @@ test('W9-2: seal-rock-trees redactSecrets handles apostrophe paths cleanly in li
   );
   assert.equal(
     redact("EACCES: permission denied, rename '/home/o'brien/a' -> '/home/o'brien/b'"),
-    "EACCES: permission denied, rename '[PATH]'",
+    "EACCES: permission denied, rename '[PATH]' -> '[PATH]'",
   );
 
   for (const input of [

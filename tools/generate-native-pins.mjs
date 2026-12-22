@@ -227,10 +227,10 @@ function isHdArchiveName(name, pbr, mounts) {
   return name.startsWith('akilleez_hd_') || name.startsWith('full_hd_');
 }
 
-function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {}) {
+function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {}, inputs = null) {
   const abs = realpathSync.native(resolve(dir));
   const files = readdirSync(abs, { withFileTypes: true })
-    .filter(e => e.name.endsWith('.tre') && e.isFile())
+    .filter(e => e.name.endsWith('.tre'))
     .map(e => e.name)
     .sort();
   const rows = [];
@@ -246,6 +246,8 @@ function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {})
     const full = join(abs, name);
     const stat = lstatSync(full, { bigint: true });
     if (!stat.isFile() || realpathSync.native(full) !== full || stat.nlink !== 1n) throw Error(`Not a regular file: ${basename(full)}`);
+    inputs?.add(full);
+    inputs?.add(`${stat.dev}:${stat.ino}`);
     const bytes = Number(stat.size);
     if (stat.size !== BigInt(bytes) || bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
     const beforeStamp = stamp(stat);
@@ -353,7 +355,7 @@ function main() {
     ));
     for (const key of ['hd-dir', 'pbr-dir']) {
       if (!args[key]) continue;
-      const scanned = scanTreDir(args[key], key === 'pbr-dir', existingNames, mounts, Boolean(args['skip-non-hd']), { hasGeom5, hasPbr });
+      const scanned = scanTreDir(args[key], key === 'pbr-dir', existingNames, mounts, Boolean(args['skip-non-hd']), { hasGeom5, hasPbr }, archiveInputs);
       for (const row of scanned) {
         indexRows.push(row);
         existingNames.add(row.name);
@@ -362,17 +364,33 @@ function main() {
         hasGeom5 = true;
       }
     }
+    const reserved = new Map();
+    for (const row of indexRows) {
+      if (row.role !== 'hd' && row.priority !== null) reserved.set(row.priority, row.name);
+    }
     if (mounts) {
-      const reserved = new Set(indexRows.filter(row => row.role !== 'hd').map(row => row.priority));
-      if ([...mounts.values()].some(value => reserved.has(value))) throw Error('Mount conflicts with retained archive');
+      for (const [name, value] of mounts) {
+        if (reserved.has(value)) {
+          throw Error(`Mount conflicts with retained archive at priority ${value}: ${name} vs ${reserved.get(value)}`);
+        }
+      }
       const hd = indexRows.filter(row => row.role === 'hd');
       if (hd.length !== mounts.size || hd.some(row => !mounts.has(row.name)))
         throw Error('HD pins and configured searchTree names differ');
       for (const row of hd) row.priority = mounts.get(row.name);
     }
     if (mounts || args['hd-dir'] || args['pbr-dir']) {
-      const priorities = indexRows.filter(row => row.role === 'hd' && row.priority !== null).map(row => row.priority);
-      if (new Set(priorities).size !== priorities.length) throw Error('Conflicting HD mount priorities');
+      const seen = new Map();
+      for (const row of indexRows) {
+        if (row.role !== 'hd' || row.priority === null) continue;
+        if (reserved.has(row.priority)) {
+          throw Error(`Conflicting HD mount priority ${row.priority}: ${row.name} vs ${reserved.get(row.priority)}`);
+        }
+        if (seen.has(row.priority)) {
+          throw Error(`Conflicting HD mount priority ${row.priority}: ${seen.get(row.priority)} vs ${row.name}`);
+        }
+        seen.set(row.priority, row.name);
+      }
     }
     let serialized = JSON.stringify(indexRows, null, 2) + '\n';
     if (Buffer.byteLength(serialized) > MAX_PIN_FILE) throw Error('Indices catalog exceeds the size limit');
@@ -419,6 +437,8 @@ function main() {
       const stat = programStats.get(name) ?? lstatSync(full, { bigint: true, throwIfNoEntry: false });
       if (!stat) throw Error(`ENOENT: missing loose root file: ${basename(full)}`);
       if (!stat.isFile() || stat.nlink !== 1n || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
+      archiveInputs.add(full);
+      archiveInputs.add(`${stat.dev}:${stat.ino}`);
       const bytes = Number(stat.size);
       if (stat.size !== BigInt(bytes)) throw Error(`Loose root file size out of bounds for ${name}`);
       const allowedBytes = expectedBytes === undefined ? undefined
@@ -484,17 +504,21 @@ function main() {
     const fd = openSync(temp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o644);
     let renamed = false;
     try {
+      let writeErr;
       try {
         writeFileSync(fd, bytes, 'utf8');
         fsyncSync(fd);
+      } catch (err) {
+        writeErr = err;
+        throw err;
       } finally {
-        closeSync(fd);
+        try { closeSync(fd); } catch (closeErr) { if (!writeErr) throw closeErr; }
       }
       renameSync(temp, target);
       renamed = true;
     } finally {
       if (!renamed) {
-        try { unlinkSync(temp); } catch (e) { if (e?.code !== 'ENOENT') throw e; }
+        try { unlinkSync(temp); } catch {}
       }
     }
     console.log(`${kind}: wrote ${count} validated rows -> ${path}`);

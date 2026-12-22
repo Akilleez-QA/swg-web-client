@@ -338,7 +338,7 @@ test('tools/generate-native-pins.mjs rejects non-regular FIFO inputs cleanly', t
     { encoding: 'utf8', timeout: 10000 },
   );
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /No new TRE archives found/);
+  assert.match(res.stderr, /Not a regular file: akilleez_hd_core_tex_01\.tre/);
 });
 
 test('docs/ byte sizes and HTTP materials/terrain endpoints match current source', () => {

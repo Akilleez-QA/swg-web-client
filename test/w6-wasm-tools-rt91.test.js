@@ -171,7 +171,7 @@ test('RT-91 generate-native-pins rejects .tre symlinks and uses deterministic co
   );
   assert.equal(onlySym.status, 1);
 
-  // Regular archives mixed with symlink: symlink ignored, regular files sorted by UTF-16 code unit ('-' < '_').
+  // Regular archives mixed with symlink: symlink is rejected loudly instead of silently omitted.
   writeFileSync(join(hdDir, 'full_hd_a_1.tre'), makeTre5({ seed: 1 }));
   writeFileSync(join(hdDir, 'full_hd_a-1.tre'), makeTre5({ seed: 2 }));
   const outPath = join(root, 'indices.json');
@@ -180,7 +180,17 @@ test('RT-91 generate-native-pins rejects .tre symlinks and uses deterministic co
     [TOOL('generate-native-pins.mjs'), '--hd-dir', hdDir, '--out-indices', outPath],
     { encoding: 'utf8', env: { ...CPU_ENV, LC_ALL: 'en_US.UTF-8', LANG: 'en_US.UTF-8' } },
   );
-  assert.equal(mixed.status, 0, mixed.stderr);
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.stderr, /Not a regular file: full_hd_sym\.tre/);
+
+  // Removing the symlink allows regular files to pin, sorted by UTF-16 code unit ('-' < '_').
+  rmSync(join(hdDir, 'full_hd_sym.tre'));
+  const clean = spawnSync(
+    process.execPath,
+    [TOOL('generate-native-pins.mjs'), '--hd-dir', hdDir, '--out-indices', outPath],
+    { encoding: 'utf8', env: { ...CPU_ENV, LC_ALL: 'en_US.UTF-8', LANG: 'en_US.UTF-8' } },
+  );
+  assert.equal(clean.status, 0, clean.stderr);
   const rows = JSON.parse(readFileSync(outPath, 'utf8'));
   assert.deepEqual(
     rows.map(r => [r.name, r.priority]),
@@ -189,12 +199,11 @@ test('RT-91 generate-native-pins rejects .tre symlinks and uses deterministic co
       ['full_hd_a_1.tre', 61],
     ],
   );
-  assert.equal(rows.some(r => r.name === 'full_hd_sym.tre'), false);
 
   // Confirm source no longer uses localeCompare or includes isSymbolicLink() in scanTreDir filter.
   const src = readFileSync(TOOL('generate-native-pins.mjs'), 'utf8');
   assert.doesNotMatch(src, /localeCompare/);
-  assert.match(src, /filter\(e => e\.name\.endsWith\('\.tre'\) && e\.isFile\(\)\)/);
+  assert.match(src, /filter\(e => e\.name\.endsWith\('\.tre'\)\)/);
   assert.match(src, /!stat\.isFile\(\) \|\| realpathSync\.native\(full\) !== full/);
 });
 

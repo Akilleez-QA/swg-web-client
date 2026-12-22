@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import {
   closeSync,
   existsSync,
+  fstatSync,
   ftruncateSync,
   linkSync,
   lstatSync,
@@ -15,6 +16,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { open, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -946,4 +948,96 @@ test('W10 FIXED (activity-graphic): totals[k], bins[i], and bins[i][k] are snaps
   assert.equal(svg2.includes('onerror'), false);
   assert.equal(svg2.includes('<img'), false);
   assert.equal(svg2.includes('999,999'), false);
+});
+
+test('OPT-115 seal-rock-trees: redactSecrets covers Windows forward-slash, unclosed quotes, and rename targets linearly', () => {
+  const redact = extractRedactSecrets('tools/seal-rock-trees.mjs');
+  assert.equal(
+    redact("EACCES: permission denied, open 'C:/Users/o'brien/secret.json'"),
+    "EACCES: permission denied, open '[PATH]'",
+  );
+  assert.equal(
+    redact("ENOENT: no such file, open '/srv/private/secret.json"),
+    "ENOENT: no such file, open '[PATH]'",
+  );
+  assert.equal(
+    redact("ENOENT: no such file, open 'C:/Users/private/secret.json"),
+    "ENOENT: no such file, open '[PATH]'",
+  );
+  assert.equal(
+    redact("EACCES: permission denied, rename '/home/o'brien/a' -> 'C:/Users/o'brien/b'"),
+    "EACCES: permission denied, rename '[PATH]' -> '[PATH]'",
+  );
+  const adv = ", open 'C:/" + 'a'.repeat(49988);
+  const t0 = performance.now();
+  const out = redact(adv);
+  const dt = performance.now() - t0;
+  assert.equal(out, ", open '[PATH]'");
+  assert.ok(dt < 15, `redactSecrets took ${dt.toFixed(2)}ms on 50k Windows forward-slash input`);
+});
+
+test('OPT-115 seal-rock-trees: cleans up partial receipt on writeFile error and pre-refresh SIGINT via live pendingFd', async t => {
+  const sealSrc = readFileSync(SEAL_TOOL, 'utf8');
+  assert.match(sealSrc, /import \{ constants, fstatSync, lstatSync, realpathSync, unlinkSync \} from 'node:fs';/);
+  assert.match(sealSrc, /let pendingReceipt = null;\s*\n\s*let createdStamp = null;\s*\n\s*let pendingFd = null;/);
+  assert.match(sealSrc, /fstatSync\(pendingFd, \{ bigint: true \}\)/);
+  assert.match(sealSrc, /if \(!sealed\) \{\s*\n\s*try \{ createdStamp = stamp\(await file\.stat\(\{ bigint: true \}\)\); \} catch \{\}/);
+
+  const stampFn = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
+  const dir = makeTempDir(t, 'opt115-seal-');
+
+  // 1. Partial writeFile failure: finally refreshes createdStamp so catch unlinks partial receipt without masking ENOSPC.
+  const pPartial = join(dir, 'partial.json');
+  let createdStamp = null;
+  const fh1 = await open(pPartial, 'wx', 0o600);
+  let caught = null;
+  try {
+    createdStamp = stampFn(await fh1.stat({ bigint: true }));
+    try {
+      await fh1.writeFile('{"version":1,"partial":');
+      throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+    } finally {
+      try { createdStamp = stampFn(await fh1.stat({ bigint: true })); } catch {}
+    }
+  } catch (err) {
+    caught = err;
+  } finally {
+    await fh1.close();
+  }
+  assert.equal(caught?.code, 'ENOSPC');
+  const curPartial = lstatSync(pPartial, { bigint: true });
+  assert.equal(curPartial.isFile() && curPartial.nlink === 1n && stampFn(curPartial) === createdStamp, true);
+  await unlink(pPartial);
+  assert.equal(existsSync(pPartial), false);
+
+  // 2. Pre-refresh SIGINT after partial write: live fstatSync(pendingFd) matches partial receipt and unlinks it.
+  const pSig = join(dir, 'sig.json');
+  const fh2 = await open(pSig, 'wx', 0o600);
+  try {
+    const staleStamp = stampFn(await fh2.stat({ bigint: true }));
+    await fh2.writeFile('{"version":1,"preRefresh":true}');
+    assert.notEqual(stampFn(lstatSync(pSig, { bigint: true })), staleStamp);
+    const expectedStamp = stampFn(fstatSync(fh2.fd, { bigint: true }));
+    const cur = lstatSync(pSig, { bigint: true });
+    if (cur.isFile() && cur.nlink === 1n && stampFn(cur) === expectedStamp) unlinkSync(pSig);
+  } finally {
+    await fh2.close();
+  }
+  assert.equal(existsSync(pSig), false);
+
+  // 3. Pre-refresh SIGINT when target was replaced by another inode: live fstatSync(pendingFd) preserves replacement.
+  const pSwap = join(dir, 'swap.json');
+  const fh3 = await open(pSwap, 'wx', 0o600);
+  try {
+    await fh3.writeFile('{"ours":true}');
+    unlinkSync(pSwap);
+    writeFileSync(pSwap, '{"foreign":true}');
+    const expectedStamp = stampFn(fstatSync(fh3.fd, { bigint: true }));
+    const cur = lstatSync(pSwap, { bigint: true });
+    if (cur.isFile() && cur.nlink === 1n && stampFn(cur) === expectedStamp) unlinkSync(pSwap);
+  } finally {
+    await fh3.close();
+  }
+  assert.equal(existsSync(pSwap), true);
+  assert.equal(readFileSync(pSwap, 'utf8'), '{"foreign":true}');
 });

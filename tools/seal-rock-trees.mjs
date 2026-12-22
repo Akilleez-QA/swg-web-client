@@ -1,7 +1,7 @@
 // Offline verification for the optional HD rock materials. No gateway, game
 // assets or credentials are needed to run the rest of the client.
 import { createHash } from 'node:crypto';
-import { constants, lstatSync, realpathSync, unlinkSync } from 'node:fs';
+import { constants, fstatSync, lstatSync, realpathSync, unlinkSync } from 'node:fs';
 import { lstat, open, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +44,7 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^\r\n]*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/])(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'");
 }
 
 async function inspect(file, expectedLength) {
@@ -162,12 +162,17 @@ async function main(args) {
   }
   let pendingReceipt = null;
   let createdStamp = null;
+  let pendingFd = null;
   const onSignal = signal => {
     if (pendingReceipt) {
       try {
+        let expectedStamp = createdStamp;
+        if (pendingFd !== null) {
+          try { expectedStamp = stamp(fstatSync(pendingFd, { bigint: true })); } catch {}
+        }
         const current = lstatSync(pendingReceipt, { bigint: true });
         if (current.isFile() && current.nlink === 1n &&
-            (createdStamp ? stamp(current) === createdStamp : current.size === 0n)) {
+            (expectedStamp ? stamp(current) === expectedStamp : current.size === 0n)) {
           unlinkSync(pendingReceipt);
         }
       } catch {}
@@ -183,10 +188,15 @@ async function main(args) {
     check(currentParent === parent, 'Use a separate, existing directory for the private receipt');
     const file = await open(output, 'wx', 0o600);
     pendingReceipt = output;
+    pendingFd = file.fd;
+    let sealed = false;
     try {
       createdStamp = stamp(await file.stat({ bigint: true }));
-      await file.writeFile(JSON.stringify({ version: 1, root, files }, null, 2));
-      createdStamp = stamp(await file.stat({ bigint: true }));
+      try {
+        await file.writeFile(JSON.stringify({ version: 1, root, files }, null, 2));
+      } finally {
+        try { createdStamp = stamp(await file.stat({ bigint: true })); } catch {}
+      }
       await file.sync();
       const written = await file.stat({ bigint: true });
       check(written.isFile() && written.nlink === 1n, 'Receipt changed while writing');
@@ -202,10 +212,21 @@ async function main(args) {
       check(beforeChmod.isFile() && beforeChmod.nlink === 1n && stamp(beforeChmod) === createdStamp &&
         diskBeforeChmod.isFile() && diskBeforeChmod.nlink === 1n && stamp(diskBeforeChmod) === createdStamp,
         'Receipt changed during verification');
-      await file.chmod(0o400);
-      createdStamp = stamp(await file.stat({ bigint: true }));
+      try {
+        await file.chmod(0o400);
+      } finally {
+        try { createdStamp = stamp(await file.stat({ bigint: true })); } catch {}
+      }
+      sealed = true;
     } finally {
-      await file.close();
+      if (!sealed) {
+        try { createdStamp = stamp(await file.stat({ bigint: true })); } catch {}
+      }
+      pendingFd = null;
+      if (sealed) await file.close();
+      else {
+        try { await file.close(); } catch {}
+      }
     }
     pendingReceipt = null;
     createdStamp = null;
