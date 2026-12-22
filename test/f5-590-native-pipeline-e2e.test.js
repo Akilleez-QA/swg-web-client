@@ -359,6 +359,7 @@ function makeClientSource(stateKey) {
         callMain(args) {
           state.callMains.push({ id, args });
           state.events.push(['callMain', id, args]);
+          if (state.callMainResult) return state.callMainResult(id);
         },
       };
       state.modules.push(mod);
@@ -898,6 +899,38 @@ test('R2-NET-06: a crash ends the pthreads (closing the relay sockets) once; a c
   bare.PThread = { terminateAllThreads() { throw Error('gone'); } };
   assert.doesNotThrow(() => bare.options.onAbort('fatal'));
   assert.match(dom.els.get('status').textContent, /stopped: fatal/);
+  fetchMock.mock.restore();
+  assert.equal(env.rejections.length, 0);
+});
+
+test('JSPI: a promise from callMain is not awaited, and its rejection shows the error instead of escaping', async t => {
+  const env = installRuntimeEnv(t);
+  t.mock.method(console, 'warn', () => {});
+  const stateKey = '__jspi_callmain_state';
+  let rejectMain;
+  const state = {
+    seq: 0, memory64: false, events: [], attachArgs: [], userFsList: [],
+    restoredResults: [], callMains: [], modules: [],
+    callMainResult: () => new Promise((_, bad) => { rejectMain = bad; }),
+  };
+  globalThis[stateKey] = state;
+  t.after(() => { delete globalThis[stateKey]; });
+  const cfg = makeConfig({ edition: 'historical', archives: false });
+  registerClientHook(t, cfg.entry, makeClientSource(stateKey));
+  const dom = makeSyntheticDom();
+  const fetchMock = t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/native/config.json') return Response.json(cfg);
+    if (url.startsWith('/native/cfg/')) return new Response('[Client]\n', { status: 200 });
+    throw new Error('Unexpected fetch: ' + url);
+  });
+  // boot resolves while main is still running (a pending promise).
+  const mod = await boot(dom.doc);
+  const ended = [];
+  mod.PThread = { terminateAllThreads: () => ended.push(1) };
+  rejectMain(Object.assign(Error('RuntimeError: unreachable'), { name: 'RuntimeError' }));
+  await new Promise(r => setTimeout(r, 0));
+  assert.match(dom.els.get('status').textContent, /stopped: .*unreachable/);
+  assert.deepEqual(ended, [1]);
   fetchMock.mock.restore();
   assert.equal(env.rejections.length, 0);
 });

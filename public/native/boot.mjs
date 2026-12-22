@@ -1144,7 +1144,18 @@ export async function boot(doc = document) {
     }
     const launchArgs = terrain ? [...config.args, '@' + TERRAIN_CFG] : [...config.args];
     if (fit) launchArgs.push('@' + DISPLAY_CFG);
-    Module.callMain(launchArgs);
+    // With -sJSPI callMain returns a promise. Not awaited: under PROXY_TO_PTHREAD the game runs
+    // on its own thread, and boot must not wait for main to finish. A rejection is reported
+    // like an abort instead of becoming an unhandled rejection.
+    const ran = Module.callMain(launchArgs);
+    if (ran && typeof ran.then === 'function') {
+      ran.then(undefined, error => {
+        stopHaptics();
+        save();
+        endThreads(Module);
+        say('The native client stopped: ' + safeText(error), 'error');
+      });
+    }
     return Module;
   } catch (error) {
     if (onPagehide && activePagehide === onPagehide) {
