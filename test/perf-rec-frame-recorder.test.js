@@ -25,19 +25,22 @@ function fakeWin() {
 }
 
 function engineModule(cap = 64) {
-  const bytes = 4096 + PERF_BLOCK.frames + cap * 8;
+  const bytes = 4096 + PERF_BLOCK.frames + cap * 12;
   const memory = { buffer: new SharedArrayBuffer(bytes) };
   const base = 4096;
   const u32 = new Uint32Array(memory.buffer, base, 12);
   u32[0] = PERF_BLOCK.MAGIC; u32[1] = PERF_BLOCK.VERSION; u32[2] = cap;
   const frames = new Float32Array(memory.buffer, base + PERF_BLOCK.frames, cap);
   const game = new Float32Array(memory.buffer, base + PERF_BLOCK.frames + cap * 4, cap);
+  const present = new Float32Array(memory.buffer, base + PERF_BLOCK.frames + cap * 8, cap);
+  const clock = new Float32Array(memory.buffer, base + PERF_BLOCK.clock, 1);
   const header = new Int32Array(memory.buffer, base, 6);
   const planet = new Uint8Array(memory.buffer, base + PERF_BLOCK.planet, PERF_BLOCK.planetBytes);
   let count = 0;
   return {
     module: { wasmMemory: memory, _swg_perf_block: () => base },
-    push(ms, gameMs) { frames[count & (cap - 1)] = ms; game[count & (cap - 1)] = gameMs; count++; Atomics.store(header, 3, count); },
+    push(ms, gameMs, presentMs = 2) { frames[count & (cap - 1)] = ms; game[count & (cap - 1)] = gameMs; present[count & (cap - 1)] = presentMs; count++; Atomics.store(header, 3, count); },
+    clock(v) { clock[0] = v; },
     flags(v) { Atomics.store(header, 4, v); },
     planet(name) { planet.fill(0); for (let i = 0; i < name.length; i++) planet[i] = name.charCodeAt(i); },
   };
@@ -93,12 +96,15 @@ test('PERF-REC engine source: game frames, game-thread time, activity, area and 
   assert.equal(s.max, 110);
   assert.equal(s.over100, 1);
   assert.deepEqual(s.game, { med: 12, p99: 12, max: 12 });
+  assert.deepEqual(s.presentMs, { med: 2, p99: 2, max: 2 });
+  assert.equal(s.clock, undefined); // 0: not measured yet
   assert.equal(s.act, 'walking');
   assert.equal(s.area, 'town');
   assert.equal(s.planet, 'naboo');
   assert.equal(s.present, 'direct');
   // Only new frames are counted; a name that is not a planet token is dropped.
   e.flags(PERF_BLOCK.LOADING);
+  e.clock(1.5); // Craig's game-speed bug: the game clock runs 1.5x real time
   e.planet('Somebody Name');
   e.push(20, 5);
   w.second();
@@ -107,6 +113,9 @@ test('PERF-REC engine source: game frames, game-thread time, activity, area and 
   assert.equal(s2.act, 'loading');
   assert.equal(s2.area, undefined);
   assert.equal(s2.planet, undefined);
+  assert.equal(s2.clock, 1.5);
+  assert.match(summaryText(rec.summary()), /game clock: 1\.5x real time/);
+  assert.deepEqual(cleanRecord({ type: 's', clock: 1.5, presentMs: { med: 1, p99: 2, max: 3 } }), { type: 's', presentMs: { med: 1, p99: 2, max: 3 }, clock: 1.5 });
   rec.stop();
   assert.equal(perfBlock({ _swg_perf_block: () => 0, wasmMemory: e.module.wasmMemory }), null);
   assert.equal(perfBlock({}), null);

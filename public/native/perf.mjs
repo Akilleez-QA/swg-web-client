@@ -25,7 +25,10 @@ export const PERF_BLOCK = Object.freeze({
   MAGIC: 0x46505753, // 'SWPF' little endian
   VERSION: 1,
   // byte offsets
-  magic: 0, version: 4, cap: 8, count: 12, flags: 16, planet: 24, planetBytes: 24, frames: 48,
+  // clock (f32 at 20): game-clock seconds per real second, updated once a second; 0 not measured
+  // yet, -1 no clock. Rings from 48: frameMs[cap], gameMs[cap], then presentMs[cap] (time inside
+  // present, including a direct-present yield).
+  magic: 0, version: 4, cap: 8, count: 12, flags: 16, clock: 20, planet: 24, planetBytes: 24, frames: 48,
   // flags
   LOADING: 1, MOVING: 2, TOWN: 4, DIRECT: 8,
 });
@@ -61,12 +64,14 @@ export function perfBlock(module) {
     if (u32[0] !== PERF_BLOCK.MAGIC || u32[1] !== PERF_BLOCK.VERSION) return null;
     const cap = u32[2];
     if (!(cap >= 64 && cap <= 65536) || (cap & (cap - 1))) return null;
-    if (p + PERF_BLOCK.frames + cap * 8 > heap.buffer.byteLength) return null;
+    if (p + PERF_BLOCK.frames + cap * 12 > heap.buffer.byteLength) return null;
     return {
       header: new Int32Array(heap.buffer, p, 6),
       planet: new Uint8Array(heap.buffer, p + PERF_BLOCK.planet, PERF_BLOCK.planetBytes),
       frameMs: new Float32Array(heap.buffer, p + PERF_BLOCK.frames, cap),
       gameMs: new Float32Array(heap.buffer, p + PERF_BLOCK.frames + cap * 4, cap),
+      presentMs: new Float32Array(heap.buffer, p + PERF_BLOCK.frames + cap * 8, cap),
+      clock: new Float32Array(heap.buffer, p + PERF_BLOCK.clock, 1),
       cap,
     };
   } catch { return null; }
@@ -168,25 +173,29 @@ export function createFrameRecorder({
   const tick = () => {
     const a = now();
     if (!block && phase !== 'loading') block = perfBlock(module);
-    let stats = null, game = null, src = 'page', flags = 0, planet = null;
+    let stats = null, game = null, present = null, clock = null, src = 'page', flags = 0, planet = null;
     if (block) {
       src = 'engine';
       const count = Atomics.load(block.header, 3) >>> 0;
       const fresh = Math.min((count - blockSeen) >>> 0, block.cap);
       if (fresh > 0) {
-        const f = new Float32Array(fresh), g = new Float32Array(fresh);
+        const f = new Float32Array(fresh), g = new Float32Array(fresh), q = new Float32Array(fresh);
         for (let i = 0; i < fresh; i++) {
           const slot = (count - fresh + i) & (block.cap - 1);
           f[i] = block.frameMs[slot];
           g[i] = block.gameMs[slot];
+          q[i] = block.presentMs[slot];
         }
         stats = frameStats(f);
-        const gs = frameStats(g);
+        const gs = frameStats(g), ps = frameStats(q);
         if (gs) game = { med: gs.med, p99: gs.p99, max: gs.max };
+        if (ps) present = { med: ps.med, p99: ps.p99, max: ps.max };
       }
       blockSeen = count;
       flags = Atomics.load(block.header, 4) >>> 0;
       planet = planetName(block.planet);
+      const c = block.clock[0];
+      if (c === -1 || (c > 0 && c < 100)) clock = Math.round(c * 1000) / 1000;
     } else {
       stats = frameStats(page, Math.min(pageN, PAGE_RING));
     }
@@ -200,6 +209,8 @@ export function createFrameRecorder({
       type: 's', t: Math.round((now() - started) / 100) / 10, src,
       ...(stats ?? { frames: 0 }),
       ...(game && { game }),
+      ...(present && { presentMs: present }),
+      ...(clock !== null && { clock }),
       vis, act: activity,
       ...(block && !(flags & PERF_BLOCK.LOADING) && { area: flags & PERF_BLOCK.TOWN ? 'town' : 'open' }),
       ...(planet && { planet }),
@@ -265,6 +276,7 @@ export function createFrameRecorder({
         over33: totals.over33,
         over100: totals.over100,
         lastSelfUs: seconds.at(-1)?.selfUs ?? 0,
+        clock: seconds.findLast(r => r.clock !== undefined)?.clock ?? null,
       };
     },
   };
@@ -280,6 +292,8 @@ export function summaryText(summary, session = {}) {
     'frames over 33 ms: ' + summary.over33 + '   over 100 ms: ' + summary.over100,
     'recorder cost: ' + summary.lastSelfUs + ' us per frame',
   ];
+  if (summary.clock !== null && summary.clock !== undefined)
+    lines.push('game clock: ' + (summary.clock === -1 ? 'not reported by this build' : summary.clock + 'x real time'));
   if (session.browser) lines.push('browser: ' + session.browser);
   if (session.renderer) lines.push('renderer: ' + session.renderer);
   if (session.canvas) {
