@@ -184,3 +184,43 @@ test('OPT-4 & OPT-16: boot.mjs source overlaps klid/screenshots/haptics, paralle
   assert.match(BOOT_SRC, /unwatchFullscreen\(\)/);
   assert.match(BOOT_SRC, /doneBtn\.focus\?\.\(\{ preventScroll: true \}\)/);
 });
+
+test('Finding #6: boot() maps stale X-SWG-Boot binary 409 on archive/manifest to selection-changed message', async (t) => {
+  const prevIso = globalThis.crossOriginIsolated;
+  const prevFetch = globalThis.fetch;
+  globalThis.crossOriginIsolated = true;
+  t.after(() => {
+    globalThis.crossOriginIsolated = prevIso;
+    globalThis.fetch = prevFetch;
+  });
+
+  const makeFetch = (manifestResponse) => async (url) => {
+    if (url.endsWith('/config.json')) {
+      return new Response(JSON.stringify({
+        ready: true,
+        edition: 'historical',
+        entry: 'SwgClient.mjs',
+        present: 'draw',
+        cfgs: ['client.cfg'],
+        args: ['--'],
+        profileNamespace: 'swg-v1-historical-0123456789ab',
+        udp: 'ws://127.0.0.1:8080/udp',
+        archives: true,
+        bootId: '0123456789abcdef0123456789abcdef',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return manifestResponse();
+  };
+
+  globalThis.fetch = makeFetch(() => new Response(null, {
+    status: 409,
+    headers: { 'Content-Type': 'application/octet-stream' },
+  }));
+  await assert.rejects(() => boot(makeDoc()), /^Error: The game selection changed\. Reload the page\.$/);
+
+  globalThis.fetch = makeFetch(() => new Response(JSON.stringify({ error: 'selection' }), {
+    status: 409,
+    headers: { 'Content-Type': 'application/json' },
+  }));
+  await assert.rejects(() => boot(makeDoc()), /^Error: The game selection changed\. Reload the page\.$/);
+});

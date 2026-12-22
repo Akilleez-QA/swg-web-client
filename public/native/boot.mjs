@@ -207,7 +207,7 @@ function manifestError(error, edition) {
     return Error('The archive pin catalog (indices.json) is missing from the native app directory.');
   }
   if (code === 'gameFiles') return Error('Choose a game folder in the web client first.');
-  if (code === 'selection') return Error('The game selection changed. Reload the page.');
+  if (code === 'selection' || code === '409') return Error('The game selection changed. Reload the page.');
   if (code === 'artwork') return Error('Could not verify the optional HD artwork selection. Reload the page.');
   return error;
 }
@@ -268,7 +268,11 @@ function hasRootInput(inputs, name) {
   return false;
 }
 
-export async function attachUserProfile(Module, config, inputs, { screenshots } = {}) {
+function loadStockModule() {
+  return import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs');
+}
+
+export async function attachUserProfile(Module, config, inputs, { screenshots, stockPromise } = {}) {
   const ns = config?.profileNamespace;
   const hasUserFs = Boolean(Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && ns);
   let detachScreenshots = null;
@@ -278,7 +282,7 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
     // inputs with a prior save from the profile. Keep HD options writable.
     if (config.edition === 'historical') {
       options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG, DISPLAY_CFG];
-      const { mapStockRestore } = await import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs');
+      const { mapStockRestore } = await (stockPromise ?? loadStockModule());
       options.mapRestoredFile = mapStockRestore;
     }
     if (config.edition === 'hd') {
@@ -411,10 +415,31 @@ function sameSelectedServer(a, b) {
     a.host === b.host && a.port === b.port && a.id === b.id && a.name === b.name;
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+function validUdpUrl(value) {
+  if (value === undefined) return true;
+  if (typeof value !== 'string' || !value.length || value.length > 2048 ||
+      CONTROL_CHARS_RE.test(value) || /\s/.test(value) || value.includes('#') ||
+      !/^wss?:\/\//i.test(value))
+    return false;
+  const rest = value.slice(value.indexOf('://') + 3);
+  const authEnd = rest.search(/[/?]/);
+  const authority = authEnd === -1 ? rest : rest.slice(0, authEnd);
+  if (!authority || authority.includes('@') || authority.includes('\\')) return false;
+  let parsed;
+  try { parsed = new URL(value); } catch { return false; }
+  if ((parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') ||
+      !parsed.hostname || parsed.username || parsed.password || parsed.hash)
+    return false;
+  if (parsed.protocol === 'ws:' && !LOOPBACK_HOSTS.has(parsed.hostname)) return false;
+  return true;
+}
+
 // The profile namespace selects both persistent filesystems. A missing or
 // mismatched value must never silently mount the shared fallback profile.
 export function checkLaunch(config) {
-  const { edition, profileNamespace, cfgs, args, entry, present, selectedServer } = config ?? {};
+  const { edition, profileNamespace, cfgs, args, entry, present, selectedServer, udp } = config ?? {};
   const hd = edition === 'hd';
   const allowed = ['client.cfg', 'login.cfg', 'live.cfg', 'preload.cfg', 'options.cfg', 'user.cfg'];
   if (hd) allowed.push('custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg');
@@ -433,6 +458,7 @@ export function checkLaunch(config) {
       !(hd ? PROFILE_NS_HD_RE : PROFILE_NS_HISTORICAL_RE).test(profileNamespace) ||
       (entry !== undefined && (typeof entry !== 'string' || !SAFE_ENTRY.test(entry) || entry.includes('..'))) ||
       (present !== undefined && !SAFE_PRESENT.has(present)) ||
+      !validUdpUrl(udp) ||
       !validSelectedServer(selectedServer) ||
       !denseStrings(cfgs, n => allowed.includes(n)) || cfgs.length !== new Set(cfgs).size ||
       (selectedServer !== undefined && selectedServer !== null && !cfgs.includes(LOGIN_CFG)) ||
@@ -955,6 +981,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
   fileInput.value = '';
   fileInput.disabled = false;
   importBtn.disabled = true;
+  doneBtn.disabled = false;
   note.textContent = 'Import an existing profile folder into this browser or inspect saved files before launching.';
   if (!hasUserFs) {
     fileInput.disabled = true;
@@ -976,19 +1003,27 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
     fileInput.disabled = false;
     importBtn.disabled = true;
     fileInput.onchange = () => {
-      if (closed) return;
+      if (closed || importing) return;
       const files = fileInput.files;
       if (!files?.length) {
         pendingPlan = null;
         importBtn.disabled = true;
+        note.textContent = '';
         return;
       }
-      pendingPlan = planProfileImport(files, {
-        mountPoint: '/swg',
-        targetFs: module.FS,
-        stripTopDirectory: true,
-        conflictPolicy: 'skip-newer',
-      });
+      try {
+        pendingPlan = planProfileImport(files, {
+          mountPoint: '/swg',
+          targetFs: module.FS,
+          stripTopDirectory: true,
+          conflictPolicy: 'skip-newer',
+        });
+      } catch (error) {
+        pendingPlan = null;
+        importBtn.disabled = true;
+        note.textContent = 'Profile import failed: ' + safeErrorText(error);
+        return;
+      }
       note.textContent = `Ready to import ${pendingPlan.toImport.length} file(s) (${pendingPlan.totalBytes} B); ` +
         `${pendingPlan.skipped.length} skipped, ${pendingPlan.rejected.length} rejected.`;
       importBtn.disabled = pendingPlan.toImport.length === 0;
@@ -998,6 +1033,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
       importing = true;
       importBtn.disabled = true;
       fileInput.disabled = true;
+      doneBtn.disabled = true;
       importAbort = typeof AbortController === 'function' ? new AbortController() : null;
       const plan = pendingPlan;
       pendingPlan = null;
@@ -1021,19 +1057,24 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
         if (!closed) {
           fileInput.value = '';
           fileInput.disabled = false;
+          doneBtn.disabled = false;
         }
       }
     };
   }
   panel.returnValue = '';
-  doneBtn.onclick = () => panel.close('done');
+  doneBtn.onclick = () => { if (!importing) panel.close('done'); };
   try {
     await new Promise((resolve, reject) => {
       let settled = false;
       const cleanup = () => {
         doneBtn.onclick = null;
         panel.removeEventListener?.('close', onClose);
+        panel.removeEventListener?.('cancel', onCancel);
         outerSignal?.removeEventListener?.('abort', onAbort);
+      };
+      const onCancel = event => {
+        if (importing) event?.preventDefault?.();
       };
       const onClose = () => {
         if (settled || panel.open) return;
@@ -1058,6 +1099,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
           try { panel.close?.(''); } catch {}
         }
         panel.addEventListener('close', onClose);
+        panel.addEventListener('cancel', onCancel);
         if (!panel.open) panel.showModal();
         doneBtn.focus?.({ preventScroll: true });
       } catch (error) {
@@ -1071,6 +1113,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
   } finally {
     closed = true;
     importAbort?.abort?.();
+    doneBtn.disabled = false;
     fileInput.onchange = importBtn.onclick = doneBtn.onclick = null;
     view?.destroy();
   }
@@ -1420,8 +1463,13 @@ export async function boot(doc = document) {
     globalThis.__swgBootTelemetry = telemetry.finalize();
   };
   let unwatchFullscreen = () => {};
+  let detachFrame = () => {};
   let runtimeEnded = false;
-  let unwatchCrash = () => { runtimeEnded = true; };
+  let unwatchCrash = () => {
+    runtimeEnded = true;
+    try { unwatchFullscreen(); } catch {}
+    try { detachFrame(); } catch {}
+  };
   let crashedModule;
   // R2-NET-06: a crashed client must let go of its relay sockets, as a native process's
   // ports close when it dies. They live in the network pthread (NET-07/08); ending the
@@ -1506,15 +1554,22 @@ export async function boot(doc = document) {
   };
   if (typeof doc?.addEventListener === 'function') {
     doc.addEventListener('fullscreenchange', onFullscreenChange);
-    unwatchFullscreen = () => {
+    let fullscreenDetached = false;
+    const detachFullscreen = () => {
+      if (fullscreenDetached) return;
+      fullscreenDetached = true;
+      if (activeFullscreenDetach === detachFullscreen) activeFullscreenDetach = undefined;
       doc.removeEventListener?.('fullscreenchange', onFullscreenChange);
-      if (activeFullscreenDetach === unwatchFullscreen) activeFullscreenDetach = undefined;
     };
-    activeFullscreenDetach = unwatchFullscreen;
+    unwatchFullscreen = detachFullscreen;
+    activeFullscreenDetach = detachFullscreen;
   }
-  const detachFrame = () => {
-    frameDetach?.();
-    if (activeFrameDetach === frameDetach) activeFrameDetach = undefined;
+  detachFrame = () => {
+    const detach = frameDetach;
+    if (!detach) return;
+    frameDetach = undefined;
+    if (activeFrameDetach === detach) activeFrameDetach = undefined;
+    detach();
   };
   const save = () => { try { userProfile?.flush(); } catch (error) { console.warn('native client: profile flush failed:', safeErrorText(error)); } };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch (error) { console.warn('native client: haptics stop failed:', safeErrorText(error)); } };
@@ -1623,23 +1678,26 @@ export async function boot(doc = document) {
       bootSignal?.removeEventListener?.('abort', onBootAbort);
     }
   });
-  const screenshotsPromise = (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace)
+  const hasUserFs = Boolean(Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace);
+  const screenshotsPromise = hasUserFs
     ? import(BASE + 'native-screenshots.mjs').catch(error => {
         if (isCurrent()) console.warn('native client: screenshot exporter unavailable:', safeErrorText(error));
         return null;
       })
     : Promise.resolve(null);
+  const stockPromise = (hasUserFs && config.edition === 'historical') ? loadStockModule() : null;
+  stockPromise?.catch(() => {});
   const hapticsPromise = import(
     import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
   ).then(mod => ({ ok: true, mod }), error => ({ ok: false, error }));
   await confirmSelection();
   let screenshots = null;
-  if (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace) {
+  if (hasUserFs) {
     const mod = await screenshotsPromise;
     assertCurrent();
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter({ revokeDelayMs: 60_000 });
   }
-  userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots }));
+  userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots, stockPromise }));
   let onPagehide;
   const detachProfile = () => {
     const detach = profileDetach.get(userProfile);
@@ -1687,10 +1745,17 @@ export async function boot(doc = document) {
     telemetry.setProfileMode(userProfile?.mode);
     const hapticsLoaded = await hapticsPromise;
     assertCurrent();
-    if (!hapticsLoaded.ok) throw hapticsLoaded.error;
-    const { createHapticsController } = hapticsLoaded.mod;
-    haptics = createHapticsController();
-    haptics.bindModuleHaptics(Module);
+    if (hapticsLoaded.ok && typeof hapticsLoaded.mod?.createHapticsController === 'function') {
+      try {
+        const controller = hapticsLoaded.mod.createHapticsController();
+        controller.bindModuleHaptics(Module);
+        haptics = controller;
+      } catch (error) {
+        console.warn('native client: haptics unavailable:', safeErrorText(error));
+      }
+    } else {
+      console.warn('native client: haptics unavailable:', hapticsLoaded.ok ? 'missing export' : safeErrorText(hapticsLoaded.error));
+    }
     if (catalog && adapter) {
       await telemetry.measure('archiveBindMs', () => bindArchives(Module, catalog, info => {
         telemetry.setMemory64(memory64 || info.memory64);
@@ -1739,12 +1804,14 @@ export async function boot(doc = document) {
       console.warn('native client:' + notice + ' TRE archives are not bound.');
     }
     FS.chdir('/swg');
-    say('Running (' + config.edition + ').', 'running');
+    if (!crashed && !runtimeEnded) say('Running (' + config.edition + ').', 'running');
     publishTelemetry();
     if (config.present === 'draw') {
       installScreenReader(Module, screenEpoch);
-      frameDetach = fitNativeFrame(input);
-      activeFrameDetach = frameDetach;
+      if (!crashed && !runtimeEnded) {
+        frameDetach = fitNativeFrame(input);
+        activeFrameDetach = frameDetach;
+      }
     }
     const launchArgs = terrain ? [...config.args, '@' + TERRAIN_CFG] : [...config.args];
     if (fit) launchArgs.push('@' + DISPLAY_CFG);
@@ -1753,7 +1820,11 @@ export async function boot(doc = document) {
     // like an abort instead of becoming an unhandled rejection.
     perf = await startPerfRecorder(Module, doc, { config, fit, terrain, jspi });
     assertCurrent();
-    if (runtimeEnded) perf?.stop();
+    if (crashed || runtimeEnded) {
+      perf?.stop();
+      unwatchCrash();
+      return Module;
+    }
     const ran = Module.callMain(launchArgs);
     if (!runtimeEnded) perf?.mark('running');
     if (ran && typeof ran.then === 'function') {
@@ -1781,16 +1852,20 @@ export async function boot(doc = document) {
         throw error;
       }
       let crashDetached = false;
-      unwatchCrash = () => {
+      const detachCrash = () => {
         runtimeEnded = true;
-        if (crashDetached) return;
-        crashDetached = true;
-        detachRuntime();
-        detachContext();
-        if (activeCrashDetach === unwatchCrash) activeCrashDetach = undefined;
+        if (!crashDetached) {
+          crashDetached = true;
+          try { detachRuntime(); } catch {}
+          try { detachContext(); } catch {}
+          if (activeCrashDetach === detachCrash) activeCrashDetach = undefined;
+        }
+        try { unwatchFullscreen(); } catch {}
+        try { detachFrame(); } catch {}
       };
+      unwatchCrash = detachCrash;
       if (crashed || runtimeEnded || !isCurrent()) unwatchCrash();
-      else activeCrashDetach = unwatchCrash;
+      else activeCrashDetach = detachCrash;
     }
     return Module;
   } catch (error) {

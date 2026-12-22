@@ -56,7 +56,7 @@ export function sanitizeDownloadName(path) {
   return `${stem}.${ext}`;
 }
 
-function snapshotBytes(data, maxBytes) {
+function snapshotBytes(data, maxBytes, copyBytes = true) {
   try {
     let buf;
     let offset = 0;
@@ -79,10 +79,13 @@ function snapshotBytes(data, maxBytes) {
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(len) || len <= 0 || len > maxBytes) {
       return null;
     }
+    // Validate buffer identity, detached state, and bounds without copying.
+    new DataView(buf, offset, len);
+    if (!copyBytes) return { byteLength: len, bytes: null };
     // Copy out of Emscripten HEAP / SharedArrayBuffer / resizable ArrayBuffer views before constructing Blob.
     const copy = new Uint8Array(len);
     copy.set(new Uint8Array(buf, offset, len));
-    return copy;
+    return { byteLength: len, bytes: copy };
   } catch {
     return null;
   }
@@ -99,7 +102,7 @@ function sanitizeRevokeDelayMs(value) {
   return Math.min(n, 0x7fffffff);
 }
 
-function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, revokeDelayMs }) {
+function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, revokeDelayMs, pendingRevokes }) {
   if (typeof doc?.createElement !== 'function' ||
       typeof urlApi?.createObjectURL !== 'function' ||
       typeof BlobCtor !== 'function') {
@@ -128,10 +131,18 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
       } else {
         try {
           const safeDelay = sanitizeRevokeDelayMs(revokeDelayMs);
+          let fired = false;
+          const pending = { url, timer: undefined };
           const timer = setTimeout(() => {
+            fired = true;
+            pendingRevokes?.delete(pending);
             try { urlApi.revokeObjectURL(url); } catch {}
           }, safeDelay);
-          timer?.unref?.();
+          if (!fired) {
+            pending.timer = timer;
+            pendingRevokes?.add(pending);
+          }
+          try { timer?.unref?.(); } catch {}
         } catch {
           try { urlApi.revokeObjectURL(url); } catch {}
         }
@@ -167,23 +178,47 @@ export function createScreenshotExporter(options = {}) {
   if (onCapture !== undefined && typeof onCapture !== 'function') {
     throw new TypeError('onCapture must be a function');
   }
+  if (typeof now !== 'function') {
+    throw new TypeError('now must be a function');
+  }
 
   const history = [];
   const attached = new WeakMap();
+  const pendingRevokes = new Set();
+  let historyGen = 0;
+  let activeAttachments = 0;
+
+  function revokePendingUrls() {
+    if (pendingRevokes.size === 0) return;
+    const entries = [...pendingRevokes];
+    pendingRevokes.clear();
+    for (const entry of entries) {
+      try { clearTimeout(entry.timer); } catch {}
+      if (typeof urlApi?.revokeObjectURL === 'function') {
+        try { urlApi.revokeObjectURL(entry.url); } catch {}
+      }
+    }
+  }
 
   function capture(path, data) {
     const match = matchScreenshotPath(path);
     if (!match) return null;
-    const bytes = snapshotBytes(data, maxBytes);
-    if (!bytes) return null;
-    const byteLength = bytes.byteLength;
+    const snap = snapshotBytes(data, maxBytes, Boolean(autoDownload));
+    if (!snap) return null;
+    const byteLength = snap.byteLength;
     const filename = `${match[1]}.${match[2]}`;
     const mimeType = SCREENSHOT_MIME_TYPES[match[2].toLowerCase()] ?? null;
     if (!mimeType) return null;
 
     let downloaded = false;
     if (autoDownload) {
-      downloaded = triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, revokeDelayMs });
+      downloaded = triggerDownload(snap.bytes, filename, mimeType, {
+        doc,
+        urlApi,
+        BlobCtor,
+        revokeDelayMs,
+        pendingRevokes,
+      });
     }
 
     const entry = Object.freeze({
@@ -244,11 +279,12 @@ export function createScreenshotExporter(options = {}) {
                 typeof userFs.readFile === 'function') {
               if (matchScreenshotPath(path)) {
                 const relPath = path[0] === '/' ? path.slice(5) : path;
+                const gen = historyGen;
                 const readResult = userFs.readFile(relPath);
                 if (readResult && typeof readResult.then === 'function') {
                   readResult.then(
                     resolved => {
-                      if (!detached) {
+                      if (!detached && gen === historyGen) {
                         try { capture(path, resolved); } catch {}
                       }
                     },
@@ -270,7 +306,9 @@ export function createScreenshotExporter(options = {}) {
     };
 
     const detach = () => {
+      if (detached) return;
       detached = true;
+      activeAttachments = Math.max(0, activeAttachments - 1);
       try {
         if (userFs.onFileWritten === wrapped) {
           if (hadOwn) userFs.onFileWritten = prevRaw;
@@ -280,6 +318,7 @@ export function createScreenshotExporter(options = {}) {
         // Best-effort detach if descriptor became locked or accessor threw.
       }
       attached.delete(userFs);
+      if (activeAttachments === 0) revokePendingUrls();
     };
 
     try {
@@ -296,6 +335,7 @@ export function createScreenshotExporter(options = {}) {
     } catch {
       return () => {};
     }
+    activeAttachments += 1;
     attached.set(userFs, detach);
     return detach;
   }
@@ -305,6 +345,7 @@ export function createScreenshotExporter(options = {}) {
   }
 
   function clearHistory() {
+    historyGen += 1;
     history.length = 0;
   }
 

@@ -747,3 +747,149 @@ test('attachToUserFs edge cases preserve descriptors, handle primitives/prototyp
     tracker.stop();
   }
 });
+
+test('detach revokes pending ObjectURLs and clears 60s revoke timers cleanly without double-revoking', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const dom = makeFakeDom();
+  const exp = createScreenshotExporter({
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+    revokeDelayMs: 60_000,
+  });
+
+  const fs1 = {};
+  const fs2 = {};
+  const detach1 = exp.attachToUserFs(fs1);
+  const detach2 = exp.attachToUserFs(fs2);
+
+  fs1.onFileWritten('/swg/screenshots/one.jpg', new Uint8Array([1, 2]));
+  fs2.onFileWritten('/swg/screenshots/two.jpg', new Uint8Array([3, 4]));
+  assert.deepEqual(dom.revoked, []);
+
+  // Detaching one attachment while another remains active preserves pending URLs.
+  detach1();
+  detach1();
+  assert.deepEqual(dom.revoked, []);
+
+  // Detaching the final attachment revokes all pending URLs immediately and cancels timers.
+  detach2();
+  assert.deepEqual(dom.revoked, ['blob:edge/0', 'blob:edge/1']);
+
+  // Repeated detach and elapsed 60s timer do not double-revoke.
+  detach2();
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(dom.revoked, ['blob:edge/0', 'blob:edge/1']);
+
+  // Throwing revokeObjectURL on an earlier URL during detach still revokes subsequent URLs safely.
+  let throwFirst = true;
+  const errRevoked = [];
+  const errDom = makeFakeDom({
+    onRevokeObjectURL(id) {
+      errRevoked.push(id);
+      if (throwFirst) {
+        throwFirst = false;
+        throw new Error('revoke failed');
+      }
+    },
+  });
+  const errExp = createScreenshotExporter({
+    document: errDom.doc,
+    url: errDom.url,
+    Blob: errDom.Blob,
+    revokeDelayMs: 60_000,
+  });
+  const fs3 = {};
+  const detach3 = errExp.attachToUserFs(fs3);
+  fs3.onFileWritten('/swg/screenshots/a.tga', new Uint8Array([1]));
+  fs3.onFileWritten('/swg/screenshots/b.tga', new Uint8Array([2]));
+  assert.doesNotThrow(() => detach3());
+  assert.deepEqual(errRevoked, ['blob:edge/0', 'blob:edge/1']);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(errRevoked, ['blob:edge/0', 'blob:edge/1']);
+});
+
+test('autoDownload: false validates inputs and bounds without allocating byte copies', () => {
+  const OrigUint8Array = globalThis.Uint8Array;
+  let allocBytes = 0;
+  try {
+    const payload = new OrigUint8Array(1024 * 1024);
+    globalThis.Uint8Array = new Proxy(OrigUint8Array, {
+      construct(target, args, newTarget) {
+        if (typeof args[0] === 'number') allocBytes += args[0];
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+    const exp = createScreenshotExporter({ autoDownload: false, maxBytes: 1024 * 1024 });
+    const entry = exp.capture('/swg/screenshots/passive_1mib.tga', payload);
+    assert.equal(entry?.bytes, 1024 * 1024);
+    assert.equal(entry?.downloaded, false);
+    assert.equal(allocBytes, 0);
+
+    // Bounds, detached buffers/views, and spoofed getters still reject identically without copying.
+    assert.equal(exp.capture('/swg/screenshots/over.tga', new OrigUint8Array(1024 * 1024 + 1)), null);
+    assert.equal(exp.capture('/swg/screenshots/empty.tga', new OrigUint8Array(0)), null);
+    const detachedBuf = new ArrayBuffer(16);
+    const detachedDv = new DataView(detachedBuf);
+    detachedBuf.transfer();
+    assert.equal(exp.capture('/swg/screenshots/det_ab.jpg', detachedBuf), null);
+    assert.equal(exp.capture('/swg/screenshots/det_dv.jpg', detachedDv), null);
+    class OobU8 extends OrigUint8Array { get byteLength() { return 64; } }
+    assert.equal(exp.capture('/swg/screenshots/oob.jpg', new OobU8(4)), null);
+    class FakeBufU8 extends OrigUint8Array { get buffer() { return { length: 4 }; } }
+    assert.equal(exp.capture('/swg/screenshots/fakebuf.jpg', new FakeBufU8(4)), null);
+    assert.equal(allocBytes, 0);
+  } finally {
+    globalThis.Uint8Array = OrigUint8Array;
+  }
+});
+
+test('clearHistory invalidates in-flight async userFs.readFile captures and now is validated at construction', async () => {
+  for (const badNow of [null, 123, 'Date.now', {}, [], true, Symbol('now')]) {
+    assert.throws(() => createScreenshotExporter({ now: badNow }), TypeError, String(badNow));
+  }
+  assert.doesNotThrow(() => createScreenshotExporter({ now: undefined, autoDownload: false }));
+
+  const tracker = trackUnhandledRejections();
+  try {
+    const dom = makeFakeDom();
+    const captured = [];
+    let resolveStale;
+    let resolveFresh;
+    const exp = createScreenshotExporter({
+      document: dom.doc,
+      url: dom.url,
+      Blob: dom.Blob,
+      revokeDelayMs: 60_000,
+      onCapture: e => captured.push(e.filename),
+    });
+    const userFs = {
+      readFile(rel) {
+        if (rel === 'screenshots/stale.jpg') return new Promise(r => { resolveStale = r; });
+        if (rel === 'screenshots/fresh.jpg') return new Promise(r => { resolveFresh = r; });
+        return null;
+      },
+      onFileWritten() { return 'ok'; },
+    };
+    const detach = exp.attachToUserFs(userFs);
+
+    assert.equal(userFs.onFileWritten('screenshots/stale.jpg'), 'ok');
+    exp.clearHistory();
+    assert.equal(userFs.onFileWritten('screenshots/fresh.jpg'), 'ok');
+
+    resolveStale(new Uint8Array([1, 2, 3]));
+    resolveFresh(new Uint8Array([4, 5]));
+    await new Promise(r => setImmediate(r));
+
+    assert.deepEqual(exp.getHistory().map(e => e.filename), ['fresh.jpg']);
+    assert.deepEqual(captured, ['fresh.jpg']);
+    assert.equal(dom.clicks.length, 1);
+    assert.equal(dom.clicks[0].download, 'fresh.jpg');
+
+    detach();
+    assert.deepEqual(dom.revoked, ['blob:edge/0']);
+    assert.deepEqual(tracker.seen, []);
+  } finally {
+    tracker.stop();
+  }
+});
