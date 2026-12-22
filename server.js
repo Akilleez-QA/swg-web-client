@@ -9,7 +9,7 @@ import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
 import { attachUdpRelay } from './lib/udp-relay.js';
-import { createNativeApp, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
+import { DEFAULT_NATIVE_PRESENT, createNativeApp, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { previewScene } from './lib/scene.js';
 import { loadEditionSurveys,studyFor } from './lib/rori-editions.js';
@@ -625,7 +625,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const flag = process.argv.indexOf('--native-app');
   const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP;
   const native = nativeApp ? {
-    appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || 'canvas',
+    appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
     artworkUrl: process.env.SWG_NATIVE_ARTWORK_URL,
   } : undefined;
   const watch = process.argv.indexOf('--native-coverage');

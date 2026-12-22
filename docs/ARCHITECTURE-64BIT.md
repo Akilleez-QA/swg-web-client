@@ -59,8 +59,8 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
   to summarize whether watched virtual keys transferred as `bounded`, `overlap`, `partial`,
   `none`, `unobserved`, or `unindexed` on process exit without adding browser endpoints or UDP fields.
 - **Display contracts (`SWG_NATIVE_PRESENT`):**
-  - `canvas` (default): Emscripten `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is supplied.
-  - `draw`: offscreen pthread presentation using `#draw` (hidden) and `SWG_CANVAS: '#canvas'`,
+  - `canvas`: Emscripten `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is supplied.
+  - `draw` (default; the shipped present bridge requires it): offscreen pthread presentation using `#draw` (hidden) and `SWG_CANVAS: '#canvas'`,
     omitting `mainScriptUrlOrBlob`. In both modes `#canvas` in `public/native/index.html` is the
     sole visible, focusable HWND element sized by `#stage` in `public/native/native.css`.
 

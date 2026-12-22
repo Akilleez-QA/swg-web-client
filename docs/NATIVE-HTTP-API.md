@@ -14,7 +14,7 @@ Source of truth: [server.js](../server.js), [native-app.js](../lib/native-app.js
 | `/udp` WebSocket relay | Always attached unless `--preview-only` | Upgrade not handled by `attachUdpRelay` |
 | Coverage capture | `--native-coverage <watch.json>` (requires native app, not `--preview-only`) | Off; adds **no** HTTP or WebSocket fields |
 
-The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `config.webPort`). `SWG_NATIVE_PRESENT` selects `canvas` (default) or `draw`; any other value throws at startup.
+The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `config.webPort`). `SWG_NATIVE_PRESENT` selects `draw` (default) or `canvas`; any other value throws at startup.
 
 ## Security Checks & Response Headers
 

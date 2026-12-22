@@ -166,7 +166,7 @@ function assertReadyParity(config, status, expected) {
   assert.equal(config.udp, UDP_URL);
 }
 
-test('createNativeApp validates present option and defaults to canvas', t => {
+test('createNativeApp validates present option and defaults to draw (BH-01)', t => {
   const ws = makeWorkspace(t);
   assert.equal(createNativeApp({}), null);
   assert.equal(createNativeApp(), null);
@@ -203,7 +203,7 @@ test('full edition x present x archives matrix maintains config.json and status.
 
     for (const edition of editions) {
       for (const present of presents) {
-        const expectedPresent = present ?? 'canvas';
+        const expectedPresent = present ?? 'draw'; // BH-01 default
         const h = makeHarness({
           appDir: ws.appDir,
           folder: ws.gameDir,
@@ -251,7 +251,7 @@ test('non-hd edition values normalize to historical for config, args, namespace,
     assertReadyParity(cfg.json, status.json, {
       edition: 'historical',
       entry: 'SwgClient.mjs',
-      present: 'canvas',
+      present: 'draw',
       cfgs: [...STOCK_CFG_NAMES, 'historical.cfg'],
       args: [...NATIVE_ARGS_HISTORICAL, '@historical.cfg'],
       profileNamespace: nsHist,
@@ -394,7 +394,7 @@ test('non-regular or oversized stock cfg is omitted while regular siblings remai
   assertReadyParity(cfg, status, {
     edition: 'historical',
     entry: 'SwgClient.mjs',
-    present: 'canvas',
+    present: 'draw',
     cfgs: ['client.cfg', 'login.cfg', 'live.cfg', 'historical.cfg'],
     args: [...NATIVE_ARGS_HISTORICAL, '@historical.cfg'],
     profileNamespace: expectedNamespace(ws.gameDir, 'historical'),

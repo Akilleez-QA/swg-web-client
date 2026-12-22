@@ -18,8 +18,9 @@ files it loads) and the archive pin list `indices.json` published with the nativ
 variable or flag, `/native` returns the gateway's normal 404 and nothing else changes. `--preview-only` never
 offers it. `SWG_NATIVE_PRESENT` selects the display contract:
 
-- `canvas` (default), as in the boot harness: Module `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is set.
-- `draw`, for the present bridge (explicit draw-canvas display contract). The app is linked with
+- `canvas`, as in the boot harness: Module `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is set.
+- `draw` (default), for the present bridge (explicit draw-canvas display contract). The shipped graphics
+  refuse to attach when Module `canvas` is `#canvas`, so this is the mode that shows frames. The app is linked with
   `-sOFFSCREENCANVASES_TO_PTHREAD=#draw -sOFFSCREENCANVAS_SUPPORT=1 -sPROXY_TO_PTHREAD=1`. Module options are only
   `canvas: #draw, SWG_CANVAS: '#canvas'`. There is no `mainScriptUrlOrBlob`, because assertion builds reject it.
   `#draw` stays hidden and is never shown.

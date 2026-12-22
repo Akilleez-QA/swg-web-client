@@ -209,7 +209,7 @@ test('createNativeApp accepts default, canvas, and draw present modes and reject
   const game = makeGame({ ready: true, folder: gameDir, edition: 'historical' });
 
   for (const [label, opt, expected] of [
-    ['omitted default', undefined, 'canvas'],
+    ['omitted default', undefined, 'draw'], // BH-01
     ['explicit canvas', 'canvas', 'canvas'],
     ['explicit draw', 'draw', 'draw'],
   ]) {
@@ -352,10 +352,14 @@ test('server.js CLI enables /native via SWG_NATIVE_APP and honors SWG_NATIVE_PRE
   const app = makeTempApp(t, { entryBody: 'export const from = "env";\n' });
   const srvDefault = await spawnServer(t, { env: { SWG_NATIVE_APP: app } });
   assert.match(srvDefault.stdout(), new RegExp(`Native client\\s+http://127\\.0\\.0\\.1:${srvDefault.port}/native/`));
-  assert.equal((await (await srvDefault.get('/native/status.json')).json()).present, 'canvas');
+  // BH-01: the default is draw, the only mode the shipped PresentBridge attaches in.
+  assert.equal((await (await srvDefault.get('/native/status.json')).json()).present, 'draw');
 
   const srvEmpty = await spawnServer(t, { env: { SWG_NATIVE_APP: app, SWG_NATIVE_PRESENT: '' } });
-  assert.equal((await (await srvEmpty.get('/native/status.json')).json()).present, 'canvas');
+  assert.equal((await (await srvEmpty.get('/native/status.json')).json()).present, 'draw');
+
+  const srvCanvas = await spawnServer(t, { env: { SWG_NATIVE_APP: app, SWG_NATIVE_PRESENT: 'canvas' } });
+  assert.equal((await (await srvCanvas.get('/native/status.json')).json()).present, 'canvas');
 
   const srvDraw = await spawnServer(t, { env: { SWG_NATIVE_APP: app, SWG_NATIVE_PRESENT: 'draw' } });
   assert.equal((await (await srvDraw.get('/native/status.json')).json()).present, 'draw');
