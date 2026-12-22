@@ -152,6 +152,15 @@ function getServerConnections(server) {
   });
 }
 
+async function waitFor(fn, { timeoutMs = 2000, intervalMs = 20, label = 'condition' } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    if (await fn()) return;
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${label}`);
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+}
+
 function decodeChunkedBody(buf, start) {
   const parts = [];
   let pos = start;
@@ -776,7 +785,7 @@ test('mid-request TCP RST/destroy and half-closed FIN sockets keep server alive 
   }
 
   // Allow aborted server-side sockets/streams to settle.
-  await new Promise(r => setTimeout(r, 150));
+  await waitFor(async () => (await getServerConnections(server)) === 0, { label: 'aborted connections to settle' });
 
   // Verify server liveness and strict header isolation on every core route afterward.
   const agent = createKeepAliveAgent(t, { maxSockets: 4 });
@@ -796,7 +805,7 @@ test('mid-request TCP RST/destroy and half-closed FIN sockets keep server alive 
   }
 
   agent.destroy();
-  await new Promise(r => setTimeout(r, 100));
+  await waitFor(async () => (await getServerConnections(server)) === 0, { label: 'connections to close after agent.destroy()' });
   assert.equal(await getServerConnections(server), 0, 'all aborted and finished connections closed');
   assert.deepEqual(unhandled, [], 'zero uncaught exceptions or unhandled rejections');
 });
@@ -842,7 +851,7 @@ test('repeated mixed bursts and partial-header aborts remain bounded in open han
   // Warmup wave to stabilize V8 caches, JIT, and fs read buffers.
   await runBurstWave(24);
   await runPartialAbortWave(2);
-  await new Promise(r => setTimeout(r, 150));
+  await waitFor(async () => (await getServerConnections(server)) === 0, { label: 'warmup connections to settle' });
   if (typeof globalThis.gc === 'function') globalThis.gc();
 
   const baseFds = readFdCount();
@@ -856,7 +865,7 @@ test('repeated mixed bursts and partial-header aborts remain bounded in open han
     await runPartialAbortWave(2);
   }
 
-  await new Promise(r => setTimeout(r, 200));
+  await waitFor(async () => (await getServerConnections(server)) === 0, { label: 'wave connections to settle' });
   if (typeof globalThis.gc === 'function') globalThis.gc();
 
   const endFds = readFdCount();
@@ -920,7 +929,7 @@ test(
       });
     }
 
-    await new Promise(r => setTimeout(r, 200));
+    await waitFor(() => readMatchingFdCount('SwgClient.wasm') === before, { label: 'SwgClient.wasm fds to close' });
     const after = readMatchingFdCount('SwgClient.wasm');
     assert.equal(after - before, 0, `leaked ${after - before} SwgClient.wasm fd(s) after ${aborts} aborted streams`);
   }

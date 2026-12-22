@@ -48,10 +48,10 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 
 | Route | Status codes | `Content-Type` | Purpose |
 |---|---|---|---|
-| `GET /native` | `308` | `text/plain` | Redirects via `Location: /native/` (empty body) |
-| `GET /native/` | `200`, `403`, `405` | `text/html; charset=utf-8` | Serves [index.html](../public/native/index.html) (`#canvas`, hidden `#draw`, `#status`) |
-| `GET /native/native-*.mjs` | `200`, `403`, `405` | `text/javascript` | Built-in ES modules from `OWN` allow-list |
-| `GET /native/native.css` | `200`, `403`, `405` | `text/css` | Page stylesheet [native.css](../public/native/native.css) |
+| `GET /native` | `308`, `403`, `405` | `text/plain` | Redirects via `Location: /native/` (empty body) |
+| `GET /native/` | `200`, `403`, `404`, `405` | `text/html; charset=utf-8` | Serves [index.html](../public/native/index.html) (`#canvas`, hidden `#draw`, `#status`) |
+| `GET /native/native-*.mjs` | `200`, `403`, `404`, `405` | `text/javascript` | Built-in ES modules from `OWN` allow-list |
+| `GET /native/native.css` | `200`, `403`, `404`, `405` | `text/css` | Page stylesheet [native.css](../public/native/native.css) |
 | `GET /native/config.json` | `200`, `403`, `405`, `409` | `application/json` | Committing launch config (mints/rotates `bootId`) |
 | `GET /native/status.json` | `200`, `403`, `405`, `409` | `application/json` | Read-only launch metadata (never rotates `bootId`) |
 | `GET /native/udp-stats.json` | `200`, `403`, `405` | `application/json` | Sanitized live UDP relay counters |
@@ -59,7 +59,7 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/terrain.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain profile (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1` if compatible; `404` `{ "error": "unavailable" }`) |
 | `GET /native/materials.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain + 23 material/lighting switches (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1`; `404` `{ "error": "unavailable" }`) |
 | `GET /native/cfg/<name>` | `200`, `206`, `403`, `404`, `405`, `409`, `416` | `text/plain; charset=utf-8` | Snapshot config file (≤ 1 MiB, single `Range`) |
-| `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot `409`) | Pinned archive catalog with random 32-hex IDs |
+| `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot or post-artwork change `409`) | Pinned archive catalog with random 32-hex IDs |
 | `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
 | `GET /native/<other>` | `404` | `application/json` | `{ "error": "missing" }` |
 | `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | Loopback/RFC 1918 UDPv4 datagram relay |
@@ -281,9 +281,11 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
   - `403` (`application/octet-stream`, empty): missing/wrong `X-SWG-Archive`.
   - `416` (`application/octet-stream`, empty): `Range` header present.
   - `409` JSON `{ "error": "gameFiles" }`: no game folder selected.
+  - `409` JSON `{ "error": "selection" }`: active game selection changed while building the catalog.
   - `503` JSON `{ "error": "noCatalog" }`: `indices.json` absent.
   - `409` JSON `{ "error": "archives" }`: pin/loose validation, symlink check, size, or SHA-256 verification failed.
-  - `409` (`application/octet-stream`, empty): `X-SWG-Boot` mismatch.
+  - `409` JSON `{ "error": "artwork" }`: artwork overlay verification failed.
+  - `409` (`application/octet-stream`, empty): `X-SWG-Boot` mismatch or post-artwork catalog/`bootId` change.
 
 ### `GET /native/archive/<id>`
 

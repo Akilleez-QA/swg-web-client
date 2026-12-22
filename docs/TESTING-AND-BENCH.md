@@ -36,7 +36,7 @@ Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm
 `npm run pins`) are covered in [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) and the root
 [README.md](../README.md).
 
-- `npm run native:summary` (`tools/native-repo-summary.mjs --check`) — zero-dependency, read-only CLI reporting deterministic Markdown or `--json` counts (`public/native/*.mjs`, `test/*.test.js`, `docs/*.md` links, `tools/*.mjs`, `native/platform/`–`native/replacement/` mirror pairs, and `OWN` routes). Flags: `--json`, `--check`, `--root <dir>`, `-h` / `--help`; exits `0` in `--check` mode only when docs are present with `0` broken links, all mirror pairs are valid, and all `OWN` routes exist (`1` on check failure, `2` on invalid args).
+- `npm run native:summary` (`tools/native-repo-summary.mjs --check`) — zero-dependency, read-only CLI reporting deterministic Markdown or `--json` counts (`public/native/*.mjs`, `test/*.test.js`, `docs/*.md` links, `tools/*.mjs`, `native/platform/`–`native/replacement/` mirror pairs, and `OWN` routes). Flags: `--json`, `--check`, `--root <dir>`, `-h` / `--help`; exits `0` in `--check` mode only when docs are present with `0` broken links and `0` symlinks, all mirror pairs are valid with `0` symlinks, and all `OWN` routes exist as non-symlink regular files under a non-symlink `public/` (`1` on check failure, `2` on invalid args).
 
 ## Test Suites (`npm test`)
 
@@ -97,7 +97,7 @@ Runs `tools/flywheel-eval.mjs` with CPU-only environment overrides and enforces 
 
 Flags: `--report <file>` (default `.local/flywheel/latest.json`), `--reports <dir>`,
 `--counts <file>`, `--indices <file>`, `--loose <file>`. Each run appends a JSON line to
-`history.jsonl` beside the report and exits `0` on pass or `1` on fail.
+`history.jsonl` beside the report and exits `0` on pass, `1` on fail, `130` on `SIGINT`, or `143` on `SIGTERM`.
 
 ## Health Check (`npm run flywheel:doctor`)
 
@@ -111,7 +111,7 @@ Runs `tools/flywheel-doctor.mjs` (read-only) across 7 checks:
 - `trackedFiles` — scans `git ls-files` for tracked archives (`.tre`/`.toc`), keys/certs, `.env`, SSH private keys, and local secret/config files.
 - `syntax` — runs `node --check` on `tools/*.mjs`, `lib/*.js`, `public/native/*.mjs`, and `public/*.js` (recursively, skipping symlinks; `server.js` and `check.js` are not currently included in `SYNTAX_TARGETS`).
 
-Flags: `--json`, `--root <dir>`. Exit codes: `0` (all checks pass), `1` (any failure or usage error).
+Flags: `--json`, `--root <dir>`. Exit codes: `0` (all checks pass), `1` (any failure or usage error), `130` on `SIGINT`, or `143` on `SIGTERM`.
 
 ## History Summary (`npm run flywheel:summary`)
 
@@ -121,7 +121,7 @@ table.
 
 Flags: `--history <path>` (default `.local/flywheel/history.jsonl`), `--limit <n>` (`0` = all,
 default `10`), `--repo <path>`, `-h` / `--help`. Exit codes: `0` (success), `1` (missing history,
-invalid JSONL, or usage error).
+invalid JSONL, or usage error), `130` on `SIGINT`, or `143` on `SIGTERM`.
 
 ## Loopback Diagnostics (`npm run native:diag`)
 
@@ -156,7 +156,7 @@ npm run native:bench -- --iterations 40 --warmup 5 --archive-bytes 524288 --json
 Flags: `--iterations <n>` (`1`–`5000`, default `40`), `--warmup <n>` (`0`–`500`, default `5`),
 `--archive-bytes <n>` (`1`–`524288`, default `524288` / 512 KiB), `--format table|json` (default
 `table`), `--json`, `-h` / `--help`. Exit codes: `0` (success), `1` (runtime error), `2` (usage
-error). Reports decimal MB/s (`bytesTotal / 1e6 / seconds`) and nearest-rank `min`/`p50`/`p95`/
+error), `130` on `SIGINT`, or `143` on `SIGTERM`. Reports decimal MB/s (`bytesTotal / 1e6 / seconds`) and nearest-rank `min`/`p50`/`p95`/
 `p99`/`max` latency in milliseconds.
 
 ### Verified Loopback Benchmark Figures
@@ -181,8 +181,8 @@ Zero-dependency, strictly read-only CLI (`tools/native-modules-check.mjs`, invok
 by `npm run native:modules`) that audits all `public/native/*.mjs` helper modules against the `OWN`
 map in `lib/native-app.js`. For each module it verifies `OWN` route registration, strips comments
 while preserving string literals and line numbers, rejects Node-only patterns (`node:*`,
-`require(`, `process.env`, `Buffer`), performs a dynamic ESM import, runs `validateGraphV3()` /
-`validateGraphV4()` when exported, and reports byte sizes, export counts, SHA-256 hashes, warnings, and errors.
+`require(`, `process.env`, `Buffer`), dynamically imports the module only when UTF-8 is valid, it is registered in `OWN`, and it has zero Node-only findings, runs `validateGraphV3()` /
+`validateGraphV4()` when exported (requiring array `errors`/`warnings`), and reports byte sizes, export counts, SHA-256 hashes, warnings, and errors.
 
 ```sh
 npm run native:modules
@@ -190,7 +190,7 @@ node tools/native-modules-check.mjs --json --strict
 node tools/native-modules-check.mjs --root <dir>
 ```
 
-Flags: `--json`, `--strict`, `--root <dir>` (also `--root=<dir>`, default parent of `tools/`),
+Flags: `--json`, `--strict`, `--glue <file>` (also `--glue=<file>`, checks generated `SwgClient.mjs` `EM_ASM` arguments), `--root <dir>` (also `--root=<dir>`, default parent of `tools/`),
 `-h` / `--help`. With `--strict`, empty `public/native/`, orphan `OWN` routes targeting missing
 `public/native/*.mjs` files, duplicate `OWN` routes for the same target, and non-`text/javascript`
 MIME types fail the audit (`validateGraphV3()` warnings remain non-fatal when `ok === true` and

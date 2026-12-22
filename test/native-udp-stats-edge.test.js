@@ -263,8 +263,9 @@ async function openRawWs(port) {
     if (socket.destroyed) return;
     socket.write(makeClientFrame(Buffer.from([0x03, 0xe8]), { opcode: 8 }));
     await new Promise(resolve => {
-      socket.once('close', resolve);
-      setTimeout(() => { socket.destroy(); resolve(); }, 500);
+      const timer = setTimeout(() => { socket.destroy(); resolve(); }, 500);
+      timer.unref?.();
+      socket.once('close', () => { clearTimeout(timer); resolve(); });
     });
   };
 
@@ -277,7 +278,10 @@ test('stats() stays monotonic across multi-phase echo, zero-byte datagrams, ping
   const relay = attachUdpRelay(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  t.after(async () => {
+    server.closeAllConnections?.();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+  });
   const port = server.address().port;
 
   let prev = relay.stats();
@@ -389,7 +393,10 @@ test('stats() snapshots are detached, bidirectional-immutable, and unaffected by
   const relay = attachUdpRelay(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  t.after(async () => {
+    server.closeAllConnections?.();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+  });
   const port = server.address().port;
 
   const ws = await openWs(port);

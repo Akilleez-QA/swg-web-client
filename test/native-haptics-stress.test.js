@@ -355,14 +355,20 @@ test('rejected promises and mixed sync/async failures across burst emit zero unh
   let getterThrows = false;
   let callNum = 0;
 
+  const pending = [];
   const pRejectBurst = makePad({
     playResult: (_e, _p, n) => {
       if (n % 5 === 0) return Promise.reject('string-rejection');
       if (n % 5 === 1) return Promise.reject(undefined);
       if (n % 5 === 2) return Promise.reject({ code: 'E_ABORT', n });
       if (n % 5 === 3) {
+        let markDone;
+        pending.push(new Promise(resolve => { markDone = resolve; }));
         return new Promise((_resolve, reject) => {
-          setTimeout(() => reject(new Error(`delayed-${n}`)), 1);
+          setTimeout(() => {
+            reject(new Error(`delayed-${n}`));
+            markDone();
+          }, 1);
         });
       }
       return Promise.reject(new Error(`immediate-${n}`));
@@ -440,9 +446,9 @@ test('rejected promises and mixed sync/async failures across burst emit zero unh
   assert.deepEqual(hOnlyThrow.stopAll(), { ok: true, stopped: 0 });
   assert.equal(pOnlyThrow.calls.some(c => c.op === 'reset'), false);
 
-  // Flush both microtasks and delayed timers, then assert zero unhandled rejections.
+  // Await delayed rejection timers, flush microtasks/macrotasks, then assert zero unhandled rejections.
+  await Promise.allSettled(pending);
   await flushAsync();
-  await new Promise(resolve => setTimeout(resolve, 15));
   assert.deepEqual(unhandled, []);
 });
 

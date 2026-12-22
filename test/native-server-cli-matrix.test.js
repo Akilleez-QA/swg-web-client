@@ -199,9 +199,13 @@ async function startCli(t, args = [], envOverrides = {}) {
 }
 
 async function runFailingCli(t, args = [], envOverrides = {}) {
-  const port = await freePort();
-  const proc = spawnServer(t, args, { SWG_WEB_PORT: String(port), ...envOverrides });
-  return await waitForExit(proc, `failing CLI ${args.join(' ')}`, START_TIMEOUT_MS);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const port = await freePort();
+    const proc = spawnServer(t, args, { SWG_WEB_PORT: String(port), ...envOverrides });
+    const res = await waitForExit(proc, `failing CLI ${args.join(' ')}`, START_TIMEOUT_MS);
+    if (attempt < 2 && res.stderr.includes('EADDRINUSE')) continue;
+    return res;
+  }
 }
 
 test('--help, -h, and unknown flags currently have no help mode and boot cleanly on loopback', async t => {
@@ -419,24 +423,50 @@ test('port 0 handling, loopback-only bind, and EADDRINUSE exit code 1', async t 
   // Empty SWG_WEB_PORT="" is falsy and falls back to manifest.config.webPort (8787).
   const emptyPortProc = spawnServer(t, ['--preview-only'], { SWG_WEB_PORT: '' });
   const emptyPortOutcome = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`SWG_WEB_PORT="" timed out. stdout=${emptyPortProc.stdout} stderr=${emptyPortProc.stderr}`)), START_TIMEOUT_MS);
-    const check = () => {
-      if (emptyPortProc.stdout.includes(READY_LINE)) {
-        clearTimeout(timer);
-        resolve('started');
-      }
-    };
-    emptyPortProc.child.stdout.on('data', check);
-    emptyPortProc.child.once('exit', (code, signal) => {
+    let settled = false;
+    const cleanup = () => {
       clearTimeout(timer);
-      resolve({ code, signal });
-    });
+      emptyPortProc.child.stdout.off('data', check);
+      emptyPortProc.child.off('error', onError);
+      emptyPortProc.child.off('close', onClose);
+    };
+    const finish = val => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(val);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`SWG_WEB_PORT="" timed out. stdout=${emptyPortProc.stdout} stderr=${emptyPortProc.stderr}`));
+    }, START_TIMEOUT_MS);
+    timer.unref?.();
+    const check = () => {
+      if (emptyPortProc.stdout.includes(READY_LINE)) finish('started');
+    };
+    const onError = err => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onClose = (code, signal) => finish({ code, signal });
+    emptyPortProc.child.stdout.on('data', check);
+    emptyPortProc.child.once('error', onError);
+    emptyPortProc.child.once('close', onClose);
     check();
   });
   if (emptyPortOutcome === 'started') {
-    assert.match(emptyPortProc.stdout, new RegExp(`SWG Web Client\\s+http://127\\.0\\.0\\.1:${DEFAULT_WEB_PORT}/`));
-    assert.equal((await rawHttp(DEFAULT_WEB_PORT, '/api/target')).status, 200);
-    emptyPortProc.child.kill('SIGTERM');
+    try {
+      assert.match(emptyPortProc.stdout, new RegExp(`SWG Web Client\\s+http://127\\.0\\.0\\.1:${DEFAULT_WEB_PORT}/`));
+      assert.equal((await rawHttp(DEFAULT_WEB_PORT, '/api/target')).status, 200);
+    } finally {
+      if (emptyPortProc.child.exitCode === null && emptyPortProc.child.signalCode === null) {
+        emptyPortProc.child.kill('SIGTERM');
+      }
+    }
     const exit = await waitForExit(emptyPortProc, 'SWG_WEB_PORT=""');
     assert.equal(exit.signal, 'SIGTERM');
   } else {
@@ -498,7 +528,18 @@ test('SIGTERM and SIGINT shut down cleanly with active HTTP and /udp sockets and
 
     native.proc.child.kill(sig);
     const nativeExit = await waitForExit(native.proc, `native ${sig}`);
-    await Promise.race([closed, new Promise(r => setTimeout(r, 1000))]);
+    let closeTimer;
+    try {
+      await Promise.race([
+        closed,
+        new Promise(r => {
+          closeTimer = setTimeout(r, 1000);
+          closeTimer.unref?.();
+        }),
+      ]);
+    } finally {
+      clearTimeout(closeTimer);
+    }
     assert.equal(nativeExit.signal, sig, `native ${sig}`);
     assert.equal(nativeExit.code, null, `native ${sig}`);
     echo.close();

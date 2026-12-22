@@ -767,7 +767,9 @@ test('repeated async and rejection-prone cycles emit zero unhandledRejection or 
       },
     });
     shotExporter.capture('/swg/screenshots/async_check.tga', scratch.shotBytes);
-    await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; i < 100 && revoked < 1; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     assert.equal(revoked, 1);
 
     await new Promise((r) => setImmediate(r));

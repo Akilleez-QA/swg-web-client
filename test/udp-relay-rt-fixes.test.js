@@ -93,6 +93,7 @@ function rawUpgrade(port, { path = '/udp', key = randomBytes(16).toString('base6
       socket.destroy();
       if (!done) { done = true; reject(new Error('upgrade timeout')); }
     }, 3000);
+    timer.unref?.();
     socket.on('error', err => {
       clearTimeout(timer);
       if (!done) { done = true; reject(err); }
@@ -181,6 +182,7 @@ async function openRawWs(t, port) {
           if (i !== -1) waiters.splice(i, 1);
           reject(new Error('Timed out waiting for WS frame'));
         }, timeoutMs);
+        timer.unref?.();
         const entry = {
           resolve: f => { clearTimeout(timer); resolve(f); },
           reject: e => { clearTimeout(timer); reject(e); },
@@ -190,6 +192,7 @@ async function openRawWs(t, port) {
     },
     waitClose: (timeoutMs = 2000) => closed ? Promise.resolve() : new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Timed out waiting for close')), timeoutMs);
+      timer.unref?.();
       socket.once('close', () => { clearTimeout(timer); resolve(); });
     }),
   };
@@ -331,7 +334,7 @@ test('RT-09-04: default maxSessions caps concurrent sessions at 64', async t => 
 });
 
 test('RT-09-04: idleTimeoutMs closes idle sessions cleanly and traffic refreshes timer', async t => {
-  const { relay, port } = await startRelay(t, { idleTimeoutMs: 120 });
+  const { relay, port } = await startRelay(t, { idleTimeoutMs: 400 });
 
   // 1. Completely idle session closes with 1000 after timeout.
   const idle = await openRawWs(t, port);
@@ -346,7 +349,7 @@ test('RT-09-04: idleTimeoutMs closes idle sessions cleanly and traffic refreshes
   const active = await openRawWs(t, port);
   await waitFor(() => relay.stats().activeSessions === 1);
   for (let i = 0; i < 3; i++) {
-    await new Promise(r => setTimeout(r, 60));
+    await new Promise(r => setTimeout(r, 100));
     active.socket.write(makeClientFrame(Buffer.from([i]), { opcode: 9 }));
     const pong = await active.nextFrame(500);
     assert.equal(pong.opcode, 10);

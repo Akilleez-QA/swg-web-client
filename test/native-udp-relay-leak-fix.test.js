@@ -363,7 +363,10 @@ test('pre-upgrade reject (403, 404, 400) tolerates immediate TCP RST with zero u
       res.socket.resetAndDestroy();
     }
 
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await waitFor(
+      () => errorListenerCounts.length === 3 && relay.stats().rejectedOrigins === 1 && relay.stats().activeSessions === 0 && serverSockets.size === 0,
+      { label: 'pre-upgrade reject handlers and relay stats to settle' },
+    );
 
     assert.equal(errorListenerCounts.length, 3);
     assert.ok(
@@ -392,7 +395,10 @@ test('pre-upgrade reject (403, 404, 400) tolerates immediate TCP RST with zero u
       sock.resetAndDestroy();
     }
 
-    await new Promise(resolve => setTimeout(resolve, 150));
+    await waitFor(
+      () => relay.stats().activeSessions === 0 && serverSockets.size === 0 && (baselineTcp === null || countResources('TCPSocketWrap') <= baselineTcp),
+      { label: 'RST race burst relay stats and sockets to settle' },
+    );
 
     assert.deepEqual(
       uncaught.map(e => e.code || e.message),

@@ -1022,11 +1022,20 @@ test(
       const s = connect(port, '127.0.0.1');
       s.on('error', () => {});
       let data = '';
-      s.on('data', chunk => { data += chunk; });
-      s.on('connect', () => {
-        s.write('GET http://[::bad HTTP/1.1\\r\\nHost: 127.0.0.1:' + port + '\\r\\nOrigin: http://127.0.0.1:' + port + '\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n');
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('malformed upgrade probe timeout')), 2000);
+        timer.unref?.();
+        const done = () => { clearTimeout(timer); resolve(); };
+        s.on('data', chunk => {
+          data += chunk;
+          if (data.includes('\\r\\n')) done();
+        });
+        s.once('close', done);
+        s.on('connect', () => {
+          s.write('GET http://[::bad HTTP/1.1\\r\\nHost: 127.0.0.1:' + port + '\\r\\nOrigin: http://127.0.0.1:' + port + '\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n');
+        });
       });
-      await new Promise(r => setTimeout(r, 120));
+      await new Promise(r => setImmediate(r));
       console.log(JSON.stringify({ uncaught, statusLine: data.split('\\r\\n')[0] ?? '' }));
       s.destroy();
       server.close();
@@ -1053,13 +1062,27 @@ test(
       const port = server.address().port;
       let uncaught = null;
       process.once('uncaughtException', err => { uncaught = err.code || err.message; });
+      const onServerSockClosed = new Promise(resolve => {
+        const timer = setTimeout(resolve, 2000);
+        timer.unref?.();
+        server.once('upgrade', (_req, sock) => {
+          if (sock.closed) { clearTimeout(timer); resolve(); return; }
+          sock.once('close', () => { clearTimeout(timer); resolve(); });
+        });
+      });
       const s = connect(port, '127.0.0.1');
       s.on('error', () => {});
+      const clientClosed = new Promise(resolve => {
+        const timer = setTimeout(resolve, 2000);
+        timer.unref?.();
+        s.once('close', () => { clearTimeout(timer); resolve(); });
+      });
       s.once('data', () => s.resetAndDestroy());
       s.on('connect', () => {
         s.write('GET /udp HTTP/1.1\\r\\nHost: 127.0.0.1:' + port + '\\r\\nOrigin: http://evil.invalid\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n');
       });
-      await new Promise(r => setTimeout(r, 120));
+      await Promise.all([clientClosed, onServerSockClosed]);
+      await new Promise(r => setImmediate(r));
       console.log(JSON.stringify({ uncaught }));
       server.close();
       process.exit(0);
@@ -1088,10 +1111,16 @@ test(
       const key = randomBytes(16).toString('base64');
       s.write('GET /udp HTTP/1.1\\r\\nHost: 127.0.0.1:' + port + '\\r\\nOrigin: http://127.0.0.1:' + port + '\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: ' + key + '\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n');
       await new Promise(r => s.once('data', r));
-      await new Promise(r => setTimeout(r, 20));
+      const pollFor = async (pred, timeoutMs = 2000, intervalMs = 10) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!pred() && Date.now() < deadline) {
+          await new Promise(r => setTimeout(r, intervalMs));
+        }
+      };
+      await pollFor(() => relay.stats().activeSessions === 1);
       const before = relay.stats().activeSessions;
       s.end();
-      await new Promise(r => setTimeout(r, 200));
+      await pollFor(() => relay.stats().activeSessions === 0);
       const after = relay.stats().activeSessions;
       console.log(JSON.stringify({ before, after }));
       s.destroy();

@@ -158,6 +158,7 @@ function rawUpgrade(port, {
       socket.destroy();
       reject(new Error('Timed out waiting for upgrade response'));
     }, 3000);
+    timer.unref?.();
     socket.on('error', err => {
       clearTimeout(timer);
       if (!done) {
@@ -225,6 +226,7 @@ async function openRawWs(port) {
         if (idx !== -1) waiters.splice(idx, 1);
         reject(new Error('Timed out waiting for WebSocket frame'));
       }, timeoutMs);
+      timer.unref?.();
       const entry = {
         resolve: frame => { clearTimeout(timer); resolve(frame); },
         reject: err => { clearTimeout(timer); reject(err); },
@@ -237,6 +239,7 @@ async function openRawWs(port) {
     if (closed) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Timed out waiting for socket close')), timeoutMs);
+      timer.unref?.();
       socket.once('close', () => { clearTimeout(timer); resolve(); });
     });
   };

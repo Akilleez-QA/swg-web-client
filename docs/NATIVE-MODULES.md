@@ -76,7 +76,7 @@ browser preferences. This feature never writes into the installed game directory
 
 ### `public/native/screenshots.mjs` — `/native/native-screenshots.mjs`
 
-Watches `Module.SWGUSERFS.onFileWritten` for safe image writes under `/swg/screenshots/<safe>.{tga,bmp,jpg,jpeg}`, maintains a bounded metadata ring (`maxHistory` default `32`), copies bytes out of Emscripten heap/`SharedArrayBuffer` views before constructing a `Blob`, and triggers a detached `<a download>` click without inserting overlays over `#canvas`.
+Watches `Module.SWGUSERFS.onFileWritten` for safe image writes under `/swg/screenshots/<safe>.{tga,bmp,jpg,jpeg}`, maintains a bounded metadata ring (`maxHistory` default `32`), copies bytes out of Emscripten heap/`SharedArrayBuffer` views before constructing a `Blob`, and triggers a detached `<a download>` click without inserting overlays over `#canvas`; also supports single-argument `onFileWritten(path)` callbacks by reading matching files via `userFs.readFile()`.
 
 - **Exports (5):**
   - Constants: `SCREENSHOT_MIME_TYPES`

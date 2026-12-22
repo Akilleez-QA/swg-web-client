@@ -899,7 +899,9 @@ test('3. Fault injection and clean recovery for throwing navigator.getGamepads, 
   }
   detach();
   assert.ok(healthyDownloads >= 37, `expected healthy recovery downloads, got ${healthyDownloads}`);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  for (let i = 0; i < 100 && revokes === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.ok(revokes > 0, 'obtained blob URLs must still be revoked');
 
   assertNoPrototypePollution(protoSnap, 'fault-recovery');

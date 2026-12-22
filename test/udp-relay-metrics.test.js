@@ -130,6 +130,7 @@ test('tracks live UDP echo counters, dropped packets, and session cleanup', asyn
     assert.equal(relay.stats().rejectedOrigins, 0);
   } finally {
     echo.close();
+    server.closeAllConnections?.();
     await new Promise(r => server.close(r));
   }
 });
@@ -158,6 +159,7 @@ test('tracks rejectedOrigins without affecting activeSessions or 404/400 rejecti
     assert.equal(relay.stats().packetsOut, 0);
     assert.equal(relay.stats().droppedPackets, 0);
   } finally {
+    server.closeAllConnections?.();
     await new Promise(r => server.close(r));
   }
 });
@@ -180,6 +182,7 @@ test('tracks concurrent sessions and cleans all back to zero', async () => {
     await waitFor(() => relay.stats().activeSessions === 0);
     assert.equal(relay.stats().activeSessions, 0);
   } finally {
+    server.closeAllConnections?.();
     await new Promise(r => server.close(r));
   }
 });

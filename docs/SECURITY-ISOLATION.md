@@ -105,7 +105,7 @@ always takes precedence over `405`).
 | `Origin` (`/native*`) | `lib/native-app.js` | Absent, or exact `'http://127.0.0.1:' + port` | `https://127.0.0.1:<port>`, `http://localhost:<port>`, wrong port, suffix spoof, `'null'`, `''`, foreign origin | `403 { error: 'origin' }` |
 | `Origin` (legacy `POST /api/*`) | `server.js` | **Required**; exact `'http://127.0.0.1:' + port` plus `Content-Type: application/json` (media type before `;`) | Missing, foreign, non-JSON content type | `403 { error: 'origin' }` |
 | `GET/POST /api/parity` headers & rate | `server.js` | Exact `X-World-Session` matching active session, no duplicate `X-World-Session` or `Content-Type`, `Sec-Fetch-Site` absent or `'same-origin'`, `Origin` + `Content-Type: application/json` on `POST`, `<= 30` req/`1000 ms` per session | Duplicate header (`400`), foreign `Sec-Fetch-Site` / bad `POST` `Origin` or `Content-Type` (`403`), missing/stale `X-World-Session` (`403`), over rate limit (`429`) | `400 { error: 'invalid' }`, `403 { error: 'origin' \| 'session' }`, or `429 { error: 'busy' }` |
-| `Origin` (`/udp` WS upgrade) | `lib/udp-relay.js` | **Required**; exact `'http://127.0.0.1:' + port` | Missing or mismatched origin | `403` and increments `rejectedOrigins` |
+| `Origin` & `Sec-Fetch-Site` (`/udp` WS upgrade) | `lib/udp-relay.js` | **Required** exact `Origin: http://127.0.0.1:<port>`, `Sec-Fetch-Site` absent or `'same-origin'`, `GET` HTTP/1.1+, `Connection: upgrade`, `sec-websocket-version: 13` | Missing/mismatched origin or foreign `Sec-Fetch-Site` (`403`), bad handshake (`400`), `activeSessions >= 64` (`503`) | `403` (increments `rejectedOrigins`), `400`, or `503` |
 | `Sec-Fetch-Site` (`/native*`) | `lib/native-app.js` | Absent (non-browser CLI probes), `'same-origin'` on any `/native*` route, or `'none'` **solely** on `/native/` HTML page | `'cross-site'`, `'same-site'`, `''`, unknown values, whitespace-padded values (exact untrimmed compare), `'none'` on `/native` or any subresource | `403 { error: 'origin' }` |
 | HTTP method (`405`) | `lib/native-app.js` | `GET` only on `/native` and `/native/*` | `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`, `HEAD` | `405 { error: 'method' }` with `nativeHeaders(port)` and `Allow: GET` (`HEAD` has empty body) |
 
@@ -172,14 +172,14 @@ const identity = stat => {
 
 | Path / Helper | Module | Protection |
 | --- | --- | --- |
-| `readHead(path, stamp, bytes, offset)` | `lib/native-app.js` | Sync admission for `indices.json`, `loose.json`, archive heads, index blocks, and loose files: `lstatSync` == stamp → `openSync(O_RDONLY \| O_NOFOLLOW)` → `fstatSync` == stamp → read loop (`got > 0`) → `fstatSync` == stamp **and** `lstatSync` == stamp → `closeSync` in `finally`. |
-| `readAt({ path, stamp }, offset, bytes)` | `lib/native-app.js` | Async reads for cfgs and `/native/archive/<id>` chunks: `lstat` == stamp → `open(O_RDONLY \| O_NOFOLLOW)` → `file.stat()` == stamp → read loop (`bytesRead > 0`) → `file.stat()` == stamp **and** `lstat` == stamp → `file.close()` in `finally`. |
-| `readConfinedFile(baseDir, relPath)` | `lib/native-app.js`, `server.js` | Async static asset loader for `public/` (`/native/`, `OWN`, and legacy static routes) and `node_modules/three/build/`: `realpath(baseDir)` → `resolve()`/`relative()` boundary check → `lstat(..., { bigint: true })` asserting `isFile()` → `realpath(target) === target` inside `base` → `open(O_RDONLY \| O_NOFOLLOW)` → pre-/post-read `file.stat({ bigint: true })` 5-tuple identity check → `file.close()` in `finally` (`nativeRoute` returns `404 { error: 'missing' }` on failure). |
-| `app.has(name)` streaming | `lib/native-app.js` | `lstat` regular-file check, early exit if `res.destroyed \|\| res.writableEnded`, `0`-byte short-circuit via `res.end()` without opening a stream, otherwise `createReadStream(file, { flags: O_RDONLY \| O_NOFOLLOW, end: info.size - 1 })` cleaned up via `res.once('close', closeStream)` and `pipeline(stream, res, ...)` (destroying both stream and `res` on error or client abort). |
+| `readHead(path, stamp, bytes, offset)` | `lib/native-app.js` | Sync admission for `indices.json`, `loose.json`, archive heads, index blocks, and loose files: `lstatSync` == stamp → `openSync(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` → `fstatSync` == stamp → read loop (`got > 0`) → `fstatSync` == stamp **and** `lstatSync` == stamp → `closeSync` in `finally`. |
+| `readAt({ path, stamp }, offset, bytes)` | `lib/native-app.js` | Async reads for cfgs and `/native/archive/<id>` chunks: `lstat` == stamp → `open(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` → `file.stat()` == stamp → read loop (`bytesRead > 0`) → `file.stat()` == stamp **and** `lstat` == stamp → `file.close()` in `finally`. |
+| `readConfinedFile(baseDir, relPath)` | `lib/native-app.js`, `server.js` | Async static asset loader for `public/` (`/native/`, `OWN`, and legacy static routes) and `node_modules/three/build/`: `realpath(baseDir)` → `resolve()`/`relative()` boundary check → `lstat(..., { bigint: true })` asserting `isFile()` → `realpath(target) === target` inside `base` → `open(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` → pre-/post-read `file.stat({ bigint: true })` 5-tuple identity check → `file.close()` in `finally` (`nativeRoute` returns `404 { error: 'missing' }` on failure). |
+| `app.has(name)` streaming | `lib/native-app.js` | `lstat` regular-file check, `open(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` verifying `identity(handle.stat()) === identity(info)` (else `409 { error: 'changed' }`; `404 { error: 'missing' }` if `lstat`/`open` throws), early exit if `res.destroyed \|\| res.headersSent \|\| res.writableEnded`, `0`-byte short-circuit via `res.end()`, otherwise `handle.createReadStream({ start: 0, end: size - 1, autoClose: true })` cleaned up via `res.once('close', closeStream)` and `pipeline(stream, res, ...)` (destroying both stream and `res` on error or client abort). |
 | `realpathSync.native(path) === path` | `lib/native-app.js` | Enforced on `indices.json`, `loose.json`, every pinned archive in `buildCatalog()`, every loose file in `bindLoose()`, and the selected folder inside `readLaunch()`. |
 | `loadPins()` / `loadLoosePins()` | `lib/native-app.js` | Requires regular file, `0 < size <= 524288` (512 KiB), and matching `realpathSync.native`. Rejects live/dangling symlinks, directories, empty files, oversized files, and FIFOs without blocking. Missing `indices.json` disables archives (`503 { error: 'noCatalog' }`); invalid or symlinked `indices.json` throws at startup. Non-`hd` editions ignore `loose.json`. |
 | Post-read selection check | `lib/native-app.js` | `readLaunch()` re-checks `chosen === await selection()` and canonical folder path; `/native/archive/<id>` re-checks `chosen === current` before emitting `206`. |
-| `directory()` / `coverageCLI()` | `lib/native-coverage.js` | Optional `--native-coverage` diagnostic opens verified records with `O_RDONLY \| O_NOFOLLOW`, checks the 5-tuple `fstatSync` stamp before and after reading directories, and validates the CLI watch list with `lstatSync` (`isFile()`, `<= 256 KiB`). |
+| `directory()` / `coverageCLI()` | `lib/native-coverage.js` | Optional `--native-coverage` diagnostic opens verified records with `O_RDONLY \| O_NOFOLLOW`, checks the 5-tuple `fstatSync` stamp before and after reading directories, validates the CLI watch list with `lstatSync` (`isFile()`, `<= 256 KiB`), and parses manifest/watch-list JSON via `parseUniqueJson()`. |
 
 On any mismatch — in-place same-size overwrite, unlink + symlink swap, truncation, deletion, or
 directory replacement — the read aborts in `finally` (closing the handle), returns `409` with zero
@@ -257,9 +257,10 @@ Legacy routes (`/`, `/client.js`, `/api/target`, `/api/visual`, and `404` respon
 
 ## 7. RFC 1918 UDP Relay Confinement (`lib/udp-relay.js`)
 
-The `/udp` bridge relays raw datagrams for the native client's SOE UDP stack (`1` WebSocket = `1`
-UDP socket; 6-byte header `[IPv4(4)][port uint16 BE]` + payload) and refuses to act as an open
-proxy.
+The `/udp` bridge relays raw datagrams for the native client's SOE UDP stack (one WebSocket owns a
+primary UDP socket — port-locked when possible — plus connected per-peer secondary sockets capped
+at `MAX_PEERS = 64` with LRU eviction; 6-byte header `[IPv4(4)][port uint16 BE]` + payload) and
+refuses to act as an open proxy.
 
 - **Strict IPv4 grammar:** `STRICT_IPV4_RE = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/`
   with every octet `<= 255`. Rejects whitespace, newlines, empty octets, hex (`0x...`), octal /
@@ -277,11 +278,13 @@ proxy.
 
 - **Upgrade & framing guards:**
   - Exact leading-slash raw path and pathname `/udp` (else `404`).
-  - `remoteAddress === '127.0.0.1'` (else `403` and `rejectedOrigins++`), no duplicate raw `Host` header field (else `400`), and exact `host === '127.0.0.1:<port>'` and `origin === 'http://127.0.0.1:<port>'` (else `403` and `rejectedOrigins++`).
-  - Requires `upgrade: websocket`, `sec-websocket-version: 13`, and canonical 16-byte base64 `sec-websocket-key` (else `400`).
+  - `remoteAddress === '127.0.0.1'` (else `403` and `rejectedOrigins++`), no duplicate raw `Host` header field (else `400`), exact `host === '127.0.0.1:<port>'`, exact `origin === 'http://127.0.0.1:<port>'`, and `sec-fetch-site` absent or `'same-origin'` (else `403` and `rejectedOrigins++`).
+  - Requires `GET`, HTTP/1.1+, `Connection: upgrade`, `upgrade: websocket`, `sec-websocket-version: 13`, and canonical 16-byte base64 `sec-websocket-key` (else `400`); rejects with `503` when `activeSessions >= DEFAULT_MAX_SESSIONS` (`64`).
   - Drops port `0` and binary frames shorter than `6` bytes (`droppedPackets++`).
-  - `FrameReader` (RFC 6455) rejects unmasked client frames (`unmasked` closes socket), caps fragmented messages at `MAX_FRAGMENTS = 128`, and bounds both 64-bit extended lengths and fragmented reassembly at `MAX_DATAGRAM + 6` (`65513` bytes, `MAX_DATAGRAM = 65507`).
-  - Outbound backpressure drops datagrams when `socket.writableLength > 4 MiB` (`droppedPackets++`).
+  - `FrameReader` (RFC 6455) rejects unmasked client frames, non-zero RSV bits, reserved opcodes, fragmented/oversized control frames, and invalid close codes/non-UTF-8 close reasons; caps fragmented messages at `MAX_FRAGMENTS = 128`, bounds 64-bit lengths and reassembly at `MAX_DATAGRAM + 6` (`65513` bytes, `MAX_DATAGRAM = 65507`), and closes idle sessions with code `1000` after `DEFAULT_IDLE_TIMEOUT_MS` (`300000` ms).
+  - Outbound backpressure drops inbound UDP frames when `socket.writableLength > 4 MiB` or `writableLength + headLen + payloadLen > 4 MiB` (`droppedPackets++`).
+  - Outbound UDP queue caps (`MAX_INFLIGHT_UDP = 64`, `UDP_LOW_WATER = 32`, `MAX_PENDING_UDP = 4096`, `MAX_PENDING_UDP_BYTES = 4 MiB`): when `pendingUdp.length >= 4096` or `pendingUdpBytes + payload.length > 4 MiB`, the datagram is dropped (`droppedPackets++`), a warning is logged, and TCP reads are paused (`socket.pause()`) until `inFlightUdp + pendingUdp.length <= UDP_LOW_WATER`.
+  - Synthetic `SWG-ICMP/1 unreach`: on `ECONNREFUSED` from a connected peer or send error, emits a binary WS frame with header `0.0.0.0:0` and payload `SWG-ICMP/1 unreach <ip> <port>`, rate-limited per peer to `UNREACH_BURST = 2` per `UNREACH_COOLDOWN_MS = 250` ms (`unreachState` capped at `MAX_PEERS = 64`); dropped (`droppedPackets++`) if `writableLength` or `writableLength + frameLen > 4 MiB`.
   - Closes both UDP socket and WebSocket on close, error, or RFC 6455 Close frame.
 - **Metrics isolation (`/native/udp-stats.json`):** `readUdpStats()` returns a detached object of
   non-negative safe-integer counters only (`activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`,
@@ -296,7 +299,7 @@ literal `no_push`, while all development pushes target `fork` (`Akilleez-QA/swg-
 
 | Tool | Enforcement |
 | --- | --- |
-| `tools/flywheel-remotes.mjs` (`runGateRemotes`) | Inspects every effective push URL (`git remote get-url --push --all -- <name>`), resolving `pushInsteadOf`/`insteadOf` rewrites. Rejects multi-`pushurl` configs, unborn repos, detached `HEAD`, non-fork push targets, and missing `fork`. Returns only redacted classifications (`ok`, `targets`, `head`, `branch`). |
+| `tools/flywheel-remotes.mjs` (`runGateRemotes`) | Strips 28 redirect/exec/loader env vars (`GIT_REDIRECT_VARS`, incl. `LD_PRELOAD`, `LD_LIBRARY_PATH`, `GIT_SSH*`, `GIT_ASKPASS`), enforces `GIT_TIMEOUT_MS = 15_000`, inspects every effective push URL (`git remote get-url --push --all -- <name>`), and checks `pushInsteadOf`/`insteadOf` rewrites against all non-`fork` remotes (matching optional trailing dot/port and broad scheme-only/scp-like prefixes). Rejects multi-`pushurl` configs, unborn repos, detached `HEAD`, partial/corrupt metadata (`'invalid'`), non-fork push targets, and missing `fork`. Returns only redacted classifications (`ok`, `targets`, `head`, `branch`). |
 | `tools/flywheel-doctor.mjs` (`checkOriginRemote`, `checkForkRemote`) | Fails if `origin` is missing, has multiple push URLs, or is not strictly `no_push`; fails if `fork` does not match `Akilleez-QA/swg-web-client`. |
 | `tools/flywheel-ship.mjs` (`checkDestinations`) | Aborts before committing/rebasing **and** re-checks immediately before `git push fork` if `origin` (when present) is not strictly `['no_push']` or `fork` is not a single HTTPS URL for `Akilleez-QA/swg-web-client`. |
 | `tools/flywheel-summary.mjs` | Reports read-only `origin=no_push` vs. `origin=exposed` / `origin=unknown` status alongside recent flywheel history. |
