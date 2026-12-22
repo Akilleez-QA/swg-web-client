@@ -38,17 +38,21 @@ async function withTempDir(prefix, fn) {
   const root = mkdtempSync(join(tmpdir(), prefix));
   const cleanup = () => rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   const onSignal = signal => {
-    cleanup();
+    try { cleanup(); } catch {}
     process.exit(signal === 'SIGINT' ? 130 : 143);
   };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
+  let hasError = false;
   try {
     return await fn(root);
+  } catch (err) {
+    hasError = true;
+    throw err;
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
-    cleanup();
+    try { cleanup(); } catch (cleanupErr) { if (!hasError) throw cleanupErr; }
   }
 }
 

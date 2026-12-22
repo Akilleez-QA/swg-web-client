@@ -189,7 +189,7 @@ test('scene routes input through known cells, stops after lost input and applies
   assert.equal(events.at(-1).pose.speed,1.75);
 });
 
-test('negative server resync sequences are acknowledged for the controlled actor only',t=>{
+test('high-bit unsigned server resync sequences are acknowledged for the controlled actor only',t=>{
   let cb;
   const sent=[];
   const w=new World({character:actor,token:Buffer.of(1)},()=>{},()=>{});
@@ -203,7 +203,7 @@ test('negative server resync sequences are acknowledged for the controlled actor
   cb.receive(message('12'));
   assert.equal(sent.length,0);
   cb.receive(message(actor.id));
-  assert.deepEqual(sent,[teleportAck(actor.id,-3)]);
+  assert.deepEqual(sent,[teleportAck(actor.id,0xfffffffd)]);
 });
 
 test('room props distinguish missing COLOR0 from an authored identical color',()=>{

@@ -273,7 +273,9 @@ function createFixture(archiveBytes, existingRoot = null) {
 
     return { root, appDir, gameDir, tre, archiveFileBytes: tre.length };
   } catch (err) {
-    rmSync(root, { recursive: true, force: true });
+    if (!existingRoot) {
+      try { rmSync(root, { recursive: true, force: true }); } catch {}
+    }
     throw err;
   }
 }

@@ -418,6 +418,7 @@ export function checkOwnFiles(repoRoot) {
   }
   let source;
   let fd;
+  let hasError = false;
   try {
     fd = openSync(nativeAppPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const st = fstatSync(fd);
@@ -426,9 +427,10 @@ export function checkOwnFiles(repoRoot) {
     }
     source = readBoundedUtf8(fd);
   } catch {
+    hasError = true;
     return { ok: false, count: 0, present: 0, missing: [], invalid: [], detail: 'missing lib/native-app.js' };
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    if (fd !== undefined) { try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; } }
   }
   const entries = parseOwnEntries(source);
   if (!entries) {
@@ -536,6 +538,7 @@ export function checkForbiddenTokens(repoRoot) {
     }
     let text;
     let fd;
+    let hasError = false;
     try {
       fd = openSync(join(repoRoot, file), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       const st = fstatSync(fd);
@@ -545,10 +548,11 @@ export function checkForbiddenTokens(repoRoot) {
       }
       text = readBoundedUtf8(fd);
     } catch {
+      hasError = true;
       missing.push(file);
       continue;
     } finally {
-      if (fd !== undefined) closeSync(fd);
+      if (fd !== undefined) { try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; } }
     }
     for (const token of scanPatterns(text, patterns)) {
       violations.push({ file, token });

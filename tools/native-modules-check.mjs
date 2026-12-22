@@ -138,6 +138,7 @@ function escapesBase(baseDir, targetPath) {
 
 function readRegularBuffer(filePath, maxBytes = MAX_FILE_BYTES) {
   const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  let hasError = false;
   try {
     const st = fstatSync(fd, { bigint: true });
     if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${basename(filePath)}'`), { code: 'EISDIR' });
@@ -152,8 +153,11 @@ function readRegularBuffer(filePath, maxBytes = MAX_FILE_BYTES) {
     }
     if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
     return buf.subarray(0, total);
+  } catch (err) {
+    hasError = true;
+    throw err;
   } finally {
-    closeSync(fd);
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
   }
 }
 

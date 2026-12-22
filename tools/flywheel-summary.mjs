@@ -425,6 +425,7 @@ function main(argv = process.argv.slice(2)) {
     throw err;
   }
   let text;
+  let hasError = false;
   try {
     const st = fstatSync(fd);
     if (st.isDirectory()) {
@@ -459,8 +460,11 @@ function main(argv = process.argv.slice(2)) {
       }
       throw Error(`Invalid JSON on line ${badLine}: invalid UTF-8`);
     }
+  } catch (err) {
+    hasError = true;
+    throw err;
   } finally {
-    closeSync(fd);
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
   }
   const entries = parseHistory(text);
   const guard = checkOriginGuard(repoDir);
