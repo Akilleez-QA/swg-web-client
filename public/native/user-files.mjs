@@ -100,25 +100,18 @@ function normalizeMountpoint(mountpoint = USER_FILES_MOUNT) {
   return parts.length ? `/${parts.join('/')}` : USER_FILES_MOUNT;
 }
 
-/**
- * Strictly normalize a user-file path to a canonical relative path inside the
- * mountpoint (default `/swg`). Rejects traversal (`..`), backslashes, NUL bytes,
- * control characters, drive prefixes, and absolute paths outside the mountpoint.
- */
-export function normalizeUserFilePath(path, options = {}) {
+function normalizeUserFilePathWithMount(path, mount, lowerMountPrefix) {
   if (typeof path !== 'string' || !path || !path.trim()) return null;
   if (path.includes('\0') || path.includes('\\') || CONTROL_CHAR_RE.test(path)) return null;
   const trimmedStart = path.trimStart();
   if (DRIVE_PREFIX_RE.test(trimmedStart)) return null;
   if (trimmedStart.startsWith('/') && !path.startsWith('/')) return null;
 
-  const mount = normalizeMountpoint(options?.mountpoint);
   let raw = path;
 
   if (raw.startsWith('/')) {
     const lowerRaw = raw.toLowerCase();
-    const lowerMount = mount.toLowerCase();
-    if (!lowerRaw.startsWith(`${lowerMount}/`)) return null;
+    if (!lowerRaw.startsWith(lowerMountPrefix)) return null;
     raw = raw.slice(mount.length + 1);
   }
 
@@ -138,12 +131,22 @@ export function normalizeUserFilePath(path, options = {}) {
 }
 
 /**
+ * Strictly normalize a user-file path to a canonical relative path inside the
+ * mountpoint (default `/swg`). Rejects traversal (`..`), backslashes, NUL bytes,
+ * control characters, drive prefixes, and absolute paths outside the mountpoint.
+ */
+export function normalizeUserFilePath(path, options = {}) {
+  const mount = normalizeMountpoint(options?.mountpoint);
+  return normalizeUserFilePathWithMount(path, mount, `${mount.toLowerCase()}/`);
+}
+
+/**
  * Normalize a path and return its absolute path under the mountpoint (`/swg/...`).
  */
 export function toAbsoluteUserFilePath(path, options = {}) {
-  const rel = normalizeUserFilePath(path, options);
-  if (!rel) return null;
   const mount = normalizeMountpoint(options?.mountpoint);
+  const rel = normalizeUserFilePathWithMount(path, mount, `${mount.toLowerCase()}/`);
+  if (!rel) return null;
   return `${mount}/${rel}`;
 }
 
@@ -159,14 +162,7 @@ function getExtension(path) {
   return base.slice(dot + 1).toLowerCase();
 }
 
-/**
- * Categorize a client-written file under `/swg`.
- * Returns null if the path fails strict normalization/containment.
- */
-export function categorizeUserFile(path, options = {}) {
-  const rel = normalizeUserFilePath(path, options);
-  if (!rel) return null;
-
+function categorizeNormalizedPath(rel) {
   if (CHAT_LOG_RE.test(rel)) return 'chat_logs';
   if (CRASH_LOG_RE.test(rel)) return 'crash_logs';
   if (MAIL_RE.test(rel)) return 'mail';
@@ -176,13 +172,27 @@ export function categorizeUserFile(path, options = {}) {
   return 'other';
 }
 
-export function mimeTypeForUserFile(path, options = {}) {
-  const rel = normalizeUserFilePath(path, options);
-  if (!rel) return 'application/octet-stream';
+function mimeTypeForNormalizedPath(rel) {
   const ext = getExtension(rel);
   return Object.hasOwn(MIME_TYPES_BY_EXT, ext)
     ? MIME_TYPES_BY_EXT[ext]
     : 'application/octet-stream';
+}
+
+/**
+ * Categorize a client-written file under `/swg`.
+ * Returns null if the path fails strict normalization/containment.
+ */
+export function categorizeUserFile(path, options = {}) {
+  const rel = normalizeUserFilePath(path, options);
+  if (!rel) return null;
+  return categorizeNormalizedPath(rel);
+}
+
+export function mimeTypeForUserFile(path, options = {}) {
+  const rel = normalizeUserFilePath(path, options);
+  if (!rel) return 'application/octet-stream';
+  return mimeTypeForNormalizedPath(rel);
 }
 
 /**
@@ -262,15 +272,14 @@ export function toSafeBytes(data) {
   return null;
 }
 
-function normalizePrefix(prefix, options) {
+function normalizePrefixWithMount(prefix, mount, lowerMount, lowerMountPrefix) {
   if (prefix === undefined || prefix === null || prefix === '') return '';
   if (typeof prefix !== 'string') return null;
   if (prefix.includes('\0') || prefix.includes('\\') || CONTROL_CHAR_RE.test(prefix)) return null;
   const trimmed = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
   if (!trimmed) return null;
-  const mount = normalizeMountpoint(options?.mountpoint);
-  if (trimmed.toLowerCase() === mount.toLowerCase()) return '';
-  const rel = normalizeUserFilePath(trimmed, options);
+  if (trimmed.toLowerCase() === lowerMount) return '';
+  const rel = normalizeUserFilePathWithMount(trimmed, mount, lowerMountPrefix);
   if (!rel) return null;
   return prefix.endsWith('/') ? `${rel}/` : rel;
 }
@@ -289,8 +298,13 @@ export function listUserFiles(userFs, options = {}) {
     sortBy = 'path',
   } = options ?? {};
 
-  const normPrefix = normalizePrefix(prefix, { mountpoint });
+  const mount = normalizeMountpoint(mountpoint);
+  const lowerMount = mount.toLowerCase();
+  const lowerMountPrefix = `${lowerMount}/`;
+
+  const normPrefix = normalizePrefixWithMount(prefix, mount, lowerMount, lowerMountPrefix);
   if (normPrefix === null) return [];
+  const normPrefixLower = normPrefix ? normPrefix.toLowerCase() : '';
 
   const filterCat = category !== undefined && category !== 'all' ? category : null;
   if (filterCat !== null && !CATEGORY_SET.has(filterCat)) return [];
@@ -303,7 +317,7 @@ export function listUserFiles(userFs, options = {}) {
   }
   if (!Array.isArray(rawEntries)) return [];
 
-  const out = [];
+  const keyed = [];
   for (const raw of rawEntries) {
     let rawPath;
     let rawSize;
@@ -317,44 +331,52 @@ export function listUserFiles(userFs, options = {}) {
     } catch {
       continue;
     }
-    const rel = normalizeUserFilePath(rawPath, { mountpoint });
+    const rel = normalizeUserFilePathWithMount(rawPath, mount, lowerMountPrefix);
     if (!rel) continue;
 
-    if (normPrefix && !rel.toLowerCase().startsWith(normPrefix.toLowerCase())) continue;
+    let sortKey;
+    if (normPrefixLower) {
+      sortKey = rel.toLowerCase();
+      if (!sortKey.startsWith(normPrefixLower)) continue;
+    }
 
-    const cat = categorizeUserFile(rel, { mountpoint });
+    const cat = categorizeNormalizedPath(rel);
     if (filterCat !== null && cat !== filterCat) continue;
+
+    if (sortKey === undefined) sortKey = rel.toLowerCase();
 
     const size = Number.isFinite(rawSize) && rawSize >= 0 ? Math.floor(rawSize) : 0;
     const mtime = Number.isFinite(rawMtime) && rawMtime >= 0 ? rawMtime : 0;
-    const absolutePath = toAbsoluteUserFilePath(rel, { mountpoint });
+    const absolutePath = `${mount}/${rel}`;
     const filename = sanitizeDownloadName(rel) ?? 'file';
-    const mimeType = mimeTypeForUserFile(rel, { mountpoint });
+    const mimeType = mimeTypeForNormalizedPath(rel);
 
-    out.push(Object.freeze({
-      path: rel,
-      absolutePath,
-      filename,
-      category: cat,
-      size,
-      mtime,
-      mimeType,
-    }));
+    keyed.push({
+      sortKey,
+      entry: Object.freeze({
+        path: rel,
+        absolutePath,
+        filename,
+        category: cat,
+        size,
+        mtime,
+        mimeType,
+      }),
+    });
   }
 
-  out.sort((a, b) => {
-    if (sortBy === 'mtime') {
-      if (b.mtime !== a.mtime) return b.mtime - a.mtime;
-    } else if (sortBy === 'size') {
-      if (b.size !== a.size) return b.size - a.size;
-    }
-    const al = a.path.toLowerCase();
-    const bl = b.path.toLowerCase();
-    if (al < bl) return -1;
-    if (al > bl) return 1;
-    return 0;
-  });
+  if (sortBy === 'mtime') {
+    keyed.sort((a, b) => (b.entry.mtime - a.entry.mtime) || (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
+  } else if (sortBy === 'size') {
+    keyed.sort((a, b) => (b.entry.size - a.entry.size) || (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
+  } else {
+    keyed.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
+  }
 
+  const out = new Array(keyed.length);
+  for (let i = 0; i < keyed.length; i++) {
+    out[i] = keyed[i].entry;
+  }
   return out;
 }
 
@@ -455,6 +477,22 @@ function assertPositiveInt(value, name) {
   }
 }
 
+function createDecoder(encoding) {
+  if (typeof TextDecoder !== 'function') return null;
+  try {
+    return new TextDecoder(encoding, { fatal: false });
+  } catch {
+    return null;
+  }
+}
+
+// Stateless decoders (never invoked with { stream: true }).
+const TEXT_DECODERS = Object.freeze({
+  'utf-8': createDecoder('utf-8'),
+  'utf-16le': createDecoder('utf-16le'),
+  'utf-16be': createDecoder('utf-16be'),
+});
+
 /**
  * Produce a safe UTF-8 (or BOM-detected UTF-16) text preview with byte/char caps,
  * or a binary metadata preview for binary files.
@@ -472,9 +510,11 @@ export function previewUserFile(data, options = {}) {
 
   const rel = path ? normalizeUserFilePath(path, { mountpoint }) : null;
   const displayPath = rel ?? '';
-  const category = rel ? categorizeUserFile(rel, { mountpoint }) : null;
-  const mimeType = rel ? mimeTypeForUserFile(rel, { mountpoint }) : 'application/octet-stream';
+  const category = rel ? categorizeNormalizedPath(rel) : null;
   const ext = rel ? getExtension(rel) : '';
+  const mimeType = ext && Object.hasOwn(MIME_TYPES_BY_EXT, ext)
+    ? MIME_TYPES_BY_EXT[ext]
+    : 'application/octet-stream';
 
   const bytes = toSafeBytes(data);
   if (!bytes) {
@@ -498,15 +538,34 @@ export function previewUserFile(data, options = {}) {
   const totalBytes = bytes.byteLength;
   const byteTruncated = totalBytes > maxBytes;
   const slice = byteTruncated ? bytes.subarray(0, maxBytes) : bytes;
+  const isShared = typeof SharedArrayBuffer === 'function' && slice.buffer instanceof SharedArrayBuffer;
+  const isKnownBinary = ext ? BINARY_EXTENSIONS.has(ext) : false;
+
+  if (isKnownBinary) {
+    const headerSlice = slice.byteLength > 16 ? slice.subarray(0, 16) : slice;
+    const headerBytes = isShared ? new Uint8Array(headerSlice) : headerSlice;
+    return Object.freeze({
+      kind: 'binary',
+      path: displayPath,
+      category,
+      mimeType,
+      totalBytes,
+      inspectedBytes: slice.byteLength,
+      truncated: byteTruncated,
+      bom: null,
+      encoding: null,
+      text: '',
+      charCount: 0,
+      summary: `Binary file (${formatBytes(totalBytes)})`,
+      headerHex: toHexHeader(headerBytes, 16),
+    });
+  }
 
   // Copy if backed by a SharedArrayBuffer so TextDecoder works uniformly.
-  const work = (typeof SharedArrayBuffer === 'function' && slice.buffer instanceof SharedArrayBuffer)
-    ? new Uint8Array(slice)
-    : slice;
+  const work = isShared ? new Uint8Array(slice) : slice;
 
   const { bom, encoding, offset } = detectBom(work);
-  const isKnownBinary = ext ? BINARY_EXTENSIONS.has(ext) : false;
-  const isBinary = isKnownBinary || (bom !== 'utf-16le' && bom !== 'utf-16be' && looksBinaryBytes(work.subarray(offset)));
+  const isBinary = bom !== 'utf-16le' && bom !== 'utf-16be' && looksBinaryBytes(work.subarray(offset));
 
   if (isBinary) {
     return Object.freeze({
@@ -535,9 +594,10 @@ export function previewUserFile(data, options = {}) {
 
   let decoded;
   try {
-    decoded = new TextDecoder(encoding, { fatal: false }).decode(payload);
+    const decoder = TEXT_DECODERS[encoding] ?? TEXT_DECODERS['utf-8'];
+    decoded = (decoder ?? new TextDecoder(encoding, { fatal: false })).decode(payload);
   } catch {
-    decoded = new TextDecoder('utf-8', { fatal: false }).decode(payload);
+    decoded = (TEXT_DECODERS['utf-8'] ?? new TextDecoder('utf-8', { fatal: false })).decode(payload);
   }
 
   const charResult = truncateCharsSafely(decoded, maxChars);
@@ -851,14 +911,26 @@ export function createUserFilesView(options = {}) {
 
   let listListeners = [];
   const listButtonPaths = new Map();
+  const pathToButton = new Map();
+  let selectedButton = null;
   function clearListListeners() {
     listButtonPaths.clear();
+    pathToButton.clear();
+    selectedButton = null;
     while (listListeners.length) {
       const [target, type, handler] = listListeners.pop();
       try {
         target.removeEventListener?.(type, handler);
       } catch {}
     }
+  }
+
+  function syncSelectedButton() {
+    const nextButton = selectedPath ? (pathToButton.get(selectedPath) ?? null) : null;
+    if (selectedButton === nextButton) return;
+    if (selectedButton) setAttr(selectedButton, 'aria-current', 'false');
+    if (nextButton) setAttr(nextButton, 'aria-current', 'true');
+    selectedButton = nextButton;
   }
 
   function renderCategoryButtons() {
@@ -918,10 +990,14 @@ export function createUserFilesView(options = {}) {
       const li = doc.createElement('li');
       const btn = doc.createElement('button');
       btn.type = 'button';
-      btn.textContent = `${entry.path} (${formatBytes(entry.size)})`;
-      setAttr(btn, 'aria-current', entry.path === selectedPath ? 'true' : 'false');
-      setAttr(btn, 'aria-label', `${entry.path}, ${USER_FILE_CATEGORY_LABELS[entry.category]}, ${formatBytes(entry.size)}`);
+      const sizeText = formatBytes(entry.size);
+      btn.textContent = `${entry.path} (${sizeText})`;
+      const isSelected = selectedButton === null && entry.path === selectedPath;
+      setAttr(btn, 'aria-current', isSelected ? 'true' : 'false');
+      setAttr(btn, 'aria-label', `${entry.path}, ${USER_FILE_CATEGORY_LABELS[entry.category]}, ${sizeText}`);
       listButtonPaths.set(btn, entry.path);
+      if (!pathToButton.has(entry.path)) pathToButton.set(entry.path, btn);
+      if (isSelected) selectedButton = btn;
       if (entry.path === focusedPath) refocusBtn = btn;
       const onClick = () => selectFile(entry.path);
       if (typeof btn.addEventListener === 'function') {
@@ -951,8 +1027,8 @@ export function createUserFilesView(options = {}) {
     return preview ?? Object.freeze({
       kind: 'unavailable',
       path: rel,
-      category: categorizeUserFile(rel, { mountpoint }),
-      mimeType: mimeTypeForUserFile(rel, { mountpoint }),
+      category: categorizeNormalizedPath(rel),
+      mimeType: mimeTypeForNormalizedPath(rel),
       totalBytes: 0,
       inspectedBytes: 0,
       truncated: false,
@@ -1000,7 +1076,7 @@ export function createUserFilesView(options = {}) {
     const preview = readPreviewOrUnavailable(rel);
     selectedPath = rel;
     currentPreview = preview;
-    renderList();
+    syncSelectedButton();
     renderPreview();
     onSelect?.(currentPreview);
     return currentPreview;

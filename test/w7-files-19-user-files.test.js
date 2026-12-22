@@ -627,3 +627,211 @@ test('W10c-2: mountpoint control chars, aligned invisible format chars, and trim
   assert.equal(normalizeUserFilePath(' /etc/passwd'), null);
   assert.equal(normalizeUserFilePath(' /swg/notes.txt'), null);
 });
+
+test('perf: createUserFilesView selectFile updates aria-current in O(1) without rebuilding list DOM and preserves focus/a11y', () => {
+  const dom = makeFakeDom();
+  const container = makeFakeElement('div');
+  let focusedEl = null;
+  const origCreate = dom.doc.createElement.bind(dom.doc);
+  dom.doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    el.focus = () => { focusedEl = el; };
+    return el;
+  };
+  Object.defineProperty(dom.doc, 'activeElement', {
+    get: () => focusedEl,
+    configurable: true,
+  });
+
+  const { userFs } = makeFakeUserFs([
+    ['profiles/u/g/1_chatlog.txt', 'chat one'],
+    ['crash.log', 'crash one'],
+    ['screenshots/shot.bmp', new Uint8Array([0x42, 0x4d, 0x01, 0x02])],
+    ['options.cfg', 'fov=60'],
+  ]);
+
+  const view = createUserFilesView({
+    userFs,
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+    container,
+    revokeDelayMs: 0,
+  });
+
+  const list = view.element.queryAll((el) => el.tagName === 'UL')[0];
+  const previewMeta = view.element.queryAll((el) => el.className === 'swg-user-files-preview-meta')[0];
+  const previewPre = view.element.queryAll((el) => el.tagName === 'PRE')[0];
+  assert.equal(previewMeta.getAttribute('aria-live'), 'polite');
+  assert.equal(previewPre.getAttribute('tabindex'), '0');
+  assert.equal(previewPre.getAttribute('role'), 'region');
+
+  const initialButtons = list.queryAll((el) => el.tagName === 'BUTTON');
+  assert.equal(initialButtons.length, 4);
+  const createdBeforeSelect = dom.created.length;
+
+  // Non-bubbling click selects in O(1): zero new DOM nodes, same button identity, aria-current count === 1.
+  initialButtons[0].focus();
+  initialButtons[0].click();
+  assert.equal(dom.created.length, createdBeforeSelect);
+  assert.deepEqual(list.queryAll((el) => el.tagName === 'BUTTON'), initialButtons);
+  assert.equal(initialButtons[0].getAttribute('aria-current'), 'true');
+  assert.equal(initialButtons.filter((b) => b.getAttribute('aria-current') === 'true').length, 1);
+  assert.equal(focusedEl, initialButtons[0]);
+
+  // Switch selection via click on second button: previous cleared, new set, zero DOM recreations.
+  initialButtons[2].focus();
+  initialButtons[2].click();
+  assert.equal(dom.created.length, createdBeforeSelect);
+  assert.equal(initialButtons[0].getAttribute('aria-current'), 'false');
+  assert.equal(initialButtons[2].getAttribute('aria-current'), 'true');
+  assert.equal(initialButtons.filter((b) => b.getAttribute('aria-current') === 'true').length, 1);
+  assert.ok(initialButtons.every((b) => b.listenerCount('click') === 1));
+
+  // Selecting an entry not visible under active category clears previous aria-current cleanly.
+  view.setCategory('chat_logs');
+  const chatButtons = list.queryAll((el) => el.tagName === 'BUTTON');
+  assert.equal(chatButtons.length, 1);
+  chatButtons[0].click();
+  assert.equal(chatButtons[0].getAttribute('aria-current'), 'true');
+  const createdBeforeHiddenSelect = dom.created.length;
+  view.selectFile('options.cfg');
+  assert.equal(dom.created.length, createdBeforeHiddenSelect);
+  assert.equal(chatButtons[0].getAttribute('aria-current'), 'false');
+  assert.equal(list.queryAll((el) => el.tagName === 'BUTTON' && el.getAttribute('aria-current') === 'true').length, 0);
+
+  // Switching back to "all" restores aria-current on the selected item, and refresh() restores focus (d3b1d3a3).
+  view.setCategory('all');
+  const restoredButtons = list.queryAll((el) => el.tagName === 'BUTTON');
+  const selectedBtn = restoredButtons.find((b) => b.getAttribute('aria-current') === 'true');
+  assert.ok(selectedBtn);
+  assert.match(selectedBtn.textContent, /^options\.cfg \(/);
+  selectedBtn.focus();
+  view.refresh();
+  const afterRefreshButtons = list.queryAll((el) => el.tagName === 'BUTTON');
+  const refocused = afterRefreshButtons.find((b) => b === focusedEl);
+  assert.ok(refocused);
+  assert.match(refocused.textContent, /^options\.cfg \(/);
+  assert.equal(refocused.getAttribute('aria-current'), 'true');
+
+  view.destroy();
+  assert.ok(dom.created.every((el) => el.listenerCount() === 0));
+
+  // Duplicate normalized paths from userFs.list() still enforce aria-current="true" count <= 1.
+  const dupDom = makeFakeDom();
+  const dupFs = {
+    list: () => [
+      { path: 'notes.txt', size: 1, mtime: 10 },
+      { path: '/swg/notes.txt', size: 2, mtime: 20 },
+      { path: 'other.txt', size: 3, mtime: 30 },
+    ],
+    readFile: () => new TextEncoder().encode('ok'),
+  };
+  const dupView = createUserFilesView({
+    userFs: dupFs,
+    document: dupDom.doc,
+    url: dupDom.url,
+    Blob: dupDom.Blob,
+  });
+  const dupList = dupView.element.queryAll((el) => el.tagName === 'UL')[0];
+  dupView.selectFile('notes.txt');
+  assert.equal(dupList.queryAll((el) => el.tagName === 'BUTTON' && el.getAttribute('aria-current') === 'true').length, 1);
+  dupView.selectFile('other.txt');
+  assert.equal(dupList.queryAll((el) => el.tagName === 'BUTTON' && el.getAttribute('aria-current') === 'true').length, 1);
+  dupView.refresh();
+  assert.equal(dupList.queryAll((el) => el.tagName === 'BUTTON' && el.getAttribute('aria-current') === 'true').length, 1);
+  dupView.destroy();
+});
+
+test('perf: listUserFiles single-pass hoisting and Schwartzian sort preserve exact frozen shape and ordering', () => {
+  const userFs = {
+    list: () => [
+      { path: '/ALTMOUNT/profiles/B_note.txt', size: 20, mtime: 100 },
+      { path: 'profiles/a_note.txt', size: 20, mtime: 100 },
+      { path: '/AltMount/profiles/c_note.txt', size: 50, mtime: 200 },
+      { path: '/other/escape.txt', size: 10, mtime: 999 },
+      { path: 'screenshots/z.bmp', size: 5, mtime: 50 },
+    ],
+  };
+
+  const byPath = listUserFiles(userFs, { mountpoint: '/AltMount', prefix: '/altmount/profiles/', sortBy: 'path' });
+  assert.deepEqual(byPath.map((e) => e.path), [
+    'profiles/a_note.txt',
+    'profiles/B_note.txt',
+    'profiles/c_note.txt',
+  ]);
+  for (const entry of byPath) {
+    assert.equal(Object.isFrozen(entry), true);
+    assert.deepEqual(Object.keys(entry), [
+      'path',
+      'absolutePath',
+      'filename',
+      'category',
+      'size',
+      'mtime',
+      'mimeType',
+    ]);
+    assert.equal(entry.absolutePath, `/AltMount/${entry.path}`);
+  }
+
+  const bySize = listUserFiles(userFs, { mountpoint: '/AltMount', sortBy: 'size' });
+  assert.deepEqual(bySize.map((e) => e.path), [
+    'profiles/c_note.txt',
+    'profiles/a_note.txt',
+    'profiles/B_note.txt',
+    'screenshots/z.bmp',
+  ]);
+
+  const byMtime = listUserFiles(userFs, { mountpoint: '/AltMount', sortBy: 'mtime' });
+  assert.deepEqual(byMtime.map((e) => e.path), [
+    'profiles/c_note.txt',
+    'profiles/a_note.txt',
+    'profiles/B_note.txt',
+    'screenshots/z.bmp',
+  ]);
+});
+
+test('perf: previewUserFile uses 16-byte SAB header fast path for known binary and reuses stateless TextDecoders', () => {
+  // Known binary backed by SharedArrayBuffer > 64 KiB
+  const sab = new SharedArrayBuffer(128 * 1024);
+  const sabView = new Uint8Array(sab);
+  for (let i = 0; i < 16; i++) sabView[i] = i;
+  sabView.fill(0xaa, 16);
+
+  const binFull = previewUserFile(sabView, { path: 'screenshots/big.tga' });
+  assert.equal(binFull.kind, 'binary');
+  assert.equal(binFull.totalBytes, 128 * 1024);
+  assert.equal(binFull.inspectedBytes, 64 * 1024);
+  assert.equal(binFull.truncated, true);
+  assert.equal(binFull.bom, null);
+  assert.equal(binFull.encoding, null);
+  assert.equal(binFull.headerHex, '00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f');
+
+  const binSmallCap = previewUserFile(sabView, { path: 'screenshots/big.tga', maxBytes: 4 });
+  assert.equal(binSmallCap.kind, 'binary');
+  assert.equal(binSmallCap.inspectedBytes, 4);
+  assert.equal(binSmallCap.truncated, true);
+  assert.equal(binSmallCap.headerHex, '00 01 02 03');
+
+  // Reused module-scoped TextDecoders: zero per-call instantiations and stateless across error/BOM sequences.
+  const OrigTextDecoder = globalThis.TextDecoder;
+  let constructed = 0;
+  globalThis.TextDecoder = class SpyTextDecoder extends OrigTextDecoder {
+    constructor(...args) {
+      constructed++;
+      super(...args);
+    }
+  };
+  try {
+    // Interleave broken sequences with clean UTF-8, UTF-16LE, and UTF-16BE inputs.
+    assert.equal(previewUserFile(new Uint8Array([0xf0, 0x9f]), { path: 'bad.txt' }).text, '\ufffd');
+    assert.equal(previewUserFile(new Uint8Array([0xef, 0xbb, 0xbf, 0x4f, 0x4b]), { path: 'ok.txt' }).text, 'OK');
+    assert.equal(previewUserFile(new Uint8Array([0xff, 0xfe, 0x00, 0xd8]), { path: 'le_bad.txt' }).text, '\ufffd');
+    assert.equal(previewUserFile(new Uint8Array([0xff, 0xfe, 0x48, 0x00, 0x69, 0x00]), { path: 'le_ok.txt' }).text, 'Hi');
+    assert.equal(previewUserFile(new Uint8Array([0xfe, 0xff, 0xd8, 0x00]), { path: 'be_bad.txt' }).text, '\ufffd');
+    assert.equal(previewUserFile(new Uint8Array([0xfe, 0xff, 0x00, 0x4f, 0x00, 0x4b]), { path: 'be_ok.txt' }).text, 'OK');
+    assert.equal(constructed, 0, 'previewUserFile must reuse module-scoped TextDecoders without per-call allocation');
+  } finally {
+    globalThis.TextDecoder = OrigTextDecoder;
+  }
+});
