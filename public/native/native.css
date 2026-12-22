@@ -28,43 +28,70 @@ body { display: flex; flex-direction: column; }
 #status { margin: 0; flex: none; max-height: 100%; line-height: 2em; padding: 0 max(.5em, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(.5em, env(safe-area-inset-left, 0px)); overflow: auto; overflow-wrap: anywhere; }
 #status.error { color: #f88; border-inline-start: 4px solid #f88; }
 
-#graphics {
-  box-sizing: border-box; width: min(33rem, 94vw);
+#graphics, #files {
+  box-sizing: border-box;
   padding: max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-top, 0px)) max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-right, 0px)) max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-bottom, 0px)) max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-left, 0px));
   max-height: 94vh; max-height: 94dvh; overflow: auto; overscroll-behavior: contain;
   color: #f5f5ef; background: #101c27; border: 1px solid #5d7387;
   border-radius: 1rem; box-shadow: 0 1rem 4rem #0008; color-scheme: dark;
 }
-#graphics::backdrop { background: radial-gradient(ellipse at top, #182f43, #070d14 80%); }
-#graphics .eyebrow { color: #f6c678; margin: 0 0 1rem; text-transform: uppercase; letter-spacing: .16em; font-size: .75rem; }
-#graphics h1 { margin: 0; font-size: 1.8rem; font-weight: 550; }
-#graphics-note, #graphics span { color: #c1cedb; line-height: 1.55; }
-#graphics button {
-  display: block; width: 100%; text-align: left; margin-top: .8rem; padding: 1rem;
+#graphics { width: min(33rem, 94vw); }
+#files { width: min(44rem, 94vw); }
+#graphics::backdrop, #files::backdrop { background: radial-gradient(ellipse at top, #182f43, #070d14 80%); }
+#graphics .eyebrow, #files .eyebrow { color: #f6c678; margin: 0 0 1rem; text-transform: uppercase; letter-spacing: .16em; font-size: .75rem; }
+#graphics h1, #files h1 { margin: 0; font-size: 1.8rem; font-weight: 550; }
+#graphics-note, #graphics span, #files-note { color: #c1cedb; line-height: 1.55; }
+#graphics button, #files button {
   border: 1px solid #5d7387; border-radius: .6rem; font: inherit;
   background: #182836; color: inherit; cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
+#graphics button { display: block; width: 100%; text-align: left; margin-top: .8rem; padding: 1rem; }
 #graphics button strong { display: block; margin-bottom: .35rem; font-size: 1.06rem; }
-@media (hover: hover) {
-  #graphics button:enabled:hover { background: #253643; border-color: #f6c678; }
+#files > button { display: block; width: 100%; margin-top: .8rem; padding: .75rem 1rem; text-align: center; }
+#files label { display: block; margin-top: 1rem; color: #f5f5ef; font-weight: 550; }
+#profile-import-input { display: block; width: 100%; box-sizing: border-box; margin-top: .4rem; font: inherit; color: #c1cedb; }
+.swg-user-files { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid #5d7387; }
+.swg-user-files-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.swg-user-files-header h2 { margin: 0; font-size: 1.15rem; font-weight: 550; }
+.swg-user-files-header button, .swg-user-files-preview button { padding: .4rem .75rem; }
+.swg-user-files-categories { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .75rem; }
+.swg-user-files-categories button { padding: .35rem .65rem; font-size: .85rem; }
+.swg-user-files-categories button[aria-pressed="true"], .swg-user-files-list button[aria-current="true"] { background: #2c4050; border-color: #f6c678; }
+.swg-user-files-categories button[aria-pressed="true"] { color: #f6c678; }
+.swg-user-files-status { margin: .65rem 0 .4rem; font-size: .85rem; color: #c1cedb; }
+.swg-user-files-list { list-style: none; margin: 0; padding: 0; max-height: 12rem; overflow: auto; display: flex; flex-direction: column; gap: .35rem; }
+.swg-user-files-list button { display: block; width: 100%; text-align: left; padding: .5rem .75rem; font-size: .9rem; overflow-wrap: anywhere; }
+.swg-user-files-preview { margin-top: .75rem; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .5rem; }
+.swg-user-files-preview-meta { margin: 0; font-size: .85rem; color: #c1cedb; overflow-wrap: anywhere; }
+.swg-user-files-preview-content {
+  grid-column: 1 / -1; margin: 0; padding: .75rem; max-height: 14rem; overflow: auto;
+  border: 1px solid #5d7387; border-radius: .6rem; background: #070d14;
+  font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-#graphics button:enabled:active { background: #2c4050; border-color: #f6c678; }
-#graphics button:focus-visible { outline: 2px solid #f6c678; outline-offset: 2px; }
-#graphics button:disabled { opacity: .65; cursor: default; }
+.swg-user-files-preview-content:empty { display: none; }
+@media (hover: hover) {
+  #graphics button:enabled:hover, #files button:enabled:hover { background: #253643; border-color: #f6c678; }
+}
+#graphics button:enabled:active, #files button:enabled:active { background: #2c4050; border-color: #f6c678; }
+#graphics button:focus-visible, #files button:focus-visible, #profile-import-input:focus-visible { outline: 2px solid #f6c678; outline-offset: 2px; }
+#graphics button:disabled, #files button:disabled, #profile-import-input:disabled { opacity: .65; cursor: default; }
 @media (max-height: 580px) {
-  #graphics { padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px)); }
-  #graphics .eyebrow { margin-bottom: .5rem; }
-  #graphics h1 { font-size: 1.35rem; }
+  #graphics, #files { padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px)); }
+  #graphics .eyebrow, #files .eyebrow { margin-bottom: .5rem; }
+  #graphics h1, #files h1 { font-size: 1.35rem; }
   #graphics button { padding: .7rem; margin-top: .6rem; }
+  #files > button { padding: .55rem .8rem; margin-top: .6rem; }
+  .swg-user-files-list, .swg-user-files-preview-content { max-height: 9rem; }
 }
 @media (forced-colors: active) {
-  #canvas:focus-visible, #graphics button:focus-visible { outline-color: Highlight; }
+  #canvas:focus-visible, #graphics button:focus-visible, #files button:focus-visible, #profile-import-input:focus-visible { outline-color: Highlight; }
   #status.error { border-inline-start: 4px double CanvasText; }
-  #graphics button:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+  #graphics button:disabled, #files button:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+  .swg-user-files-categories button[aria-pressed="true"], .swg-user-files-list button[aria-current="true"] { border-color: Highlight; }
 }
 @media (forced-colors: active) and (hover: hover) {
-  #graphics button:enabled:hover { border-color: Highlight; }
+  #graphics button:enabled:hover, #files button:enabled:hover { border-color: Highlight; }
 }
 /* PERF-REC (?perf=1): frame stats button and summary. */
 #perf-open { position: fixed; right: .5rem; bottom: .5rem; font: 12px system-ui, sans-serif; opacity: .6; padding: .2rem .5rem; }
