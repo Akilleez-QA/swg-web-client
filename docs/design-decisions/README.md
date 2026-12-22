@@ -4,7 +4,7 @@ A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 a
 
 **On this page:** [Summary](#summary) · [Why things were done this way](#why-things-were-done-this-way) · [What to modernise first](#what-to-modernise-first) · [What must not change](#what-must-not-change) · [Decisions for Akilleez](#decisions-for-akilleez) · [Everything that no longer makes sense](#everything-that-no-longer-makes-sense) · [What was not covered](#what-was-not-covered) · [How to read the full record](#how-to-read-the-full-record)
 
-**Latest:** [corrections, numbers and findings from each round](updates.md)
+**Latest:** [corrections, numbers and findings from each round](updates.md) · [Design guide for the HD look, first draft](design-guide.md)
 
 **Full record:** [Feel and preservation baseline](feel-and-preservation.md) · [World: terrain, plants, objects, space](world.md) · [Materials, shaders and render passes](materials-and-rendering.md) · [Engine core, threads and simulation](engine-core.md) · [Loading, files and memory](loading-and-memory.md) · [Interface, sound, effects and input](interface-sound-input.md) · [Browser port, network and movement](browser-port-and-network.md)
 

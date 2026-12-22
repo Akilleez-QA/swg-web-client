@@ -29,6 +29,9 @@ The picture must look at least as good as the original, and better still counts.
 ### New findings
 
 - **Two looks in one client.** The "Next-Gen Preset" list in the game's menu shows and saves a choice, but has no effect on the picture in the browser. The choice between the original and the HD edition is made before the game starts. [UIFX-156](interface-sound-input.md#uifx-156)
+- **Design guide, first draft.** The [design guide](design-guide.md) gives the rules, values and steps for building a missing window or effect in the HD look, and the smallest set of changes for a switch while playing. It comes from reading files, not from a running game.
+- **The HD look has no interface art of its own.** None of its 28 archives holds a layout, a font or an interface picture. HD windows are the classic ones at twice the size, so letters look soft at 4K. [UIFX-16](interface-sound-input.md#uifx-16)
+- **Interface scale at 1080p.** At the HD scale of 2.0, 39 of 164 resizable pages open larger than a 1920 x 1080 screen. [UIFX-154](interface-sound-input.md#uifx-154)
 - **Ground borders.** The original developers wrote a softer blend between ground types and left it switched off because it needed more blending. [GEO-143](world.md#geo-143)
 - **Animations.** Every second stored joint rotation is dropped when an animation loads. [GEO-159](world.md#geo-159)
 - **Identical objects.** On Rori, 747 solid plant and object draws per frame use only 18 combinations of model and material. Grouping neighbours would need about 80 draws, or 18 if they were sorted (estimates). [GEO-80](world.md#geo-80), [PORT-44](browser-port-and-network.md#port-44)
@@ -74,4 +77,3 @@ Each row includes the rows above it. The savings overlap, so treat the later row
 
 - Measuring each difference between the test browser and desktop Chrome, starting with the graphics path.
 - An opt-in frame recorder for normal play that stays on the player's own computer.
-- A design guide for the HD look, so that missing windows and effects can be built to match.
