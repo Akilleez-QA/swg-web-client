@@ -1,6 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
-powershell.exe -NoProfile -File "%~dp0WebClient.ps1"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File "%~dp0WebClient.ps1"
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" pause
 exit /b %RESULT%

@@ -1,11 +1,20 @@
 @echo off
 setlocal DisableDelayedExpansion
+set "NoDefaultCurrentDirectoryInExePath=1"
 pushd "%~dp0" || exit /b 1
+set "NODE_EXE="
 if exist "runtime\node.exe" (
-    "runtime\node.exe" "tools\hd-library.mjs" --menu
+    set "NODE_EXE=%~dp0runtime\node.exe"
 ) else (
-    node.exe "tools\hd-library.mjs" --menu
+    for /f "delims=" %%I in ('"%SystemRoot%\System32\where.exe" node.exe 2^>nul') do if not defined NODE_EXE set "NODE_EXE=%%I"
 )
+if not defined NODE_EXE (
+    echo Could not find node.exe on PATH.
+    popd
+    pause
+    exit /b 1
+)
+"%NODE_EXE%" "tools\hd-library.mjs" --menu
 set "RESULT=%ERRORLEVEL%"
 popd
 pause

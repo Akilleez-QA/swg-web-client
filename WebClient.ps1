@@ -12,7 +12,18 @@ $url = "http://127.0.0.1:$port/"
 $node = Join-Path $PSScriptRoot 'runtime\node.exe'
 $portable = Test-Path -LiteralPath $node -PathType Leaf
 if (-not $portable) {
-    $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $nodeCmd = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $nodeCmd -or [string]::IsNullOrWhiteSpace($nodeCmd.Source)) {
+        throw 'node.exe was not found on PATH.'
+    }
+    $node = $nodeCmd.Source
+}
+if (-not (Test-Path -LiteralPath $node -PathType Leaf)) {
+    throw "Missing node.exe at $node"
+}
+$nodeItem = Get-Item -LiteralPath $node -Force
+if (($nodeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "Refusing reparse-point node.exe at $node"
 }
 $commandLine = '"' + $node + '" "' + $entry + '"'
 $ours = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'node.exe'" |
@@ -37,7 +48,16 @@ if ($ChooseFolder -or $ClientPath) {
     $configure = Join-Path $PSScriptRoot 'lib\game-files.js'
     if ($ClientPath) {
         if (-not (Test-Path -LiteralPath $ClientPath -PathType Container)) { throw 'ClientPath must be an existing directory.' }
-        & $node $configure (Get-Item -LiteralPath $ClientPath).FullName
+        $clientItem = Get-Item -LiteralPath $ClientPath -Force
+        if (($clientItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'ClientPath must not be a symlink or junction.'
+        }
+        $resolvedClientPath = [IO.Path]::GetFullPath($clientItem.FullName)
+        $driveRoot = [IO.Path]::GetPathRoot($resolvedClientPath)
+        if ($resolvedClientPath.Length -gt $driveRoot.Length) {
+            $resolvedClientPath = $resolvedClientPath.TrimEnd('\', '/')
+        }
+        & $node $configure $resolvedClientPath
     } else { & $node $configure }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($ChooseFolder) { return }

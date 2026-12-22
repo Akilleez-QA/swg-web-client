@@ -44,7 +44,7 @@ test('F5-749: PackageClient.ps1 and Windows launchers cover opfs-import.mjs with
   const folderLoop = /foreach\s*\(\s*\$folder\s+in\s+([^)]+)\)/.exec(ps1);
   assert.ok(folderLoop, 'expected folder enumeration loop in host/PackageClient.ps1');
   assert.ok(folderLoop[1].includes("'public/native'"), 'PackageClient.ps1 must package public/native');
-  assert.match(ps1, /\$item\.Extension\s+-in\s+[^\n]*'\.mjs'/, 'PackageClient.ps1 must include .mjs files');
+  assert.match(ps1, /\$item\.Extension\s+-c?in\s+[^\n]*'\.mjs'/, 'PackageClient.ps1 must include .mjs files');
   assert.ok(existsSync(join(REPO_ROOT, 'public/native/opfs-import.mjs')));
 
   for (const rel of WINDOWS_LAUNCHERS) {

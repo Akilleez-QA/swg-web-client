@@ -13,7 +13,7 @@ Source of truth: [server.js](../server.js), [native-app.js](../lib/native-app.js
 | `/native`, `/native/*` | `--native-app <dir>` or `SWG_NATIVE_APP`, and **not** `--preview-only` | Standard gateway `404` JSON `{ "error": "missing" }` without COOP/COEP headers |
 | `/udp` WebSocket relay | Always attached unless `--preview-only` | Upgrade not handled by `attachUdpRelay` |
 | Coverage capture | `--native-coverage <watch.json>` (requires native app, not `--preview-only`) | Off; adds **no** HTTP or WebSocket fields |
-| Artwork feed | `SWG_NATIVE_ARTWORK_URL` (requires native app, HD Memory64 launch, matching `X-SWG-Boot`) | Local staged updates only; `X-SWG-Artwork` / `X-SWG-Artwork-Count` headers emitted only when `update.count > 0` |
+| Artwork feed | `SWG_NATIVE_ARTWORK_URL` (requires native app, HD Memory64 launch, matching `X-SWG-Boot`) | Local staged updates only; `X-SWG-Artwork` / `X-SWG-Artwork-Count` headers emitted when `feed \|\| update.count` |
 
 The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `config.webPort`). `SWG_NATIVE_PRESENT` selects `draw` (default) or `canvas`; any other value throws at startup.
 

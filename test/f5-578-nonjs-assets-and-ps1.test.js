@@ -47,11 +47,11 @@ test('host/PackageClient.ps1 packages lib/terrain, public/native, and .mjs files
   for (const required of ["'lib'", "'lib/terrain'", "'public'", "'public/native'"]) {
     assert.ok(folderMatch[1].includes(required), `PackageClient.ps1 missing folder ${required}`);
   }
-  assert.match(src, /\$item\.Extension\s+-in\s+[^\n]*'\.mjs'/);
-  assert.match(src, /\$item\.Extension\s+-in\s+[^\n]*'\.js'/);
-  assert.match(src, /\$item\.Extension\s+-in\s+[^\n]*'\.css'/);
-  assert.match(src, /\$item\.Extension\s+-in\s+[^\n]*'\.html'/);
-  assert.match(src, /\$item\.Extension\s+-in\s+[^\n]*'\.svg'/);
+  assert.match(src, /\$item\.Extension\s+-c?in\s+[^\n]*'\.mjs'/);
+  assert.match(src, /\$item\.Extension\s+-c?in\s+[^\n]*'\.js'/);
+  assert.match(src, /\$item\.Extension\s+-c?in\s+[^\n]*'\.css'/);
+  assert.match(src, /\$item\.Extension\s+-c?in\s+[^\n]*'\.html'/);
+  assert.match(src, /\$item\.Extension\s+-c?in\s+[^\n]*'\.svg'/);
   assert.doesNotMatch(src, /\bInvoke-Expression\b|\biex\b/i);
 
   // Confirm all static subdir imports from top-level server/lib/public files are covered.
