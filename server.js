@@ -239,9 +239,14 @@ function compileExplicitAllow(normalizedList) {
   };
 }
 
-function makeServerChoiceChecker(normalizedList, defaultHost) {
+// picked: the player chose this server on our own page (same origin, page token), so it may be on their computer or home
+// network, as with the native client. Only that one address opens. An operator's SWG_UDP_ALLOW still limits it.
+// A public name that points at such an address stays refused: its owner, not the player, chose where it leads.
+const LOCAL_NAME = /^(?:[a-z0-9-]+|(?:[a-z0-9-]+\.)+(?:localhost|local|lan|home|internal|home\.arpa))\.?$/i;
+const pickedLocally = host => parseStrictIpv4IntLocal(host) >= 0 || LOCAL_NAME.test(host);
+function makeServerChoiceChecker(normalizedList) {
   const inAllowList = compileExplicitAllow(normalizedList);
-  return (ip, { allowDefault = false } = {}) => {
+  return (ip, { picked = false } = {}) => {
     const kind = classifyIpv4Local(ip);
     if (kind === 'invalid') return { ok: false, reason: 'invalid', message: 'Invalid IPv4 address.' };
     if (kind === 'reserved' || kind === 'link-local' || kind === 'multicast' || kind === 'broadcast') {
@@ -254,8 +259,8 @@ function makeServerChoiceChecker(normalizedList, defaultHost) {
       return { ok: true, reason: 'allow-list' };
     }
     if (kind === 'public') return { ok: true, reason: 'public' };
-    if (allowDefault && defaultHost && ip === defaultHost) return { ok: true, reason: 'default' };
-    return { ok: false, reason: kind, message: `Refused ${kind} address (${ip}). Set SWG_UDP_ALLOW to allow ${kind} servers.` };
+    if (picked) return { ok: true, reason: kind };
+    return { ok: false, reason: kind, message: `Refused ${kind} address (${ip}). If this is your own server, enter ${ip} as the address.` };
   };
 }
 
@@ -446,7 +451,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   const manual = defaults.host === '' && defaults.port === '' && defaults.gamePort == null;
   if (!manual && (!validHost(defaults.host) || !validPort(defaults.port) ||
       (defaults.gamePort != null && !validPort(defaults.gamePort)))) throw new Error('Invalid SWG login target.');
-  const checkServerIp = makeServerChoiceChecker(udpAllowList, manual ? '' : defaults.host);
+  const checkServerIp = makeServerChoiceChecker(udpAllowList);
   const selectTokens = new Map();
   let selectedServer = null;
   let lastBlocked = null;
@@ -502,7 +507,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   const effectiveRelayAllow = ip => {
     if (!selectedServer) return baseRelayPolicy(ip);
     if (ip === selectedServer.ip) {
-      return checkServerIp(ip, { allowDefault: Boolean(defaults.host && selectedServer.host === defaults.host) }).ok;
+      return checkServerIp(ip, { picked: true }).ok;
     }
     if (ip === selectedServer.connectionIp) {
       return checkServerIp(ip).ok;
@@ -778,7 +783,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             Object.keys(rawTarget).length === 2 && Object.hasOwn(rawTarget, 'host') && Object.hasOwn(rawTarget, 'port') &&
             typeof rawTarget.host === 'string' && validPort(rawTarget.port) &&
             parseStrictIpv4IntLocal(rawTarget.host) >= 0) {
-          const directVerdict = checkServerIp(rawTarget.host, { allowDefault: Boolean(defaults.host && rawTarget.host === defaults.host) });
+          const directVerdict = checkServerIp(rawTarget.host, { picked: true });
           if (!directVerdict.ok) {
             return json(403, { error: 'blockedAddress', reason: directVerdict.reason, message: directVerdict.message, nextToken: nextToken() });
           }
@@ -794,7 +799,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         let resolved;
         try {
           resolved = await resolveDestination(named, resolveHost, 3000, ip => {
-            const verdict = checkServerIp(ip, { allowDefault: Boolean(defaults.host && named.host === defaults.host && validHost(named.host)) });
+            const verdict = checkServerIp(ip, { picked: pickedLocally(named.host) });
             if (!verdict.ok && verdict.reason !== 'invalid' && !blockedVerdict) blockedVerdict = verdict;
             return verdict.ok;
           });

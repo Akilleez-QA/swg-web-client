@@ -232,7 +232,7 @@ test('one-time token isolation: minted only on / document nav, never /native/, r
   assert.equal(reused.json.nextToken, undefined);
 });
 
-test('address safety & SWG_UDP_ALLOW ceiling refuse private/loopback/link-local/multicast/broadcast/reserved', async t => {
+test('address safety & SWG_UDP_ALLOW ceiling refuse link-local/multicast/broadcast/reserved and public names for private addresses', async t => {
   const f = makeFixture(t);
   let dnsAnswers = [{ address: '10.0.0.9', family: 4 }];
   const { port, origin } = await startServer(t, {
@@ -246,7 +246,6 @@ test('address safety & SWG_UDP_ALLOW ceiling refuse private/loopback/link-local/
 
   let { token } = await fetchRootToken(port);
   const blockedIps = [
-    '10.0.0.5', '172.16.0.5', '192.168.1.5', '127.0.0.5',
     '169.254.1.1', '224.0.0.1', '203.0.113.255', '255.255.255.255',
     '0.0.0.1', '240.0.0.1',
   ];
@@ -276,6 +275,21 @@ test('address safety & SWG_UDP_ALLOW ceiling refuse private/loopback/link-local/
   assert.equal(mixedDns.status, 403);
   assert.equal(mixedDns.json.reason, 'loopback');
   token = mixedDns.json.nextToken;
+
+  // The player's own computer and home network, typed as an address or a local name: accepted, like the native client.
+  dnsAnswers = [{ address: '192.168.1.7', family: 4 }];
+  for (const [host, ip] of [['10.0.0.5', '10.0.0.5'], ['172.16.0.5', '172.16.0.5'], ['192.168.1.5', '192.168.1.5'], ['127.0.0.3', '127.0.0.3'],
+    ['mypc', '192.168.1.7'], ['server.lan', '192.168.1.7']]) {
+    const r = await postJson(port, origin, '/api/select-server', { token, target: { host, port: 44453 } });
+    assert.equal(r.status, 200, host);
+    assert.deepEqual(r.json.allowedHosts, [ip]);
+    token = r.json.nextToken;
+  }
+  // Another website cannot do it: wrong origin, or no page token.
+  const other = await postJson(port, 'http://evil.example.test', '/api/select-server', { token, target: { host: '127.0.0.3', port: 44453 } });
+  assert.equal(other.status, 403);
+  const tokenless = await postJson(port, origin, '/api/select-server', { token: 'x', target: { host: '127.0.0.3', port: 44453 } });
+  assert.equal(tokenless.status, 403);
 
   // With SWG_UDP_ALLOW set, it acts as a hard ceiling.
   const f2 = makeFixture(t);
