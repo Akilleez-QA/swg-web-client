@@ -125,6 +125,18 @@ const files = new Map([
   ['/parity-ticket-travel-map.js', ['parity-ticket-travel-map.js', 'text/javascript']],
   ['/parity-waypoints-pathing.js', ['parity-waypoints-pathing.js', 'text/javascript']],
   ['/parity-world-env.js', ['parity-world-env.js', 'text/javascript']],
+  ['/parity-chronicles-notify.js', ['parity-chronicles-notify.js', 'text/javascript']],
+  ['/parity-creature-vitals-state.js', ['parity-creature-vitals-state.js', 'text/javascript']],
+  ['/parity-faction-gcw-bases.js', ['parity-faction-gcw-bases.js', 'text/javascript']],
+  ['/parity-harvester-telemetry.js', ['parity-harvester-telemetry.js', 'text/javascript']],
+  ['/parity-interior-cells-portal.js', ['parity-interior-cells-portal.js', 'text/javascript']],
+  ['/parity-mahjong-tcg.js', ['parity-mahjong-tcg.js', 'text/javascript']],
+  ['/parity-mission-terminal.js', ['parity-mission-terminal.js', 'text/javascript']],
+  ['/parity-protocol-harness.js', ['parity-protocol-harness.js', 'text/javascript']],
+  ['/parity-storyteller-events.js', ['parity-storyteller-events.js', 'text/javascript']],
+  ['/parity-support-kb-browser.js', ['parity-support-kb-browser.js', 'text/javascript']],
+  ['/parity-voice-chat-social.js', ['parity-voice-chat-social.js', 'text/javascript']],
+  ['/parity-world-clock-regions.js', ['parity-world-clock-regions.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
