@@ -60,3 +60,9 @@ test('hd pack page: the message and the buttons come before the long pack list',
   const at = id => { const i = html.indexOf('id="' + id + '"'); assert.ok(i > 0, id); return i; };
   assert.ok(at('hd-note') < at('hd-message') && at('hd-message') < at('hd-actions') && at('hd-actions') < at('hd-list'));
 });
+
+test('hd pack page: long file names cannot widen the list past a narrow window', () => {
+  const css = readFileSync(new URL('../public/hd-packs/page.css', import.meta.url), 'utf8');
+  assert.match(css, /#hd-packs \{[^}]*box-sizing: border-box;/, 'the padding is part of the width');
+  assert.match(css, /table \{[^}]*table-layout: fixed;/, 'columns keep their share whatever they hold');
+});
