@@ -124,7 +124,7 @@ export function createHapticsController(options = {}) {
   const getGamepads = typeof opts.getGamepads === 'function' ? opts.getGamepads : defaultGetGamepads;
   const hasCustomNow = typeof opts.now === 'function';
   const now = hasCustomNow ? opts.now : defaultNow;
-  /** @type {Map<number, { expiresAt: number, domain: string | null, padId: string | undefined }>} */
+  /** @type {Map<number, { startedAt: number | null, duration: number, domain: string | null, padId: string | undefined }>} */
   const activePads = new Map();
   let stopEpoch = 0;
 
@@ -162,7 +162,9 @@ export function createHapticsController(options = {}) {
 
   function pruneExpired(currentNow) {
     for (const [idx, entry] of activePads) {
-      if (entry.domain === currentNow.domain && entry.expiresAt <= currentNow.value) {
+      if (entry.domain === currentNow.domain &&
+          Number.isFinite(entry.duration) &&
+          currentNow.value - entry.startedAt >= entry.duration) {
         activePads.delete(idx);
       }
     }
@@ -286,7 +288,8 @@ export function createHapticsController(options = {}) {
       pruneExpired(currentNow);
       if (duration > 0 && (strong > 0 || weak > 0)) {
         trackPad(padIndex, {
-          expiresAt: currentNow.value + duration,
+          startedAt: currentNow.value,
+          duration,
           domain: currentNow.domain,
           padId: activePadId,
         });
@@ -295,7 +298,8 @@ export function createHapticsController(options = {}) {
       }
     } else if (duration > 0 && (strong > 0 || weak > 0)) {
       trackPad(padIndex, {
-        expiresAt: Infinity,
+        startedAt: null,
+        duration: Infinity,
         domain: null,
         padId: activePadId,
       });

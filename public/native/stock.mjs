@@ -60,6 +60,10 @@ const stripInvisibleAll = s => s
   .replaceAll('\u200d', '')
   .replaceAll('\u2060', '')
   .replaceAll('\x85', '');
+const rawUtf8SpaceToAscii = s => s
+  .replaceAll('\xc2\x85', ' ')
+  .replaceAll('\xc2\xa0', ' ')
+  .replaceAll('\x85', ' ');
 
 // Linear-time stripper for bidi controls and Unicode format invisibles (UTF-16 and
 // Latin-1-decoded UTF-8). Applied only during security and policy normalization so
@@ -130,7 +134,7 @@ function stripFilterLeading(s, keyPunct = false, leadingDot = false) {
 const unsafePathValue = /^(?:[a-z]:|[\\/]|\.\.)/i;
 const parentSegment = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
 const isUnsafePath = value => unsafePathValue.test(value) || parentSegment.test(value);
-const blockedSection = /^(?:NextGen|Remaster|ClientGraphics\s*[\\/]+\s*PostProcessing(?:\s*$|[\s\\/;#&]))/i;
+const blockedSection = /^(?:NextGen|Remaster|ClientGraphics\s*[\\/]+\s*PostProcessing(?:\s*$|[\s\\/;#&=]))/i;
 const forbiddenKey = /^(?:search(?:Path|Tree|TOC|Absolute|Cache)|maxSearchPriority|sceneGrade$|sceneContact$|shadowMapTier$|cloudHorizon$)/i;
 
 export function stockLines(text) {
@@ -217,7 +221,7 @@ function trimBomEdge(value) {
 export function filterStockConfig(name, text, overridden) {
   // Strip UTF-16 BOM, raw UTF-8 BOM bytes decoded as Latin-1, and invisible whitespace.
   const body = text.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '');
-  let section, corruptSection = false, changed = false;
+  let section, sectionSpaced, corruptSection = false, changed = false;
   const selected = [];
   for (const rawLine of body.split(/\r\n?|\n/)) {
     const trimmed = rawLine.trim();
@@ -232,12 +236,15 @@ export function filterStockConfig(name, text, overridden) {
       const rest = policyLine.slice(2).replace(leadingFilterInvisible, '');
       const slashHeader = /^\[([^\]\0]*)\]/.exec(rest);
       if (slashHeader) {
-        section = stripInvisibleAll(trimBomEdge(slashHeader[1])).trim();
+        const cleanHeader = trimBomEdge(slashHeader[1]);
+        section = stripInvisibleAll(cleanHeader).trim();
+        sectionSpaced = stripInvisibleAll(rawUtf8SpaceToAscii(cleanHeader)).trim();
         corruptSection = false;
         changed = true;
       } else if (/^[[.]/.test(rest) || policyLine !== line || line.includes('=') || line.includes('&') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf') || rawUtf8Invisible.test(line)) {
         if (/^\[/.test(rest)) {
           section = '';
+          sectionSpaced = '';
           corruptSection = true;
         }
         changed = true;
@@ -256,19 +263,22 @@ export function filterStockConfig(name, text, overridden) {
     const header = /^\[([^\]\0]*)\]/.exec(policyLine);
     if (header) {
       const rawSection = header[1].trim();
-      section = stripInvisibleAll(trimBomEdge(header[1])).trim();
+      const cleanHeader = trimBomEdge(header[1]);
+      section = stripInvisibleAll(cleanHeader).trim();
+      sectionSpaced = stripInvisibleAll(rawUtf8SpaceToAscii(cleanHeader)).trim();
       if (section !== rawSection || policyLine !== line) changed = true;
       corruptSection = false;
     } else if (policyLine.startsWith('[')) {
       // Never leave the previous section active after a malformed or unclosed header.
       section = '';
+      sectionSpaced = '';
       corruptSection = true;
       changed = true;
       continue;
     }
     // Keep the original bloom and PostProcessingEffectsManager sections.
     // This separate group configures the enhanced tone mapper and camera.
-    if (corruptSection || (section && blockedSection.test(section))) {
+    if (corruptSection || (section && blockedSection.test(section)) || (sectionSpaced && sectionSpaced !== section && blockedSection.test(sectionSpaced))) {
       changed = true;
       continue;
     }
@@ -292,9 +302,13 @@ export function filterStockConfig(name, text, overridden) {
     const altSuspect = !matchKey && suspectKey ? stripInvisibleAll(stripFilterLeading(suspectKey, true, true)).trim() : undefined;
     const altKey = altSuspect && /^[a-z0-9_]+$/i.test(altSuspect) ? altSuspect : undefined;
     const sectionKey = section?.toLowerCase().split(/[\s\\/;#&=]/, 1)[0];
+    const sectionKeySpaced = sectionSpaced && sectionSpaced !== section
+      ? sectionSpaced.toLowerCase().split(/[\s\\/;#&=]/, 1)[0]
+      : undefined;
     const hasUnsafePath = hasUnsafePathValue(line);
     if (isForbiddenKey(sectionKey, matchKey) ||
         (altKey && isForbiddenKey(sectionKey, altKey)) ||
+        (sectionKeySpaced && sectionKeySpaced !== sectionKey && (isForbiddenKey(sectionKeySpaced, matchKey) || (altKey && isForbiddenKey(sectionKeySpaced, altKey)))) ||
         hasUnsafePath ||
         overridden?.(section, matchKey) ||
         policyLine.startsWith('.') ||

@@ -195,7 +195,7 @@ helpers (`native-audio-zones.mjs`, `native-stock.mjs`, `native-pbr-profile.mjs`,
   cfgs (`client.cfg`, `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`). `hd`
   launches add `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list, start with
   `['--', '@custom.cfg', '@remaster_gfx.cfg']`, and never pass
-  `'@nextgen.cfg'` (as the native launchers; `nextgen.cfg` stays staged and writable). For HD launches, `public/native/boot.mjs` appends a page-written `@display_fit.cfg` (`PERF-02`, reserved root name) setting `[ClientGraphics] screenWidth/screenHeight` to stage CSS size × `devicePixelRatio` clamped to `640x480`..`7680x4320` (`?render=install` keeps the installed size, `?render=WxH` picks one; Historical keeps `options.cfg`). `checkLaunch()` and `sameLaunch()` enforce this
+  `'@nextgen.cfg'` (as the native launchers; `nextgen.cfg` stays staged and writable). For HD launches with `?render=window`, `public/native/boot.mjs` appends a page-written `@display_fit.cfg` (`PERF-02`, reserved root name) setting `[ClientGraphics] screenWidth/screenHeight` to stage CSS size × `devicePixelRatio` clamped to `640x480`..`7680x4320` (`?render=WxH` picks a size; without a choice HD keeps the installed size because CuiSettings `load_form_0006` resets saved window layouts on any size mismatch; Historical keeps `options.cfg`). `checkLaunch()` and `sameLaunch()` enforce this
   contract before `callMain()`, and `X-Swg-Boot` pins manifest, cfg, and optional
   `/native/terrain.cfg` / `/native/materials.cfg` fetches (missing or mismatched returns `409`) to
   the same `bootId`.
