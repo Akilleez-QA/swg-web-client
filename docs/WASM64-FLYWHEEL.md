@@ -59,7 +59,7 @@ All scripts are defined in `package.json` and target Node `>=24`:
 The evaluator forces CPU-only execution (`CUDA_VISIBLE_DEVICES=""`, `HIP_VISIBLE_DEVICES=""`,
 `LIBGL_ALWAYS_SOFTWARE=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa`) and executes four gates:
 
-1. `tests` — runs `test/*.test.js` with `node --test --test-concurrency=12` (capped to `min(12, files.length)`).
+1. `tests` — runs `test/*.test.js` with `node --test --test-isolation=process --test-concurrency=<n>` (capped to `min(12, Math.max(1, files.length))`).
 2. `nativeProbe` — starts `gateway()` on loopback with synthetic HD fixtures (`present: 'draw'`)
    and verifies `/native/` (`200`, COOP/COEP headers), `/native/native-boot.mjs` (`userfs+idbfs`),
    `/native/native.css` (`#stage` uses `height: 100vh`), `/native/config.json` (`edition: 'hd'`,

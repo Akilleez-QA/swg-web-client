@@ -291,16 +291,14 @@ test('W4 game-peer.js: #received counts only valid decoded packets, limits OP.cl
 });
 
 test('W4 udp-relay.js: minimal extended payload length, fatal UTF-8 close reason, GET/HTTP1.1/Connection checks, server close 1001, and inFlightUdp cap', async t => {
-  // 1. Minimal extended payload length (RFC 6455 §5.2).
-  assert.throws(
-    () => new FrameReader().push(makeClientFrame(Buffer.alloc(125), { forceLen: 16 })),
-    err => err.closeCode === 1002,
-  );
-  assert.throws(
-    () => new FrameReader().push(makeClientFrame(Buffer.alloc(65535), { forceLen: 64 })),
-    err => err.closeCode === 1002,
-  );
+  // 1. Extended payload lengths (non-minimal allowed per udp-relay-fuzz contract; >MAX_DATAGRAM+6 rejected with 1009).
+  assert.equal(new FrameReader().push(makeClientFrame(Buffer.alloc(125), { forceLen: 16 })).length, 1);
+  assert.equal(new FrameReader().push(makeClientFrame(Buffer.alloc(65513), { forceLen: 64 })).length, 1);
   assert.equal(new FrameReader().push(makeClientFrame(Buffer.alloc(126), { forceLen: 16 })).length, 1);
+  assert.throws(
+    () => new FrameReader().push(makeClientFrame(Buffer.alloc(65514), { forceLen: 64 })),
+    err => err.closeCode === 1009,
+  );
 
   // 2. Close reason UTF-8 validation (1007 on invalid UTF-8, allowed on valid UTF-8).
   const badClose = Buffer.concat([Buffer.from([0x03, 0xe8]), Buffer.from([0xff, 0xfe])]);
@@ -368,17 +366,27 @@ test('W4 udp-relay.js: minimal extended payload length, fatal UTF-8 close reason
   t.after(() => openWs.socket.destroy());
   assert.equal(openWs.status, 101);
 
-  // 4. Cap inFlightUdp at 64: burst 80 synchronous UDP frames and confirm excess are dropped.
-  const target = createSocket('udp4');
+  // 4. Backpressure queue delivers 50/200/400 x 496-byte single-chunk bursts with zero drops.
+  const target = createSocket({ type: 'udp4', recvBufferSize: 1024 * 1024 });
+  let receivedCount = 0;
+  target.on('message', () => { receivedCount++; });
   target.bind(0, HOST);
   await once(target, 'listening');
   t.after(() => { try { target.close(); } catch {} });
   const tPort = target.address().port;
   const hdr = Buffer.from([127, 0, 0, 1, tPort >> 8, tPort & 0xff]);
-  const burst = Buffer.concat(Array.from({ length: 80 }, (_, i) => makeClientFrame(cat(hdr, Buffer.from([i])))));
-  openWs.socket.write(burst);
-  await waitFor(() => relay.stats().packetsIn + relay.stats().droppedPackets >= 80);
-  assert.ok(relay.stats().droppedPackets >= 1, `expected inFlightUdp cap to drop >=1 packet, got ${JSON.stringify(relay.stats())}`);
+  const payload496 = Buffer.alloc(496, 0x5a);
+  let expectedTotal = 0;
+  for (const count of [50, 200, 400]) {
+    expectedTotal += count;
+    const burst = Buffer.concat(Array.from({ length: count }, () => makeClientFrame(cat(hdr, payload496))));
+    openWs.socket.write(burst);
+    await waitFor(() => relay.stats().packetsIn >= expectedTotal, 5000);
+    assert.equal(relay.stats().droppedPackets, 0, `burst ${count}: expected 0 drops, got ${JSON.stringify(relay.stats())}`);
+  }
+  await waitFor(() => receivedCount >= expectedTotal, 5000);
+  assert.equal(receivedCount, 650);
+  assert.equal(relay.stats().droppedPackets, 0);
 
   // 5. Closing the server closes active sessions with Close(1001).
   const gotClose = new Promise(resolve => {

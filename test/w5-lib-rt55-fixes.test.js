@@ -366,7 +366,7 @@ test('native-artwork: catches feed throws/bad returns and compares against realp
     assert.equal((await badReader()).status, 'offline');
   }
 
-  // Symlinked parent directory containing valid .swg-artwork cache succeeds.
+  // Per locked F5-478 contract, symlinked parent directory containing .swg-artwork is rejected.
   const tmp = mkdtempSync(join(tmpdir(), 'rt55-art-'));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const realDir = join(tmp, 'real');
@@ -391,9 +391,7 @@ test('native-artwork: catches feed throws/bad returns and compares against realp
     ...opts,
     feed: async () => ({ directory: linkDir, status: 'cached' }),
   });
-  const ok = await linkReader();
-  assert.equal(ok.status, 'cached');
-  assert.equal(ok.count, 1);
+  assert.equal((await linkReader()).status, 'offline');
 
   // Symlinked active.json inside .swg-artwork is still rejected.
   const outsideIndex = join(tmp, 'outside.json');

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fast CPU-only read-only health check for the Akilleez-QA/swg-web-client fork.
 import { execFile, spawnSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGateRemotes } from './flywheel-remotes.mjs';
@@ -93,6 +93,8 @@ export const SYNTAX_TARGETS = [
   { dir: 'public/native', ext: '.mjs' },
   { dir: 'public', ext: '.js' },
 ];
+
+export const SYNTAX_FILES = ['server.js', 'check.js'];
 
 const TRACKED_FORBIDDEN_RULES = [
   { label: 'archive', re: /\.(?:tre|toc)$/i },
@@ -260,8 +262,33 @@ function isSafeRelativeFile(rel) {
     !rel.includes('\0') && !rel.split(/[\\/]/).includes('..');
 }
 
+export function hasUnsafeDirAncestor(repoRoot, relPath, { includeLeaf = false } = {}) {
+  if (typeof relPath !== 'string' || !relPath || isAbsolute(relPath) || relPath.includes('\0')) {
+    return true;
+  }
+  const parts = relPath.split(/[\\/]+/).filter(Boolean);
+  if (parts.length === 0 || parts.includes('..') || parts.includes('.')) return true;
+  const limit = includeLeaf ? parts.length : parts.length - 1;
+  let cursor = repoRoot;
+  for (let i = 0; i < limit; i++) {
+    cursor = join(cursor, parts[i]);
+    let st;
+    try {
+      st = lstatSync(cursor);
+    } catch (err) {
+      if (err?.code === 'ENOENT') return false;
+      return true;
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) return true;
+  }
+  return false;
+}
+
 export function checkOwnFiles(repoRoot) {
   const nativeAppPath = join(repoRoot, 'lib', 'native-app.js');
+  if (hasUnsafeDirAncestor(repoRoot, 'lib/native-app.js')) {
+    return { ok: false, count: 0, present: 0, missing: [], invalid: [], detail: 'missing lib/native-app.js' };
+  }
   let source;
   let fd;
   try {
@@ -284,14 +311,25 @@ export function checkOwnFiles(repoRoot) {
   const invalid = [];
   let present = 0;
   let publicBase = null;
+  let publicUnsafeReason = null;
   try {
-    publicBase = realpathSync(join(repoRoot, 'public'));
+    const publicDir = join(repoRoot, 'public');
+    const pubSt = lstatSync(publicDir);
+    if (pubSt.isSymbolicLink() || !pubSt.isDirectory()) {
+      publicUnsafeReason = pubSt.isSymbolicLink() ? 'symlink' : 'not a regular file';
+    } else {
+      publicBase = realpathSync(publicDir);
+    }
   } catch {
     publicBase = null;
   }
   for (const { route, file } of entries) {
     if (!isSafeRelativeFile(file)) {
       invalid.push({ route, file, reason: 'unsafe path' });
+      continue;
+    }
+    if (publicUnsafeReason) {
+      invalid.push({ route, file, reason: publicUnsafeReason });
       continue;
     }
     if (!publicBase) {
@@ -365,6 +403,10 @@ export function checkForbiddenTokens(repoRoot) {
   const violations = [];
   const missing = [];
   for (const { file, patterns } of targets) {
+    if (hasUnsafeDirAncestor(repoRoot, file)) {
+      missing.push(file);
+      continue;
+    }
     let text;
     let fd;
     try {
@@ -431,57 +473,144 @@ export function checkTrackedSecretsAndTres(repoRoot) {
 }
 
 function nodeSyntaxCheck(fullPath) {
+  try {
+    const st = lstatSync(fullPath);
+    if (st.isSymbolicLink()) return Promise.resolve({ ok: false, error: 'symlink not permitted' });
+    if (!st.isFile()) return Promise.resolve({ ok: false, error: 'not a regular file' });
+  } catch (err) {
+    return Promise.resolve({ ok: false, error: redactSecrets(err?.code || err?.message || 'stat failed') });
+  }
   return new Promise(resolveCheck => {
-    execFile(process.execPath, ['--check', fullPath], { encoding: 'utf8', env: CPU_ENV }, (err, _stdout, stderr) => {
-      if (!err) {
-        resolveCheck({ ok: true, error: null });
-        return;
-      }
-      const rawLine = String(stderr || err.message || 'syntax error')
-        .split(/\r?\n/)
-        .map(s => s.trim())
-        .find(Boolean) || 'syntax error';
-      const firstLine = redactSecrets(rawLine.split(fullPath).join(basename(fullPath)));
-      resolveCheck({ ok: false, error: firstLine });
-    });
+    execFile(
+      process.execPath,
+      ['--check', fullPath],
+      { encoding: 'utf8', env: CPU_ENV, timeout: 30000 },
+      (err, _stdout, stderr) => {
+        if (!err) {
+          resolveCheck({ ok: true, error: null });
+          return;
+        }
+        const rawLine = String(stderr || err.message || 'syntax error')
+          .split(/\r?\n/)
+          .map(s => s.trim())
+          .find(Boolean) || 'syntax error';
+        const firstLine = redactSecrets(rawLine.split(fullPath).join(basename(fullPath)));
+        resolveCheck({ ok: false, error: firstLine });
+      },
+    );
   });
 }
 
-function collectSyntaxFiles(absDir, relDir, ext, out) {
+function collectSyntaxFiles(absDir, relDir, ext, out, failures) {
   let entries;
   try {
     entries = readdirSync(absDir, { withFileTypes: true });
-  } catch {
-    return false;
+  } catch (err) {
+    return err?.code || 'read error';
   }
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
     const nextRel = `${relDir}/${entry.name}`;
     const nextAbs = join(absDir, entry.name);
+    if (entry.isSymbolicLink()) {
+      if (entry.name.endsWith(ext)) {
+        failures.push({ file: nextRel, error: 'symlink not permitted' });
+        continue;
+      }
+      try {
+        if (statSync(nextAbs).isDirectory()) {
+          failures.push({ file: nextRel, error: 'symlinked directory not permitted' });
+        }
+      } catch (err) {
+        if (err?.code === 'ELOOP') {
+          failures.push({ file: nextRel, error: 'symlink loop not permitted' });
+        }
+      }
+      continue;
+    }
     if (entry.isDirectory()) {
-      collectSyntaxFiles(nextAbs, nextRel, ext, out);
-    } else if (entry.isFile() && entry.name.endsWith(ext)) {
-      out.push(nextRel);
+      const subErr = collectSyntaxFiles(nextAbs, nextRel, ext, out, failures);
+      if (subErr) {
+        failures.push({ file: nextRel, error: `unable to read directory (${redactSecrets(subErr)})` });
+      }
+    } else if (entry.isFile()) {
+      if (entry.name.endsWith(ext)) {
+        out.push(nextRel);
+      }
+    } else if (entry.name.endsWith(ext)) {
+      failures.push({ file: nextRel, error: 'not a regular file' });
     }
   }
-  return true;
+  return null;
 }
 
-export async function checkSyntax(repoRoot, { targets = SYNTAX_TARGETS, concurrency = 8 } = {}) {
+export async function checkSyntax(
+  repoRoot,
+  { targets = SYNTAX_TARGETS, rootFiles, concurrency = 8 } = {},
+) {
+  const hasExplicitRootFiles = rootFiles !== undefined;
+  const effectiveRootFiles = hasExplicitRootFiles
+    ? rootFiles
+    : (targets === SYNTAX_TARGETS ? SYNTAX_FILES : []);
+
   const files = [];
+  const seenFiles = new Set();
   const missingDirs = [];
+  const failures = [];
+  const checkedRootFiles = [];
+
   for (const { dir, ext } of targets) {
+    if (hasUnsafeDirAncestor(repoRoot, dir, { includeLeaf: true })) {
+      failures.push({ file: dir, error: 'symlink or unsafe directory' });
+      continue;
+    }
     const absDir = join(repoRoot, dir);
     const matched = [];
-    if (!collectSyntaxFiles(absDir, dir, ext, matched)) {
-      missingDirs.push(dir);
+    const readErr = collectSyntaxFiles(absDir, dir, ext, matched, failures);
+    if (readErr) {
+      if (readErr === 'ENOENT') {
+        missingDirs.push(dir);
+      } else {
+        failures.push({ file: dir, error: `unable to read directory (${redactSecrets(readErr)})` });
+      }
       continue;
     }
     matched.sort();
-    files.push(...matched);
+    for (const rel of matched) {
+      if (!seenFiles.has(rel)) {
+        seenFiles.add(rel);
+        files.push(rel);
+      }
+    }
   }
 
-  const failures = [];
+  for (const rel of effectiveRootFiles) {
+    if (hasUnsafeDirAncestor(repoRoot, rel)) {
+      failures.push({ file: rel, error: 'unsafe path' });
+      continue;
+    }
+    let st;
+    try {
+      st = lstatSync(join(repoRoot, rel));
+    } catch (err) {
+      if (err?.code === 'ENOENT' && !hasExplicitRootFiles) continue;
+      failures.push({ file: rel, error: redactSecrets(err?.code || 'missing file') });
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      failures.push({ file: rel, error: 'symlink not permitted' });
+      continue;
+    }
+    if (!st.isFile()) {
+      failures.push({ file: rel, error: 'not a regular file' });
+      continue;
+    }
+    if (!seenFiles.has(rel)) {
+      seenFiles.add(rel);
+      files.push(rel);
+      checkedRootFiles.push(rel);
+    }
+  }
+
   let cursor = 0;
   const safeConcurrency = Number.isFinite(concurrency) ? Math.trunc(concurrency) : 8;
   const workerCount = Math.max(1, Math.min(safeConcurrency, files.length || 1));
@@ -495,23 +624,37 @@ export async function checkSyntax(repoRoot, { targets = SYNTAX_TARGETS, concurre
       }
     }),
   );
-  failures.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 
-  const passed = files.length - failures.length;
-  const ok = missingDirs.length === 0 && failures.length === 0 && files.length > 0;
+  failures.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.error < b.error ? -1 : a.error > b.error ? 1 : 0));
+  const uniqueFailures = [];
+  const seenFailureFiles = new Set();
+  for (const f of failures) {
+    if (!seenFailureFiles.has(f.file)) {
+      seenFailureFiles.add(f.file);
+      uniqueFailures.push(f);
+    }
+  }
+
+  const failedFileSet = new Set(uniqueFailures.map(f => f.file));
+  const passed = files.filter(f => !failedFileSet.has(f)).length;
+  const ok = missingDirs.length === 0 && uniqueFailures.length === 0 && files.length > 0;
   const parts = [];
   if (missingDirs.length) parts.push(`missing dirs: ${missingDirs.join(', ')}`);
   if (files.length === 0) parts.push('no files checked');
-  if (failures.length) parts.push(`failed: ${failures.map(f => f.file).join(', ')}`);
+  if (uniqueFailures.length) parts.push(`failed: ${uniqueFailures.map(f => f.file).join(', ')}`);
+  const targetLabels = [
+    ...targets.map(t => `${t.dir}/*${t.ext}`),
+    ...checkedRootFiles,
+  ];
   return {
     ok,
     checked: files.length,
     passed,
-    failed: failures.length,
+    failed: uniqueFailures.length,
     missingDirs,
-    failures,
+    failures: uniqueFailures,
     detail: ok
-      ? `${passed}/${files.length} OK (${targets.map(t => `${t.dir}/*${t.ext}`).join(', ')})`
+      ? `${passed}/${files.length} OK (${targetLabels.join(', ')})`
       : `${passed}/${files.length} OK (${parts.join('; ')})`,
   };
 }

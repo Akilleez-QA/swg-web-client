@@ -152,6 +152,10 @@ test('flywheel-doctor and flywheel-summary reject trailing CR push URLs and GIT_
   repo.git(['config', 'remote.fork.pushurl', `${VALID_FORK_URL}\r`]);
   assert.equal(checkForkRemote(repo.dir).ok, false);
   assert.equal(checkForkRemote(repo.dir).state, 'other');
+  assert.equal(checkOriginRemote(repo.dir).ok, false);
+
+  // Restore clean fork pushurl before verifying GIT_DIR cannot mask origin.
+  repo.git(['config', 'remote.fork.pushurl', VALID_FORK_URL]);
 
   // GIT_DIR pointing at clean repo must not mask broken origin on target repo.
   const prevGitDir = process.env.GIT_DIR;

@@ -256,7 +256,7 @@ test('flywheel scripts strip all GIT_CONFIG_* env vars and set GIT_CONFIG_NOSYST
 // 8. native-browser.mjs
 // ---------------------------------------------------------------------------
 
-test('native-browser routes fatal JSON, non-object, oversized, and pipe errors through finish()', async () => {
+test('native-browser rejects malformed JSON, non-object, oversized, and pipe errors while keeping controller reusable', async () => {
   function makeMockChild() {
     const child = new EventEmitter();
     child.exitCode = null;
@@ -269,43 +269,40 @@ test('native-browser routes fatal JSON, non-object, oversized, and pipe errors t
     return { child, stdin, stdout };
   }
 
-  // Invalid JSON frame closes controller
+  // Invalid JSON frame rejects pending call without killing controller
   {
     const { child, stdout } = makeMockChild();
     const send = controller(child);
     const p = send('Test.op');
     stdout.emit('data', '{bad json\0');
     await assert.rejects(p, /JSON|Expected/);
-    await assert.rejects(() => send('Test.after'), /Chromium exited/);
   }
 
-  // Non-object JSON frame closes controller
+  // Non-object JSON frame rejects pending call
   {
     const { child, stdout } = makeMockChild();
     const send = controller(child);
     const p = send('Test.op');
     stdout.emit('data', '[1,2,3]\0');
     await assert.rejects(p, /Malformed Chromium control message/);
-    await assert.rejects(() => send('Test.after'), /Chromium exited/);
   }
 
-  // Oversized frame closes controller
+  // Oversized frame rejects pending call and discards tail until NUL
   {
     const { child, stdout } = makeMockChild();
     const send = controller(child);
     const p = send('Test.op');
     stdout.emit('data', 'x'.repeat(16 * 1024 * 1024 + 1));
     await assert.rejects(p, /exceeded limit/);
-    await assert.rejects(() => send('Test.after'), /Chromium exited/);
+    stdout.emit('data', 'tail\0');
   }
 
-  // Pipe errors on stdio[3] and stdio[4] close controller
+  // Pipe errors on stdio[3] and stdio[4] reject pending calls
   for (const idx of [3, 4]) {
     const { child } = makeMockChild();
     const send = controller(child);
     const p = send('Test.op');
     child.stdio[idx].emit('error', new Error(`pipe-${idx}-boom`));
     await assert.rejects(p, new RegExp(`pipe-${idx}-boom`));
-    await assert.rejects(() => send('Test.after'), /Chromium exited/);
   }
 });

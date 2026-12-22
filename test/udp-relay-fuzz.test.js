@@ -425,6 +425,7 @@ test('FrameReader deterministic PRNG fuzz round-trip with arbitrary chunk splits
       else if (payload.length >= 2) {
         const validCodes = [1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999];
         payload.writeUInt16BE(validCodes[i % validCodes.length], 0);
+        for (let j = 2; j < payload.length; j++) payload[j] = 0x41 + ((j + i) % 26);
       }
     }
     expected.push({ opcode, data: payload });
