@@ -203,8 +203,8 @@ test('RT-91 generate-native-pins rejects .tre symlinks and uses deterministic co
   // Confirm source no longer uses localeCompare or includes isSymbolicLink() in scanTreDir filter.
   const src = readFileSync(TOOL('generate-native-pins.mjs'), 'utf8');
   assert.doesNotMatch(src, /localeCompare/);
-  assert.match(src, /filter\(e => e\.name\.endsWith\('\.tre'\)\)/);
-  assert.match(src, /!stat\.isFile\(\) \|\| realpathSync\.native\(full\) !== full/);
+  assert.match(src, /filter\(e => e\.name\.toLowerCase\(\)\.endsWith\('\.tre'\)\)/);
+  assert.match(src, /!stat\.isFile\(\) \|\| !sameRealPath\(full, realpathSync\.native\(full\)\)/);
 });
 
 // ---------------------------------------------------------------------------
