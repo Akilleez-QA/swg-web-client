@@ -320,7 +320,7 @@ test('visual-assets.js: source guards worker/main message shapes, postMessage th
   const src = readFileSync(new URL('../lib/visual-assets.js', import.meta.url), 'utf8');
   assert.match(src, /!msg \|\| typeof msg!=='object'/);
   assert.match(src, /typeof key!=='string' \|\| !\/\^\[a-f0-9\]\{24\}\$\/\.test\(key\)/);
-  assert.match(src, /close\(\)\s*\{\s*const worker=this\.#worker;\s*this\.#worker=undefined;/);
+  assert.match(src, /close\(\)\s*\{\s*this\.#closed = true;\s*const worker=this\.#worker;\s*this\.#worker=undefined;/);
   assert.match(src, /catch\s*\{\s*this\.#pending\.delete\(key\);\s*request\.resolve\(\);/);
   assert.equal(typeof VisualAssets, 'function');
 });

@@ -199,17 +199,17 @@ total) and audited by `npm run native:modules`.
 
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
-| `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 12,377 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
+| `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 12,813 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
 | `public/native/boot.mjs` | `/native/native-boot.mjs` | 47,903 B | 12 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount that skips removed HD startup files (with `stopUserFs()` detach and full IDBFS rollback on mount/sync failure), `role="alert"|"status"` status updates, `confirmSelection()` `X-SWG-Boot` check, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 39,032 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 10,259 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 16,057 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
-| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 17,979 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
+| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 18,582 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 37,287 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
-| `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 25,004 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
+| `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 26,699 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 86,941 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 89,758 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
-| `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 8,144 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
+| `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 9,446 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
 
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for full export lists and test mappings.
 

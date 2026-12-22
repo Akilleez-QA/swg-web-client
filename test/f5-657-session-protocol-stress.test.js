@@ -635,11 +635,15 @@ test('lib/udp-relay.js preserves minimal fakeSocket contract and handles throwin
   syncClose.end = () => { syncClose.destroyed = true; syncClose.emit('close'); };
   syncClose.destroy = () => { syncClose.destroyed = true; };
   fakeServer.emit('upgrade', {
+    method: 'GET',
     url: '/udp',
+    httpVersionMajor: 1,
+    httpVersionMinor: 1,
     socket: { remoteAddress: '127.0.0.1' },
     headers: {
       host: local,
       origin: `http://${local}`,
+      connection: 'Upgrade',
       upgrade: 'websocket',
       'sec-websocket-version': '13',
       'sec-websocket-key': WS_KEY,
@@ -659,11 +663,15 @@ test('lib/udp-relay.js preserves minimal fakeSocket contract and handles throwin
   flipUnwritable.setNoDelay = () => {};
   flipUnwritable.destroy = () => { flipUnwritable.destroyed = true; };
   fakeServer.emit('upgrade', {
+    method: 'GET',
     url: '/udp',
+    httpVersionMajor: 1,
+    httpVersionMinor: 1,
     socket: { remoteAddress: '127.0.0.1' },
     headers: {
       host: local,
       origin: `http://${local}`,
+      connection: 'Upgrade',
       upgrade: 'websocket',
       'sec-websocket-version': '13',
       'sec-websocket-key': WS_KEY,

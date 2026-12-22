@@ -103,25 +103,45 @@ export const RENDER_GRAPH_PASSES = Object.freeze([
 ]);
 
 const UINT_KEY_RE = /^\d+$/;
+const MAX_BINDING_SLOTS = 256;
+
+function normalizeZero(value) {
+  return Object.is(value, -0) ? 0 : value;
+}
 
 function ownProp(obj, key) {
   return Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
 function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 function safeStr(value) {
   if (typeof value === 'string') return value;
-  if (typeof value === 'symbol') return value.toString();
+  if (typeof value === 'symbol') {
+    try {
+      return value.toString();
+    } catch {
+      return '[symbol]';
+    }
+  }
   if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
     return String(value);
   }
   try {
     return String(value);
   } catch {
-    return Object.prototype.toString.call(value);
+    try {
+      return Object.prototype.toString.call(value);
+    } catch {
+      return '[unprintable]';
+    }
   }
 }
 
@@ -181,7 +201,8 @@ export function validatePassBindings(passDef, options = {}) {
   /** @type {Map<number, { source: string, name: string | null, resource: string | null, samplerTypes: string[] | null }>} */
   const seenUnits = new Map();
 
-  function checkTextureBinding(unit, { source, name = null, resource = null, rawSamplerType = undefined }) {
+  function checkTextureBinding(rawUnit, { source, name = null, resource = null, rawSamplerType = undefined }) {
+    const unit = normalizeZero(rawUnit);
     if (!Number.isInteger(unit) || unit < 0 || unit >= MAX_TEXTURE_UNITS) {
       errors.push({
         code: 'texture-unit-out-of-range',
@@ -311,12 +332,14 @@ export function validatePassBindings(passDef, options = {}) {
     if (!Array.isArray(passTextures)) {
       errors.push({ code: 'invalid-field', field: 'textures', message: 'passDef.textures must be an array' });
     } else {
-      for (let i = 0; i < passTextures.length; i++) {
+      const len = passTextures.length;
+      const limit = Number.isFinite(len) && len > 0 ? Math.min(len, MAX_BINDING_SLOTS) : 0;
+      for (let i = 0; i < limit; i++) {
         const entry = Object.hasOwn(passTextures, i) ? passTextures[i] : undefined;
         if (!isPlainObject(entry)) {
           errors.push({
             code: 'texture-unit-out-of-range',
-            unit: entry,
+            unit: normalizeZero(entry),
             source: `textures[${i}]`,
             message: `textures[${i}] must be an object with a numeric unit`,
           });
@@ -333,6 +356,15 @@ export function validatePassBindings(passDef, options = {}) {
           rawSamplerType: eSampler ?? eGlsl,
         });
       }
+      if (len > MAX_BINDING_SLOTS) {
+        errors.push({
+          code: 'binding-list-truncated',
+          field: 'textures',
+          length: len,
+          maxSlots: MAX_BINDING_SLOTS,
+          message: `passDef.textures length ${len} exceeds max binding cap ${MAX_BINDING_SLOTS}; truncated`,
+        });
+      }
     }
   }
 
@@ -341,12 +373,14 @@ export function validatePassBindings(passDef, options = {}) {
     if (!Array.isArray(passSamplers)) {
       errors.push({ code: 'invalid-field', field: 'samplers', message: 'passDef.samplers must be an array' });
     } else {
-      for (let i = 0; i < passSamplers.length; i++) {
+      const len = passSamplers.length;
+      const limit = Number.isFinite(len) && len > 0 ? Math.min(len, MAX_BINDING_SLOTS) : 0;
+      for (let i = 0; i < limit; i++) {
         const entry = Object.hasOwn(passSamplers, i) ? passSamplers[i] : undefined;
         if (!isPlainObject(entry)) {
           errors.push({
             code: 'texture-unit-out-of-range',
-            unit: entry,
+            unit: normalizeZero(entry),
             source: `samplers[${i}]`,
             message: `samplers[${i}] must be an object with a numeric unit or composite_unit`,
           });
@@ -368,6 +402,15 @@ export function validatePassBindings(passDef, options = {}) {
           rawSamplerType: eSampler ?? eGlsl,
         });
       }
+      if (len > MAX_BINDING_SLOTS) {
+        errors.push({
+          code: 'binding-list-truncated',
+          field: 'samplers',
+          length: len,
+          maxSlots: MAX_BINDING_SLOTS,
+          message: `passDef.samplers length ${len} exceeds max binding cap ${MAX_BINDING_SLOTS}; truncated`,
+        });
+      }
     }
   }
 
@@ -378,9 +421,11 @@ export function validatePassBindings(passDef, options = {}) {
     } else {
       /** @type {Map<number, { source: string, blockName: string | null }>} */
       const seenUbos = new Map();
-      for (let i = 0; i < passUbos.length; i++) {
+      const len = passUbos.length;
+      const limit = Number.isFinite(len) && len > 0 ? Math.min(len, MAX_BINDING_SLOTS) : 0;
+      for (let i = 0; i < limit; i++) {
         const entry = Object.hasOwn(passUbos, i) ? passUbos[i] : undefined;
-        const binding = isPlainObject(entry) ? ownProp(entry, 'binding') : entry;
+        const binding = normalizeZero(isPlainObject(entry) ? ownProp(entry, 'binding') : entry);
         const eBlockName = isPlainObject(entry) ? ownProp(entry, 'blockName') : undefined;
         const eBlockSnake = isPlainObject(entry) ? ownProp(entry, 'block_name') : undefined;
         const blockName = isPlainObject(entry)
@@ -438,6 +483,15 @@ export function validatePassBindings(passDef, options = {}) {
             message: `UBO binding ${binding} is reserved for ${UBO_BINDINGS[binding].blockName}, got ${blockName}`,
           });
         }
+      }
+      if (len > MAX_BINDING_SLOTS) {
+        errors.push({
+          code: 'binding-list-truncated',
+          field: 'ubos',
+          length: len,
+          maxSlots: MAX_BINDING_SLOTS,
+          message: `passDef.ubos length ${len} exceeds max binding cap ${MAX_BINDING_SLOTS}; truncated`,
+        });
       }
     }
   }

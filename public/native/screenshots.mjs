@@ -54,26 +54,36 @@ export function sanitizeDownloadName(path) {
   return `${stem}.${ext}`;
 }
 
-function toBytes(data) {
+function snapshotBytes(data, maxBytes) {
   try {
-    if (data instanceof Uint8Array) {
-      return data.buffer?.detached ? null : data;
-    }
+    let buf;
+    let offset = 0;
+    let len;
     if (ArrayBuffer.isView(data)) {
-      if (data.buffer?.detached) return null;
-      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    }
-    if (data instanceof ArrayBuffer) {
+      buf = data.buffer;
+      if (buf?.detached) return null;
+      offset = data.byteOffset;
+      len = data.byteLength;
+    } else if (data instanceof ArrayBuffer) {
       if (data.detached) return null;
-      return new Uint8Array(data);
+      buf = data;
+      len = data.byteLength;
+    } else if (typeof SharedArrayBuffer === 'function' && data instanceof SharedArrayBuffer) {
+      buf = data;
+      len = data.byteLength;
+    } else {
+      return null;
     }
-    if (typeof SharedArrayBuffer === 'function' && data instanceof SharedArrayBuffer) {
-      return new Uint8Array(data);
+    if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(len) || len <= 0 || len > maxBytes) {
+      return null;
     }
+    // Copy out of Emscripten HEAP / SharedArrayBuffer / resizable ArrayBuffer views before constructing Blob.
+    const copy = new Uint8Array(len);
+    copy.set(new Uint8Array(buf, offset, len));
+    return copy;
   } catch {
     return null;
   }
-  return null;
 }
 
 function sanitizeRevokeDelayMs(value) {
@@ -88,12 +98,14 @@ function sanitizeRevokeDelayMs(value) {
 }
 
 function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, revokeDelayMs }) {
-  if (!doc?.createElement || !urlApi?.createObjectURL || !BlobCtor) return false;
-  // Copy out of Emscripten HEAP / SharedArrayBuffer views before constructing Blob.
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const blob = new BlobCtor([copy], { type: mimeType });
+  if (typeof doc?.createElement !== 'function' ||
+      typeof urlApi?.createObjectURL !== 'function' ||
+      typeof BlobCtor !== 'function') {
+    return false;
+  }
+  const blob = new BlobCtor([bytes], { type: mimeType });
   let url;
+  let succeeded = false;
   try {
     url = urlApi.createObjectURL(blob);
     const anchor = doc.createElement('a');
@@ -105,14 +117,23 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
     if (anchor.style) anchor.style.display = 'none';
     // Detached anchor click avoids inserting any DOM overlay over #canvas.
     anchor.click();
+    succeeded = true;
     return true;
   } finally {
     if (url && typeof urlApi.revokeObjectURL === 'function') {
-      const safeDelay = sanitizeRevokeDelayMs(revokeDelayMs);
-      const timer = setTimeout(() => {
+      if (!succeeded) {
         try { urlApi.revokeObjectURL(url); } catch {}
-      }, safeDelay);
-      timer?.unref?.();
+      } else {
+        try {
+          const safeDelay = sanitizeRevokeDelayMs(revokeDelayMs);
+          const timer = setTimeout(() => {
+            try { urlApi.revokeObjectURL(url); } catch {}
+          }, safeDelay);
+          timer?.unref?.();
+        } catch {
+          try { urlApi.revokeObjectURL(url); } catch {}
+        }
+      }
     }
   }
 }
@@ -120,17 +141,21 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
 const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 
 export function createScreenshotExporter(options = {}) {
-  const {
-    maxHistory = 32,
-    maxBytes = DEFAULT_MAX_BYTES,
-    onCapture,
-    autoDownload = true,
-    document: doc = globalThis.document,
-    url: urlApi = globalThis.URL,
-    Blob: BlobCtor = globalThis.Blob,
-    now = Date.now,
-    revokeDelayMs = 0,
-  } = options ?? {};
+  const opts = options && typeof options === 'object' ? options : {};
+  const readOpt = (key, fallback) => {
+    if (!Object.hasOwn(opts, key)) return fallback;
+    const val = opts[key];
+    return val === undefined ? fallback : val;
+  };
+  const maxHistory = readOpt('maxHistory', 32);
+  const maxBytes = readOpt('maxBytes', DEFAULT_MAX_BYTES);
+  const onCapture = readOpt('onCapture', undefined);
+  const autoDownload = readOpt('autoDownload', true);
+  const doc = readOpt('document', globalThis.document);
+  const urlApi = readOpt('url', globalThis.URL);
+  const BlobCtor = readOpt('Blob', globalThis.Blob);
+  const now = readOpt('now', Date.now);
+  const revokeDelayMs = readOpt('revokeDelayMs', 0);
   if (!Number.isInteger(maxHistory) || maxHistory < 0) {
     throw new RangeError('maxHistory must be a non-negative integer');
   }
@@ -147,22 +172,23 @@ export function createScreenshotExporter(options = {}) {
   function capture(path, data) {
     const match = matchScreenshotPath(path);
     if (!match) return null;
-    const view = toBytes(data);
-    if (!view || view.byteLength === 0 || view.byteLength > maxBytes) return null;
+    const bytes = snapshotBytes(data, maxBytes);
+    if (!bytes) return null;
+    const byteLength = bytes.byteLength;
     const filename = `${match[1]}.${match[2]}`;
     const mimeType = SCREENSHOT_MIME_TYPES[match[2].toLowerCase()] ?? null;
     if (!mimeType) return null;
 
     let downloaded = false;
     if (autoDownload) {
-      downloaded = triggerDownload(view, filename, mimeType, { doc, urlApi, BlobCtor, revokeDelayMs });
+      downloaded = triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, revokeDelayMs });
     }
 
     const entry = Object.freeze({
       path,
       filename,
       mimeType,
-      bytes: view.byteLength,
+      bytes: byteLength,
       timestamp: now(),
       downloaded,
     });
@@ -181,6 +207,7 @@ export function createScreenshotExporter(options = {}) {
     if (attached.has(userFs)) return attached.get(userFs);
     const desc = Object.getOwnPropertyDescriptor(userFs, 'onFileWritten');
     if (desc && !desc.set && (desc.writable === false || Boolean(desc.get))) return () => {};
+    let inheritedAccessor = false;
     if (!desc) {
       if (!Object.isExtensible(userFs)) return () => {};
       let proto = Object.getPrototypeOf(userFs);
@@ -188,6 +215,7 @@ export function createScreenshotExporter(options = {}) {
         const pDesc = Object.getOwnPropertyDescriptor(proto, 'onFileWritten');
         if (pDesc) {
           if (!pDesc.set && (pDesc.writable === false || Boolean(pDesc.get))) return () => {};
+          if (pDesc.set) inheritedAccessor = true;
           break;
         }
         proto = Object.getPrototypeOf(proto);
@@ -242,7 +270,16 @@ export function createScreenshotExporter(options = {}) {
     };
 
     try {
-      userFs.onFileWritten = wrapped;
+      if (inheritedAccessor) {
+        Object.defineProperty(userFs, 'onFileWritten', {
+          value: wrapped,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      } else {
+        userFs.onFileWritten = wrapped;
+      }
     } catch {
       return () => {};
     }

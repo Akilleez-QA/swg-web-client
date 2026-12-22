@@ -1,6 +1,7 @@
 // The page and the dedicated import worker use the same validated record
 // format. No imports, handles or storage lookups run at page startup.
 const RANGE = 524288;
+const MAX_EMPTY_CHUNKS = 1024;
 const WORKER = 'native-archive-import';
 const HEX = /^[0-9a-f]{64}$/;
 
@@ -74,18 +75,38 @@ async function fetchChunk(request, row, start, end) {
     throw Error('Archive slice unavailable');
   }
   if (typeof res.body?.getReader === 'function') {
-    const reader = res.body.getReader();
+    let reader;
+    try {
+      reader = res.body.getReader();
+    } catch (error) {
+      try { await res.body?.cancel?.(); } catch {}
+      throw error;
+    }
     const chunk = new Uint8Array(expected);
-    let offset = 0;
+    let offset = 0, empty = 0;
     try {
       for (;;) {
-        const { done, value } = await reader.read();
+        let step;
+        try {
+          step = await reader.read();
+        } catch (error) {
+          try { await res.body?.cancel?.(); } catch {}
+          throw error;
+        }
+        const { done, value } = step;
         if (done) break;
         if (!(value instanceof Uint8Array)) {
           try { await reader.cancel?.(); } catch {}
           throw Error('Short archive slice');
         }
-        if (value.byteLength === 0) continue;
+        if (value.byteLength === 0) {
+          if (++empty > MAX_EMPTY_CHUNKS) {
+            try { await reader.cancel?.(); } catch {}
+            throw Error('Short archive slice');
+          }
+          continue;
+        }
+        empty = 0;
         if (offset + value.byteLength > expected) {
           try { await reader.cancel?.(); } catch {}
           throw Error('Short archive slice');
@@ -269,19 +290,23 @@ export async function importArchives(files, storage, request, progress = () => {
 
 const ERROR_CODES = new Set(['busy', 'quota', 'manifest', 'slice', 'integrity', 'stalled', 'rename', 'failed']);
 function errorCode(error) {
-  if (error?.name === 'QuotaExceededError') return 'quota';
-  switch (error?.message) {
-    case 'Archive import busy': return 'busy';
-    case 'Bad archive list':
-    case 'Bad archive record':
-    case 'Bad archive digest': return 'manifest';
-    case 'Archive slice unavailable':
-    case 'Short archive slice': return 'slice';
-    case 'Archive copy did not match the catalog': return 'integrity';
-    case 'Archive copy stalled':
-    case 'Invalid partial archive length': return 'stalled';
-    case 'Atomic archive rename unavailable': return 'rename';
-    default: return 'failed';
+  try {
+    if (error?.name === 'QuotaExceededError') return 'quota';
+    switch (error?.message) {
+      case 'Archive import busy': return 'busy';
+      case 'Bad archive list':
+      case 'Bad archive record':
+      case 'Bad archive digest': return 'manifest';
+      case 'Archive slice unavailable':
+      case 'Short archive slice': return 'slice';
+      case 'Archive copy did not match the catalog': return 'integrity';
+      case 'Archive copy stalled':
+      case 'Invalid partial archive length': return 'stalled';
+      case 'Atomic archive rename unavailable': return 'rename';
+      default: return 'failed';
+    }
+  } catch {
+    return 'failed';
   }
 }
 

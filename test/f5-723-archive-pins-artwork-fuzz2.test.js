@@ -469,7 +469,7 @@ test('F5-723 tools reject duplicate-key base-loose, avoid redactSecrets ReDoS, a
     '--out-loose', join(root, 'out-loose.json'),
   ]);
   assert.equal(dupRes.status, 1);
-  assert.match(dupRes.stderr, /Invalid native artwork update/);
+  assert.match(dupRes.stderr, /Base loose contains invalid JSON number or duplicate key/);
 
   // ReDoS regression: large non-delimiter flags/paths and repeated URL schemes must finish fast (< 500 ms each).
   for (const [script, args] of [

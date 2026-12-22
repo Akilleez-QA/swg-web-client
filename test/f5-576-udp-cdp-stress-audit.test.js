@@ -180,12 +180,16 @@ test('F5-576: attachUdpRelay rejects non-canonical Sec-WebSocket-Key padding bit
 // 2. lib/udp-relay.js — FrameReader early header checks & O(N) byte streaming
 // ---------------------------------------------------------------------------
 test('F5-576: FrameReader rejects malformed headers and streams MAX_FRAME_BYTES 1-byte-at-a-time in O(N)', () => {
-  // Preserve existing contract: extended-length bounds are checked before header-bit errors
-  // (e.g. oversized 64-bit header with RSV set throws /frame/), and invalid headers throw 1002.
+  // RFC 6455: header validity (unmasked, RSV, reserved opcode, control) is checked before
+  // extended-length 1009 bounds; oversized valid data headers throw 1009 /frame/.
   const oversizeRsv = Buffer.alloc(10);
   oversizeRsv[0] = 0xc2; oversizeRsv[1] = 0xff;
   oversizeRsv.writeBigUInt64BE(BigInt(MAX_FRAME_BYTES + 1), 2);
-  assert.throws(() => new FrameReader().push(oversizeRsv), err => err.closeCode === 1009 && /frame/.test(err.message));
+  assert.throws(() => new FrameReader().push(oversizeRsv), err => err.closeCode === 1002 && /rsv/.test(err.message));
+  const oversizeBinary = Buffer.alloc(10);
+  oversizeBinary[0] = 0x82; oversizeBinary[1] = 0xff;
+  oversizeBinary.writeBigUInt64BE(BigInt(MAX_FRAME_BYTES + 1), 2);
+  assert.throws(() => new FrameReader().push(oversizeBinary), err => err.closeCode === 1009 && /frame/.test(err.message));
 
   const immediateRejects = [
     { name: 'reserved opcode 3', bytes: [0x83, 0x80], code: 1002, msg: /opcode/ },
@@ -349,11 +353,15 @@ test('F5-576: 4 MiB backpressure strictly bounds buffer and async udp.send error
   fsock.write = () => { writes++; return true; };
 
   const req = {
+    method: 'GET',
     url: '/udp',
+    httpVersionMajor: 1,
+    httpVersionMinor: 1,
     socket: { remoteAddress: '127.0.0.1' },
     headers: {
       host: '127.0.0.1:23456',
       origin: 'http://127.0.0.1:23456',
+      connection: 'Upgrade',
       upgrade: 'websocket',
       'sec-websocket-version': '13',
       'sec-websocket-key': randomBytes(16).toString('base64'),
@@ -388,7 +396,7 @@ test('F5-576: 4 MiB backpressure strictly bounds buffer and async udp.send error
   // Part 3: Async udp.send error must increment droppedPackets WITHOUT incrementing packetsIn or bytesIn.
   const origSend = DgramSocket.prototype.send;
   DgramSocket.prototype.send = function patchedSend(buf, port, ip, cb) {
-    const fn = typeof cb === 'function' ? cb : () => {};
+    const fn = typeof port === 'function' ? port : typeof cb === 'function' ? cb : () => {};
     queueMicrotask(() => fn(Object.assign(Error('ENETUNREACH'), { code: 'ENETUNREACH' })));
   };
   t.after(() => { DgramSocket.prototype.send = origSend; });
@@ -403,11 +411,15 @@ test('F5-576: 4 MiB backpressure strictly bounds buffer and async udp.send error
   errSock.destroy = () => { errSock.destroyed = true; };
   errSock.write = () => true;
   errSrv.emit('upgrade', {
+    method: 'GET',
     url: '/udp',
+    httpVersionMajor: 1,
+    httpVersionMinor: 1,
     socket: { remoteAddress: '127.0.0.1' },
     headers: {
       host: '127.0.0.1:34567',
       origin: 'http://127.0.0.1:34567',
+      connection: 'Upgrade',
       upgrade: 'websocket',
       'sec-websocket-version': '13',
       'sec-websocket-key': randomBytes(16).toString('base64'),

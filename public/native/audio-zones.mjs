@@ -45,11 +45,19 @@ function safeString(value) {
   }
 }
 
+const ARRAY_INDEX_RE = /^(?:0|[1-9]\d*)$/;
+
+function isArrayIndexKey(key) {
+  return ARRAY_INDEX_RE.test(key) && Number(key) < 0xffffffff;
+}
+
 function cloneStringArray(val) {
   if (!Array.isArray(val)) return Object.freeze([]);
   const out = [];
-  for (let i = 0; i < val.length; i++) {
-    if (Object.hasOwn(val, i) && typeof val[i] === 'string') out.push(val[i]);
+  for (const key of Object.keys(val)) {
+    if (!isArrayIndexKey(key)) continue;
+    const item = val[key];
+    if (typeof item === 'string') out.push(item);
   }
   return Object.freeze(out);
 }
@@ -57,8 +65,10 @@ function cloneStringArray(val) {
 function cloneLowerStringArray(val) {
   if (!Array.isArray(val)) return Object.freeze([]);
   const out = [];
-  for (let i = 0; i < val.length; i++) {
-    if (Object.hasOwn(val, i) && typeof val[i] === 'string') out.push(val[i].toLowerCase());
+  for (const key of Object.keys(val)) {
+    if (!isArrayIndexKey(key)) continue;
+    const item = val[key];
+    if (typeof item === 'string') out.push(item.toLowerCase());
   }
   return Object.freeze(out);
 }
@@ -227,9 +237,10 @@ export function createFootstepResolver(footstepMap) {
       if (base.startsWith(pfx)) {
         const clsKey = typeof clsName === 'string' ? clsName.toLowerCase() : '';
         const cls = clsKey && Object.hasOwn(classes, clsKey) ? classes[clsKey] : null;
-        const excludes = cls && Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
+        if (!isPlainObject(cls)) continue;
+        const excludes = Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
         const excluded = excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex));
-        if (cls && !excluded) return { surface: clsKey, matchedBy: `prefix-fallback:${pfx}` };
+        if (!excluded) return { surface: clsKey, matchedBy: `prefix-fallback:${pfx}` };
       }
     }
 
@@ -273,8 +284,11 @@ export function createFootstepResolver(footstepMap) {
     const rawPitch = 1.0 + (unitRng() * 2.0 - 1.0) * pitchJitter;
     const pitch = Number.isFinite(rawPitch) ? Math.max(0.01, rawPitch) : 1.0;
     const volJitter = 0.9 + unitRng() * 0.2;
-    const rawVolume = impactGain * v * volJitter;
-    const scaledVolume = headroom === 0.0 ? 0.0 : rawVolume * headroom;
+    const rawVolumeProduct = impactGain * v * volJitter;
+    const rawVolume = isFiniteNum(rawVolumeProduct)
+      ? rawVolumeProduct
+      : (Number.isNaN(rawVolumeProduct) ? 0.0 : (rawVolumeProduct > 0 ? Number.MAX_VALUE : 0.0));
+    const scaledVolume = headroom === 0.0 ? 0.0 : rawVolumeProduct * headroom;
     const volume = clamp(scaledVolume, 0.0, 1.0);
     const rawWavCount = ownProp(cls, 'swg_sample_wav_count');
     const wavCountNum = typeof rawWavCount === 'number' && Number.isFinite(rawWavCount) ? rawWavCount : 1;
