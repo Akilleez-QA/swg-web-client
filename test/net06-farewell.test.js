@@ -215,3 +215,34 @@ test('SHARED 6b: another tab holding identical bytes never suppresses a crashed 
   other.farewell('127.0.0.1', env.port, 'TERM2');
   await waitFor(() => env.terms().length === 1 && env.seen.some(x => x.text === 'TERM2'), 4000);
 });
+
+test('SHARED 3 as shipped: a page without ids that registers the same farewell again after the drop keeps its session', async t => {
+  const env = await setup(t);
+  const bare = async () => {   // no SWG-RESUME (an older page)
+    const ws = await openWs(t, await env.serverPort());
+    ws.send('127.0.0.1', env.port, 'hello');
+    await waitFor(() => ws.got.includes('ok:hello'));
+    return ws;
+  };
+  const first = await bare();
+  first.farewell('127.0.0.1', env.port, 'TERM');
+  await sleep(30);
+  first.crash();
+  await sleep(200);
+  const again = await bare();
+  again.farewell('127.0.0.1', env.port, 'TERM');
+  await sleep(2500);
+  assert.equal(env.terms().length, 0);
+});
+
+test('a different page id registering identical bytes after the crash does not cancel the farewell', async t => {
+  const env = await setup(t);
+  const victim = await env.connectPage();
+  victim.farewell('127.0.0.1', env.port, 'TERM');
+  await sleep(30);
+  victim.crash();
+  await sleep(200);
+  const other = await env.connectPage();   // its own id
+  other.farewell('127.0.0.1', env.port, 'TERM');
+  await waitFor(() => env.terms().length === 1, 4000);
+});

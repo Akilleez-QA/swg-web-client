@@ -1662,6 +1662,9 @@ export async function boot(doc = document) {
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: klid,
     SWG_UDP_RELAY_URL: config.udp,
+    // NET-03/NET-06: name each relay socket on every (re)open, so the relay can tell a reconnect
+    // of this page from another tab and keep its session instead of sending the farewell.
+    SWG_UDP_RESUME: true,
     // NET-01: the gateway's operator allow-list; the shim mirrors the relay's policy.
     ...(udpAllowList(config).length && { SWG_UDP_ALLOW: udpAllowList(config) }),
     // R2-NET-01: host names resolve through the gateway, which returns only relay-allowed addresses.
