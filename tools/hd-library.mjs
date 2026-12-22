@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { release } from '../lib/hd-release.js';
-import { libraryFile, openLibrary, riverbank, sameRealPath, selection, stamp, verifyArchive } from '../lib/hd-library.js';
+import { libraryFile, openLibrary, sameRealPath, selection, stamp, verifyArchive } from '../lib/hd-library.js';
 import { parseUniqueJson } from '../lib/native-artwork.js';
 
 const repository = 'https://github.com/Akilleez-QA/swg-web-client/releases/download/';
@@ -499,14 +499,6 @@ export async function install(options) {
     complete+=row.bytes;
     if (rows.length>1) log('Verified  '+formatSize(complete)+' / '+formatSize(bytes)+'  '+Math.floor(100*complete/bytes)+'%');
   }
-  if (catalog === release) {
-    // The optional numeric layout enables the offline riverbank. It contains
-    // no game art. A missing layout never blocks an otherwise valid install.
-    try {
-      await acquire(root,riverbank,{tier,catalog,fetcher,mirror,links,retry,log,local},seen);
-      log('Rori riverbank layout verified.');
-    } catch { log('Rori riverbank unavailable. Check '+riverbank.name+' in the library or rerun the download. Other previews remain available.'); }
-  }
   return await activate(file,{version:1,tier,id,root,stamps},catalog,previous,tempFiles);
   } finally {
     process.off('SIGINT', onSignal);
@@ -614,10 +606,6 @@ async function main(args) {
       if (!current) throw Error('Install an HD library first.');
       const {library,project,visuals,bytes} = current.status;
       console.log(library+' · '+formatArchives(project)+' · '+visuals+' items · '+formatSize(bytes)+'\n'+data.root);
-      try {
-        verifyArchive(current.riverbankPath,riverbank);
-        console.log('Rori riverbank layout verified.');
-      } catch { console.log('Optional Rori riverbank unavailable. Check '+riverbank.name+' in the library.'); }
       return;
     }
     result = await install({tier:data.tier,root:data.root,file,local:true});

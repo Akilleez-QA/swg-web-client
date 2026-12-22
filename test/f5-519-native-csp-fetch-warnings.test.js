@@ -382,7 +382,7 @@ test('world.js post() and viewport.js preview fetch enforce timeout, same-origin
 
   delete globalThis.__f5519WorldFetch;
 
-  assert.match(worldSrc, /post\('preview', field \? \{scene\} : \{\}, AbortSignal\.any\(\[signal, AbortSignal\.timeout\(15000\)\]\)\)/);
+  assert.match(worldSrc, /post\('preview', \{\}, AbortSignal\.any\(\[signal, AbortSignal\.timeout\(15000\)\]\)\)/);
 
   const vpSrc = READ('public/viewport.js');
   assert.match(vpSrc, /fetch\('\/api\/preview',\{[\s\S]*?mode:'same-origin'[\s\S]*?credentials:'same-origin'[\s\S]*?cache:'no-store'[\s\S]*?redirect:'error'[\s\S]*?AbortSignal\.timeout\(15000\)/);

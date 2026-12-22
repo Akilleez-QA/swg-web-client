@@ -21,11 +21,6 @@ import { Strings } from '../lib/strings.js';
 import { iffTree, Reader as TerrainReader } from '../lib/terrain/generator.js';
 import { LoginChannel, OP } from '../lib/udp.js';
 import { VisualMounts } from '../lib/visual-mounts.js';
-import { loadHorizon } from '../lib/horizon.js';
-import { loadLayers } from '../lib/terrain-layers.js';
-import { loadRadial } from '../lib/radial.js';
-import { loadSurvey } from '../lib/rori-survey.js';
-import { loadRoriExhibit } from '../lib/rori-exhibit.js';
 
 const cat = (...parts) => Buffer.concat(parts.map(p => typeof p === 'string' ? Buffer.from(p, 'latin1') : p));
 const u32le = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
@@ -374,22 +369,3 @@ test('listFolders excludes symlinks and dotfiles', async t => {
   assert.deepEqual(res.folders, ['Real']);
 });
 
-// ---------------------------------------------------------------------------
-// 10. Symlink rejection across horizon, terrain-layers, radial, rori-survey, rori-exhibit
-// ---------------------------------------------------------------------------
-test('optional survey/exhibit loaders reject symlinks cleanly', async t => {
-  const root = withTempDir(t, 'f5-356-rori-');
-  const target = join(root, 'target.txt');
-  writeFileSync(target, 'dummy\n');
-  const dir = join(root, 'capture');
-  mkdirSync(dir);
-  symlinkSync(target, join(dir, 'rori-horizon.bin'));
-  symlinkSync(target, join(dir, 'rori-terrain.log'));
-  symlinkSync(target, join(dir, 'rori-radial.bin'));
-
-  await assert.rejects(() => loadHorizon(dir, {}));
-  await assert.rejects(() => loadLayers(dir, {}));
-  await assert.rejects(() => loadRadial(dir, {}));
-  await assert.rejects(() => loadSurvey(dir));
-  assert.equal(await loadRoriExhibit(join(dir, 'rori-horizon.bin')), undefined);
-});

@@ -15,12 +15,8 @@ import { Interactions, menuItems, ownedItems } from '../lib/interactions.js';
 import { Inventory, ItemTemplates } from '../lib/inventory.js';
 import { pillarCorners, pillarParts } from '../lib/pillar.js';
 import { previewInventory } from '../lib/preview-inventory.js';
-import { roriScene } from '../lib/rori.js';
-import { compileFixtures, fixturesFor, loadFixtures, oreSprings, readFixtureProof } from '../lib/rori-fixtures.js';
-import { roriInventory } from '../lib/rori-inventory.js';
 import { nativeRecord } from '../lib/rori-records.js';
 import { previewScene, previewSightline, Scene } from '../lib/scene.js';
-import { starPalette } from '../lib/sky-catalog.js';
 import { StructurePlacement } from '../lib/structure-placement.js';
 import { correctTree } from '../lib/tree-subdivision.js';
 import { hasFloor, outsideFloor } from '../lib/world-floor.js';
@@ -181,27 +177,9 @@ test('asBuffer rejects fake objects, Buffer.prototype spoofs, DataView, detached
     assert.equal(staticFields(bad), undefined);
   }
 
-  // starPalette rejects hostile views & accepts offset Uint8Array
-  const env = form('ENVM', form('0000',
-    chunk('STAR', cstr('terrain/colorramp/stars_tato.tga'), i32(4)),
-  ));
-  const tga = Buffer.alloc(18 + 4 * 4);
-  tga[2] = 2;
-  tga.writeUInt16LE(4, 12);
-  tga.writeUInt16LE(1, 14);
-  tga[16] = 32;
-  tga.set([10, 20, 30, 255], 18);
-  const stars = starPalette({ file: p => p.endsWith('.iff') ? withOffset(env, 5) : withOffset(tga, 3) });
-  assert.ok(stars && stars.count === 4 && stars.palette.length === 4);
-  for (const bad of hostileBuffers(tga)) {
-    assert.equal(starPalette({ file: p => p.endsWith('.iff') ? env : bad }), undefined);
-    assert.equal(starPalette({ file: p => p.endsWith('.iff') ? bad : tga }), undefined);
-  }
-
-  // emitterProfile, oreSprings, correctTree, standingRabbit, captiveSurface, droidShell reject hostile views
+  // emitterProfile, correctTree, standingRabbit, captiveSurface, droidShell reject hostile views
   for (const bad of hostileBuffers(Buffer.alloc(32))) {
     assert.equal(emitterProfile(bad), undefined);
-    assert.throws(() => oreSprings(bad));
     assert.equal(correctTree('appearance/mesh/decd_mkpodtree_l0.msh', bad, () => Buffer.alloc(1)), undefined);
     assert.equal(standingRabbit(() => bad, bad, { sector: { family: 'h_color2_bump', basis: 'AAAA' }, v: 'AAAA', i: 'AAAA' }), undefined);
     assert.equal(captiveSurface('appearance/durni_hue.sat', bad, [{ lit: true }], () => bad, () => 'tex'), undefined);
@@ -339,27 +317,13 @@ test('ItemTemplates and Inventory guard non-string path, negative depth, hostile
   assert.equal(snap.items[0].condition, undefined);
 });
 
-test('Scene, StructurePlacement, world-floor, World, rori*, captive*, dragonfly*, tree-subdivision, droid-shell resist fuzz', () => {
-  // previewInventory / roriInventory / roriScene / rori-fixtures / rori-records
+test('Scene, StructurePlacement, world-floor, World, rori-records, captive*, dragonfly*, tree-subdivision, droid-shell resist fuzz', () => {
+  // previewInventory / rori-records
   assert.ok(previewInventory(null));
-  assert.equal(roriInventory(null, null), null);
-  const p = previewInventory(null);
-  assert.equal(roriInventory(null, p), p);
-  assert.throws(() => roriScene(null, null), { code: 'noScene' });
-  assert.throws(() => roriScene({ edition: 'hd', sourceInfo: () => null, register: () => 'x' }, 'bad'), { code: 'noScene' });
-  assert.throws(() => roriScene({ edition: 'hd', sourceInfo: () => null, register: () => 'x' }, { edition: 'hd', terrain: {}, placements: [null], layers: {}, radial: {} }), { code: 'noScene' });
   assert.equal(nativeRecord('__proto__', 'constructor'), undefined);
   assert.equal(nativeRecord(Symbol('e'), null), undefined);
-  assert.equal(fixturesFor(null, 'hd', null), undefined);
-  assert.equal(compileFixtures(null, null), undefined);
-  assert.throws(() => compileFixtures(null, {}));
 
-  // readFixtureProof rejects non-string args; loadFixtures ignores null options & bad report
-  return Promise.all([
-    assert.rejects(() => readFixtureProof(123, 'hd'), /arguments/),
-    assert.rejects(() => readFixtureProof('x', Symbol('ed')), /arguments/),
-    loadFixtures(null, null).then(res => assert.deepEqual(res, {})),
-  ]).then(() => {
+  return Promise.resolve().then(() => {
     // captive*
     assert.equal(captivePath(Symbol('s')), undefined);
     assert.doesNotThrow(() => captiveProps(null, null, null));
@@ -449,7 +413,6 @@ test('Scene, StructurePlacement, world-floor, World, rori*, captive*, dragonfly*
       assert.equal(readChase(buf), undefined);
       assert.equal(staticFields(buf), undefined);
       assert.equal(emitterProfile(buf), undefined);
-      assert.equal(starPalette({ file: () => buf }), undefined);
       if (len % 32 === 0 && len % 6 === 0) pillarCorners(buf, buf);
       else assert.equal(pillarCorners(buf, buf), undefined);
       assert.equal(correctTree('appearance/mesh/decd_mkpodtree_l0.msh', buf, () => buf), undefined);

@@ -18,7 +18,7 @@ async function start(t, options){
 }
 test('a preview-only gateway cannot request a server connection or forward an action',async t=>{
   const {post,target}=await start(t,{previewOnly:true});
-  assert.deepEqual(await target(),{host:'',port:'',previewOnly:true,survey:false});
+  assert.deepEqual(await target(),{host:'',port:'',previewOnly:true});
   for(const operation of ['check','login','enter','action']){
     const r=await post(operation,{server:{host:'127.0.0.1',port:41002}});
     assert.equal(r.status,404);
@@ -28,15 +28,6 @@ test('a preview-only gateway cannot request a server connection or forward an ac
   assert.equal((await post('preview',{scene:'survey'})).status,400);
   assert.equal((await post('preview',{scene:'fixtures'})).status,400);
   assert.equal((await post('preview',{scene:'rori'})).status,400);
-  assert.equal((await post('preview',{scene:'rori',survey:'client value'})).status,400);
+  assert.equal((await post('preview',{scene:'rori',extra:'client value'})).status,400);
   assert.equal((await post('preview',{scene:'rori'},'hd')).status,409);
-});
-test('unverified local surveys stay disabled and private',async t=>{
-  const survey={filename:'private',origin:[0,0,0]};
-  const offline=await start(t,{previewOnly:true,survey});
-  assert.deepEqual(await offline.target(),{host:'',port:'',previewOnly:true,survey:false});
-  const normal=await start(t,{survey});
-  assert.deepEqual(await normal.target(),{host:'127.0.0.1',port:41002});
-  assert.equal((await normal.post('preview',{scene:'survey'})).status,400);
-  assert.equal((await normal.post('preview',{scene:'fixtures'})).status,400);
 });

@@ -167,7 +167,6 @@
         </div>
         <div class="game-tools">
           <button id="pack-open" class="glass" aria-label="Inventory" aria-haspopup="dialog" aria-keyshortcuts="I" title="Inventory (I)" disabled><svg><use href="#bag-icon"/></svg><span>Inventory</span></button>
-          <button id="survey-camera" class="glass" hidden title="Cycle recorded camera positions. Move to return.">Free view</button>
           <button id="sun-time" class="glass" hidden title="Cycle the light on Rori">Noon</button>
           <button id="camera-mode" class="glass" title="Switch camera (V)">First person</button>
           <button id="leave" class="glass">Cancel</button>
@@ -179,10 +178,6 @@
         <span id="room-name"></span>
         <span id="coordinates" title="Scene entry coordinates in X, Y, Z order"></span>
         <span id="objects" title="Objects streamed to this character"></span>
-        <button type="button" id="survey-home" class="glass" hidden
-          title="Distance from the riverbank start. You can walk beyond the sampled grass.">
-          <small id="survey-distance"></small> Return to start
-        </button>
       </div>
       <canvas id="radar" width="288" height="288" aria-label="Nearby floor plan"></canvas>
       <div id="target-tools">

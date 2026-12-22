@@ -14,8 +14,6 @@ import {
   placeStructure,
   teleportAck,
 } from '../lib/world-messages.js';
-import { loadRoriExhibit } from '../lib/rori-exhibit.js';
-import { VisualAssets } from '../lib/visual-assets.js';
 import { Interactions } from '../lib/interactions.js';
 import { Scene } from '../lib/scene.js';
 import { artworkReader } from '../lib/native-artwork.js';
@@ -163,36 +161,6 @@ test('world-messages: integer bounds and int64 ID validation', () => {
   assert.throws(() => placeStructure('1', 1, tooLarge, 0, 0, 0), { code: 'invalidMessage' });
   assert.throws(() => placeStructure('1', 1, 9223372036854775808n, 0, 0, 0), { code: 'invalidMessage' });
   assert.ok(placeStructure('1', 1, maxI64, 1.5, -2.5, 2).length > 0);
-});
-
-test('rori-exhibit: payload is hoisted above try block', async () => {
-  const src = readFileSync(new URL('../lib/rori-exhibit.js', import.meta.url), 'utf8');
-  assert.match(src, /let\s+payload;\s*try\s*\{[\s\S]*payload\s*=\s*Buffer\.alloc\(bytes\);[\s\S]*\}\s*finally\s*\{[\s\S]*gunzipSync\(payload/);
-  assert.equal(await loadRoriExhibit('/nonexistent/rori-riverbank-v1.bin.gz'), undefined);
-});
-
-test('visual-assets: prepare() skips riverbank assignment after close()', async () => {
-  const assets = new VisualAssets(undefined, '', 'historical');
-  let readPathCount = 0;
-  Object.defineProperty(assets, 'riverbankPath', {
-    get() {
-      readPathCount += 1;
-      return '/nonexistent/rori-riverbank-v1.bin.gz';
-    },
-  });
-  let resolveResource;
-  assets.verifyInstallation = () => ({ model: 'a'.repeat(24), count: 1, archives: 1 });
-  assets.resource = () => new Promise(resolve => { resolveResource = resolve; });
-
-  const { gzipSync } = await import('node:zlib');
-  const pending = assets.prepare();
-  assets.close();
-  resolveResource({ bytes: gzipSync(Buffer.from('[1]')) });
-  const report = await pending;
-  assert.equal(report.count, 1);
-  assert.equal(readPathCount, 0);
-  assert.equal(assets.riverbank, undefined);
-  assert.equal(assets.overlay?.riverbank, undefined);
 });
 
 test('interactions: builds packet before mutating state, rolls back on send throw, aligns menu expiry', async () => {

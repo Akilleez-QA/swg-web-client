@@ -373,5 +373,5 @@ test('docs/PARITY.md and docs/TESTING-AND-BENCH.md match current status.js, flyw
   assert.match(bench, /`public\/\*\.js`/);
   assert.match(bench, /`server\.js`/);
   assert.match(bench, /`check\.js`/);
-  assert.match(bench, /executes all 402 `test\/\*\.test\.js` files/);
+  assert.match(bench, /executes all 385 `test\/\*\.test\.js` files/);
 });

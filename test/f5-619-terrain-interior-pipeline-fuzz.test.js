@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import * as THREE from 'three';
 
 import { RandomGenerator, Noise, MultiFractal } from '../lib/terrain/fractal.js';
@@ -19,29 +18,7 @@ import { worldEnvironment } from '../lib/terrain/environment.js';
 import { loadSurface, environmentShaderMap } from '../lib/terrain/surface.js';
 import { readInteriorFog } from '../lib/interior-fog.js';
 import { fitInterior, fittedMesh, tankSurface } from '../lib/interior-geometry.js';
-import { compileBrush, exhibitBrushProfile } from '../lib/rori-brush.js';
-import { fixturesFor, oreSprings } from '../lib/rori-fixtures.js';
 import { terrainBlend } from '../public/terrain-blend.js';
-
-async function loadTerrainLayers() {
-  const url = new URL('../public/terrain-layers.js', import.meta.url);
-  const parents = [url.href, new URL('horizon.js', url).href];
-  const hook = registerHooks({
-    resolve(specifier, context, next) {
-      if (parents.includes(context.parentURL) && specifier === './three.module.js') {
-        return { url: import.meta.resolve('three'), shortCircuit: true };
-      }
-      return next(specifier, context);
-    },
-  });
-  try {
-    return await import(url.href);
-  } finally {
-    hook.deregister();
-  }
-}
-
-const { surveyControls, terrainLayers } = await loadTerrainLayers();
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -150,35 +127,6 @@ test('lib/interior-geometry rejects detached Uint8Array views cleanly without th
   fitInterior(room, () => '__proto__', () => 'model');
   assert.equal(({}).polluted, undefined);
   assert.equal(readInteriorFog(detached), undefined);
-});
-
-test('lib/rori-brush profile rejects short SPHR/PIVT/CHLD chunks with domain errors', () => {
-  const shortSphr = form(
-    'DTLA',
-    form('0004', form('EXSP', chunk('SPHR', Buffer.alloc(4)))),
-  );
-  assert.throws(
-    () => exhibitBrushProfile({ edition: 'hd', file: () => shortSphr }, 'fern_giantfern'),
-    /Invalid Rori brush extent/,
-  );
-
-  const shortChld = form(
-    'DTLA',
-    form(
-      '0004',
-      form('EXSP', chunk('SPHR', Buffer.alloc(16))),
-      chunk('PIVT', Buffer.alloc(0)),
-      form('DATA', chunk('CHLD', Buffer.alloc(2))),
-    ),
-  );
-  assert.throws(
-    () => exhibitBrushProfile({ edition: 'hd', file: () => shortChld }, 'fern_giantfern'),
-    /Invalid Rori brush level data/,
-  );
-
-  assert.throws(() => compileBrush(undefined, {}), /Invalid Rori brush proof/);
-  assert.equal(fixturesFor({ __proto__: {} }, '__proto__', { edition: '__proto__' }), undefined);
-  assert.throws(() => oreSprings(detachedUint8(32)), /Invalid Rori fixture/);
 });
 
 test('lib/terrain/generator guards detached IFF, FBIT NaN gain, non-finite affectors, and OOB lo/hi', () => {
@@ -351,58 +299,7 @@ test('lib/terrain/surface ignores negative road widths and out-of-range ASCN/ASR
   assert.throws(() => loadSurface({ file: () => detachedUint8(32) }, 'terrain/a.trn', terrain), /Invalid terrain IFF/);
 });
 
-test('public/terrain-layers setLight rejects NaN, Infinity, zero, and overflow sunPosition vectors', async () => {
-  const key = (i) => String(i).padStart(24, '0');
-  const tex = new THREE.DataTexture(new Uint8Array(256 * 256 * 4), 256, 256);
-  tex.mipmaps = Array.from({ length: 9 }, (_, i) => {
-    const w = 256 >> i;
-    return { width: w, height: w, data: new Uint8Array(w * w * 4) };
-  });
-  const cells = Buffer.alloc(192 * 192 * 8);
-  for (let i = 0; i < cells.length; i += 8) {
-    cells[i] = 1;
-    cells[i + 4] = 2;
-  }
-  const field = {
-    survey: {
-      layers: {
-        v: 1,
-        materials: [[key(1), key(2), key(3)]],
-        masks: [key(4), key(5), key(6)],
-        colors: Buffer.alloc(193 * 193 * 3).toString('base64'),
-        normals: Buffer.alloc(193 * 193 * 3).toString('base64'),
-        cells: cells.toString('base64'),
-        lights: { 12: Array.from({ length: 7 }, () => [1, 1, 1]) },
-      },
-    },
-    sky: { phases: { noon: { x: 12, fog: [0, 0, 0], keyDirection: [0, 1, 0] } } },
-  };
-  const terrainMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
-  terrainMesh.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(193 * 193 * 3), 3));
-  const res = await terrainLayers({
-    field,
-    terrain: terrainMesh,
-    texture: async () => tex,
-    profile: { edition: 'historical', hd: false },
-  });
-  assert.ok(res);
-  try {
-    const phase = { x: 12, fog: [0, 0, 0] };
-    assert.equal(res.setLight(phase, new THREE.Vector3(NaN, 1, 0)), false);
-    assert.equal(res.setLight(phase, new THREE.Vector3(Infinity, 0, 0)), false);
-    assert.equal(res.setLight(phase, new THREE.Vector3(0, 0, 0)), false);
-    // Overflow-scale vector must normalize via Math.hypot rather than collapsing to (0,0,0).
-    assert.equal(res.setLight(phase, new THREE.Vector3(1e200, 0, 0)), true);
-    assert.deepEqual(terrainMesh.material.uniforms.sunDir.value.toArray(), [1, 0, 0]);
-    // Ensure valid sunPosition still works.
-    assert.equal(res.setLight(phase, new THREE.Vector3(0, 3, 4)), true);
-    assert.ok(Math.abs(terrainMesh.material.uniforms.sunDir.value.length() - 1) < 1e-6);
-  } finally {
-    res.dispose();
-  }
-
-  // surveyControls accepts only finite anisotropy & rejects malformed bank.
-  assert.equal(surveyControls(null, null, null), undefined);
+test('public/terrain-blend returns undefined when its masks cannot be read', async () => {
   const badBlend = await terrainBlend({
     THREE,
     surface: {

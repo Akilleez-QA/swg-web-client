@@ -19,10 +19,6 @@ import { recipes as recipeCatalog } from './lib/hd-release.js';
 import { libraryRoot } from './lib/hd-library.js';
 import { createHdPacks } from './lib/hd-recipe-packs.js';
 import { previewScene } from './lib/scene.js';
-import { loadEditionSurveys,studyFor } from './lib/rori-editions.js';
-import { compileFixtures, fixturesFor, loadFixtures } from './lib/rori-fixtures.js';
-import { roriScene } from './lib/rori.js';
-import { roriExhibit } from './lib/rori-exhibit.js';
 
 const ROOT_DIR = fileURLToPath(new URL('./', import.meta.url));
 const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
@@ -63,23 +59,13 @@ const files = new Map([
   ['/placement.js', ['placement.js', 'text/javascript']],
   ['/interactions.css', ['interactions.css', 'text/css']],
   ['/star-field.js', ['star-field.js', 'text/javascript']],
-  ['/stock-water.js', ['stock-water.js', 'text/javascript']],
   ['/visual-profile.js', ['visual-profile.js', 'text/javascript']],
-  ['/river.js', ['river.js', 'text/javascript']],
-  ['/river-waves.js', ['river-waves.js', 'text/javascript']],
-  ['/field.js', ['field.js', 'text/javascript']],
   ['/terrain-blend.js', ['terrain-blend.js', 'text/javascript']],
   ['/world-sky.js', ['world-sky.js', 'text/javascript']],
   ['/world-landscape.js', ['world-landscape.js', 'text/javascript']],
-  ['/rori-radial.js', ['rori-radial.js', 'text/javascript']],
-  ['/rori-census.js', ['rori-census.js', 'text/javascript']],
-  ['/horizon.js', ['horizon.js', 'text/javascript']],
-  ['/terrain-layers.js', ['terrain-layers.js', 'text/javascript']],
   ['/original-wall.js', ['original-wall.js', 'text/javascript']],
   ['/hd-actor.js', ['hd-actor.js','text/javascript']],
   ['/hd-shadow.js', ['hd-shadow.js','text/javascript']],
-  ['/dragonfly.js', ['dragonfly.js', 'text/javascript']],
-  ['/brush.js', ['brush.js', 'text/javascript']],
   ['/original-fixture.js', ['original-fixture.js','text/javascript']],
   ['/original-field.js', ['original-field.js', 'text/javascript']],
   ['/interior-floor-worker.js', ['interior-floor-worker.js','text/javascript']],
@@ -88,9 +74,7 @@ const files = new Map([
   ['/console-sockets.js', ['console-sockets.js','text/javascript']],
   ['/original-actor.js', ['original-actor.js', 'text/javascript']],
   ['/cell-lights.js', ['cell-lights.js', 'text/javascript']],
-  ['/land.js', ['land.js', 'text/javascript']],
   ['/rori-sky.js', ['rori-sky.js', 'text/javascript']],
-  ['/lod.js', ['lod.js', 'text/javascript']],
   ['/viewport.js', ['viewport.js', 'text/javascript']],
   ['/rig.js', ['rig.js', 'text/javascript']],
   ['/motion.js', ['motion.js', 'text/javascript']],
@@ -562,12 +546,10 @@ const ERROR_STATUS = new Map([
   ['offline', 504], ['incomplete', 504], ['internal', 500],
 ]);
 
-export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow, relayLog, resolveHost = dnsLookup, namedGraceMs } = {}) {
+export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, native, udpAllow, relayLog, resolveHost = dnsLookup, namedGraceMs } = {}) {
   // Operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
   const udpAllowList = parseRelayAllowList(udpAllow);
   const baseRelayPolicy = relayPolicy(udpAllowList);
-  const surveyEditions=previewOnly?['historical','hd'].filter(e=>studyFor(survey,e)):[];
-  const fixtureEditions=surveyEditions.filter(e=>fixturesFor(fixtures,e,studyFor(survey,e)));
   const manual = defaults.host === '' && defaults.port === '' && defaults.gamePort == null;
   if (!manual && (!validHost(defaults.host) || !validPort(defaults.port) ||
       (defaults.gamePort != null && !validPort(defaults.gamePort)))) throw new Error('Invalid SWG login target.');
@@ -750,8 +732,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         return res.end(data);
       }
       if (req.method === 'GET' && req.url === '/api/target') return json(200,
-        previewOnly ? { host: '', port: '', previewOnly: true, survey: !!surveyEditions.length, ...(surveyEditions.length && {surveyEditions}),
-          ...(fixtureEditions.length && {fixtureEditions}) } : nativeRoute ? { ...defaults, native: '/native/' } : defaults);
+        previewOnly ? { host: '', port: '', previewOnly: true } : nativeRoute ? { ...defaults, native: '/native/' } : defaults);
       // Offline mode has no world, login, check or action endpoint. An empty
       // hostname alone would still permit selecting a target in a POST.
       if (previewOnly && !PREVIEW_ROUTES.has(req.url))
@@ -1007,22 +988,6 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (active) return json(409, { error: 'inWorld' });
         if (choosing || (pending && pending !== '/api/check')) return json(409, { error: 'busy' });
         const assets=await sceneAssets();
-        if (Object.keys(data).length === 1) {
-          if (data.scene === 'riverbank') return json(200, roriExhibit(assets,assets.riverbank));
-          if (data.scene === 'rori' && assets.edition === 'hd') return json(200, roriScene(assets));
-          if ((data.scene === 'survey'||data.scene === 'fixtures') && previewOnly) {
-            const capture=studyFor(survey,assets.edition);
-            const lab=data.scene === 'fixtures';
-            const proof=lab && fixturesFor(fixtures,assets.edition,capture);
-            if (!capture || (lab&&!proof)) return json(400,{error:'noScene'});
-            const view=roriScene(assets,capture);
-            if(lab){
-              view.area='Rori material lab';
-              view.field.fixtures=compileFixtures(assets,proof);
-            }
-            return json(200,view);
-          }
-        }
         if (data.scene !== undefined) return json(400, { error:'noScene' });
         return json(200, previewScene(assets, data.room));
       }
@@ -1130,12 +1095,6 @@ if (isMain) {
     throw new Error(`This client needs Node.js ${needed} or newer. This is Node.js ${process.versions.node}. Install a newer version from https://nodejs.org/ and start again.`);
   const previewOnly = process.argv.includes('--preview-only');
   const target = previewOnly ? { host: '', port: '' } : await clientTarget();
-  const survey = previewOnly ? await loadEditionSurveys({
-    historical:process.env.SWG_RORI_STUDY, hd:process.env.SWG_RORI_HD_STUDY
-  }) : undefined;
-  const fixtures=survey ? await loadFixtures({
-    historical:process.env.SWG_RORI_FIXTURES, hd:process.env.SWG_RORI_HD_FIXTURES
-  }) : undefined;
   const webPort = Number(process.env.SWG_WEB_PORT || manifest.config.webPort);
   if (!validPort(webPort)) throw new Error('Invalid SWG_WEB_PORT.');
   // Without Three.js the start page loads, but its script cannot run and no button works.
@@ -1190,7 +1149,7 @@ if (isMain) {
     const { coverageCLI } = await import('./lib/native-coverage.js');
     native.coverage = coverageCLI(process.argv[watch + 1]);
   }
-  const server = gateway(target,game,{previewOnly,survey,fixtures,native,udpAllow:process.env.SWG_UDP_ALLOW,relayLog:m=>console.log(m)});
+  const server = gateway(target,game,{previewOnly,native,udpAllow:process.env.SWG_UDP_ALLOW,relayLog:m=>console.log(m)});
   const hasCoverage = Boolean(native?.coverage);
   let shuttingDown = false;
   const shutdown = sig => {

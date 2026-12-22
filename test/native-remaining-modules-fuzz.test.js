@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,6 @@ import { checkLaunch, sameLaunch, attachUserProfile, boot } from '../public/nati
 import { normalizeTextureBasename, createFootstepResolver } from '../public/native/audio-zones.mjs';
 import { nativeCoverage } from '../lib/native-coverage.js';
 import { buildCatalog, checkLooseProgram, looseProgramSizes } from '../lib/native-app.js';
-import { loadEditionSurveys, readEditionCapture } from '../lib/rori-editions.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PINS_TOOL = join(ROOT, 'tools/generate-native-pins.mjs');
@@ -321,19 +320,4 @@ test('generate-native-pins.mjs reports unknown trailing flags clearly and reject
   const res = spawnSync(process.execPath, [PINS_TOOL, '--hd-dir', hdDir, '--out-indices', join(dir, 'out.json')], { encoding: 'utf8' });
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /TRE index out of bounds/);
-});
-
-// ---------------------------------------------------------------------------
-// 6. lib/rori-editions.js
-// ---------------------------------------------------------------------------
-
-test('rori-editions handles null options and refuses symlinked record.sha', async t => {
-  assert.equal(await loadEditionSurveys(null, () => {}), undefined);
-  assert.equal(await loadEditionSurveys('bad', () => {}), undefined);
-
-  const dir = tempDir(t, 'f5-327-rori-');
-  const target = join(dir, 'real.sha');
-  writeFileSync(target, 'a'.repeat(64) + '  rori-horizon.bin\n');
-  symlinkSync(target, join(dir, 'record.sha'));
-  await assert.rejects(() => readEditionCapture(dir, 'historical'), /ELOOP|Unexpected Rori study/);
 });

@@ -7,8 +7,6 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
 import { clientTarget } from '../lib/deployment.js';
-import { loadEditionSurveys } from '../lib/rori-editions.js';
-import { loadFixtures } from '../lib/rori-fixtures.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const CPU_ENV = {
@@ -50,7 +48,7 @@ function assertNoCanary(text, label, extraSecrets = []) {
   }
 }
 
-test('lib/deployment.js, lib/rori-editions.js, and lib/rori-fixtures.js suppress raw error.message', async t => {
+test('lib/deployment.js suppresses raw error.message', async t => {
   const root = makeTemp(t, 'f5-575-lib-');
   const warnings = [];
   const origWarn = console.warn;
@@ -67,20 +65,6 @@ test('lib/deployment.js, lib/rori-editions.js, and lib/rori-fixtures.js suppress
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /Local Docker preset unavailable \(error\)/);
   assertNoCanary(warnings[0], 'deployment.js warn');
-
-  const surveyLogs = [];
-  const badCapture = join(root, 'bad-capture');
-  mkdirSync(badCapture, { recursive: true });
-  await loadEditionSurveys({ historical: badCapture }, msg => surveyLogs.push(String(msg)));
-  assert.equal(surveyLogs.length, 1);
-  assert.match(surveyLogs[0], /Rori riverbank disabled for historical \(/);
-  assertNoCanary(surveyLogs[0], 'rori-editions.js warn');
-
-  const fixtureLogs = [];
-  await loadFixtures({ historical: badCapture }, msg => fixtureLogs.push(String(msg)));
-  assert.equal(fixtureLogs.length, 1);
-  assert.match(fixtureLogs[0], /Rori comparison disabled for historical \(/);
-  assertNoCanary(fixtureLogs[0], 'rori-fixtures.js warn');
 });
 
 test('flywheel-eval.mjs never prints err.stack or host paths to stderr on failure', t => {

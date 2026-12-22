@@ -1,42 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import test from 'node:test';
 
-import { compileHorizon, loadHorizon } from '../lib/horizon.js';
 import { chunks } from '../lib/iff.js';
 import { Lots, footprintLots, footprintFor, readFootprint, rotationOf, templateParams } from '../lib/placement.js';
 import { layeredFrame, sectorPath, sectorProps, sectorSubset } from '../lib/portal-surfaces.js';
-import { compileRadial, loadRadial, radialCapture } from '../lib/radial.js';
-import { compileBrush, exhibitBrushProfile } from '../lib/rori-brush.js';
-import { loadEditionSurveys } from '../lib/rori-editions.js';
-import { loadFixtures, readFixtureProof } from '../lib/rori-fixtures.js';
-import { roriScene } from '../lib/rori.js';
 import { StructurePlacement } from '../lib/structure-placement.js';
 import { Terrain, waterLots } from '../lib/terrain/index.js';
-import { compileLayers, loadLayers, selectLayers } from '../lib/terrain-layers.js';
 import { treeMaterial, treeModel } from '../lib/tree-model.js';
 import { outsideFloor } from '../lib/world-floor.js';
-
-function withTempDir(t, prefix = 'f5-655-') {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-function makeFifo(path) {
-  execFileSync('mkfifo', [path]);
-}
 
 function detachedUint8(size = 32) {
   const ab = new ArrayBuffer(size);
@@ -53,10 +24,6 @@ function mulberry32(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function fdCount() {
-  return existsSync('/proc/self/fd') ? readdirSync('/proc/self/fd').length : null;
 }
 
 function bakedMask() {
@@ -176,121 +143,7 @@ test('lib/terrain/index guards non-integer waterLots coords, detached views, and
   assert.equal(calls, 0);
 });
 
-test('lib/terrain-layers fails with domain errors on bad groups, invalid words, and malformed compileLayers inputs', async t => {
-  const groups = new Map([
-    [1, [{ shader: 'a', weight: 1 }]],
-    [2, [{ shader: 'b', weight: 1 }]],
-  ]);
-  // Corner-only higher-priority family resolves cleanly to the 1-quarter mask without crashing.
-  const words = Array(9).fill(0x000101);
-  words[0] = 0x000202;
-  assert.equal(selectLayers(words, groups, 0, true).length, 2);
-
-  // Empty family group, bad groups argument, and non-integer words fail with domain errors.
-  assert.throws(() => selectLayers(Array(9).fill(0x000101), null, 0, true), /Invalid Rori layer groups/);
-  assert.throws(() => selectLayers(Array(9).fill(0x000101), new Map([[1, []]]), 0, true), /Invalid Rori layer unknown family/);
-  assert.throws(() => selectLayers(Array(9).fill(NaN), groups, 0, true), /Invalid Rori layer neighborhood/);
-
-  // compileLayers validates non-object layers, missing tiles Map, and invalid row spans.
-  const trnChunk = (tag, data) => {
-    const h = Buffer.alloc(8);
-    h.write(tag);
-    h.writeUInt32BE(data.length, 4);
-    return Buffer.concat([h, data]);
-  };
-  const idBuf = Buffer.alloc(4); idBuf.writeInt32LE(1);
-  const wBuf = Buffer.alloc(4); wBuf.writeFloatLE(1);
-  const cntBuf = Buffer.alloc(4); cntBuf.writeInt32LE(1);
-  const sfam = trnChunk('SFAM', Buffer.concat([idBuf, Buffer.from('t\0s\0'), Buffer.alloc(3), wBuf, wBuf, cntBuf, Buffer.from('sh\0'), wBuf]));
-  const assets = { edition: 'historical', file: k => (k === 'terrain/rori.trn' ? sfam : undefined), sourceInfo: () => true, register: () => 'k' };
-  assert.equal(compileLayers(assets, null), undefined);
-  assert.equal(compileLayers(assets, 'bad'), undefined);
-  assert.throws(() => compileLayers(assets, { tiles: null }), /Invalid Rori layer tiles/);
-  assert.throws(
-    () => compileLayers(assets, { tiles: new Map([['bad', { sx: 0, sz: 0, span: 3, family: Array(9).fill(0x000101), flags: 0 }]]) }),
-    /Invalid Rori layer tile/,
-  );
-
-  // loadLayers handles non-string directory and null options cleanly.
-  await assert.rejects(() => loadLayers(null, {}), /Invalid Rori layer directory/);
-  const dir = withTempDir(t, 'f5-655-layers-');
-  await assert.rejects(() => loadLayers(dir, {}, null), /Invalid Rori layer/);
-});
-
-test('lib/horizon and lib/radial reject FIFO TOCTOU without blocking, detached buffers, and huge count allocations', async t => {
-  const dir = withTempDir(t, 'f5-655-hr-');
-  const hFifo = join(dir, 'rori-horizon.bin');
-  const hLog = join(dir, 'rori-horizon.log');
-  makeFifo(hFifo);
-  writeFileSync(hLog, 'ofen-horizon-v1 status=complete\n');
-  const rFifo = join(dir, 'rori-radial.bin');
-  const rLog = join(dir, 'rori-radial.log');
-  makeFifo(rFifo);
-  writeFileSync(rLog, 'ofen-radial-v1 status=complete\n');
-
-  const before = fdCount();
-  await assert.rejects(() => loadHorizon(dir, { layers: {}, terrain: { size: 193, step: 2 } }), /Invalid Rori horizon/);
-  await assert.rejects(() => loadRadial(dir, { size: 193, step: 2, water: 0, origin: [6328, 75, 6422], samples: Array(37249).fill(0) }), /Invalid stock Rori radial/);
-  const after = fdCount();
-  if (before !== null && after !== null) assert.equal(after <= before, true, `FD leak: ${before} -> ${after}`);
-
-  // compileHorizon rejects huge count before Buffer.alloc, bad bytes, and non-object inputs.
-  const assets = { edition: 'historical', file: () => undefined, sourceInfo: () => undefined, register: () => 'k' };
-  assert.throws(() => compileHorizon(assets, { bytes: Buffer.alloc(64), count: 0xffffffff, layers: {} }), /Invalid Rori horizon layout/);
-  assert.throws(() => compileHorizon(assets, { bytes: detachedUint8(64), count: 1, layers: {} }), /Invalid Rori horizon layout/);
-  assert.throws(() => compileHorizon(assets, 'bad'), /Invalid Rori horizon layout/);
-  assert.throws(() => compileHorizon(null, { bytes: Buffer.alloc(64 + 272), count: 1, layers: {} }), /Invalid Rori horizon layout/);
-
-  // radialCapture rejects detached Uint8Array and null options cleanly.
-  const survey = { size: 193, step: 2, water: 0, origin: [6328, 75, 6422], samples: Array(37249).fill(0) };
-  assert.throws(() => radialCapture(detachedUint8(192), '', survey, null), /Invalid stock Rori radial/);
-
-  // compileRadial rejects bad assets, non-object radial, and non-array layers/sets.
-  assert.throws(() => compileRadial(null, { layers: [], sets: [] }), /Invalid stock Rori radial layout/);
-  assert.throws(() => compileRadial(assets, { layers: null, sets: [] }), /Invalid stock Rori radial layout/);
-  assert.throws(() => compileRadial(assets, { layers: [null], sets: [] }), /Invalid stock Rori radial layout/);
-  assert.throws(() => compileRadial(assets, 'bad'), /Invalid stock Rori radial layout/);
-});
-
-test('lib/rori-fixtures rejects symlinked and FIFO manifests without blocking or leaking FDs', async t => {
-  const root = withTempDir(t, 'f5-655-fix-');
-  const outside = join(root, 'outside.sha');
-  writeFileSync(outside, 'a'.repeat(64) + '  x\n');
-
-  const symDir = join(root, 'sym');
-  mkdirSync(join(symDir, 'study'), { recursive: true });
-  symlinkSync(outside, join(symDir, 'study', 'record.sha'));
-
-  const fifoDir = join(root, 'fifo');
-  mkdirSync(join(fifoDir, 'study'), { recursive: true });
-  makeFifo(join(fifoDir, 'study', 'record.sha'));
-
-  const before = fdCount();
-  await assert.rejects(() => readFixtureProof(symDir, 'historical'), err => err.code === 'ELOOP');
-  await assert.rejects(() => readFixtureProof(fifoDir, 'historical'), /Invalid Rori fixture index/);
-  const notes = [];
-  const res = await loadFixtures({ historical: fifoDir, hd: symDir }, msg => notes.push(msg));
-  assert.deepEqual(res, {});
-  assert.equal(notes.length, 2);
-  const after = fdCount();
-  if (before !== null && after !== null) assert.equal(after <= before, true, `FD leak: ${before} -> ${after}`);
-});
-
-test('lib/rori-brush, lib/rori-editions, lib/rori, lib/structure-placement, lib/world-floor handle null/partial inputs safely', async () => {
-  assert.throws(() => exhibitBrushProfile(null, 'frst_fltg_lillypad1'), /Invalid Rori brush preview/);
-  assert.throws(() => compileBrush(null, {}), /Invalid Rori brush proof/);
-
-  // Non-function report in loadEditionSurveys must not throw TypeError.
-  const empty = await loadEditionSurveys({ historical: '' }, null);
-  assert.equal(empty, undefined);
-
-  // roriScene rejects malformed/prototype-keyed capture cleanly with LoginError('noScene').
-  const fakeAssets = { edition: 'hd', sourceInfo: () => undefined, register: () => 'k', file: () => undefined };
-  assert.throws(
-    () => roriScene(fakeAssets, { edition: 'hd', terrain: {}, placements: [{ kind: '__proto__' }], layers: {}, radial: { layers: [], sets: [] } }),
-    err => err.code === 'noScene',
-  );
-
+test('lib/structure-placement, lib/world-floor handle null/partial inputs safely', async () => {
   // outsideFloor tolerates partial exclusions objects missing excluded or blocked.
   const terrain = { info: { mapWidth: 100 }, height: () => 5 };
   const floor1 = outsideFloor(terrain, 'rori', { excluded: () => false });
@@ -348,7 +201,7 @@ test('deterministic Mulberry32 fuzz sweep stays free of TypeError/OOM/prototype 
   const water = waterLots(bakedMask());
 
   for (let i = 0; i < 200; i++) {
-    const mode = Math.floor(rng() * 6);
+    const mode = Math.floor(rng() * 5);
     const num = () => {
       const r = rng();
       if (r < 0.1) return NaN;
@@ -373,11 +226,6 @@ test('deterministic Mulberry32 fuzz sweep stays free of TypeError/OOM/prototype 
     } else if (mode === 3) {
       assert.equal(sectorPath('sector:appearance/' + (rng() < 0.5 ? '__proto__' : '../x') + '.apt'), undefined);
       sectorProps({ index: 1, lights: [{}], environment: 'sky', props: [null, { template: '__proto__' }] }, () => undefined, () => 'k');
-    } else if (mode === 4) {
-      const words = Array.from({ length: 9 }, () => Math.floor(rng() * 0x1000000));
-      const groups = new Map([[1, [{ shader: 'a', weight: 1 }]]]);
-      try { selectLayers(words, groups, Math.floor(rng() * 256), rng() < 0.5); }
-      catch (e) { assert.ok(e instanceof Error && !(e instanceof TypeError)); }
     } else {
       assert.equal(typeof rotationOf([num(), num(), num(), num()]), 'number');
     }

@@ -6,7 +6,7 @@ SWG Web Client for Windows x64
    Select Use folder and wait for Game files ready. Use Change folder
    to switch installations or Check again after reconnecting a drive.
    The folder must contain sku0_client.toc and the .tre archives.
-3. Choose Explore in 3D to try the client offline.
+3. To look around offline without a server, run Preview Offline.cmd instead.
 4. For connected play, ask a trusted test server operator for the current
    settings. Review the fields at sign-in and select Check server, then
    Check connection. A reply confirms only the login service is available.
@@ -60,12 +60,12 @@ The web client needs your game installation. No base game files are included.
    with the same folder to resume. For an existing library, choose the new
    pack and press A to reuse the current folder. Upgrading Core to Full
    downloads another 19.56 GiB. Starter is separate and stays on disk.
-2. If you have the TRE files, put rori-riverbank-v1.bin.gz beside them
-   without decompressing it. Choose the matching pack, then U to reuse
-   that folder without downloading. I shows status and V verifies files.
+2. If you already have the TRE files, put them in one folder, choose the
+   matching pack, then U to use that folder without downloading. I shows
+   status and V verifies files.
 3. Run Preview Offline.cmd and open the link it prints. Choose your game
-   folder, then Explore in 3D. No sign-in is required. The client uses the
-   HD artwork when a pack is installed and the original artwork otherwise.
+   folder and wait for Game files ready. The interior opens by itself.
+   No sign-in is required. The client uses the HD artwork when a pack is installed and the original artwork otherwise.
    Press Esc to free the mouse.
 4. Press Ctrl+C in the command window to stop the offline gateway.
    If Start Web Client.cmd is unavailable, Start Web Client Direct.cmd runs the

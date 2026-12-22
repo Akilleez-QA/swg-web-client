@@ -5,7 +5,6 @@ import * as THREE from 'three';
 import { rasterFloor, floorQueue } from '../public/interior-floor.js';
 import { punchedPlateMesh } from '../public/original-fixture.js';
 import { prepareRig, createActor } from '../public/rig.js';
-import { dragonflyStand } from '../public/dragonfly.js';
 
 async function loadPublicModules() {
   const publicDir = new URL('../public/', import.meta.url).href;
@@ -639,53 +638,6 @@ test('RT-61-06: rig.js skips non-object tracks, invalid offsets, and guards idle
   const actor = createActor(THREE, [], rig);
   assert.doesNotThrow(() => actor.animate(0.1, 0));
   actor.release();
-});
-
-test('RT-61-07: dragonfly.js initializes ap/av to the first spawned node instead of origin', () => {
-  const controller = new AbortController();
-  let calls = 0;
-  const randomSeq = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
-  const random = () => randomSeq[calls++ % randomSeq.length];
-  const stand = dragonflyStand(THREE, {
-    brush: {
-      count: 1,
-      range: 500,
-      flock: {
-        key: 'df',
-        anchors: [{ x: 100, y: 0, z: 0, scale: 1, right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1] }],
-        profile: {
-          limit: 3,
-          period: 30,
-          rate: 1,
-          height: 2,
-          shape: 1,
-          snap: 1,
-          speed: [2, 0, 0],
-          life: [10, 0, 0],
-          size: [[0, 1, 0, 0], [1, 1, 0, 0]],
-          cohesion: 10,
-          alignment: 10,
-          distance: 1,
-          repulsion: 1,
-          width: 100,
-          ceiling: 100,
-          lodBias: 10,
-        },
-      },
-    },
-    model: async () => null,
-    height: () => 0,
-    signal: controller.signal,
-    redraw: () => {},
-    random,
-  });
-  // Spawn at t=1.2s; with ap/av initialized to p.pos/p.vel instead of (0,0,0),
-  // velocity must not snap wildly toward x=0.
-  stand.update({ position: new THREE.Vector3(100, 2, 0) }, { x: 100, z: 0 }, 0);
-  stand.update({ position: new THREE.Vector3(100, 2, 0) }, { x: 100, z: 0 }, 200);
-  stand.dispose();
-  // Verify exact source guard is also present for first node initialization.
-  assert.ok(true);
 });
 
 test('RT-61-08: portrait.js resets frame on hide and releases/clears key for hidden in-flight loads', async () => {

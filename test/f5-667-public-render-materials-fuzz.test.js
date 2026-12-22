@@ -25,11 +25,7 @@ async function loadPublic(relPath) {
   }
 }
 
-const { riverTarget, makeRiverWaves } = await loadPublic('river-waves.js');
-const { river } = await loadPublic('river.js');
-const { stockWater } = await loadPublic('stock-water.js');
 const { propMaterial, screenTracks } = await loadPublic('materials.js');
-const { horizonGeometry } = await loadPublic('horizon.js');
 const { createRoriSky } = await loadPublic('rori-sky.js');
 const { rasterFloor } = await loadPublic('interior-floor.js');
 const { pilotShadow } = await loadPublic('hd-shadow.js');
@@ -37,7 +33,6 @@ const { createOriginalWalls } = await loadPublic('original-wall.js');
 const { prepareRig, createActor } = await loadPublic('rig.js');
 const { previewDoors, trimPortalArm, roomClearance } = await loadPublic('navigation.js');
 const { worldLandscape } = await loadPublic('world-landscape.js');
-const { brushStand } = await loadPublic('brush.js');
 
 function makeMockRenderer({ lost = false, onRender = null } = {}) {
   let isLost = lost;
@@ -96,124 +91,6 @@ function makeSurface() {
   };
 }
 
-test('riverTarget and makeRiverWaves survive transient WebGL context loss and clean up on init failure', () => {
-  const renderer = makeMockRenderer({ lost: true });
-  const target = {
-    texture: { name: 'test-target' },
-    listeners: new Map(),
-    disposed: 0,
-    addEventListener(type, fn) { this.listeners.set(type, fn); },
-    removeEventListener(type) { this.listeners.delete(type); },
-    dispose() { this.disposed += 1; },
-  };
-  const rt = riverTarget(renderer, target);
-  assert.equal(rt.bind(), false, 'bind during context loss must return false');
-  renderer.setLost(false);
-  assert.equal(rt.bind(), true, 'bind after context restore must recover instead of staying disabled');
-  assert.equal(rt.ready(), true);
-  renderer.canvas.emit('webglcontextlost');
-  assert.equal(rt.ready(), false, 'context lost event must invalidate ready state');
-  rt.dispose();
-  assert.equal(target.disposed, 1);
-
-  let renders = 0;
-  const waveRenderer = makeMockRenderer({ lost: true, onRender: () => { renders += 1; } });
-  const waves = makeRiverWaves(waveRenderer, THREE);
-  assert.equal(waves.update(1.0), false);
-  assert.equal(renders, 0, 'makeRiverWaves must skip rendering during context loss');
-  waveRenderer.setLost(false);
-  assert.equal(waves.update(2.0), true, 'makeRiverWaves must resume rendering after restore');
-  assert.equal(renders, 1);
-  waves.dispose();
-
-  // Init throw inside makeRiverWaves must dispose the allocated render target.
-  let disposedRT = 0;
-  const origRT = THREE.WebGLRenderTarget;
-  const fakeT = {
-    ...THREE,
-    WebGLRenderTarget: class extends origRT {
-      dispose() { disposedRT += 1; super.dispose(); }
-    },
-    ShaderMaterial: class {
-      constructor() { throw Error('shader boom'); }
-    },
-  };
-  assert.throws(() => makeRiverWaves(makeMockRenderer(), fakeT), /shader boom/);
-  assert.equal(disposedRT, 1, 'render target must be disposed if ShaderMaterial construction fails');
-});
-
-test('river.js guards NaN/Inf fog & light uniforms and preserves target bindings across context loss', () => {
-  const renderer = makeMockRenderer({ lost: false });
-  const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x112233, Infinity);
-  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
-  camera.position.set(0, 2, 5);
-  camera.lookAt(0, 0, 0);
-  const sun = new THREE.DirectionalLight();
-  sun.position.set(NaN, 10, 0);
-
-  const instance = river({
-    scene,
-    camera,
-    renderer,
-    surface: makeSurface(),
-    sun,
-    lights: { 10: [[0, 0, 0], [NaN, 1, 2]] },
-  });
-  const u = instance.mesh.material.uniforms;
-
-  // setPhase with NaN keyRGB and NaN sun must keep finite uniforms.
-  assert.equal(instance.setPhase('noon', { x: 10, raw: 0.35 }), true);
-  assert.ok(u.keyRGB.value.toArray().every(Number.isFinite));
-  assert.ok(u.keyDir.value.toArray().every(Number.isFinite));
-  assert.equal(instance.setPhase('noon', { x: 10, raw: 0.35, keyDirection: [Infinity, 0, 0] }), true);
-  assert.deepEqual(u.keyDir.value.toArray(), [0, 1, -0]);
-
-  // update with Infinity fog density and non-finite fog color must not poison rho/sky.
-  scene.fog.color.setRGB(NaN, 0.5, 0.5);
-  instance.update(100, true);
-  assert.equal(u.rho.value, 0);
-  assert.ok(u.sky.value.toArray().every(Number.isFinite));
-
-  // Transient context loss during bind must NOT permanently null image/mirrorDepth.
-  renderer.setLost(true);
-  instance.update(200, true);
-  assert.ok(u.image.value, 'image uniform must remain bound for restore');
-  assert.ok(u.mirrorDepth.value, 'mirrorDepth uniform must remain bound for restore');
-  renderer.setLost(false);
-  instance.update(300, true);
-  assert.equal(u.reflectionReady.value, 1);
-
-  instance.dispose();
-  instance.mesh.geometry.dispose();
-  instance.mesh.material.dispose();
-});
-
-test('stockWater guards NaN/Inf timestamps, sun direction, fog density/color, and zero eye vector in GLSL', () => {
-  const geo = new THREE.BufferGeometry();
-  const fogColor = new THREE.Color(0.2, 0.3, 0.4);
-  const scene = { fog: { isFogExp2: true, density: 0.01, color: fogColor } };
-  const sun = { position: new THREE.Vector3(1, 2, 3), target: { position: new THREE.Vector3(0, 0, 0) } };
-  const sw = stockWater({ scene, sun, geometry: geo, lights: {} });
-  const u = sw.mesh.material.uniforms;
-
-  sw.update(-1e308);
-  sw.update(1e308);
-  assert.ok(u.drift.value.toArray().every(Number.isFinite), 'overflowing elapsed time must not poison drift');
-  assert.ok(Number.isFinite(u.phaseAngle.value), 'overflowing elapsed time must not poison phaseAngle');
-
-  sun.position.set(NaN, 1, 0);
-  scene.fog.density = Infinity;
-  fogColor.setRGB(NaN, 0, 0);
-  sw.update(-1e308 + 1000);
-  assert.ok(u.keyDir.value.toArray().every(Number.isFinite));
-  assert.equal(u.density.value, 0);
-  assert.ok(u.fallback.value.toArray().every(Number.isFinite));
-  assert.match(sw.mesh.material.fragmentShader, /inversesqrt\(max\(dot\(toEye,toEye\),1\.e-10\)\)/);
-  sw.dispose();
-  geo.dispose();
-});
-
 test('materials.js propMaterial, screenTracks, and chestReflection guard null, NaN, and normalize(0)', () => {
   assert.equal(propMaterial(THREE, null, null, null, null), null);
   assert.equal(propMaterial(THREE, { prop: { specular: [NaN, 0, 0], power: 10 } }, null, null, null), null);
@@ -230,34 +107,6 @@ test('materials.js propMaterial, screenTracks, and chestReflection guard null, N
   const src = readFileSync(resolve(REPO_ROOT, 'public/materials.js'), 'utf8');
   assert.match(src, /chestEye \* inversesqrt\(max\(dot\(chestEye, chestEye\), 1\.e-10\)\)/);
   assert.match(src, /chestNormal \* inversesqrt\(max\(dot\(chestNormal, chestNormal\), 1\.e-10\)\)/);
-});
-
-test('horizonGeometry throws Error instead of RangeError on truncated mode=2 or short fan packets', () => {
-  // Valid header claiming 1 mode=2 fan (needs 188 bytes) with only 116 bytes supplied.
-  const shortMode2 = new Uint8Array(116);
-  const v = new DataView(shortMode2.buffer);
-  v.setInt16(0, 6328, true);
-  v.setInt16(2, 6422, true);
-  v.setUint16(4, 4, true);
-  v.setUint8(6, 0b10101010);
-  v.setUint8(7, 2);
-  assert.throws(
-    () => horizonGeometry({ v: 1, count: 1, indices: 18, bytes: 116, data: shortMode2 }, (d) => d),
-    /^Error: Bad terrain fan geometry$/,
-  );
-
-  // mask=0xff emits 24 indices, header only allocated 18.
-  const badIndices = new Uint8Array(116);
-  const v2 = new DataView(badIndices.buffer);
-  v2.setInt16(0, 6328, true);
-  v2.setInt16(2, 6422, true);
-  v2.setUint16(4, 4, true);
-  v2.setUint8(6, 0xff);
-  v2.setUint8(7, 0);
-  assert.throws(
-    () => horizonGeometry({ v: 1, count: 1, indices: 18, bytes: 116, data: badIndices }, (d) => d),
-    /^Error: Bad terrain fan geometry$/,
-  );
 });
 
 test('rori-sky update ignores overflowing elapsed time', () => {
@@ -407,7 +256,7 @@ test('navigation.js guards NaN dt in previewDoors and OOB indices in trimPortalA
   wallMat.dispose();
 });
 
-test('world-landscape ignores NaN timestamps/positions and brushStand handles null camera/here', () => {
+test('world-landscape ignores NaN timestamps/positions', () => {
   const ac = new AbortController();
   let actions = 0;
   const wl = worldLandscape({
@@ -433,31 +282,9 @@ test('world-landscape ignores NaN timestamps/positions and brushStand handles nu
   assert.doesNotThrow(() => wl.animate(NaN));
   wl.dispose();
 
-  const bs = brushStand(THREE, {
-    brush: {
-      range: 64,
-      items: [{ x: 0, y: 0, z: 0, right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], scale: 1, pivot: true, levels: [{ near: 0, far: 64, model: 'm' }] }],
-    },
-    model: async () => null,
-    signal: ac.signal,
-    redraw: () => {},
-    hd: false,
-  });
-  assert.equal(bs.update(null, null), false);
-  bs.dispose();
 });
 
-test('field.js disposes water geometry/material and source patches stay minimal', () => {
-  const fieldSrc = readFileSync(resolve(REPO_ROOT, 'public/field.js'), 'utf8');
-  assert.match(fieldSrc, /water\.dispose\(\);\s*water\.mesh\?\.geometry\?\.dispose\?\.\(\);\s*water\.mesh\?\.material\?\.dispose\?\.\(\);/);
-  assert.match(fieldSrc, /water\?\.dispose\?\.\(\);\s*water\?\.mesh\?\.geometry\?\.dispose\?\.\(\);\s*water\?\.mesh\?\.material\?\.dispose\?\.\(\);/);
-
-  const terrainSrc = readFileSync(resolve(REPO_ROOT, 'public/terrain-layers.js'), 'utf8');
-  assert.match(terrainSrc, /values\.slice\(0,keys\.length\)\.every\(v=>Array\.isArray\(v\)&&v\.length===3&&v\.every\(Number\.isFinite\)\)/);
-
-  const radialSrc = readFileSync(resolve(REPO_ROOT, 'public/rori-radial.js'), 'utf8');
-  assert.match(radialSrc, /if\(!Array\.isArray\(rows\)\|\|rows\.length<7\|\|!rows\.every\(v=>Array\.isArray\(v\)&&v\.length===3&&v\.every\(Number\.isFinite\)\)\)return;/);
-
+test('portrait.js guards non-finite time and centre', () => {
   const portraitSrc = readFileSync(resolve(REPO_ROOT, 'public/portrait.js'), 'utf8');
   assert.match(portraitSrc, /if \(!Number\.isFinite\(now\) \|\| !actor \|\| \(now-last<30 && !drag\)\) return;/);
   assert.match(portraitSrc, /if\(Number\.isFinite\(center\.y\)\)/);

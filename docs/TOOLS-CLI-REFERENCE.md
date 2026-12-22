@@ -292,7 +292,7 @@ oversized input. This check measures delivery only. Inspect the actual frames fo
 ### `tools/hd-library.mjs`
 
 - **Alias:** `npm run hd`
-- **Purpose:** Offline and HTTPS installer, verifier, status inspector, and detach utility for optional Akilleez HD artwork packs (`starter`, `core`, `full`) and the optional Rori riverbank layout. Downloads resume digest-named `.part` files with `Range`, `redirect: 'manual'`, `credentials: 'omit'`, up to 3 retries, strict HTTPS validation (no username, password, or fragment), free-space checks (accounting for drives without hard links via `COPYFILE_EXCL`), and SHA-256 verification before atomic activation of the settings JSON (`hd-library.json` or `SWG_HD_LIBRARY`).
+- **Purpose:** Offline and HTTPS installer, verifier, status inspector, and detach utility for optional Akilleez HD artwork packs (`starter`, `core`, `full`). Downloads resume digest-named `.part` files with `Range`, `redirect: 'manual'`, `credentials: 'omit'`, up to 3 retries, strict HTTPS validation (no username, password, or fragment), free-space checks (accounting for drives without hard links via `COPYFILE_EXCL`), and SHA-256 verification before atomic activation of the settings JSON (`hd-library.json` or `SWG_HD_LIBRARY`).
 - **Subcommands & Flags:**
   - `starter | core | full` — Install or switch pack using one source mode:
     - `--to <folder>` — Download/reuse destination (default: profile `.swg-web-client/<tag>`).
@@ -300,7 +300,7 @@ oversized input. This check measures delivery only. Inspect the actual frames fo
     - `--mirror <https-base>` — Alternate HTTPS mirror base URL (no query string; mutually exclusive with `--use` and `--links`).
     - `--links <private-json>` — JSON file (`<=1 MiB`) mapping archive filenames to HTTPS URLs (mutually exclusive with `--use` and `--mirror`).
   - `verify` — Re-verify the currently configured library offline and rewrite the settings receipt (no extra flags allowed).
-  - `status` — Print active library tier, archive count, size, path, and optional riverbank layout status (no extra flags allowed).
+  - `status` — Print active library tier, archive count, size, and path (no extra flags allowed).
   - `detach` — Remove the active settings JSON while leaving archives on disk (no extra flags allowed).
   - `--menu` — Interactive stdin menu (only when passed as the sole argument).
   - `-h`, `--help` *(or no positional arguments)* — Print usage and pack size summary.

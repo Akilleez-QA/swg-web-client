@@ -8,13 +8,10 @@ import { LoginChannel, OP, ReliableSender, confirmation } from '../lib/udp.js';
 import { FrameReader, attachUdpRelay } from '../lib/udp-relay.js';
 import { nativeCoverage } from '../lib/native-coverage.js';
 import { validHost, validPort } from '../public/endpoint.js';
-import { loadedLevel, treeBands, treeLevel } from '../public/lod.js';
 import { MotionTrack } from '../public/motion.js';
 import { cellUniformData } from '../public/cell-lights.js';
 import { floorAt, walk } from '../public/navigation.js';
-import { brushFade } from '../public/brush.js';
 import { socketMounts, addSockets } from '../public/console-sockets.js';
-import { dragonflyStand } from '../public/dragonfly.js';
 import { prepareRig } from '../public/rig.js';
 import { roriHDFog, roriHDLights, surveyAir } from '../public/rori-sky.js';
 import { createStarField, starVertices } from '../public/star-field.js';
@@ -32,8 +29,6 @@ registerHooks({
   },
 });
 
-const { horizonGeometry } = await import('../public/horizon.js');
-const { riverPhases, reflectCamera } = await import('../public/river.js');
 const { portrait } = await import('../public/portrait.js');
 
 function u16le(n) {
@@ -368,18 +363,7 @@ test('F5-554: nativeCoverage rejects invalid loose bytes and missing archive row
 // ---------------------------------------------------------------------------
 // 5. Remaining public/*.js audit & fuzz tests
 // ---------------------------------------------------------------------------
-test('F5-554: horizonGeometry, lod, motion, navigation, river, rig, world-sky, star-field, visual-profile, world-landscape, dragonfly, console-sockets reject malformed/NaN inputs', () => {
-  // horizon.js
-  assert.throws(() => horizonGeometry(null, () => new Uint8Array(116)), /Bad terrain fan geometry/);
-  assert.throws(() => horizonGeometry({ v: 1, count: 1, indices: 18, bytes: 116, data: '' }, () => new Uint8Array(10)), /Bad terrain fan geometry/);
-
-  // lod.js
-  assert.deepEqual(treeBands([{ near: 0, far: 10 }], null), []);
-  assert.deepEqual(treeBands([null]), []);
-  assert.equal(treeLevel(null, 5), -1);
-  assert.equal(loadedLevel(null, 0, () => true), -1);
-  assert.equal(loadedLevel([{ near: 0, far: 10 }], 0, null), -1);
-
+test('F5-554: motion, navigation, rig, world-sky, star-field, visual-profile, world-landscape, console-sockets reject malformed/NaN inputs', () => {
   // motion.js
   const track = new MotionTrack();
   assert.equal(track.sample(100, 0.016), track);
@@ -401,11 +385,6 @@ test('F5-554: horizonGeometry, lod, motion, navigation, river, rig, world-sky, s
   const nanWalk = walk([], { room: 0, position: [0, 0, 0], yaw: 0 }, { forward: 1, right: 0, yaw: 0 }, NaN);
   assert.equal(nanWalk.speed, 0);
 
-  // river.js
-  assert.equal(reflectCamera({ position: { y: NaN } }, {}, 0), false);
-  assert.equal(reflectCamera({ position: { y: 10 } }, {}, NaN), false);
-  assert.equal(reflectCamera({ position: { y: 10 } }, {}, 0, 1, NaN), false);
-
   // rig.js
   assert.equal(prepareRig({}, null), undefined);
   assert.equal(prepareRig({}, { joints: [{}], clips: null }), undefined);
@@ -425,9 +404,6 @@ test('F5-554: horizonGeometry, lod, motion, navigation, river, rig, world-sky, s
   // world-landscape.js
   assert.throws(() => landscapeGrid(null), /Incomplete terrain data/);
   assert.throws(() => landscapeGrid({ chunkWidth: 8, tilesPerChunk: 2, size: 5, chunks: [null] }), /Incomplete terrain data/);
-
-  // dragonfly.js
-  assert.throws(() => dragonflyStand({}, { brush: { flock: { key: 'x', profile: null, anchors: [] }, count: 1, range: 10 } }), /Invalid measured emitter/);
 
   // console-sockets.js
   assert.deepEqual(socketMounts({}, null, 1), []);
@@ -449,9 +425,7 @@ test('F5-554: horizonGeometry, lod, motion, navigation, river, rig, world-sky, s
   // Pure helper sanity sweeps across remaining public/*.js files
   assert.equal(validHost('127.0.0.1'), true);
   assert.equal(validPort(44453), true);
-  assert.equal(brushFade(NaN, 10), 0);
   assert.equal(cellUniformData(null), undefined);
-  assert.ok(riverPhases(NaN).tint.every(Number.isFinite));
   assert.equal(roriHDFog(NaN), undefined);
   assert.equal(roriHDLights(null, 0.5), undefined);
   assert.equal(surveyAir(null, null, null), 0);

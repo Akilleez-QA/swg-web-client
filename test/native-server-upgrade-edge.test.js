@@ -731,7 +731,6 @@ test('previewOnly mode never upgrades sockets and rejects /udp and non-relay upg
               host: '',
               port: '',
               previewOnly: true,
-              survey: false,
             });
           } else if (path === '/') {
             assert.equal(res.status, 200, `${label}: expected 200 on /`);
@@ -762,7 +761,7 @@ test('previewOnly mode never upgrades sockets and rejects /udp and non-relay upg
       if (r1.status !== null) {
         assert.equal(r1.status, 404);
         const r2 = await ka.request('GET', '/api/target', [`Host: ${srv.local}`]);
-        assertServerAliveJson(r2, { host: '', port: '', previewOnly: true, survey: false }, 'previewOnly follow-up');
+        assertServerAliveJson(r2, { host: '', port: '', previewOnly: true }, 'previewOnly follow-up');
         assertLegacyHeaders(r2);
       }
     } finally {
@@ -771,7 +770,7 @@ test('previewOnly mode never upgrades sockets and rejects /udp and non-relay upg
 
     // Fresh liveness probe after previewOnly upgrade matrix.
     const live = await rawExchange(srv.port, 'GET', '/api/target', [`Host: ${srv.local}`, 'Connection: close']);
-    assertServerAliveJson(live, { host: '', port: '', previewOnly: true, survey: false }, 'previewOnly liveness');
+    assertServerAliveJson(live, { host: '', port: '', previewOnly: true }, 'previewOnly liveness');
     assertLegacyHeaders(live);
     guard.assertNone();
   } finally {
@@ -938,7 +937,7 @@ test('Mulberry32 interleaved GETs and rejected upgrades show zero header or sock
           ], { chunkSize });
           assertServerAliveJson(
             res,
-            { host: '', port: '', previewOnly: true, survey: false },
+            { host: '', port: '', previewOnly: true },
             `preview[${i}] /api/target`,
           );
           assertLegacyHeaders(res);

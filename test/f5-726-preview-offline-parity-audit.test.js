@@ -1,30 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { gateway } from '../server.js';
 import { LoginError } from '../lib/login.js';
-import { loadEditionSurveys, studyFor } from '../lib/rori-editions.js';
-import { compileBrush } from '../lib/rori-brush.js';
-import { roriExhibit } from '../lib/rori-exhibit.js';
-import { fixturesFor, loadFixtures } from '../lib/rori-fixtures.js';
-import { roriInventory } from '../lib/rori-inventory.js';
-import { floraSurvey, terrainSurvey } from '../lib/rori-survey.js';
 import { previewScene, Scene } from '../lib/scene.js';
 import { VisualAssets } from '../lib/visual-assets.js';
 import { previewDialogues } from '../public/preview-dialogues.js';
 import { visualLoader, priority } from '../public/visual-loader.js';
 import { bankViews } from '../public/visual-profile.js';
-
-function makeTempDir(t, prefix = 'f5-726-') {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 test('F5-726: gateway({ previewOnly: true }) isolates preview routes and maps malformed room triangles to 400 noScene', async t => {
   const badRooms = [
@@ -44,8 +28,6 @@ test('F5-726: gateway({ previewOnly: true }) isolates preview routes and maps ma
   };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, {
     previewOnly: true,
-    survey: { historical: { forged: true } },
-    fixtures: { historical: { forged: true } },
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -63,7 +45,7 @@ test('F5-726: gateway({ previewOnly: true }) isolates preview routes and maps ma
 
   assert.equal(server.listenerCount('upgrade'), 0);
   const target = await (await fetch(`${origin}/api/target`)).json();
-  assert.deepEqual(target, { host: '', port: '', previewOnly: true, survey: false });
+  assert.deepEqual(target, { host: '', port: '', previewOnly: true });
 
   for (const blocked of ['check', 'login', 'enter', 'action']) {
     const res = await post(blocked, { server: { host: '127.0.0.1', port: 41002 } });
@@ -86,48 +68,6 @@ test('F5-726: gateway({ previewOnly: true }) isolates preview routes and maps ma
   const mismatch = await post('preview', { room: 1 }, 'hd');
   assert.equal(mismatch.status, 409);
   assert.deepEqual(await mismatch.json(), { error: 'gameFiles' });
-});
-
-test('F5-726: loadFixtures and fixturesFor ignore inherited prototype properties', async t => {
-  const dir = makeTempDir(t);
-  const fifoDir = join(dir, 'fifo');
-  mkdirSync(fifoDir);
-  execFileSync('mkfifo', [join(fifoDir, 'record.sha')]);
-
-  const notes = [];
-  const inheritedOpts = Object.create({ historical: fifoDir, hd: fifoDir });
-  assert.deepEqual(await loadFixtures(inheritedOpts, msg => notes.push(msg)), {});
-  assert.deepEqual(notes, []);
-
-  assert.equal(await loadEditionSurveys(inheritedOpts, msg => notes.push(msg)), undefined);
-  assert.deepEqual(notes, []);
-
-  let getterCalled = false;
-  const protoProofs = Object.create(null);
-  Object.defineProperty(protoProofs, 'hd', {
-    get() {
-      getterCalled = true;
-      return { edition: 'hd' };
-    },
-  });
-  const proofs = Object.create(protoProofs);
-  assert.equal(fixturesFor(proofs, 'hd', { edition: 'hd' }), undefined);
-  assert.equal(getterCalled, false);
-
-  assert.equal(studyFor(proofs, 'hd'), undefined);
-  assert.equal(getterCalled, false);
-});
-
-test('F5-726: unverified rori helpers fail closed without leaking state', () => {
-  assert.throws(() => roriExhibit({ edition: 'hd' }, null), LoginError);
-  assert.throws(() => roriExhibit({ edition: 'hd' }, {}), LoginError);
-  assert.throws(() => compileBrush({ edition: 'hd' }, { edition: 'hd' }), /Invalid Rori brush proof/);
-  assert.throws(() => terrainSurvey(null, ''), /Invalid Rori survey/);
-  assert.throws(() => floraSurvey('', null), /Invalid Rori survey/);
-
-  const basePreview = { items: [{ parent: 'worn', changeable: false }] };
-  assert.strictEqual(roriInventory(null, basePreview), basePreview);
-  assert.strictEqual(roriInventory({}, basePreview), basePreview);
 });
 
 test('F5-726: VisualAssets.prepare handles corrupt/empty model payloads cleanly and preserves decompression-bomb rejection', async () => {
@@ -154,9 +94,7 @@ test('F5-726: VisualAssets.prepare handles corrupt/empty model payloads cleanly 
   const valid = fakeAssets(gzipSync(Buffer.from('[1]')));
   const ok = await valid.prepare();
   assert.deepEqual(ok, { count: 1, archives: 1 });
-  assert.equal(valid.riverbank, undefined);
   await valid.close();
-  assert.equal(valid.riverbank, undefined);
 });
 
 test('F5-726: previewScene and Scene.target guard missing triangles, unset pose, and non-array links/matrices', () => {

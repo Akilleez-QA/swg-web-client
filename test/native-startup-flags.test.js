@@ -434,7 +434,6 @@ test('server.js --preview-only disables /native/ and HTTP /udp even with native 
     host: '',
     port: '',
     previewOnly: true,
-    survey: false,
   });
   for (const path of ['/native', '/native/', '/native/status.json', '/native/config.json', '/native/udp-stats.json', '/native/SwgClient.mjs', '/udp']) {
     const res = await srv.get(path);

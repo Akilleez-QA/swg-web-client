@@ -159,7 +159,7 @@ function withFakeEnv(fn, opts = {}) {
       if (!elements.has(id)) {
         const isDialog = ['interaction', 'inventory', 'placement', 'panel', 'folder-dialog'].includes(id);
         const el = makeElement(isDialog ? 'dialog' : 'div', id, opts.elements?.[id]);
-        if (['radial', 'inspector', 'target-menu', 'target-panel', 'stop-moving', 'survey-home', 'survey-camera'].includes(id)) {
+        if (['radial', 'inspector', 'target-menu', 'target-panel', 'stop-moving'].includes(id)) {
           el.hidden = true;
         }
         el._doc = doc;
@@ -389,7 +389,6 @@ test('viewport /api/preview .catch() guards signal.aborted, phase, and sequence 
     const view = viewport({
       signal: controller.signal,
       preview: true,
-      outdoorPreview: false,
       bubbles: { update() {} },
       errors: { clock: 'clock', noFloor: 'noFloor' },
     });
@@ -446,7 +445,6 @@ test('viewport /api/preview .then() ignores stale room response and restores wal
     const view = viewport({
       signal: controller.signal,
       preview: true,
-      outdoorPreview: false,
       bubbles: { update() {} },
       errors: { clock: 'clock', noFloor: 'noFloor' },
     });
@@ -491,7 +489,6 @@ test('viewport /api/preview .then() ignores stale room response and restores wal
     const view = viewport({
       signal: controller.signal,
       preview: true,
-      outdoorPreview: false,
       bubbles: { update() {} },
       errors: { clock: 'clock', noFloor: 'noFloor' },
     });

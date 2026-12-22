@@ -1113,9 +1113,7 @@ test('fuzz hd-library: copyFile non-EEXIST non-unlink safety and ENOENT race cha
     files: 1,
     sha256: sha256Hex(treBuf),
   };
-  // Use a catalog row shaped like riverbank (skips inspectArchive inside acquire only if row === riverbank),
-  // or stub verifyArchive by pre-checking receive -> verifyArchive path with a real valid single-file TRE5?
-  // Simplest: build a minimal valid uncompressed TRE5 with 1 member so verifyArchive() succeeds 100%!
+  // Build a minimal valid uncompressed TRE5 with 1 member so verifyArchive() succeeds 100%!
   function makeValidSingleFileTre5(memberPath, payload) {
     const headerSize = 36;
     const dataOffset = headerSize;

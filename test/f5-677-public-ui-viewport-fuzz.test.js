@@ -191,7 +191,7 @@ function withFakeEnv(fn, opts = {}) {
         const isDialog = ['interaction', 'inventory', 'placement', 'panel', 'folder-dialog'].includes(id);
         const elOpts = opts.elements?.[id] ?? (id === 'place-map' || id === 'radar' ? { ctx2d: makeCtx2d() } : {});
         const el = makeElement(isDialog ? 'dialog' : 'div', id, elOpts);
-        if (['radial', 'inspector', 'target-menu', 'target-panel', 'stop-moving', 'survey-home', 'survey-camera', 'conversation-bubbles'].includes(id)) {
+        if (['radial', 'inspector', 'target-menu', 'target-panel', 'stop-moving', 'conversation-bubbles'].includes(id)) {
           el.hidden = true;
         }
         el._doc = doc;
@@ -572,10 +572,9 @@ test('packing.js, inventory.js, controls.js, and preview-dialogues.js reject nul
   assert.throws(() => act(null), /invalidResponse/);
 });
 
-test('visual-profile.js, dragonfly.js, world-sky.js, and original-actor.js guard NaN/Infinity and null inputs', async () => {
+test('visual-profile.js, world-sky.js, and original-actor.js guard NaN/Infinity and null inputs', async () => {
   const { projectView, applyBankView } = await import('../public/visual-profile.js');
   const { environmentFrame } = await import('../public/world-sky.js');
-  const { dragonflyStand } = await import('../public/dragonfly.js');
   const { exteriorActorData } = await import('../public/original-actor.js');
 
   const cam = {
@@ -608,28 +607,6 @@ test('visual-profile.js, dragonfly.js, world-sky.js, and original-actor.js guard
   assert.ok(ext);
   assert.ok(ext.fog.every(Number.isFinite));
   assert.equal(ext.fog[0], 0);
-
-  // dragonflyStand rejects non-positive anchor scales and ignores NaN positions.
-  const controller = new AbortController();
-  const baseBrush = {
-    count: 1,
-    range: 40,
-    flock: {
-      key: 'fly',
-      profile: { limit: 3, period: 30, rate: 1, height: 1, shape: 1, snap: 0, speed: [1, 0, 0], life: [1, 0, 0], size: [[0, 1, 0, 0], [1, 1, 0, 0]], cohesion: 0, alignment: 0, repulsion: 0, distance: 1, width: 5, ceiling: 5, lodBias: 1 },
-      anchors: [{ x: 0, y: 0, z: 0, scale: 0, up: [0, 1, 0], right: [1, 0, 0], forward: [0, 0, 1] }],
-    },
-  };
-  assert.throws(() => dragonflyStand({}, { brush: baseBrush, model: async () => null, height: () => 0, signal: controller.signal, redraw() {} }), /Invalid measured emitter/);
-  baseBrush.flock.anchors[0].scale = 1;
-  const fakeThree = {
-    Group: class { constructor() { this.children = []; } clear() {} },
-    Vector3: class { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } clone() { return new fakeThree.Vector3(this.x, this.y, this.z); } addScaledVector() { return this; } },
-    Matrix4: class {},
-  };
-  const stand = dragonflyStand(fakeThree, { brush: baseBrush, model: async () => null, height: () => 0, signal: controller.signal, redraw() {} });
-  assert.doesNotThrow(() => stand.update({ position: { x: NaN, y: 0, z: 0 } }, { x: 0, z: 0 }, 1000));
-  controller.abort();
 });
 
 test('world.js openLetter stale rejection does not clear a newer letter timeout, and client.js guards malformed roster', async () => {
@@ -740,7 +717,6 @@ test('viewport.js guards NaN poses, malformed rooms/triangles, non-object previe
       const view = viewport({
         signal: controller.signal,
         preview: true,
-        outdoorPreview: false,
         bubbles: { update() {} },
         errors: { clock: 'clock', noFloor: 'noFloor' },
       });

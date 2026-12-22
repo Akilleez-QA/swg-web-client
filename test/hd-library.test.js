@@ -7,7 +7,7 @@ import { deflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { downloadSpace, install, remoteFor } from '../tools/hd-library.mjs';
 import { release } from '../lib/hd-release.js';
-import { openLibrary, selection, isOrmSheet, riverbank, verifyArchive } from '../lib/hd-library.js';
+import { openLibrary, selection, isOrmSheet, verifyArchive } from '../lib/hd-library.js';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const u32 = (...values) => {
@@ -60,7 +60,6 @@ test('published library tiers have exact totals and disjoint deployment sets',()
   }
   assert.deepEqual(selection('full').rows.slice(0,30),selection('core').rows);
   assert(!selection('full').rows.some(r=>r.name===selection('starter').rows[0].name));
-  assert.equal(riverbank.name,'rori-riverbank-v1.bin.gz');
   for (const tier of ['__proto__','toString','beta','',null]) assert.throws(()=>selection(tier));
 });
 

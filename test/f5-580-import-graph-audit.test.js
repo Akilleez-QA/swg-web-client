@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { builtinModules, registerHooks } from 'node:module';
+import { builtinModules } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -411,25 +411,7 @@ test('native/platform and native/replacement mirror pairs match byte-for-byte', 
   assert.equal(checked, 21);
 });
 
-test('public/field.js and public/viewport.js guard async model/placement rejections', async () => {
-  const hook = registerHooks({
-    resolve(spec, ctx, next) {
-      if (spec === './three.module.js') return { url: import.meta.resolve('three'), shortCircuit: true };
-      return next(spec, ctx);
-    },
-  });
-  let fieldZone;
-  try {
-    ({ fieldZone } = await import('../public/field.js'));
-  } finally {
-    hook.deregister();
-  }
-  assert.equal(typeof fieldZone, 'function');
-
-  // Verify field.js guards rejecting model() and clears waiting set on both resolve and reject.
-  const fieldSrc = fs.readFileSync(path.join(ROOT, 'public/field.js'), 'utf8');
-  assert.match(fieldSrc, /model\(key,rank\)\.then\([\s\S]*?\}\)\.catch\(\(\)=>\{\s*if\(signal\.aborted\)return;\s*failed\.add\(key\);\s*waiting\.delete\(key\);\s*redraw\(\);\s*\}\);/);
-
+test('public/viewport.js guards async placement rejections', async () => {
   // Verify viewport.js guards per-prop placement promises and Promise.all(placements).
   const vpSrc = fs.readFileSync(path.join(ROOT, 'public/viewport.js'), 'utf8');
   assert.match(vpSrc, /return item;\s*\}\)\.catch\(\(\)=>undefined\)\);/);

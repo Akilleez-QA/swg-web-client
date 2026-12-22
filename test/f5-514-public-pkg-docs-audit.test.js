@@ -288,37 +288,6 @@ test('interior-floor worker and queue ignore null/non-object messages', () => {
   assert.match(queueSrc, /data && typeof data==='object' && data\.id===active\?\.id/);
 });
 
-test('rori-census.js and land.js reject malformed/null packets cleanly with expected errors', async () => {
-  const { decodeCards, radialCountsMatch } = await importFromRepo('public/rori-census.js');
-  const { heightfield } = await importFromRepo('public/land.js');
-
-  assert.throws(() => decodeCards(null), /Invalid HD radial block/);
-  assert.throws(() => decodeCards(undefined), /Invalid HD radial block/);
-  assert.equal(radialCountsMatch(null), false);
-  assert.equal(radialCountsMatch({ sets: [null], layers: [{ count: 1 }, { count: 1 }] }), false);
-
-  assert.throws(
-    () => heightfield({
-      size: 193,
-      step: 2,
-      samples: new Float32Array(193 * 193),
-      water: 0,
-      layers: { horizon: 'invalid' },
-    }),
-    RangeError,
-  );
-  assert.throws(
-    () => heightfield({
-      size: 193,
-      step: 2,
-      samples: new Float32Array(193 * 193),
-      water: 0,
-      layers: { horizon: { v: 1, count: 1, bytes: 116, data: '!'.repeat(156) } },
-    }),
-    RangeError,
-  );
-});
-
 test('targeting.js guards non-array result.entries', () => {
   const src = readUtf8('public/targeting.js');
   assert.match(src, /Array\.isArray\(result\?\.entries\)/);

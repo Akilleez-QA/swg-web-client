@@ -8,9 +8,8 @@ import { hdActorMaterial } from './hd-actor.js';
 import { originalFieldMesh } from './original-field.js';
 import { createOriginalActorLighting, orderBactaSheets } from './original-actor.js';
 import * as THREE from './three.module.js';
-import { sceneContext, visualProfile, previewProfile, previewRatio, projectView, bankViews, applyBankView, fallbackChase, nextChase, chasePoint, chaseZoom } from './visual-profile.js';
+import { sceneContext, visualProfile, previewProfile, previewRatio, projectView, fallbackChase, nextChase, chasePoint, chaseZoom } from './visual-profile.js';
 import { worldLandscape } from './world-landscape.js';
-import { fieldZone, treeMesh } from './field.js';
 import { prepareRig, createActor } from './rig.js';
 import { bindControls, movementInput } from './controls.js';
 import { targeting } from './targeting.js';
@@ -190,7 +189,7 @@ function hallPreviewPitch(event,preview,initial,hd,distance) {
   return hd ? .26+Math.atan2(h-y,run+distance) : Math.atan2(Math.max(0,h-y-.4),run);
 }
 
-export function viewport({signal,preview,outdoorPreview=false,action,interact,bubbles,errors}) {
+export function viewport({signal,preview,action,interact,bubbles,errors}) {
   const edition=document.documentElement.dataset.edition;
   const profile=preview ? previewProfile(edition)
     : visualProfile(edition);
@@ -218,16 +217,12 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   const originalWalls=!remastered && createOriginalWalls(THREE);
   const hallWalls=remastered && preview && createOriginalWalls(THREE);
   const cellWalls=hallWalls && new Map();
-  const sectionLights=(hallWalls || (preview && !remastered && !outdoorPreview)) && new Map();
+  const sectionLights=(hallWalls || (preview && !remastered)) && new Map();
   const panelLights=hallWalls && createOriginalActorLighting(THREE,true);
   const actorLights=createOriginalActorLighting(THREE,remastered);
   let hasOriginalLights=false;
   if(shadow)scene.add(shadow);
-  let field,bankStart,origin,lock,views=bankViews;
   let landscape;
-  const cameraButton=$('survey-camera');
-  const home=$('survey-home'),distance=$('survey-distance');
-  let coverRadius;
   let renderer, phase, walking, pose, frame, yaw=0, facing=0, pitch=0, third=true, animation=0, stride=0;
   let last=performance.now(), nextRadar=0, sequence=0, lastMove=0, lastInput='', lastYaw, held=false, pending=false, inputId=0;
   let lens=fallbackChase, chase=lens.start, cameraDistance=remastered?3.1:lens.stops[chase], dirty=true;
@@ -236,7 +231,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   const tiltRange=value=>remastered ? clamp(value,-1.29,1.29) : clamp(value,-maxPitch,third?1:maxPitch);
   let rooms=[], walkRooms=[], objects=[], hasDynamicObjects=false, target=new THREE.Vector3(), here=new THREE.Vector3();
   const keys=new Set(), loaded=new Map(), models=new Map(), actors=new Map();
-  const subjects=preview && remastered && !outdoorPreview
+  const subjects=preview && remastered
     ? previewSubjects(signal,$('coordinates'),player,actors) : undefined;
   const ring=contactShadow(true);
   scene.add(ring);
@@ -252,7 +247,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       dirty=true;
     },
   });
-  const context=canvas.getContext('webgl2',sceneContext(profile,outdoorPreview));
+  const context=canvas.getContext('webgl2',sceneContext(profile));
   if (context) {
     renderer = new THREE.WebGLRenderer({canvas,context,antialias:profile.antialias});
     if(!profile.pixelLimit)renderer.setPixelRatio(Number.isFinite(devicePixelRatio)&&devicePixelRatio>0?Math.min(devicePixelRatio,1.6):1);
@@ -260,16 +255,16 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   let contact=preview && createInteriorOcclusion(THREE,renderer,profile);
   let paused='',lastNotice='';
   let contactActive=false;
-  let lastResizeW=-1,lastResizeH=-1,lastResizeDpr=-1,lastResizeLock;
+  let lastResizeW=-1,lastResizeH=-1,lastResizeDpr=-1;
   function resize(force=false) {
     if(paused||signal.aborted)return;
     const {clientWidth:w,clientHeight:h}=stage;
     const dpr=profile.pixelLimit ? devicePixelRatio : -1;
-    if(force!==true && w===lastResizeW && h===lastResizeH && dpr===lastResizeDpr && lock===lastResizeLock)return;
-    lastResizeW=w;lastResizeH=h;lastResizeDpr=dpr;lastResizeLock=lock;
+    if(force!==true && w===lastResizeW && h===lastResizeH && dpr===lastResizeDpr)return;
+    lastResizeW=w;lastResizeH=h;lastResizeDpr=dpr;
     dirty=true;
     const valid=Number.isFinite(w)&&Number.isFinite(h)&&w>0&&h>0;
-    projectView(camera,valid?w/h:1,profile,lock);
+    projectView(camera,valid?w/h:1,profile);
     if(profile.pixelLimit){
       if(valid)renderer?.setDrawingBufferSize(w,h,previewRatio(profile,w,h,dpr));
     }else if(valid && renderer){
@@ -292,7 +287,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   };
   const resource=visualLoader(signal);
   const textures=textureCache(THREE,resource,remastered,renderer?.capabilities.getMaxAnisotropy(),profile,
-    preview?renderer:undefined,!!(preview && remastered && !outdoorPreview));
+    preview?renderer:undefined,!!(preview && remastered));
   const {texture}=textures;
   const screens=screenTracks(texture);
   const clearance=remastered && preview ? roomClearance(THREE) : undefined;
@@ -338,7 +333,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
             // Request the paired 512 mip only for Economy interior previews.
             part.wall.cell && walls.relief(part,profile.textureLimit
               ? (id,order,kind)=>texture(id,order,kind===true?'cellNormal':kind,
-                profile.textureLimit===512 && !outdoorPreview?'wallMip':false)
+                profile.textureLimit===512?'wallMip':false)
               : texture,rank)]);
           const wallGeo=geometry(part,true);
           const wall=walls.material(part.wall,wallGeo,main,detail,relief);
@@ -538,7 +533,6 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
           const windowMesh=await exteriorWindowMesh(THREE,part,geo,map,texture,rank);
           if(windowMesh)return windowMesh;
         }
-        if(part.foliage)return treeMesh(geo,part,map,profile,context?.getContextAttributes()?.antialias);
         if(originalActor && map) {
           const a=part.actor;
           const normal=await texture(part.normal,rank,a.compressed?'actorCompressed':'actor');
@@ -716,27 +710,14 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     }
   }
 
-  function showDistance(){
-    if(!coverRadius || !bankStart)return;
-    const [x,,z]=bankStart.position;
-    const meters=Math.hypot(pose.position[0]-x,pose.position[2]-z);
-    if(!Number.isFinite(meters))return;
-    const label=meters>=coverRadius ? 'Beyond surveyed grass' :
-      'Grass survey '+Math.floor(meters)+' / '+coverRadius+' m';
-    if(distance.textContent===label)return;
-    distance.textContent=label;
-    home.toggleAttribute('data-edge',meters>=coverRadius-10);
-  }
-
   function setPose(value,world) {
     if(!Array.isArray(value?.position)||value.position.length<3||!value.position.slice(0,3).every(Number.isFinite))return;
     dirty=true;
     pose=held ? value : {...value,speed:0};
     target.copy(point(pose.position));
-    const position=Array.isArray(world) ? world : (origin ? pose.position.map((v,i)=>v+origin[i]) : pose.position);
+    const position=Array.isArray(world) ? world : pose.position;
     const coordsText=position.map(n=>Number.isFinite(n)?n.toFixed(1):'—').join(' / ');
     if(coordsText!==lastCoordsText){lastCoordsText=coordsText;coordinatesEl.textContent=coordsText;}
-    showDistance();
   }
   async function view(event) {
     if(!event?.pose || !Array.isArray(event.rooms))return;
@@ -745,21 +726,13 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     const initial=!pose, first=initial || event.corrected;
     const exterior=!preview && event.outdoors && event.pose.room===0;
     if(!exterior && landscape){landscape.dispose();landscape=undefined;}
-    const survey=preview && event.field?.survey;
-    const horizon=survey?.layers?.horizon;
-    if(preview && event.field && !remastered && !horizon)
-      throw Error('Historical fields require measured terrain');
-    const far=horizon?.far ?? (remastered?280:8192);
-    const near=remastered && !horizon ? .045 : .25;
+    const far=remastered?280:8192;
+    const near=remastered ? .045 : .25;
     if(camera.far!==far || camera.near!==near){
       camera.far=far;
       camera.near=near;
       camera.updateProjectionMatrix();
     }
-    coverRadius=undefined;
-    home.hidden=true;
-    origin=survey?.origin;
-    player.scale.setScalar(survey && event.pilotScale>0 ? event.pilotScale : 1);
     setPose(event.pose,event.world);
     if(first){
       if(initial && !remastered){
@@ -774,7 +747,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       pitch=hallPreviewPitch(event,preview,initial,remastered,cameraDistance);
     }
     if(sightline)sightline.clear();
-    const extra=sightline && !event.field && event.sightline;
+    const extra=sightline && event.sightline;
     rooms=event.rooms.filter(room=>room && typeof room==='object').map(room=>Array.isArray(room.triangles) && room.triangles.some(t=>!Array.isArray(t)||t.length<9)
       ? {...room,triangles:room.triangles.filter(t=>Array.isArray(t)&&t.length>=9)} : room);
     walkRooms=[];
@@ -782,7 +755,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     // A held exit is only useful on a return visit. Reuse an existing
     // ordinary shell request from the previous neighborhood. Cold
     // previews never request remote geometry for these doorways.
-    const passages=sightline && !event.field ? event.passages?.filter(r=>
+    const passages=sightline ? event.passages?.filter(r=>
       r.heldDoor==null || (doors.open(r.heldDoor) && models.has(textures.modelKey(r.model,false)))
     ) : undefined;
     const rendered=extra?[...rooms,extra,...(extra.sides||[])]:rooms.slice();
@@ -793,7 +766,6 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     status('Loading '+event.area+'…');
     for(const [id,obj] of loaded) if(!rooms.some(r=>r?.index===id)){
       if(cellWalls)cellWalls.get(id)?.setFloor(null);
-      if(field && field.root===obj){field.dispose();field=undefined;}
       scene.remove(obj);
       if(obj.userData?.floorOnly)dispose(obj);
       loaded.delete(id); clearance?.remove(id);
@@ -811,10 +783,9 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     // Start the occupied room before fan-out from nearby actors. Its
     // textures inherit the same priority when the mesh finishes loading.
     const current=rooms.find(room=>room?.index===pose.room);
-    contactActive=Boolean(preview && remastered && current && !event.field && current.lights?.length);
+    contactActive=Boolean(preview && remastered && current && current.lights?.length);
     if(contact && !contactActive)contact.release();
-    if(remastered && survey)actorLights.setExterior(event.field,undefined,camera.far);
-    if(remastered && preview && !event.field){
+    if(remastered && preview){
       // Each visible room keeps its own fog and stationary lighting when
       // the player crosses a portal. Hall 8 also has an original fallback.
       hallWalls.set(rooms.find(room=>room?.index===27 && room.name==='Hall 8'));
@@ -838,7 +809,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       }
     }
     if(!remastered) {
-      const interior=event.field||exterior?undefined:current;
+      const interior=exterior?undefined:current;
       if(interior && sectionLights)for(const room of rendered){
         if(!room.props?.some(p=>p.originalStatic))continue;
         if(!sectionLights.has(room.index))sectionLights.set(room.index,createOriginalActorLighting(THREE));
@@ -846,9 +817,8 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       }
       cellLights.set(interior);
       originalWalls.set(interior);
-      if(!survey)actorLights.setEnvironment(null,null);
-      hasOriginalLights=survey ? actorLights.setExterior(event.field,undefined,camera.far)
-        : actorLights.set(interior);
+      actorLights.setEnvironment(null,null);
+      hasOriginalLights=actorLights.set(interior);
       if(hasOriginalLights && interior?.environment){
         const key=interior.environment;
         textures.stockEnvironment(key,priority.room).then(cube=>{
@@ -868,7 +838,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       current.triangles={sample:landscape.sample};
     }
     const ready=current && (exterior ? landscape.step(event.pose.position) : loadRoom(current,priority.room));
-    if(doors)doors.sync(event.field?[]:rooms,pose);
+    if(doors)doors.sync(rooms,pose);
     nearby(event.objects,event.player);
     if (!current) {
       status('No walkable room for this location. Showing nearby objects.');
@@ -892,28 +862,6 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       const arm=(passages?.includes(room) && room.sections) || (extra && (room===extra ? extra.arm : extra.sides?.includes(room)));
       const distant=room===extra || arm || passages?.includes(room);
       if(loaded.has(room.index))return;
-      if(event.field && preview && room===current){
-        const area=await fieldZone({field:event.field,room,scene,player,camera,renderer,hemi,ambient,sun,model,texture,signal,
-          profile,here,resource,actorLights,stockWaterMap:textures.stockWaterMap,environment:textures.environment,redraw(){dirty=true;},ui,time:$('sun-time')});
-        if(!area)return;
-        if(signal.aborted||version!==sequence){area.dispose();dispose(area.root);return;}
-        if(field){field.dispose();field=undefined;}
-        field=area;
-        if(origin){
-          bankStart=event.pose;
-          views=event.field.fixtures?.views ?? bankViews;
-          cameraButton.hidden=false;
-          const radius=event.field.coverRadius;
-          if(remastered && Number.isFinite(radius) && radius>0 && radius===survey.radial?.layers?.[0]?.max){
-            coverRadius=radius;
-            showDistance();
-            home.hidden=false;
-          }
-        }
-        loaded.set(room.index,area.root);scene.add(area.root);
-        dirty=true;
-        return;
-      }
       const mesh=await model(room.model,rank,false,undefined,arm?room:undefined);
       if(signal.aborted||version!==sequence)return;
       if(distant && !mesh)return;
@@ -922,7 +870,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       if(distant)sightline.attach(obj,room);
       else {
         loaded.set(room.index,obj);scene.add(obj);
-        if(mesh && !event.field)clearance?.attach(room.index,mesh);
+        if(mesh)clearance?.attach(room.index,mesh);
       }
       dirty=true;
       const placements=(room.props||[]).filter(prop=>prop && typeof prop==='object').map(prop=>model(prop.model,priority.prop,false,prop.localLighting?room:undefined,undefined,prop.originalStatic).then(item=>{
@@ -946,45 +894,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     }
   }
 
-  function freeView(){
-    if(!lock)return;
-    lock=undefined;
-    cameraButton.textContent='Free view';
-    resize();
-  }
-  ui(home,'click',()=>{
-    if(!preview || !coverRadius || !bankStart || !field || phase!=='ready' || signal.aborted)return;
-    resetKeys();
-    targets.dismiss();
-    freeView();
-    setPose(bankStart);
-    here.copy(target);
-    facing=yaw=bankStart.yaw;
-    pitch=.14;
-    canvas.focus({preventScroll:true});
-  });
-  ui(cameraButton,'click',()=>{
-    if(!bankStart||!field)return;
-    const next=views[views.indexOf(lock)+1];
-    if(!next)freeView();
-    else{
-      resetKeys();
-      lock=next;
-      third=true;
-      toggle.textContent='First person';
-      cameraButton.textContent=lock.label;
-      setPose(bankStart);
-      here.copy(target);
-      yaw=bankStart.yaw;
-      pitch=remastered?.14:0;
-      // Match the measured pilot's Y quaternion only in the lab poses.
-      facing=2*Math.atan2(.8921695351600647,.45170068740844727);
-      resize();
-    }
-    canvas.focus({preventScroll:true});
-  });
   function switchCamera(){
-    freeView();
     targets.dismiss();third=!third;facing=yaw;toggle.textContent=third?'First person':'Third person';
     dirty=true;
     canvas.focus({preventScroll:true});
@@ -1011,7 +921,6 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     ready:()=>!paused && phase==='ready' && Boolean(pose),
     turn({pan,tilt,turnPlayer}) {
       if(!Number.isFinite(pan)||!Number.isFinite(tilt))return;
-      freeView();
       targets.interrupt();
       dirty=true;
       yaw=(yaw+pan)%tau;
@@ -1020,7 +929,6 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     },
     zoom(delta) {
       if(!Number.isFinite(delta))return;
-      freeView();
       if (!remastered) {
         const next=nextChase(third?chase:0,delta,lens.stops);
         if(next)chase=next;
@@ -1037,7 +945,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   // Three owns restoration. A new device may no longer accept the
   // existing compressed maps. Do not mutate shared maps or replay entry
   // actions. End preview opens the normal chooser with the prior settings.
-  if(preview && remastered && renderer && !outdoorPreview){
+  if(preview && remastered && renderer){
     let lost;
     ui(canvas,'webglcontextlost',event=>{
       event.preventDefault();
@@ -1106,13 +1014,12 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   function controls(now,dt) {
     const input=movementInput(keys,yaw);
     if (!input.forward && !input.right) { if (held || pose.speed) stop(); return; }
-    freeView();
     targets.interrupt();
     facing=input.yaw;
     held=true;
     if(stopMoving.hidden)stopMoving.hidden=false;
     if(preview){
-      const next=walk(walkRooms,pose,input,dt,field?undefined:clearance);
+      const next=walk(walkRooms,pose,input,dt,clearance);
       if(next.room!==pose.room){
         const version=sequence;
         let expected=version;
@@ -1174,7 +1081,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     if(phase==='ready'&&walking)controls(now,dt);
     if(doors && doors.step(pose,dt))dirty=true;
     const speed=Number.isFinite(pose.speed)?pose.speed:0;
-    if(!field&&!third&&!targets.active&&!hasDynamicObjects&&!dirty&&!keys.size&&!speed&&stride<0.001&&here.distanceToSquared(target)<0.000001)return;
+    if(!third&&!targets.active&&!hasDynamicObjects&&!dirty&&!keys.size&&!speed&&stride<0.001&&here.distanceToSquared(target)<0.000001)return;
     dirty=false;
     here.lerp(target,preview || !held ? 1 : 1-Math.exp(-dt*15));
     stride+=(speed>0 ? 1-stride : -stride)*Math.min(1,dt*10);
@@ -1189,7 +1096,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     pitch=tiltRange(pitch);
     if(remastered)camera.position.y+=1.62+0.017*stride*Math.sin(animation*2);
     camera.rotation.set(pitch,-yaw,0,'YXZ');
-    if(!remastered && !lock){
+    if(!remastered){
       zoom=third?chaseZoom(zoom,Math.max(pitch,cameraDistance)):0;
       const cosYaw=Math.cos(yaw), sinYaw=Math.sin(yaw);
       const cosPitch=Math.cos(pitch), sinPitch=Math.sin(pitch);
@@ -1227,10 +1134,10 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       }else{
         camera.position.y+=anchorH;
       }
-    }else if(third && !lock){
+    }else if(third){
       let follow=rooms.length?0:cameraDistance;
       const lift=clamp(0.26-pitch*0.7,0,0.48);
-      const guard=!field && clearance;
+      const guard=clearance;
       const sinYaw=Math.sin(yaw), cosYaw=Math.cos(yaw);
       // A 0.22 m shell clearance encloses the 0.045 m near plane
       // and the intervals sampled by the existing chase boom.
@@ -1253,22 +1160,11 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       camera.position.y+=lift*follow;
       camera.rotation.x=clamp(pitch-0.26,-1.2,1.2);
     }
-    if(lock){
-      player.visible=Boolean(player.body);
-      applyBankView(camera,lock);
-    }
     if(shadow){
       shadow.visible=player.visible;
       if(shadow.visible)shadow.userData.place(here,walkRooms[pose.room]);
     }
     if(now>nextRadar){radarCtx??=radarEl?.getContext('2d')??null;radar(rooms,pose,yaw,objects,targets.selected?.entity,radarCtx);nextRadar=now+65;}
-    // Use the actual horizontal follow distance after camera collision.
-    // Built-in riverbank views share solid cattail clearance only.
-    // Never change coverage in an operator-specified comparison pose.
-    const bankPreset=Boolean(lock && views===bankViews);
-    field?.update(now,remastered && third && player.visible && (!lock || bankPreset)
-      ? Math.hypot(camera.position.x-here.x,camera.position.z-here.z) : 0,
-      Boolean(remastered && preview && !third && !lock),bankPreset);
     if(sightline)sightline.update(camera);
     if(!contactActive || !contact || !contact.draw(scene,camera))renderer.render(scene,camera);
     targets.afterRender(now);
@@ -1294,7 +1190,6 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     });
   }
   signal.addEventListener('abort',()=>{
-    home.hidden=true;
     resetKeys();
     observer.disconnect();
     cancelAnimationFrame(frame);
@@ -1302,9 +1197,6 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     for(const obj of actors.values())obj.body?.release?.();
     if(cellLights)cellLights.dispose();
     landscape?.dispose();
-    field?.dispose();
-    cameraButton.hidden=true;
-    cameraButton.textContent='Free view';
     if(doors)doors.sync([]);
     if(sightline)sightline.clear();
     clearance?.reset();
@@ -1332,7 +1224,6 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       if(value==='loading'){
         ++sequence;
         landscape?.dispose();landscape=undefined;
-        field?.dispose();field=undefined;
         if(cellWalls)for(const walls of cellWalls.values())walls.setFloor(null);
         for(const obj of loaded.values()){
           scene.remove(obj);

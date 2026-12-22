@@ -181,10 +181,6 @@ async function startGateway(t, { defaults, game, options }) {
 async function startCliPreview(t, f, { args = [], envOverrides = {} } = {}) {
   const env = { ...process.env };
   for (const key of [
-    'SWG_RORI_STUDY',
-    'SWG_RORI_HD_STUDY',
-    'SWG_RORI_FIXTURES',
-    'SWG_RORI_HD_FIXTURES',
     'SWG_NATIVE_APP',
     'SWG_NATIVE_PRESENT',
     'SWG_DEPLOYMENT',
@@ -508,7 +504,7 @@ async function runUpgradeMatrix(port, origin, loginPort, extraSecrets, modeLabel
       assert.equal(res.status, 200, `${modeLabel} WS /api/target falls back to offline HTTP 200`);
       assertLockedHeaders(res.headers, `${modeLabel} WS /api/target`, extraSecrets);
       assertNoLeaks(res.body, extraSecrets, `${modeLabel} WS /api/target body`);
-      assert.deepEqual(JSON.parse(res.body), { host: '', port: '', previewOnly: true, survey: false });
+      assert.deepEqual(JSON.parse(res.body), { host: '', port: '', previewOnly: true });
     } else if (path === '/') {
       assert.equal(res.status, 200, `${modeLabel} WS / falls back to HTTP 200`);
       assertLockedHeaders(res.headers, `${modeLabel} WS /`, extraSecrets);
@@ -556,7 +552,6 @@ test('gateway({ previewOnly: true }) locks down every /native/* route, connectio
     host: '',
     port: '',
     previewOnly: true,
-    survey: false,
   });
   assertNoLeaks(targetRes.body.toString('utf8'), extraSecrets, 'gateway GET /api/target body');
 
@@ -666,7 +661,6 @@ test('CLI --preview-only enforces the full lockdown matrix even with SWG_DEPLOYM
     host: '',
     port: '',
     previewOnly: true,
-    survey: false,
   });
 
   await runNativeMatrix(cli.port, extraSecrets, 'CLI');

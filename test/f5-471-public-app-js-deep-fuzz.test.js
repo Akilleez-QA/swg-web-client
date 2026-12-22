@@ -8,7 +8,6 @@ import { inspector } from '../public/examine.js';
 import { placementPanel } from '../public/placement.js';
 import { panels } from '../public/panels.js';
 import { terrainBlend } from '../public/terrain-blend.js';
-import { visualProfile } from '../public/visual-profile.js';
 
 async function loadWithThree() {
   const publicDir = new URL('../public/', import.meta.url).href;
@@ -21,18 +20,17 @@ async function loadWithThree() {
     },
   });
   try {
-    const [{ inventoryPanel }, { enterWorld }, { surveyControls, terrainLayers }] = await Promise.all([
+    const [{ inventoryPanel }, { enterWorld }] = await Promise.all([
       import('../public/inventory.js'),
       import('../public/world.js'),
-      import('../public/terrain-layers.js'),
     ]);
-    return { inventoryPanel, enterWorld, surveyControls, terrainLayers };
+    return { inventoryPanel, enterWorld };
   } finally {
     hook.deregister();
   }
 }
 
-const { inventoryPanel, enterWorld, surveyControls, terrainLayers } = await loadWithThree();
+const { inventoryPanel, enterWorld } = await loadWithThree();
 
 function makeEl(tag = 'div', id = '', opts = {}) {
   const attrs = new Map();
@@ -521,68 +519,6 @@ test('terrainBlend rejects sparse materials/masks arrays with zero downloads and
   mat.dispose();
 });
 
-test('terrainLayers surveyControls rejects sparse arrays and setLight guards prototype keys and missing sunPosition', async () => {
-  const hd = visualProfile('hd');
-  const hw = { capabilities: { isWebGL2: true, precision: 'highp', maxTextures: 16, maxVaryings: 16, maxTextureSize: 2048, getMaxAnisotropy: () => 16 } };
-  const sparseIds = [1, 2];
-  sparseIds.length = 3;
-  const sparseOrm = [key24(31), key24(32)];
-  sparseOrm.length = 3;
-  const mkField = (ids = [3, 1, 2], orm = [key24(31), key24(32), key24(33)]) => ({
-    survey: {
-      water: 0, origin: [6328, 75, 6422],
-      layers: {
-        v: 2,
-        bank: { ids, mode: 3, orm },
-        horizon: { local: 3 },
-        masks: [key24(21), key24(22), key24(23)],
-        materials: [0, 1, 2].map(j => [key24(3 * j + 1), key24(3 * j + 2), key24(3 * j + 3)]),
-      },
-    },
-    sky: { planet: 'rori', family: 'mainswamp', weather: 0 },
-  });
-  assert.equal(surveyControls(mkField(sparseIds), hd, hw), undefined);
-  assert.equal(surveyControls(mkField([3, 1, 2], sparseOrm), hd, hw).orm, null);
-
-  // Build valid minimal horizon packet to exercise setLight().
-  const b = Buffer.alloc(116);
-  b.writeInt16LE(6328); b.writeInt16LE(6420, 2); b.writeUInt16LE(4, 4);
-  b[6] = 255; b[7] = 1;
-  for (let i = 0; i < 9; i++) {
-    b.writeFloatLE(75 + i * 0.03, 8 + i * 12);
-    b.writeUInt32LE(0xffffff, 12 + i * 12);
-    b.writeUInt32LE((512 << 20) + (1023 << 10) + 512, 16 + i * 12);
-  }
-  const cells = Buffer.alloc(2048); cells.set([3, 1, 2, 0, 2, 5, 11, 0]);
-  const field = {
-    survey: {
-      water: 0, origin: [6328, 75, 6422],
-      layers: {
-        v: 2, bank: { ids: [3, 1, 2], mode: 0, orm: null }, mipBudget: 512,
-        cells: cells.toString('base64'),
-        masks: [key24(21), key24(22), key24(23)],
-        materials: [0, 1, 2].map(j => [key24(3 * j + 1), key24(3 * j + 2), key24(3 * j + 3)]),
-        lights: { 64: Array.from({ length: 7 }, () => [0.5, 0.5, 0.5]) },
-        horizon: { v: 1, count: 1, local: 3, indices: 24, bytes: b.length, far: 1536, data: b.toString('base64') },
-      },
-    },
-    sky: { planet: 'rori', family: 'mainswamp', weather: 0, phases: { noon: { raw: 0.35, x: 64, keyDirection: [0, 1, 0], fog: [0.2, 0.3, 0.4] } } },
-  };
-  const dds1024 = makeDds(1024), dds512 = makeDds(512);
-  const terrain = new THREE.Mesh(new THREE.PlaneGeometry(384, 384, 192, 192));
-  const ctl = await terrainLayers({
-    field, terrain, renderer: hw, profile: hd,
-    resource: async id => ([3, 6, 9].includes(+id) ? dds512 : dds1024),
-  });
-  assert.ok(ctl);
-  assert.equal(ctl.setLight(null), false);
-  assert.equal(ctl.setLight({ x: 'toString', fog: [0, 0, 0], keyDirection: [0, 1, 0] }), false);
-  assert.equal(ctl.setLight({ x: 64, fog: [0, 0, 0] }), false);
-  assert.equal(ctl.setLight({ x: 64, fog: [0, 0, 0], keyDirection: [0, 0, 0] }), false);
-  assert.equal(ctl.setLight({ x: 64, fog: [0, 0, 0], keyDirection: [NaN, 1, 0] }), false);
-  ctl.dispose();
-});
-
 test('client.js and viewport.js static hardening contracts hold', async () => {
   const clientSrc = await readFile(new URL('../public/client.js', import.meta.url), 'utf8');
   assert.match(clientSrc, /try \{ result = await response\.json\(\); \} catch \{ throw new Error\('internal'\); \}/);
@@ -595,7 +531,6 @@ test('client.js and viewport.js static hardening contracts hold', async () => {
   assert.match(viewportSrc, /if \(data\.length % 24 !== 0\) throw Error/);
   assert.match(viewportSrc, /if\(idxBytes\.byteLength%2!==0\)throw Error/);
   assert.match(viewportSrc, /if\(skin\.length<n\*8\)throw Error/);
-  assert.match(viewportSrc, /context\?\.getContextAttributes\(\)\?\.antialias/);
   assert.match(viewportSrc, /if\(Number\.isInteger\(room\?\.index\)&&room\.index>=0\)walkRooms\[room\.index\]=room/);
   assert.match(viewportSrc, /\$\('radar'\)\.getContext\('2d'\)\?\.clearRect/);
   assert.match(viewportSrc, /if\(!Number\.isFinite\(pan\)\|\|!Number\.isFinite\(tilt\)\)return/);

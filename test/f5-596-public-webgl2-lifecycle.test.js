@@ -9,20 +9,6 @@ import { createRoriSky } from '../public/rori-sky.js';
 import { previewRatio, visualProfile } from '../public/visual-profile.js';
 import { createOriginalActorLighting } from '../public/original-actor.js';
 
-async function loadRiver() {
-  const caller = new URL('../public/river.js', import.meta.url).href;
-  const hook = registerHooks({
-    resolve(specifier, context, next) {
-      if (context.parentURL === caller && specifier === './three.module.js') {
-        return { url: import.meta.resolve('three'), shortCircuit: true };
-      }
-      return next(specifier, context);
-    },
-  });
-  try { return await import(caller); } finally { hook.deregister(); }
-}
-const { river } = await loadRiver();
-
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 function makeElement(tag = 'div', id = '', opts = {}) {
@@ -97,66 +83,6 @@ test('original-actor GLSL guards pow(ridge, ...) against ridge == 0', () => {
 
   const rig = createOriginalActorLighting(THREE, true);
   assert.ok(rig);
-});
-
-test('terrain-layers GLSL guards degenerate vertical and X-axis normals before normalize', () => {
-  const src = readFileSync(resolve(REPO_ROOT, 'public/terrain-layers.js'), 'utf8');
-  assert.doesNotMatch(src, /vec3 t=normalize\(vec3\(n\.y,-n\.x,0\.\)\);/);
-  assert.match(src, /dot\(rawT,rawT\)>1\.e-8\?normalize\(rawT\):vec3\(1\.,0\.,0\.\)/);
-  assert.match(src, /vec3 j=cross\(swgNormal,vec3\(1,0,0\)\);\s*if\(dot\(j,j\)>1\.e-8\)\{/);
-});
-
-test('river.update and onBeforeRender ignore 0x0, negative, NaN, and Infinity buffer sizes', () => {
-  const size = new THREE.Vector2(0, 0);
-  let mirrorRenders = 0;
-  let copies = 0;
-  let active = null;
-  const renderer = {
-    outputColorSpace: THREE.SRGBColorSpace,
-    capabilities: { isWebGL2: true, maxTextureSize: 8192 },
-    getDrawingBufferSize: out => out.copy(size),
-    getRenderTarget: () => active,
-    setRenderTarget: rt => { active = rt; },
-    getActiveCubeFace: () => 0,
-    getActiveMipmapLevel: () => 0,
-    copyFramebufferToTexture: () => { copies++; },
-    render: () => { if (active?.depthTexture) mirrorRenders++; },
-  };
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(71, 16 / 9, 0.25, 280);
-  camera.position.set(0, 3, 5);
-  camera.lookAt(0, 0, 0);
-  camera.updateMatrixWorld();
-  const surface = {
-    size: 5, step: 2, half: 4, water: 0,
-    at: () => -1,
-  };
-  const map = new THREE.DataTexture(new Uint8Array(4), 1, 1);
-  const w = river({
-    scene, camera, renderer, surface,
-    maps: { waterBase: map, wave: map },
-    lights: { 0: [[0,0,0],[1,1,1],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]] },
-    transmission: true,
-    resolution: 1440,
-  });
-
-  for (const [x, y] of [[0, 0], [0, 720], [1280, 0], [-10, 720], [1280, -1], [NaN, 720], [1280, NaN], [Infinity, 720], [1280, Infinity]]) {
-    size.set(x, y);
-    w.update(100, true);
-    w.mesh.onBeforeRender(renderer, scene, camera);
-    assert.equal(mirrorRenders, 0, `expected no mirror render for ${x}x${y}`);
-    assert.equal(copies, 0, `expected no copyFramebufferToTexture for ${x}x${y}`);
-    assert.equal(w.mesh.material.uniforms.reflectionReady.value, 0);
-    assert.equal(w.mesh.material.uniforms.sceneReady.value, 0);
-  }
-
-  // Valid size still works normally.
-  size.set(1280, 720);
-  w.update(200, true);
-  assert.equal(mirrorRenders, 1);
-  assert.equal(w.mesh.material.uniforms.reflectionReady.value, 1);
-  w.dispose();
-  map.dispose();
 });
 
 test('rori-sky update ignores non-finite timestamps without poisoning time uniform', () => {
@@ -318,30 +244,26 @@ test('portrait handles huge resize cap, negative dt clamp, and webglcontextlost/
   }
 });
 
-test('viewport disposes multi-material arrays, failed multi-part model siblings, active field on loading/evict, and caps resize', async () => {
+test('viewport disposes multi-material arrays, failed multi-part model siblings, and caps resize', async () => {
   const src = readFileSync(resolve(REPO_ROOT, 'public/viewport.js'), 'utf8');
   assert.match(src, /Array\.isArray\(shape\.material\)\)for\(const mat of shape\.material\)mat\?\.dispose\(\);/);
   assert.match(src, /if\(arm \? !meshes\.some\(Boolean\) : meshes\.some\(m=>!m\)\)\{\s*for\(const mesh of meshes\)dispose\(mesh\);\s*return;\s*\}/);
-  assert.match(src, /if\(field && field\.root===obj\)\{field\.dispose\(\);field=undefined;\}/);
-  assert.match(src, /landscape\?\.dispose\(\);landscape=undefined;\s*field\?\.dispose\(\);field=undefined;/);
+  assert.match(src, /landscape\?\.dispose\(\);landscape=undefined;/);
   assert.match(src, /const max=renderer\.capabilities\?\.maxTextureSize;/);
 
   // Runtime check of viewport resize cap and dispose(obj) with array materials via data URL mock.
   let setSizeCalls = [];
-  let fieldDisposed = 0;
   const origDoc = globalThis.document;
   const origWin = globalThis.window;
   const origRO = globalThis.ResizeObserver;
   const origRAF = globalThis.requestAnimationFrame;
   const origCAF = globalThis.cancelAnimationFrame;
   const origDPR = globalThis.devicePixelRatio;
-  const origField = globalThis.__F5_596_FIELD;
 
   const elements = new Map();
   const stage = makeElement('div', 'stage', { width: 20000, height: 10000 });
   const radar = makeElement('canvas', 'radar', { ctx2d: { clearRect() {} } });
   for (const el of [stage, radar, makeElement('div', 'scene-notice'), makeElement('button', 'camera-mode'),
-    makeElement('button', 'survey-camera'), makeElement('button', 'survey-home'), makeElement('span', 'survey-distance'),
     makeElement('span', 'coordinates'), makeElement('span', 'room-name'), makeElement('button', 'stop-moving'),
     makeElement('span', 'sun-time')]) elements.set(el.id, el);
 
@@ -363,14 +285,13 @@ test('viewport disposes multi-material arrays, failed multi-part model siblings,
   globalThis.devicePixelRatio = 1;
 
   // Test dispose array material handling via hookless import isn't needed when testing public/viewport.js directly with stub renderer:
-  const mockFieldRoot = new THREE.Group();
+  let viewportScene;
   const multiMatA = new THREE.MeshBasicMaterial();
   const multiMatB = new THREE.MeshBasicMaterial();
   let disposedA = 0, disposedB = 0;
   multiMatA.addEventListener('dispose', () => disposedA++);
   multiMatB.addEventListener('dispose', () => disposedB++);
   const multiMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), [multiMatA, multiMatB]);
-  mockFieldRoot.add(multiMesh);
 
   class FakeVPRenderer {
     constructor() {
@@ -394,29 +315,18 @@ test('viewport disposes multi-material arrays, failed multi-part model siblings,
           }
           return { url: import.meta.resolve('three'), shortCircuit: true };
         }
-        if (specifier === './field.js' && /\/public\/viewport\.js(?:\?|$)/.test(context.parentURL ?? '')) {
-          return { url: 'f5-596:field-stub', shortCircuit: true };
-        }
         return nextResolve(specifier, context);
       },
       load(url, context, nextLoad) {
         if (url === 'f5-596:three-stub') {
-          const names = Object.keys(THREE).filter(k => k !== 'WebGLRenderer' && k !== 'default' && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k));
-          return { format: 'module', shortCircuit: true, source: `import * as T from ${JSON.stringify(import.meta.resolve('three'))}; export const WebGLRenderer = globalThis.__F5_596_VPRenderer; export const { ${names.join(', ')} } = T;` };
-        }
-        if (url === 'f5-596:field-stub') {
-          return { format: 'module', shortCircuit: true, source: 'export const treeMesh = () => null; export const fieldZone = globalThis.__F5_596_FIELD;' };
+          const names = Object.keys(THREE).filter(k => k !== 'WebGLRenderer' && k !== 'Scene' && k !== 'default' && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k));
+          return { format: 'module', shortCircuit: true, source: `import * as T from ${JSON.stringify(import.meta.resolve('three'))}; export const WebGLRenderer = globalThis.__F5_596_VPRenderer; export const Scene = globalThis.__F5_596_Scene; export const { ${names.join(', ')} } = T;` };
         }
         return nextLoad(url, context);
       },
     });
     globalThis.__F5_596_VPRenderer = FakeVPRenderer;
-    globalThis.__F5_596_FIELD = async () => ({
-      root: mockFieldRoot,
-      update() {},
-      dispose() { fieldDisposed++; },
-    });
-
+    globalThis.__F5_596_Scene = class extends THREE.Scene { constructor() { super(); viewportScene = this; } };
     const { viewport } = await import(`../public/viewport.js?f5_596=${Date.now()}`);
     const ac = new AbortController();
     const vp = viewport({ signal: ac.signal, preview: true, action: async () => ({}), interact() {}, bubbles() {}, errors: { noFloor: '', clock: '' } });
@@ -424,38 +334,33 @@ test('viewport disposes multi-material arrays, failed multi-part model siblings,
     // Resize cap preserved aspect ratio (20000x10000 -> 4096x2048).
     assert.deepEqual(setSizeCalls.at(-1), [4096, 2048, false]);
 
-    // Trigger loading a field view, then switch to phase('loading') and confirm field is disposed.
     vp.receive({
       type: 'view',
       area: 'Rori',
-      field: { survey: { layers: { horizon: { far: 280 } } } },
       pose: { room: 0, position: [0, 0, 0], yaw: 0 },
       rooms: [{ index: 0, name: 'Rori', triangles: [] }],
       objects: [],
     });
     await new Promise(r => setImmediate(r));
-    assert.equal(fieldDisposed, 0);
 
     vp.phase('loading');
-    assert.equal(fieldDisposed, 1, 'expected field.dispose() when phase transitions to loading');
 
     // Verify a multi-material mesh in the scene is disposed cleanly on abort (without throwing TypeError).
     vp.receive({
       type: 'view',
       area: 'Rori2',
-      field: { survey: { layers: { horizon: { far: 280 } } } },
       pose: { room: 1, position: [0, 0, 0], yaw: 0 },
       rooms: [{ index: 1, name: 'Rori2', triangles: [] }],
       objects: [],
     });
     await new Promise(r => setImmediate(r));
+    viewportScene.add(multiMesh);
     ac.abort();
     assert.equal(disposedA, 1, 'expected multi-material slot 0 to be disposed on abort');
     assert.equal(disposedB, 1, 'expected multi-material slot 1 to be disposed on abort');
   } finally {
     delete globalThis.__F5_596_VPRenderer;
-    if (origField === undefined) delete globalThis.__F5_596_FIELD;
-    else globalThis.__F5_596_FIELD = origField;
+    delete globalThis.__F5_596_Scene;
     globalThis.document = origDoc;
     globalThis.window = origWin;
     globalThis.ResizeObserver = origRO;

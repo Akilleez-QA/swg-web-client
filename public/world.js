@@ -149,7 +149,7 @@ async function getParity(signal, key) {
   return response.json();
 }
 
-export async function enterWorld({ character, galaxy, preview, scene, username, target, onReturn }) {
+export async function enterWorld({ character, galaxy, preview, username, target, onReturn }) {
   const controller = new AbortController();
   const { signal } = controller;
   const listen = (id, event, fn) => $(id).addEventListener(event, fn, { signal });
@@ -167,8 +167,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   $('roster').hidden = true;
   $('world').hidden = false;
   const windows = panels({ signal, preview, action, pause: () => view.pause() });
-  const field=preview && ['rori','survey','riverbank','fixtures'].includes(scene);
-  const view = viewport({ signal, preview, outdoorPreview:field, action: preview ? undefined : action, interact: windows.start, bubbles: windows.bubbles, errors });
+  const view = viewport({ signal, preview, action: preview ? undefined : action, interact: windows.start, bubbles: windows.bubbles, errors });
   const placement = placementPanel({ signal, action, notice: text => line({ kind:'system', from:'Structure', text }) });
   const inventory=inventoryPanel({signal,preview,view,character,action:preview?undefined:action});
   const folded = () => $('comms').classList.contains('folded');
@@ -600,22 +599,19 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   window.addEventListener('pagehide', () => finish('cancelled', true), { signal });
 
   if (preview) {
-    setPhase({ phase: 'ready', scene: field?'rori':'dungeon1', position: field?[0,0,0]:[-104, -32, -201] });
+    setPhase({ phase: 'ready', scene: 'dungeon1', position: [-104, -32, -201] });
     line({ kind: 'system', from: 'Preview', text: 'Sample session. Messages stay in this tab.' });
-    if(scene==='fixtures') line({kind:'system',from:'Rori',text:'Static lab placements. Cycle the camera to House to compare materials. Walk to leave a fixed view.'});
-    else if (scene==='survey'||scene==='riverbank') line({kind:'system',from:'Rori',text:'Surveyed riverbank. Use W to walk and V for first person. Select the time above to change the light.'});
-    else if (field) line({kind:'system',from:'Rori',text:'Walk up the trail with W. Press V for first person. Select the time above to change the light.'});
-    else line({ kind: 'say', from: 'Nera Sol', text: 'The next shuttle leaves from the east platform.' });
+    line({ kind: 'say', from: 'Nera Sol', text: 'The next shuttle leaves from the east platform.' });
     letters.set(1, { id: 1, from: 'Nera Sol', time: Date.now() / 1000, subject: 'Shuttle schedule',
       unread: true, text: 'Meet me by the terminal before departure.' });
     updateInbox();
     try {
-      const data = await (await post('preview', field ? {scene} : {}, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).json();
+      const data = await (await post('preview', {}, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).json();
       if (!signal.aborted && data && typeof data === 'object' && !Array.isArray(data)) { view.receive(data); inventory.receive(data); }
     } catch (error) {
       if (signal.aborted) return;
       if (error?.message === 'gameFiles') return finish('gameFiles');
-      $('scene-notice').textContent = field ? 'Rori needs the complete ground terrain and tree assets. Check the selected game folder.' : 'Preview room unavailable. Check the local client data folder.';
+      $('scene-notice').textContent = 'Preview room unavailable. Check the local client data folder.';
     }
     return;
   }

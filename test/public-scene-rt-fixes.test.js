@@ -22,17 +22,16 @@ async function loadPublicWithThree() {
     },
   });
   try {
-    const [{ enterWorld }, { stockWater }] = await Promise.all([
+    const [{ enterWorld }] = await Promise.all([
       import('../public/world.js'),
-      import('../public/stock-water.js'),
     ]);
-    return { enterWorld, stockWater };
+    return { enterWorld };
   } finally {
     hook.deregister();
   }
 }
 
-const { enterWorld, stockWater } = await loadPublicWithThree();
+const { enterWorld } = await loadPublicWithThree();
 
 function makeEl(tag = 'div', id = '', opts = {}) {
   const attrs = new Map();
@@ -593,16 +592,6 @@ test('RT-14-06: trimPortalArm rejects invalid axis and preserves >65535 indices 
   assert.equal(trimPortalArm(THREE, highGeo, room), true);
   assert.ok(highGeo.index.array instanceof Uint32Array);
   assert.deepEqual(Array.from(highGeo.index.array), [65536, 65537, 65538]);
-});
-
-test('RT-14-07: stock-water wave falloff uses length(eye)*inversesqrt(32.)', () => {
-  const geo = new THREE.PlaneGeometry(4, 4);
-  geo.setAttribute('waterDepth', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count).fill(1), 1));
-  const w = stockWater({ scene: new THREE.Scene(), sun: new THREE.DirectionalLight(), geometry: geo });
-  assert.match(w.mesh.material.vertexShader, /length\(eye\)\s*\*\s*inversesqrt\(32\.\)/);
-  assert.doesNotMatch(w.mesh.material.vertexShader, /dot\(eye,\s*eye\)\s*\*\s*inversesqrt\(32\.\)/);
-  w.dispose();
-  geo.dispose();
 });
 
 test('RT-14-08: hd-actor non-cell eye blends fog before colorspace_fragment', async () => {

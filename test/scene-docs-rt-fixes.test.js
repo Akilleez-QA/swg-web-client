@@ -6,7 +6,6 @@ import * as THREE from 'three';
 import { decodeDDS } from '../public/dds.js';
 import { textureCache } from '../public/materials.js';
 import { roriSkyProfile } from '../public/rori-sky.js';
-import { riverTarget } from '../public/river-waves.js';
 import { VisualAssets } from '../lib/visual-assets.js';
 import { Terrain } from '../lib/terrain/index.js';
 import { lodConfig, selectChunks, chunkMesh } from '../lib/terrain/lod.js';
@@ -137,67 +136,6 @@ test('RT-25-08: viewport.js attaches catch handlers to evicted and aborted model
   assert.equal(bareThens.length, 0);
   const caughtThens = src.match(/value\.then\(source=>dispose\(source\?\.group\)\)\.catch\(\(\)=>\{\}\)/g) ?? [];
   assert.equal(caughtThens.length, 2);
-});
-
-test('RT-14-18: riverTarget recovers from transient failure and resets on webglcontextrestored', () => {
-  let complete = false;
-  const listeners = new Map();
-  const canvas = {
-    addEventListener(type, fn) { listeners.set(type, fn); },
-    removeEventListener(type) { listeners.delete(type); },
-    emit(type) { listeners.get(type)?.(); },
-  };
-  const gl = {
-    DRAW_FRAMEBUFFER_BINDING: 1,
-    FRAMEBUFFER: 2,
-    FRAMEBUFFER_COMPLETE: 3,
-    COLOR_ATTACHMENT0: 4,
-    FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE: 5,
-    TEXTURE: 6,
-    isContextLost: () => false,
-    getParameter: () => 1,
-    checkFramebufferStatus: () => (complete ? 3 : 0),
-    getFramebufferAttachmentParameter: () => 6,
-  };
-  const target = {
-    texture: { name: 'transient' },
-    addEventListener() {},
-    removeEventListener() {},
-    dispose() {},
-  };
-  const renderer = {
-    domElement: canvas,
-    getContext: () => gl,
-    setRenderTarget() {},
-  };
-  const origWarn = console.warn;
-  console.warn = () => {};
-  try {
-    const rt = riverTarget(renderer, target);
-    // Single transient failure must not permanently latch disabled = true
-    assert.equal(rt.bind(), false);
-    complete = true;
-    assert.equal(rt.bind(), true);
-    assert.equal(rt.ready(), true);
-
-    // Persistent failures latch disabled after maxFailures, then clear on webglcontextrestored
-    canvas.emit('webglcontextlost');
-    complete = false;
-    assert.equal(rt.bind(), false);
-    assert.equal(rt.bind(), false);
-    assert.equal(rt.bind(), false);
-    complete = true;
-    assert.equal(rt.bind(), false, 'latched disabled after repeated failures');
-    canvas.emit('webglcontextrestored');
-    assert.equal(rt.bind(), true, 'recovered after webglcontextrestored');
-
-    // Dispose stays permanently closed even if webglcontextrestored fires afterward
-    rt.dispose();
-    canvas.emit('webglcontextrestored');
-    assert.equal(rt.bind(), false);
-  } finally {
-    console.warn = origWarn;
-  }
 });
 
 test('RT-25-09: VisualAssets.prepare() closes worker and returns reader issue on timeout', async (t) => {

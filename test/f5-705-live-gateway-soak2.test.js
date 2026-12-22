@@ -311,7 +311,7 @@ function makeGameController(folder, initialEdition = 'historical') {
       },
       recheck: async () => ({ ready: true, folder, edition }),
       choose: async () => ({ ready: true, folder, edition }),
-      requireAssets: async () => ({ edition, riverbank: null }),
+      requireAssets: async () => ({ edition }),
       assets: {
         resource: async (key) =>
           key === 'soak-ok' ? { type: 'application/octet-stream', bytes: visualBytes } : null,
@@ -326,11 +326,9 @@ async function startGateway(t, opts = {}) {
     defaults = DEFAULT_TARGET,
     game,
     previewOnly = false,
-    survey,
-    fixtures,
     native,
   } = opts;
-  const server = gateway(defaults, game, { previewOnly, survey, fixtures, native });
+  const server = gateway(defaults, game, { previewOnly, native });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -602,7 +600,6 @@ test('F5-705: --preview-only loopback gateway enforces offline isolation and rej
     host: '',
     port: '',
     previewOnly: true,
-    survey: false,
   });
 
   // Disabled live and native endpoints must return 404.

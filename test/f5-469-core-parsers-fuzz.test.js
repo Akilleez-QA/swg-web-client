@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 
@@ -13,9 +10,7 @@ import {
   portalCells,
 } from '../lib/assets.js';
 import { DataTable } from '../lib/datatable.js';
-import { loadHorizon, surveyBank } from '../lib/horizon.js';
 import { chunks } from '../lib/iff.js';
-import { radialCapture } from '../lib/radial.js';
 import { readSnapshot, Statics } from '../lib/snapshot.js';
 import { decodeTable, Strings } from '../lib/strings.js';
 
@@ -249,77 +244,4 @@ test('F5-469 assets helpers harden indexToc, crcNames, floorTriangles, portalCel
 // ---------------------------------------------------------------------------
 // 6. lib/radial.js: non-array origin & plain Uint8Array view support
 // ---------------------------------------------------------------------------
-test('F5-469 radialCapture rejects non-array origin cleanly and accepts non-zero byteOffset Uint8Array', () => {
-  for (const badOrigin of [123, '6328,75,6422', {}, [6328, 75]]) {
-    assert.throws(
-      () => radialCapture(Buffer.alloc(192), '', {
-        terrain: { size: 193, step: 2, origin: badOrigin, water: 0, samples: Array(37249).fill(1) },
-      }),
-      err => !(err instanceof TypeError) && /Invalid stock Rori radial terrain/.test(err.message),
-    );
-  }
 
-  const survey = { terrain: { size: 193, step: 2, origin: [6328, 75, 6422], water: 0, samples: Array(37249).fill(1) } };
-  const log = 'ofen-radial-v1 status=complete frame=402 count=3 near=1 far=2\n';
-  const b = Buffer.alloc(192 + 268 * 3);
-  const u = (i, v) => b.writeUInt32LE(v, i);
-  const floats = (i, values) => values.forEach((v, j) => b.writeFloatLE(v, i + j * 4));
-  const eye = [6325.6577, 76.834, 6422.0205].map(Math.fround);
-  [0x3434524f, 1, 402, 3, 100, 0xffffffff, 0, 0].forEach((v, j) => u(4 * j, v));
-  floats(32, [...eye, 0.9907255, -0.0225498, -0.1339941, 1.30899694, 0]);
-  u(64, 3215); u(68, 1); u(128, 812); u(132, 2);
-  floats(80, [0, 32, 1, 0, 6328, 0, 6422, 0, 30, 1, 0, 75]);
-  floats(144, [100, 512, 32, 15, 6328, 0, 6422, 100, 512, 32, 15, 75]);
-  for (const [i, x, y, z] of [[0, 6328, 74.8, 6423], [1, 6439.9140625, 80.16203308105469, 6438.29931640625], [2, 6649, 80, 6400]]) {
-    const at = 192 + i * 268;
-    let s = (Math.imul(x * 8, 0x9e3779b1) + Math.imul(z * 8, 0x85ebca77) + 0x68bc21eb) >>> 0;
-    s = Math.imul(s ^ (s >>> 16), 0x7feb352d);
-    u(at, i ? 1 : 0); u(at + 4, (s ^ (s >>> 15)) >>> 0);
-    u(at + 8, i ? 258 + (i === 1 ? 1 : 0) : 17);
-    const d = Math.hypot(x - eye[0], Math.fround(y) - eye[1], z - eye[2]);
-    const t = i ? Math.min(1, (d - 100) / 154.5, (512 - d) / 154.5) : 1;
-    const a = t * t * (3 - 2 * t);
-    floats(at + 20, [x, y, z, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, i ? 48 : 2, i ? 40 : 1, 1, d, a, a, -1, 2, i ? 0 : 0.08, i ? 0 : 0.5, 0]);
-    b.write(i ? 'shader/radl_decd_mkpod_spr.sht' : 'radl_rori_grass_yellow', at + 172);
-  }
-  const parsed = radialCapture(offsetView(b, 7), log, survey);
-  assert.equal(parsed.frame, 402);
-  assert.equal(parsed.sets.length, 2);
-});
-
-// ---------------------------------------------------------------------------
-// 7. lib/horizon.js: high-bit ASCII log spoof & surveyBank null guards
-// ---------------------------------------------------------------------------
-test('F5-469 horizon rejects high-bit non-ASCII log bytes and guards surveyBank inputs', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'f5-469-hz-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-
-  const bin = Buffer.alloc(64 + 272);
-  bin.writeUInt32LE(0x3434484f, 0);
-  bin.writeUInt32LE(1, 4);
-  bin.writeUInt32LE(10, 8);
-  bin.writeUInt32LE(1, 12);
-  bin.writeUInt32LE(1, 16);
-  bin.writeUInt32LE(8, 20);
-  bin.writeUInt32LE(2, 24);
-  bin.writeUInt32LE(18, 28);
-  [6325.6577, 76.834, 6422.0205, 0.9907255, -0.0225498, -0.1339941, 256, 1.30899694].forEach((v, i) =>
-    bin.writeFloatLE(v, 32 + i * 4),
-  );
-  const log = Buffer.from(
-    'ofen-horizon-v1 status=begin frame=10 sectors=1 processed=0 cells=0 indices=0 batches=0 max_ms=0.0000 far=256.0000\n' +
-    'ofen-horizon-v1 status=complete frame=10 sectors=1 processed=1 cells=1 indices=18 batches=1 max_ms=0.1000 far=256.0000\n',
-    'ascii',
-  );
-  log[0] |= 0x80;
-  writeFileSync(join(dir, 'rori-horizon.bin'), bin);
-  writeFileSync(join(dir, 'rori-horizon.log'), log);
-  await assert.rejects(
-    () => loadHorizon(dir, { layers: { edition: 'historical' }, terrain: { size: 193, step: 2 } }),
-    /Invalid Rori horizon log/,
-  );
-
-  assert.equal(surveyBank(null, [], 3, '3'), undefined);
-  assert.equal(surveyBank({ edition: 'hd', sourceFor: () => '' }, null, 3, '3'), undefined);
-  assert.equal(surveyBank({ edition: 'hd', sourceFor: () => '' }, [null, undefined, 42], 3, '3'), undefined);
-});

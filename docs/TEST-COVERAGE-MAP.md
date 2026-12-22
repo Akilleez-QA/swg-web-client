@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **402** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **385** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -34,9 +34,9 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | [UDP Relay and Coverage](#udp-relay-and-coverage) | 13 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
 | [Flywheel and Tooling](#flywheel-and-tooling) | 27 | Evaluator (`--test-concurrency=12`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
 | [Parity Protocol, Models and Fuzz](#parity-protocol-models-and-fuzz) | 54 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
-| [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
+| [Legacy UI](#legacy-ui) | 82 | WebGL 2 client UI, terrain/water, materials/DDS, portals, parity |
 | [Wave 5 Audit and Fuzz Suites](#wave-5-audit-and-fuzz-suites) | 89 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
-| **Total** | **402** | **All `test/*.test.js` suites verified present** |
+| **Total** | **385** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway and Security
 
@@ -161,7 +161,7 @@ Browser-safe `public/native/*.mjs` modules, `/native/*.mjs` route parity, API lo
 | `test/native-modules-check.test.js` | CLI args, `OWN` audit, and `--strict` checks for `native-modules-check.mjs` |
 | `test/native-pbr-profile-route.test.js` | `/native/native-pbr-profile.mjs` route isolation and parity |
 | `test/native-pbr-profile.test.js` | PBR profile constants and texture-stem normalization |
-| `test/native-remaining-modules-fuzz.test.js` | Fuzzing across `audio-zones`, `boot`, `native-coverage`, `rori-editions`, and pin CLI |
+| `test/native-remaining-modules-fuzz.test.js` | Fuzzing across `audio-zones`, `boot`, `native-coverage`, and pin CLI |
 | `test/native-render-graph-slots-edge.test.js` | Edge cases for render-graph v2 `validatePassBindings()` |
 | `test/native-render-graph-slots-route.test.js` | `/native/native-render-graph-slots.mjs` route isolation and parity |
 | `test/native-render-graph-slots.test.js` | Render graph v2 slot registry and frozen hardware tables |
@@ -265,19 +265,19 @@ Protocol message codecs, wave controllers, baselines, UI mediators, terrain/spac
 
 ## Legacy UI
 
-Existing WebGL 2 client UI, offline preview, interiors/portals, terrain/Rori, materials/DDS, and original-vs-HD parity suites. (**99** suites)
+Existing WebGL 2 client UI, offline preview, interiors/portals, terrain, materials/DDS, and original-vs-HD parity suites. (**82** suites)
 
 ### Client, Controls, Gameplay & Preview (13)
 
 `test/client.test.js`, `test/controls.test.js`, `test/dialogues.test.js`, `test/environment.test.js`, `test/interactions.test.js`, `test/inventory.test.js`, `test/preview-quality.test.js`, `test/preview-restore.test.js`, `test/scene.test.js`, `test/visual-loader.test.js`, `test/visual-profile.test.js`, `test/world-statics.test.js`, `test/world.test.js`
 
-### Rori Riverbank & Exterior Exhibit (10)
+### Outdoor Sky & HD Lights (2)
 
-`test/rori-border.test.js`, `test/rori-brush.test.js`, `test/rori-census.test.js`, `test/rori-exhibit.test.js`, `test/rori-hd-lights.test.js`, `test/rori-inventory.test.js`, `test/rori-sky.test.js`, `test/rori-survey.test.js`, `test/rori-terrain.test.js`, `test/rori-water-cards.test.js`
+`test/rori-hd-lights.test.js`, `test/rori-sky.test.js`
 
-### Terrain, World & Water (18)
+### Terrain, World & Water (12)
 
-`test/baked-lots.test.js`, `test/lot-parity.test.js`, `test/measured-field.test.js`, `test/radial-pair.test.js`, `test/radial-shadow.test.js`, `test/radial.test.js`, `test/river-plates.test.js`, `test/river.test.js`, `test/terrain-blend.test.js`, `test/terrain-exclusion.test.js`, `test/terrain-flora.test.js`, `test/terrain-generator.test.js`, `test/terrain-layers.test.js`, `test/terrain-lod.test.js`, `test/terrain-oracle.test.js`, `test/terrain-surface.test.js`, `test/world-landscape.test.js`, `test/world-sky.test.js`
+`test/baked-lots.test.js`, `test/lot-parity.test.js`, `test/river-plates.test.js`, `test/terrain-blend.test.js`, `test/terrain-exclusion.test.js`, `test/terrain-flora.test.js`, `test/terrain-generator.test.js`, `test/terrain-lod.test.js`, `test/terrain-oracle.test.js`, `test/terrain-surface.test.js`, `test/world-landscape.test.js`, `test/world-sky.test.js`
 
 ### Materials, DDS, Textures & Lighting (15)
 
@@ -287,9 +287,9 @@ Existing WebGL 2 client UI, offline preview, interiors/portals, terrain/Rori, ma
 
 `test/bunker-doors.test.js`, `test/console-sockets.test.js`, `test/exterior-assembly.test.js`, `test/geometry-recovery.test.js`, `test/inherited-static.test.js`, `test/interior-floor.test.js`, `test/interior-occlusion.test.js`, `test/opaque-ledger.test.js`, `test/opaque-portal.test.js`, `test/portal-ends.test.js`, `test/portal-props.test.js`, `test/portal-shell.test.js`, `test/portal-surfaces.test.js`, `test/retained-portal.test.js`, `test/room-clearance.test.js`, `test/sectional.test.js`, `test/sector-sheet.test.js`, `test/sector-stragglers.test.js`, `test/wall-rim.test.js`
 
-### Actors, Props & Original/HD Parity (24)
+### Actors, Props & Original/HD Parity (21)
 
-`test/bacta-order.test.js`, `test/brush-depth.test.js`, `test/captive.test.js`, `test/characters.test.js`, `test/chase.test.js`, `test/container-decal.test.js`, `test/crown.test.js`, `test/display-props.test.js`, `test/droid-shell.test.js`, `test/moncal-eye.test.js`, `test/original-actor.test.js`, `test/original-cell.test.js`, `test/original-field.test.js`, `test/original-office.test.js`, `test/original-opaque.test.js`, `test/original-props.test.js`, `test/original-wall.test.js`, `test/pillar.test.js`, `test/pilot-shadow.test.js`, `test/pods.test.js`, `test/portable-props.test.js`, `test/radar.test.js`, `test/reflective-eye.test.js`, `test/windswept.test.js`
+`test/bacta-order.test.js`, `test/captive.test.js`, `test/characters.test.js`, `test/chase.test.js`, `test/container-decal.test.js`, `test/display-props.test.js`, `test/droid-shell.test.js`, `test/moncal-eye.test.js`, `test/original-actor.test.js`, `test/original-cell.test.js`, `test/original-field.test.js`, `test/original-office.test.js`, `test/original-opaque.test.js`, `test/original-props.test.js`, `test/original-wall.test.js`, `test/pillar.test.js`, `test/pilot-shadow.test.js`, `test/portable-props.test.js`, `test/radar.test.js`, `test/reflective-eye.test.js`, `test/windswept.test.js`
 
 ## Wave 5 Audit and Fuzz Suites
 

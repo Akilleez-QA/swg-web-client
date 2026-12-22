@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import {
   mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
-import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -40,23 +39,6 @@ function makeFifo(path) {
     return true;
   } catch {
     return false;
-  }
-}
-
-async function loadStockWater() {
-  const publicDir = new URL('../public/', import.meta.url).href;
-  const hook = registerHooks({
-    resolve(specifier, context, next) {
-      if (context.parentURL?.startsWith(publicDir) && specifier === './three.module.js') {
-        return { url: import.meta.resolve('three'), shortCircuit: true };
-      }
-      return next(specifier, context);
-    },
-  });
-  try {
-    return await import('../public/stock-water.js');
-  } finally {
-    hook.deregister();
   }
 }
 
@@ -522,47 +504,6 @@ test('public/visual-loader: enforces concurrency cap of 3, priority queue, and a
   await Promise.allSettled([p2, p3, p5]);
 });
 
-// ---------------------------------------------------------------------------
-// 9. public/stock-water.js
-// ---------------------------------------------------------------------------
-test('public/stock-water: prototype-safe setPhase, finite update guards, and material disposal', async () => {
-  const { stockWater } = await loadStockWater();
-  let disposed = 0;
-  const geo = new THREE.PlaneGeometry(4, 4);
-  geo.setAttribute('waterDepth', new THREE.BufferAttribute(new Float32Array(4), 1));
-  const scene = new THREE.Scene();
-  const water = stockWater({
-    scene,
-    sun: null,
-    geometry: geo,
-    lights: Object.create(null),
-  });
-  water.mesh.material.addEventListener('dispose', () => disposed++);
-
-  // Prototype keys rejected by setPhase.
-  for (const bad of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', '']) {
-    assert.equal(water.setPhase(bad, { x: '__proto__' }), false);
-  }
-  assert.equal(water.setPhase('noon', { x: 'constructor' }), true);
-  assert.ok(Number.isFinite(water.mesh.material.uniforms.highlight.value.x));
-
-  // Malformed authored highlight does not poison uniform with NaN.
-  const badLights = { bad: [null, null, [NaN, 1, 2]] };
-  const water2 = stockWater({ scene, sun: { position: new THREE.Vector3(0, 1, 0) }, geometry: geo, lights: badLights });
-  water2.setPhase('noon', { x: 'bad' });
-  assert.ok(Number.isFinite(water2.mesh.material.uniforms.highlight.value.x));
-  assert.ok(Number.isFinite(water2.mesh.material.uniforms.highlight.value.y));
-
-  // Non-finite update timestamps are ignored.
-  water.update(1000);
-  const before = water.mesh.material.uniforms.phaseAngle.value;
-  for (const badNow of [NaN, Infinity, -Infinity]) water.update(badNow);
-  assert.equal(water.mesh.material.uniforms.phaseAngle.value, before);
-
-  water.dispose();
-  water2.dispose();
-  assert.equal(disposed, 1);
-});
 
 // ---------------------------------------------------------------------------
 // 10. tools/stage-release-artwork.mjs

@@ -8,7 +8,6 @@ import {
   openSync,
   readdirSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,11 +15,6 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { release } from '../lib/hd-release.js';
 import { importsSharedMemory64 } from '../lib/native-width.js';
-import { compileBrush, readBrushProof } from '../lib/rori-brush.js';
-import { loadEditionSurveys, readEditionCapture } from '../lib/rori-editions.js';
-import { loadRoriExhibit } from '../lib/rori-exhibit.js';
-import { floraSurvey, loadSurvey, terrainSurvey } from '../lib/rori-survey.js';
-import { families, loadLayers, material, ramp, selectLayers } from '../lib/terrain-layers.js';
 import { archiveKey, readTree, VisualMounts } from '../lib/visual-mounts.js';
 
 function withTempDir(t, prefix) {
@@ -42,15 +36,6 @@ function iffChunk(tag, payload) {
   head.write(tag, 0, 4, 'latin1');
   head.writeUInt32BE(payload.length, 4);
   return Buffer.concat([head, payload]);
-}
-
-function iffForm(type, ...children) {
-  const body = Buffer.concat([Buffer.from(type, 'latin1'), ...children]);
-  return iffChunk('FORM', body);
-}
-
-function cstr(s) {
-  return Buffer.from(s + '\0', 'latin1');
 }
 
 // --- Wasm helpers ---
@@ -80,101 +65,6 @@ const imp = (mod, field, desc) => [
 const impSec = (...entries) => sec(2, [...uleb(entries.length), ...entries.flat()]);
 const mem64 = (min, max) => [0x02, 0x07, ...uleb(min), ...uleb(max)];
 const wasm = (...sections) => Uint8Array.from([...WASM_HEADER, ...sections.flat()]);
-
-// ---------------------------------------------------------------------------
-// 1. lib/rori-brush.js: O_NOFOLLOW, O_NONBLOCK FIFO rejection, no FD leak
-// ---------------------------------------------------------------------------
-test('rori-brush rejects symlinked and FIFO proof files without blocking or leaking FDs', async t => {
-  const root = withTempDir(t, 'f5-470-brush-');
-  const outside = join(root, 'outside.sha');
-  writeFileSync(outside, 'a'.repeat(64) + '  rori-brush.bin\n');
-
-  const symDir = join(root, 'sym');
-  mkdirSync(symDir);
-  symlinkSync(outside, join(symDir, 'record.sha'));
-
-  const fifoDir = join(root, 'fifo');
-  mkdirSync(fifoDir);
-  makeFifo(join(fifoDir, 'record.sha'));
-
-  // Warm up once, then repeat to amplify any FD leak under --test-isolation=none.
-  await assert.rejects(() => readBrushProof(symDir, 'hd', {}), err => err.code === 'ELOOP');
-  await assert.rejects(() => readBrushProof(fifoDir, 'hd', {}), /Invalid Rori brush record\.sha/);
-  const before = fdCount();
-  for (let i = 0; i < 10; i++) {
-    await assert.rejects(() => readBrushProof(symDir, 'hd', {}), err => err.code === 'ELOOP');
-    await assert.rejects(() => readBrushProof(fifoDir, 'hd', {}), /Invalid Rori brush record\.sha/);
-  }
-  await assert.rejects(() => readBrushProof(symDir, '__proto__', {}), /Invalid Rori brush edition/);
-  assert.throws(() => compileBrush(undefined, {}), /Invalid Rori brush proof/);
-  const after = fdCount();
-  if (before !== null && after !== null) assert.equal(after <= before, true, `leaked FD in rori-brush: ${before} -> ${after}`);
-});
-
-// ---------------------------------------------------------------------------
-// 2. lib/rori-editions.js: O_NONBLOCK FIFO rejection & prototype-safe options
-// ---------------------------------------------------------------------------
-test('rori-editions rejects FIFO record.sha without blocking and ignores inherited options', async t => {
-  const root = withTempDir(t, 'f5-470-editions-');
-  const fifoDir = join(root, 'fifo');
-  mkdirSync(fifoDir);
-  makeFifo(join(fifoDir, 'record.sha'));
-
-  await assert.rejects(() => readEditionCapture(fifoDir, 'historical'), /Unexpected Rori study index/);
-  const before = fdCount();
-  for (let i = 0; i < 10; i++) {
-    await assert.rejects(() => readEditionCapture(fifoDir, 'historical'), /Unexpected Rori study index/);
-  }
-
-  const reports = [];
-  const inherited = Object.create({ hd: fifoDir, historical: fifoDir });
-  assert.equal(await loadEditionSurveys(inherited, msg => reports.push(msg)), undefined);
-  assert.deepEqual(reports, []);
-  const after = fdCount();
-  if (before !== null && after !== null) assert.equal(after <= before, true, `leaked FD in rori-editions: ${before} -> ${after}`);
-});
-
-// ---------------------------------------------------------------------------
-// 3. lib/rori-exhibit.js: O_NONBLOCK FIFO & symlink rejection without FD leak
-// ---------------------------------------------------------------------------
-test('rori-exhibit rejects FIFO and symlink without blocking or leaking FDs', async t => {
-  const root = withTempDir(t, 'f5-470-exhibit-');
-  const fifo = join(root, 'exhibit.bin.gz');
-  makeFifo(fifo);
-
-  assert.equal(await loadRoriExhibit(fifo), undefined);
-  const before = fdCount();
-  for (let i = 0; i < 10; i++) {
-    assert.equal(await loadRoriExhibit(fifo), undefined);
-  }
-  const after = fdCount();
-  if (before !== null && after !== null) assert.equal(after <= before, true, `leaked FD in rori-exhibit: ${before} -> ${after}`);
-});
-
-// ---------------------------------------------------------------------------
-// 4. lib/rori-survey.js: non-string input & FIFO rejection without FD leak
-// ---------------------------------------------------------------------------
-test('rori-survey rejects non-string inputs cleanly and refuses FIFOs without blocking', async t => {
-  for (const bad of [null, undefined, 42, {}, []]) {
-    assert.throws(() => terrainSurvey(bad, ''), err => !(err instanceof TypeError) && /Invalid Rori survey/.test(err.message));
-    assert.throws(() => terrainSurvey('', bad), err => !(err instanceof TypeError) && /Invalid Rori survey/.test(err.message));
-    assert.throws(() => floraSurvey(bad, ''), err => !(err instanceof TypeError) && /Invalid Rori survey/.test(err.message));
-    assert.throws(() => floraSurvey('', bad), err => !(err instanceof TypeError) && /Invalid Rori survey/.test(err.message));
-  }
-
-  const root = withTempDir(t, 'f5-470-survey-');
-  const dir = join(root, 'cap');
-  mkdirSync(dir);
-  makeFifo(join(dir, 'rori-terrain.log'));
-
-  await assert.rejects(() => loadSurvey(dir), /Invalid Rori survey rori-terrain\.log/);
-  const before = fdCount();
-  for (let i = 0; i < 10; i++) {
-    await assert.rejects(() => loadSurvey(dir), /Invalid Rori survey rori-terrain\.log/);
-  }
-  const after = fdCount();
-  if (before !== null && after !== null) assert.equal(after <= before, true, `leaked FD in rori-survey: ${before} -> ${after}`);
-});
 
 // ---------------------------------------------------------------------------
 // 5. lib/visual-mounts.js: archiveKey, readTree bounds, FIFO openSync, sku guard
@@ -282,63 +172,6 @@ test('visual-mounts ignores FIFO config/tre files without blocking and fails clo
 
   const after = fdCount();
   if (before !== null && after !== null) assert.equal(after <= before, true, `leaked FD in VisualMounts: ${before} -> ${after}`);
-});
-
-// ---------------------------------------------------------------------------
-// 6. lib/terrain-layers.js: bounds, shader traversal, missing NUL, Uint8Array, FIFO
-// ---------------------------------------------------------------------------
-test('terrain-layers validates inputs, blocks shader traversal, handles Uint8Array offset views, and rejects FIFOs', async t => {
-  assert.throws(() => selectLayers([0], new Map(), 0, false), /Invalid Rori layer neighborhood/);
-  assert.throws(() => families({ file: () => undefined }), /Invalid Rori layer terrain/);
-  assert.throws(
-    () => families({ file: () => iffChunk('SFAM', Buffer.alloc(2)) }),
-    /Invalid Rori layer family/
-  );
-
-  // Shader path traversal refused before assets.file is ever called.
-  let requested = null;
-  assert.throws(
-    () => material({ file: p => { requested = p; return Buffer.alloc(0); } }, '../evil', x => x),
-    /Invalid Rori layer shader/
-  );
-  assert.equal(requested, null);
-
-  // Missing shader file gives clean Error, not TypeError.
-  assert.throws(() => material({ file: () => undefined }, 'ok_shader', x => x), /Invalid Rori layer shader/);
-
-  // TXM DATA shorter than 4 bytes rejected.
-  const shortSlot = iffForm('TXM ', iffChunk('DATA', Buffer.from('NI')), iffChunk('NAME', cstr('texture/a.dds')));
-  assert.throws(() => material({ file: () => shortSlot }, 'ok_shader', x => x), /Invalid Rori layer texture slot/);
-
-  // NAME missing NUL terminator rejected instead of silently truncating to empty string.
-  const noNul = iffForm('TXM ', iffChunk('DATA', Buffer.from('NIAM')), iffChunk('NAME', Buffer.from('texture/a.dds')));
-  assert.throws(() => material({ file: () => noNul }, 'ok_shader', x => x), /Invalid Rori layer name/);
-
-  // Plain Uint8Array with non-zero byteOffset works cleanly in ramp().
-  const tga = Buffer.alloc(10258);
-  tga.writeUInt16LE(256, 12);
-  tga.writeUInt16LE(10, 14);
-  tga[16] = 32;
-  tga[17] = 8;
-  const backing = new Uint8Array(tga.length + 40).fill(0xee);
-  backing.set(tga, 17);
-  const view = backing.subarray(17, 17 + tga.length);
-  const lights = ramp({ file: () => view });
-  assert.equal(Object.keys(lights).length, 5);
-  assert.equal(lights[22].length, 7);
-
-  // FIFO rejected without blocking.
-  const root = withTempDir(t, 'f5-470-layers-');
-  const dir = join(root, 'cap');
-  mkdirSync(dir);
-  makeFifo(join(dir, 'rori-terrain.log'));
-  await assert.rejects(() => loadLayers(dir, {}), /Invalid Rori layer file/);
-  const before = fdCount();
-  for (let i = 0; i < 10; i++) {
-    await assert.rejects(() => loadLayers(dir, {}), /Invalid Rori layer file/);
-  }
-  const after = fdCount();
-  if (before !== null && after !== null) assert.equal(after <= before, true, `leaked FD in terrain-layers: ${before} -> ${after}`);
 });
 
 // ---------------------------------------------------------------------------

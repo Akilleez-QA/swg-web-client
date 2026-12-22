@@ -195,10 +195,6 @@ async function freePort() {
 
 async function startCliPreview(t, f, extraArgs = []) {
   const env = { ...process.env };
-  delete env.SWG_RORI_STUDY;
-  delete env.SWG_RORI_HD_STUDY;
-  delete env.SWG_RORI_FIXTURES;
-  delete env.SWG_RORI_HD_FIXTURES;
   delete env.SWG_NATIVE_PRESENT;
   env.SWG_NATIVE_APP = f.app;
   env.SWG_PREVIEW_SETTINGS = f.settings;
@@ -480,7 +476,6 @@ test('previewOnly disables /native/ routes, connection endpoints, and skips appD
     host: '',
     port: '',
     previewOnly: true,
-    survey: false,
   });
 
   const root = await rawHttp(port, '/');
@@ -548,7 +543,6 @@ test('CLI --preview-only with SWG_NATIVE_APP set disables /native/ and omits nat
     host: '',
     port: '',
     previewOnly: true,
-    survey: false,
   });
 
   for (const path of ['/native', '/native/', '/native/config.json', '/native/SwgClient.mjs', '/native/indices.json']) {
