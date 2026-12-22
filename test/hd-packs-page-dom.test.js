@@ -15,7 +15,9 @@ function fakeDocument() {
   const ids = Object.fromEntries(['hd-summary', 'hd-message', 'hd-list', 'hd-start', 'hd-pause', 'hd-continue'].map(id => [id, make(id)]));
   ids['hd-list'].hidden = true;
   ids['hd-list'].body = make('tbody');
-  return { ids, getElementById: id => ids[id], createElement: make };
+  const doc = { ids, activeElement: null, getElementById: id => ids[id], createElement: make };
+  for (const el of Object.values(ids)) el.focus = () => { doc.activeElement = el; };
+  return doc;
 }
 const status = (over = {}) => ({ state: 'missing', missing: 1, downloadText: '12 MB', diskText: '2.1 GB', freeText: '40 GB', message: '',
   packs: [{ name: 'akilleez_hd_test_a.tre', bytes: 2 ** 30, state: 'missing', download: { bytes: 12 * 2 ** 20, done: 0 }, build: { bytes: 2 ** 30, done: 0 } }], ...over });
@@ -65,4 +67,25 @@ test('hd pack page: long file names cannot widen the list past a narrow window',
   const css = readFileSync(new URL('../public/hd-packs/page.css', import.meta.url), 'utf8');
   assert.match(css, /#hd-packs \{[^}]*box-sizing: border-box;/, 'the padding is part of the width');
   assert.match(css, /table \{[^}]*table-layout: fixed;/, 'columns keep their share whatever they hold');
+});
+
+test('hd pack page: keyboard focus stays on a usable button when Start and Pause change', async t => {
+  const doc = fakeDocument();
+  let answer = status(), tick;
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => answer }));
+  await mount(doc, { setTimeout: f => { tick = f; return 1; }, clearTimeout() {} });
+  assert.equal(doc.activeElement, null, 'focus is not taken on load');
+  const press = async id => { doc.ids[id].focus(); doc.ids[id].listeners.click(); await new Promise(r => setImmediate(r)); };
+  answer = status({ state: 'working' });
+  await press('hd-start');
+  assert.equal(doc.activeElement, doc.ids['hd-pause']);
+  answer = status({ state: 'paused' });
+  await press('hd-pause');
+  assert.equal(doc.activeElement, doc.ids['hd-start']);
+  answer = status({ state: 'working' });
+  await press('hd-start');
+  answer = status({ state: 'ready', missing: 0 });
+  tick();
+  await new Promise(r => setImmediate(r));
+  assert.equal(doc.activeElement, doc.ids['hd-continue'], 'finished: on to the game');
 });

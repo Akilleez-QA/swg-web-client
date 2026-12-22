@@ -59,10 +59,15 @@ function render(doc, s) {
     return tr;
   }));
   const start = doc.getElementById('hd-start'), pause = doc.getElementById('hd-pause');
+  // Disabling or hiding the focused button would drop a keyboard player back to the top of the page.
+  const from = doc.activeElement;
   start.disabled = s.state === 'working' || !(s.missing || s.partial || s.settings === 'missing');
   start.textContent = startLabel(s);
   pause.hidden = s.state !== 'working';
-  doc.getElementById('hd-continue').textContent = s.missing ? 'Continue to game without them' : 'Continue to game';
+  const next = doc.getElementById('hd-continue');
+  if (from === start && start.disabled) (pause.hidden ? next : pause).focus();
+  else if (from === pause && pause.hidden) (start.disabled ? next : start).focus();
+  next.textContent = s.missing ? 'Continue to game without them' : 'Continue to game';
 }
 
 export function mount(doc = globalThis.document, win = globalThis) {
