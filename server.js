@@ -1120,7 +1120,7 @@ if (isMain) {
   // A native app without indices.json starts with no game archives and then crashes: say so at once.
   if (native && !previewOnly && !existsSync(join(native.appDir, 'indices.json')))
     console.error('Native client: the native app folder has no indices.json, so /native/ cannot load game archives. ' +
-      'Generate it with tools/generate-native-pins.mjs (npm run pins).');
+      'Create it with: npm run pins -- --stock-dir <game folder> --out-indices <native app folder>/indices.json');
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {
     if (!native || previewOnly || watch !== process.argv.lastIndexOf('--native-coverage'))
