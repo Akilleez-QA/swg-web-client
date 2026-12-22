@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkLooseProgram, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
+import { checkLooseProgram, looseProgramAltSizes, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 import { parseUniqueJson } from '../lib/native-artwork.js';
 
 const INT_MAX = 2147483647;
@@ -379,7 +379,9 @@ function main() {
       if (!stat.isFile() || stat.nlink !== 1n || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
       const bytes = Number(stat.size);
       if (stat.size !== BigInt(bytes)) throw Error(`Loose root file size out of bounds for ${name}`);
-      if (expectedBytes !== undefined && bytes !== expectedBytes) throw Error(`Loose root file size mismatch for ${name}: got ${bytes}, expected ${expectedBytes}`);
+      const allowedBytes = expectedBytes === undefined ? undefined
+        : [expectedBytes, ...(looseProgramAltSizes.get(name) ?? [])];
+      if (allowedBytes && !allowedBytes.includes(bytes)) throw Error(`Loose root file size mismatch for ${name}: got ${bytes}, expected ${allowedBytes.join(' or ')}`);
       validateLoose([{ name, bytes }], 'hd');
       const beforeStamp = stamp(stat);
       const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));

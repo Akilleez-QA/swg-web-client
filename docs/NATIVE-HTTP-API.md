@@ -278,7 +278,7 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
 | `indices.json` pin sidecar | Regular non-symlink file, `1..524288` bytes; `role` in `["stock","source","hd"]`; `head` integer `1..min(bytes, 16777216)` (16 MiB); `sha256` 64 lowercase hex; optional `indexHash` 64 lowercase hex (index block `<= 8388608` bytes / 8 MiB); optional `fileSha256` 64 lowercase hex (must equal `sha256` when `head === bytes`) |
 | `loose` (HD only) | `1..1024` rows from optional `loose.json` (`1..524288` bytes); strictly ascending unique `name` (`< 260` chars); required lowercase 64-hex `sha256` (enforced by `bindLoose()`); unique `id` (`[0-9a-f]{32}`); cumulative `bytes <= 33554432` (32 MiB) |
 | Fixed HD root `loose` sizes | `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`) |
-| Fixed HD shader `loose` sizes | `shaders_nextgen/gl07_parity/fullscreen_quad_vs30.cso` (`344`), `ssao_fast_ps30.cso` (`8540`), `aces_colorgrade_ps30.cso` (`8992`); verified for SM3.0 magic (`0xfffe0300` VS / `0xffff0300` PS) and end token `0xffff` |
+| Fixed HD shader `loose` sizes | `shaders_nextgen/gl07_parity/fullscreen_quad_vs30.cso` (`344`), `ssao_fast_ps30.cso` (`8540`), `aces_colorgrade_ps30.cso` (`8992` or `4840`); verified for SM3.0 magic (`0xfffe0300` VS / `0xffff0300` PS) and end token `0xffff` |
 | Other `loose` sizes | Allow-listed subdirectories/extensions (`ui/`, `object/`, `datatables/`, `string/`, `appearance/`, `clientdata/`, `customization/`, `misc/`, `shader/`, `texture/`); `bytes` integer `36..4194304` (4 MiB) |
 
 - **Errors:**
