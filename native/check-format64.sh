@@ -18,13 +18,20 @@
 #    time_t, sizeof, pointer difference, size()): native prints its low 32 bits, wasm64 the full value. clang -Wformat
 #    cannot see these (types match on wasm64); logs/wasm64-audit/printf-long64.sh finds them with libclang.
 #    Output: build64/format-gate/long64/hits.txt. Fix with SWG_W64_FMTL (same truncation as native).
+# 7. Fails on any non-POD object passed through C varargs (-Werror=non-pod-varargs; build64/format-gate/nonpod.txt):
+#    clang turns the call into a wasm trap where native x64 prints garbage (21 Dec 2026, b695767e6 sites).
 set -uo pipefail
 M=${SWG_PORT_ROOT}; A=$M/logs/wasm64-audit
 T=$(readlink -f "${1:-$M/src}"); G=$M/build64/format-gate
 mkdir -p $M/build64; exec 7>$M/build64/.format-gate.lock; flock 7   # one gate at a time: it owns $G
 rm -rf $G; mkdir -p $G
 python3 $A/mktree.py "$T" $G/tree >/dev/null || exit 2
-( cd $G && SWG_SRC_TREE=$G/tree bash $A/scan.sh 64 $G/scan "-Wformat -Wabsolute-value -Wtautological-constant-out-of-range-compare" > $G/scan.out 2>&1 ) || exit 2
+( cd $G && SWG_SRC_TREE=$G/tree bash $A/scan.sh 64 $G/scan "-Wformat -Wabsolute-value -Wtautological-constant-out-of-range-compare -Werror=non-pod-varargs" > $G/scan.out 2>&1 ) || exit 2
+# 7. Non-POD object (std::string, NetworkId, UILowerString...) passed through C varargs: clang compiles the call to a wasm
+#    trap (`unreachable`); native x64 MSVC only prints garbage. -Werror makes each such TU fail the syntax pass; list them.
+cat $G/scan/files/*.log 2>/dev/null | grep -F -- '[-Wnon-pod-varargs]' | grep ' error: ' | sort -u > $G/nonpod.txt
+[ -s $G/nonpod.txt ] && { echo "nonpod gate: $(wc -l < $G/nonpod.txt) non-POD varargs calls (wasm traps)"; head -20 $G/nonpod.txt; exit 1; }
+echo "nonpod gate: 0 non-POD varargs calls in all TUs"
 grep -q "failed=0 " $G/scan.out || { echo "format gate: syntax pass had failures ($(tail -1 $G/scan.out))"; exit 2; }
 grep -F -- '[-Wabsolute-value]' $G/scan/warnings.txt | grep -vF -f <(grep -v '^#' $M/format64-abs-allow.txt | cut -d'|' -f1) > $G/absval.txt
 grep -F -- '[-Wtautological-constant-out-of-range-compare]' $G/scan/warnings.txt | grep -F 'constant 18446744073709551615 with expression of type' > $G/npos32.txt

@@ -51,7 +51,7 @@ if [ "$V" = 64 ]; then
            net_winsock64_test:$T/net_winsock64_test.sh osfile_errors_test:$T/run-osfile-errors64.sh \
            collision_twist_test:$T/run-collision-twist64.sh nextgen_save_test:$T/run-nextgen-save64.sh userfs_clean_test:$T/userfs_clean_test.sh userfs_flush_retry_test:$T/userfs_flush_retry_test.sh winsock_select_reuse_test:$T/winsock_select_reuse_test.sh texture_race_test:$T/texture_race_test.sh clock_matrix_test:$T/clock_matrix_test.sh \
            osfile_cache_test:$T/run-osfile-cache64.sh osfile_retry_test:$T/run-osfile-retry64.sh osfile_opfs_test:$T/run-osfile-opfs64.sh osfile_userfs_scan_test:$T/run-osfile-userfs-scan64.sh userfs_persist_test:$T/run-userfs-persist64.sh userfs_persist_grant_test:$T/userfs_persist_grant_test.sh userfs_reload_test:$T/run-userfs-reload64.sh \
-           input_lane_test:$T/input_lane_test.sh; do
+           input_lane_test:$T/input_lane_test.sh varargs_nonpod_test:$T/varargs_nonpod_test.sh; do
     n=${t%%:*}; s=${t#*:}; d=$OUT/sys/$n; rm -rf $d; mkdir -p $d
     if LIBDIR=$L OUT=$d HEAVY_RUN_CHILD=1 STAGED=$_crt_staged timeout 1200 bash $s > $OUT/$n.script.log 2>&1 && [ -s $d/$n.out ]; then
       summary="$summary $n=PASS"; else summary="$summary $n=FAIL"; rc=1; fi

@@ -23,6 +23,8 @@ The wasm text is normalized by these rules only, each of which keeps native x64 
 Comments are ignored. Anything else that differs FAILs the row.
 """
 import csv, glob, hashlib, io, os, re, sys, difflib
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import shared_native  # noqa: E402  (logs/hd-parity/shared_native.py)
 
 H = os.path.dirname(os.path.abspath(__file__))
 HP = os.path.dirname(os.path.dirname(H))                                  # logs/hd-parity
@@ -188,6 +190,17 @@ def main():
         except OSError:
             print("FAIL %s %s: no wasm64 TU in tree" % (rid, rel)); nfail += 1; continue
         got, used, why = compare(native, wasm, rel)
+        if why:
+            # Shared native+browser patch (Claude SHARED lane for Codex, 21 Dec 2026): native = HD + exactly the
+            # registered native hunks (logs/hd-parity/shared_native.py, sha-pinned, zero fuzz); same comparison.
+            try:
+                nb2, shared = shared_native.apply(rel, nb)
+            except shared_native.SharedPatchError as e:
+                nb2, shared, why = nb, [], "%s; shared native patch: %s" % (why, e)
+            if shared:
+                g2, u2, w2 = compare(nb2.decode("latin-1").replace("\r\n", "\n"), wasm, rel)
+                if not w2:
+                    got, used, why = g2, u2 + ["shared:" + ",".join(shared)], w2
         if why:
             print("FAIL %s %s: %s" % (rid, rel, why)); nfail += 1
         elif got == "identical" or cls == "abi-only":

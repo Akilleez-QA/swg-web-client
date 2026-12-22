@@ -25,6 +25,8 @@ Classes
   wasm-lib          wasm-only member of a third-party library native links as the same source/version
 """
 import difflib, glob, hashlib, os, re, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import shared_native  # noqa: E402  (logs/hd-parity/shared_native.py)
 
 M = os.path.expandvars("${SWG_PORT_ROOT}")
 Q = os.path.expandvars("${SWG_LAB}/evidence/akhd-stack/pass44/wasm/qualification/desktop/reference")
@@ -255,6 +257,10 @@ def check_tu(rid, path):
     n, t = NATIVE + "/" + path, TREE + "/" + path
     if not (os.path.exists(n) and os.path.exists(t)): return res("FAIL", rid, "tu", f"{path} missing in native or tree")
     nl, tl = rd(n).splitlines(), rd(t).splitlines()
+    # shared native+browser patch (Claude SHARED lane for Codex, 21 Dec 2026): when the tree file carries a landed shared
+    # hunk, native = HD + exactly that registered native hunk (logs/hd-parity/shared_native.py, sha-pinned, zero fuzz)
+    _nb, _shared = shared_native.native_for(path, open(n, "rb").read(), open(t, "rb").read())
+    if _shared: nl = _nb.decode("latin-1").splitlines()
     member = path.replace("/", "__")[:-4] + ".o"
     lib = path.split("/library/")[1].split("/")[0]
     linked = f"{lib}.a({member})" in LINKED

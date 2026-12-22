@@ -22,6 +22,10 @@ import argparse, csv, hashlib, io, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from norm import unw64, tokens  # noqa: E402
+# Shared native+browser patches (Claude SHARED lane for Codex, 21 Dec 2026): native = HD text + exactly the registered
+# native hunks for the files they touch (logs/hd-parity/shared_native.py, sha-pinned, zero fuzz); nothing else exempted.
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
+import shared_native  # noqa: E402
 
 M = os.path.expandvars('${SWG_PORT_ROOT}')
 Q = os.path.expandvars('${SWG_LAB}/evidence/akhd-stack/pass44/wasm/qualification')
@@ -159,22 +163,37 @@ def classify(row, tree, nsha, pins, nat=None):
         w = os.path.join(tree, p)
     if not os.path.isfile(w):
         return 'behaviour', 'compiled file missing', ''
-    ws, ns = sha(w), sha(nat)
-    if ws == ns:
-        ev.append('compiled source byte-identical to native' + (' (= HD hash)' if nh else ''))
-        return 'identical', '; '.join(ev), ws
-    a, b = open(nat, errors='replace').read(), open(w, errors='replace').read()
+    ws = sha(w)
+    nb = open(nat, 'rb').read()
+    # The native side is the HD/upstream file as is, or (for a file a landed shared native+browser patch touches) that
+    # file plus exactly the registered native hunks; each candidate is compared exactly as before (old trees match the
+    # first, trees carrying the shared patch the second).
+    cands = [(nb, '')]
     try:
-        if canon(a, False) == canon(b, True):
-            ev.append('token-equal after removing SWG_W64_FMT* printf-width macros/preamble, comments and #line')
-            return 'abi-only', '; '.join(ev), ws
-    except ValueError as e:
-        ev.append(f'normalizer: {e}')
-    for pin in pins.get(p, []):
-        if pin['native_sha256'] == ns and pin['wasm_sha256'] == ws:
-            ev.append('reviewed pin: ' + pin['note'])
-            return pin['class'], '; '.join(ev), ws
-    ev.append(f'unreviewed diff (native {ns[:12]}, wasm {ws[:12]})')
+        nb2, shared = shared_native.apply(p, nb)
+        if shared:
+            cands.append((nb2, 'native + shared hunk ' + ','.join(shared) + ' (proposed/native-shared); '))
+    except shared_native.SharedPatchError as e:
+        ev.append(f'shared native patch: {e}')
+    unrev = []
+    for cb, cnote in cands:
+        ns = hashlib.sha256(cb).hexdigest()
+        if ws == ns:
+            ev.append(cnote + 'compiled source byte-identical to native' + (' (= HD hash)' if nh else ''))
+            return 'identical', '; '.join(ev), ws
+        a, b = io.TextIOWrapper(io.BytesIO(cb), errors='replace').read(), open(w, errors='replace').read()
+        try:
+            if canon(a, False) == canon(b, True):
+                ev.append(cnote + 'token-equal after removing SWG_W64_FMT* printf-width macros/preamble, comments and #line')
+                return 'abi-only', '; '.join(ev), ws
+        except ValueError as e:
+            ev.append(f'normalizer: {e}')
+        for pin in pins.get(p, []):
+            if pin['native_sha256'] == ns and pin['wasm_sha256'] == ws:
+                ev.append(cnote + 'reviewed pin: ' + pin['note'])
+                return pin['class'], '; '.join(ev), ws
+        unrev.append(f'native {ns[:12]}')
+    ev.append(f'unreviewed diff ({", ".join(unrev)}, wasm {ws[:12]})')
     return 'behaviour', '; '.join(ev), ws
 
 
