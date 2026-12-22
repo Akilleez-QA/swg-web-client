@@ -433,6 +433,8 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   let pending;
   let choosing = false;
   let active;
+  let cachedPort = -1, cachedLocal = '', cachedOrigin = '', cachedNativeEntries = null;
+  let closing = false;
   const requestTimeout = 15000;
   const server = createServer({
     requestTimeout,
@@ -440,12 +442,30 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   }, async (req, res) => {
     const localPort = req.socket?.localPort ?? server.address()?.port;
     if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) { res.destroy(); return; }
-    const local = '127.0.0.1:' + localPort;
-    res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('Cache-Control', 'no-store');
+    if (localPort !== cachedPort) {
+      cachedPort = localPort;
+      cachedLocal = '127.0.0.1:' + localPort;
+      cachedOrigin = 'http://' + cachedLocal;
+      cachedNativeEntries = null;
+    }
+    const local = cachedLocal;
+    const origin = cachedOrigin;
+    if (closing) res.setHeader('Connection', 'close');
+    const rawUrl = req.url ?? '';
+    const qIdx = rawUrl.indexOf('?');
+    const reqPath = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
+    const isNativePath = Boolean(nativeRoute && (reqPath === '/native' || reqPath.startsWith('/native/')));
+    let baselineApplied = false;
+    const applyBaselineHeaders = () => {
+      if (baselineApplied) return;
+      baselineApplied = true;
+      res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader('Cache-Control', 'no-store');
+    };
+    if (!isNativePath) applyBaselineHeaders();
     const json = (status, data) => {
       if (res.destroyed || res.headersSent || res.writableEnded) return;
       if (status >= 400 && !req.complete &&
@@ -457,10 +477,10 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': body.length });
       res.end(body);
     };
-    const reqPath = (req.url ?? '').split('?')[0];
     const applyNativeHeaders = () => {
-      if (nativeRoute && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
-        for (const [k, v] of Object.entries(nativeHeaders(localPort))) res.setHeader(k, v);
+      if (isNativePath) {
+        cachedNativeEntries ??= Object.entries(nativeHeaders(localPort));
+        for (const [k, v] of cachedNativeEntries) res.setHeader(k, v);
       }
     };
     if (req.socket?.remoteAddress !== '127.0.0.1' ||
@@ -477,9 +497,13 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       return json(403, { error: 'origin' });
     }
     const controller = new AbortController();
-    res.once('close', () => { if (!res.writableEnded) controller.abort(); });
+    res.once('close', () => {
+      if (!res.writableEnded) controller.abort();
+      else if (closing) server.closeIdleConnections?.();
+    });
     try {
       if (nativeRoute && await nativeRoute(req, res, controller.signal)) return;
+      applyBaselineHeaders();
       if (req.method === 'GET' && files.has(req.url)) {
         const [file, type] = files.get(req.url);
         const data = file.startsWith(THREE_PREFIX)
@@ -502,7 +526,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         const site = req.headers['sec-fetch-site'];
         if (site !== undefined && site !== 'same-origin') return json(403, { error: 'origin' });
         if (req.method === 'POST') {
-          if (req.headers.origin !== 'http://' + local ||
+          if (req.headers.origin !== origin ||
               typeof req.headers['content-type'] !== 'string' ||
               req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json') {
             return json(403, { error: 'origin' });
@@ -556,7 +580,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
       const site = req.headers['sec-fetch-site'];
       if (hasDuplicateContentType(req)) return json(400, { error: 'invalid' });
-      if (req.headers.origin !== 'http://' + local ||
+      if (req.headers.origin !== origin ||
           (site !== undefined && site !== 'same-origin') ||
           typeof req.headers['content-type'] !== 'string' ||
           req.headers['content-type'].split(';')[0] !== 'application/json') {
@@ -681,13 +705,12 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   });
   relay = previewOnly ? null : attachUdpRelay(server, { allow: relayPolicy(udpAllowList), log: relayLog });
   const nativeClose = server.close.bind(server);
-  let closing = false;
   server.close = callback => {
     if (!closing) {
       closing = true;
       try { relay?.close?.(); } catch {}
       try { active?.world?.close?.(); } catch {}
-      try { nativeRoute?.close?.(); } catch {}
+      try { nativeRoute?.close?.()?.catch?.(() => {}); } catch {}
       server.closeIdleConnections?.();
     }
     return nativeClose(callback);
