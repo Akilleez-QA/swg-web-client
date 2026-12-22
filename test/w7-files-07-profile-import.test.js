@@ -173,6 +173,10 @@ test('normalizeProfilePath accepts valid native SWG profile paths and normalizes
     ['profiles/alice/keymaps/default.inp', 'profiles/alice/keymaps/default.inp', 'profile'],
     ['profiles/alice/ui/bria_luke_ui.iff', 'profiles/alice/ui/bria_luke_ui.iff', 'profile'],
     ['profiles/alice/chat_2026.log', 'profiles/alice/chat_2026.log', 'profile'],
+    // Window layout and chat windows the client saves per character; dropping them loses the layout.
+    ['profiles/alice/cluster/123.uis', 'profiles/alice/cluster/123.uis', 'profile'],
+    ['profiles/alice/cluster/123.cht', 'profiles/alice/cluster/123.cht', 'profile'],
+    ['profiles/alice/cluster/123.uis.pre-fit.bak', 'profiles/alice/cluster/123.uis.pre-fit.bak', 'profile'],
     ['profiles/alice/options.cfg', 'profiles/alice/options.cfg', 'profile'],
     ['profiles/alice/user.cfg', 'profiles/alice/user.cfg', 'profile'],
     ['profiles\\alice\\keymaps\\custom.km', 'profiles/alice/keymaps/custom.km', 'profile'],

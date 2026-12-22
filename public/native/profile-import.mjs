@@ -38,6 +38,10 @@ export const ALLOWED_PROFILE_EXTENSIONS = Object.freeze([
   '.msg',
   '.dat',
   '.bak',
+  // Native window layouts (CuiSettings) and chat windows (CuiChatHistory):
+  // profiles/<login>/<cluster>/<id>.uis and .cht.
+  '.uis',
+  '.cht',
 ]);
 
 export const ALLOWED_MAIL_EXTENSIONS = Object.freeze([
