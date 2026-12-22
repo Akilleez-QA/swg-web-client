@@ -2,7 +2,7 @@
 
 This **proof of concept** renders Star Wars Galaxies in a WebGL 2 browser. A gateway on your computer reads files from your installed game and handles communication with a compatible test server.
 
-Start with **Explore in 3D**. You can walk through an interior, talk to a character, use a terminal and try on clothing offline. Connected play supports indoor movement, chat and mail. Live inventory is read-only. Outdoor travel, combat and quests are incomplete.
+Start with the offline walkthrough: run `npm run preview`, or [Preview Offline.cmd](Preview%20Offline.cmd) on Windows. You can walk through an interior, talk to a character, use a terminal and try on clothing offline. Connected play supports indoor movement, chat and mail. Live inventory is read-only. Outdoor travel, combat and quests are incomplete.
 
 See the [implementation plan](IMPLEMENTATION-PLAN.md) for upcoming features and acceptance tests.
 
@@ -27,7 +27,7 @@ Open the local link printed by the gateway. Keep the terminal open while playing
 
 1. On Windows, select **Choose client folder**. Find the installation containing `sku0_client.toc` and the `.tre` archives. You can browse from **This PC** or paste the full folder path. On Mac or Linux, select **Choose client folder** and paste the full path, such as `/Games/SWG`; there is no system folder window. In Finder, select the folder and press Option+Command+C to copy its path.
 2. Select **Use folder** and wait for **Game files ready**. The client checks the archives and samples models, textures and floor data. It keeps the last working folder if a replacement fails.
-3. Select **Explore in 3D** for the offline walkthrough. Choose **End preview** to return to sign-in.
+3. Enter the server address and port. Enter your account name and select **Sign in**.
 
 Use **Change folder** to switch installations. If a drive disconnects or files are missing, restore access and select **Check again**. The downloaded web client and extracted data alone do not include the game archives.
 
@@ -88,7 +88,7 @@ node server.js --native-app path/to/native-app
 ```
 
 - **Windows package:** When a portable archive includes a `native-app` folder containing `SwgClient.mjs` and `SwgClient.wasm`, [Start Web Client.cmd](Start%20Web%20Client.cmd) ([tools/launcher.mjs](tools/launcher.mjs)) and [Start Web Client Direct.cmd](Start%20Web%20Client%20Direct.cmd) (both run Node directly, no PowerShell scripts, so they work under the default Windows script policy; [WebClient.ps1](WebClient.ps1) remains for PowerShell users) detect it and pass `--native-app` automatically. [Preview Offline.cmd](Preview%20Offline.cmd) (`--preview-only`) leaves `/native/` disabled.
-- Choose your game folder in the main web client (`/`), via `SWG_CLIENT`, or with [Set Game Folder.cmd](Set%20Game%20Folder.cmd) before opening `/native/`.
+- Choose your game folder in the main web client (`/`), via `SWG_CLIENT`, or with [Set Game Folder.cmd](Set%20Game%20Folder.cmd) before opening `/native/`. With the native client installed, **Sign in** on `/` selects the server you entered, opens the client and signs you in. If that fails, the game shows its own sign-in screen. If you leave the server fields empty, the client uses `login.cfg` from your game folder.
 - **Browser support:** Requires shared 64-bit WebAssembly memory (`memory64`). Use Chrome or Edge 133 or newer (137 or newer recommended). Safari cannot run it; Firefox is untested.
 - **Server address (`login.cfg` vs. server choice on `/`):** The `/` WebGL 2 client reads its server target from the browser sign-in form (or `server-address.json` / `SWG_DEPLOYMENT`) and ignores `login.cfg`. For `/native/`, choosing a server on `/` with **Use server for play** overrides the served `login.cfg` snapshot in memory (without modifying files on disk) and pins the relay to that server; when no server is chosen on `/`, `/native/` falls back to `login.cfg` in your selected game folder. Reload `/native/` after changing your server choice or editing `login.cfg`.
 - **Server relay & optional `SWG_UDP_ALLOW`:** You do not need to set `SWG_UDP_ALLOW` for normal play—choose a public server on `/` with **Use server for play** to pin that one address (private, loopback, link-local, multicast, broadcast, and reserved addresses are refused unless allowed by `SWG_UDP_ALLOW` or your configured default). If a galaxy uses a separate game server address, `/` shows the blocked address so you can allow that one address explicitly. `SWG_UDP_ALLOW` remains an optional hard ceiling / override for operators or local and private servers (comma- or space-separated exact IPv4 addresses or canonical `/16`–`/32` CIDR blocks, up to 32 unicast entries; invalid entries stop the gateway at startup):
@@ -143,7 +143,7 @@ Use [Releases](https://github.com/Akilleez-QA/swg-web-client/releases) for the p
 
 1. Stop the gateway. On Windows, extract the portable client to a writable folder and open **Install HD.cmd**. Select a pack and press Enter to download. Choose a **separate folder** for the HD archives. Keep your game folder unchanged.
 2. Run **Preview Offline.cmd**, follow the local link and select your game folder. For a regular gateway you can also use **Start Web Client.cmd**. Wait for **Game files ready**.
-3. Select **Explore in 3D** for the interior. No sign-in is needed.
+3. The interior opens by itself. No sign-in is needed.
 
 | Pack | TREs | Virtual files | Archive size | What it adds |
 | --- | ---: | ---: | ---: | --- |
@@ -232,7 +232,7 @@ A **Live menu** shows the server’s combined actions. A lock marks an unsupport
 - The speech bubble follows the speaker’s head. Available replies appear beside the speaker or stack on small screens. Click or tap a reply, press **1–9**, or use **↑** and **↓** followed by **Enter**. If the speaker offers no replies, only the speech bubble appears. Closing lines linger briefly.
 - You can move with **WASD** and turn the camera while talking. The bubbles hide when the speaker is out of view. Press **Esc**, click **×** or move beyond six metres to end the conversation.
 - Standard scripted messages, confirmations, lists and text entry are supported. Check the prompt before submitting. **Live choices and even Use itself can change game state.** Some terminals respond through game messages. Unsupported windows can be dismissed locally without submitting a choice. Custom interfaces such as banking and transfers are outside this release.
-- In **Explore in 3D**, talk to Kara Sen. Use the Station Terminal, choose **Request a visitor pass**, then **Continue**. Enter a callsign, choose **Review**, **Issue pass** and **Done**. Talk to Kara again. That sample pass lasts only for the preview.
+- In the offline walkthrough, talk to Kara Sen. Use the Station Terminal, choose **Request a visitor pass**, then **Continue**. Enter a callsign, choose **Review**, **Issue pass** and **Done**. Talk to Kara again. That sample pass lasts only for the preview.
 
 
 Selection works on rendered character and object geometry. Walls and closed surfaces block clicks where their meshes are present. Static furnishings without an interactive object ID are scenery. Unloaded models, missing surfaces, unsupported template types and some special appearances can affect picking.
@@ -243,7 +243,7 @@ Open **Inventory** with **I** or the backpack button. Drag the character to rota
 
 **During live play**, this panel is read only. It uses the current character’s replicated inventory, worn items, names, condition and counts. The client reads slots and volume limits from local shared templates. A capacity is a template limit. Contents and volume totals reflect only items received so far. Unreported values appear as a dash or are omitted. A bag with no reported items might still contain items that require a server open request. This version sends no such request. Live coverage has not been checked on a character.
 
-**In Explore in 3D**, choose **Long Formal Jacket** and **Equip**. Inspect the model, then choose **Restore outfit**. The **Field Pack** holds a second jacket and a **Supply Pouch**. Try moving the rations between bags, splitting or combining stacks, and reading the **Transit Datacard**. The sample trousers and boots stay equipped. The preview uses sample balances, status, item descriptions and counts. All changes stay in that preview session.
+**In the offline walkthrough**, choose **Long Formal Jacket** and **Equip**. Inspect the model, then choose **Restore outfit**. The **Field Pack** holds a second jacket and a **Supply Pouch**. Try moving the rations between bags, splitting or combining stacks, and reading the **Transit Datacard**. The sample trousers and boots stay equipped. The preview uses sample balances, status, item descriptions and counts. All changes stay in that preview session.
 
 ## Character appearance and movement
 
@@ -257,8 +257,6 @@ Each actor has a separate skeleton. Idle, walk and run animations blend accordin
 - **Tells** uses a single character’s first name on this galaxy. Select a sender to address a reply. A server acknowledgment confirms acceptance, not that the recipient read it.
 - **Mail** lists headers as the server sends them. Opening a letter requests its contents and may mark it read in game. Write or reply to a single character by first name. Attachments, mass mail and deletion are outside this version.
 - If a message times out, check before resending. The client does not automatically resubmit it. Chat history and mail are held in memory for the session.
-
-To try these controls without entering the game, choose **Sample roster**, pick a sample character and choose **Preview session**. Preview messages stay in the tab.
 
 ## Checks
 

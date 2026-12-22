@@ -209,6 +209,7 @@ async function chooseServerForPlay() {
       blockedServerIp = null;
       renderServerChoice();
       startSelectPoll();
+      return true;
     } else {
       const msg = Object.hasOwn(selectErrors, res.data?.error) ? selectErrors[res.data.error]
         : (res.data?.error === 'blockedAddress' && typeof res.data?.message === 'string' ? res.data.message : selectErrors.internal);
@@ -313,9 +314,37 @@ function displayFiles(result) {
   $('choose-folder').className = filesReady ? 'link' : 'primary';
   $('choose-folder').querySelector('span').textContent = filesReady ? 'Change folder' : 'Choose client folder';
   $('recheck-folder').hidden = filesReady;
-  $('previews').hidden = !filesReady;
+  if (preset?.native) showNativeSignIn();
   $('sign-in-fields').hidden = $('sign-in-fields').disabled = !filesReady || Boolean(preset?.previewOnly);
   submit.disabled = !filesReady || checking || !preset || preset.previewOnly;
+}
+
+// With the native client installed, signing in here opens it and signs in to the game, with the
+// server and game folder chosen on this page. The game's own sign-in screen opens only if that fails.
+function showNativeSignIn() {
+  host.required = port.required = account.required = false;
+  $('password').disabled = false;
+  $('password').placeholder = 'Password';
+  $('password-hint').textContent = 'Leave the password blank if the server does not use one.';
+}
+
+async function openNative() {
+  if (!filesReady || selectingFolder || submit.disabled) return;
+  $('notice').hidden = true;
+  // Without an address here, the client uses the server in the game folder's own login.cfg.
+  if ((host.value.trim() || port.value.trim()) && !await chooseServerForPlay()) return;
+  const username = account.value.trim();
+  if (username) {
+    try {
+      // The gateway keeps this in memory and hands it to the client once. Nothing is stored in the browser.
+      await api('native-sign-in', { username, password: $('password').value });
+    } catch (error) {
+      $('notice').textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : errors.internal;
+      $('notice').hidden = false;
+      return;
+    }
+  }
+  window.location.assign(preset.native + (username ? '#sign-in' : ''));
 }
 
 async function setupFiles(action) {
@@ -328,7 +357,7 @@ async function setupFiles(action) {
   $('client-files').setAttribute('aria-busy', 'true');
   $('files-label').textContent = 'Checking game files…';
   for (const id of ['folder-path', 'folder-help', 'folder-error', 'choose-folder', 'recheck-folder',
-    'sign-in-fields', 'previews', 'notice']) $(id).hidden = true;
+    'sign-in-fields', 'notice']) $(id).hidden = true;
   $('sign-in-fields').disabled = true;
   try {
     const result = await api('game-files', { action }, controller.signal);
@@ -344,7 +373,7 @@ async function setupFiles(action) {
     }
   }
   if (controller.signal.aborted || epoch !== sessionEpoch) return;
-  if (filesReady && location.hash === '#preview') $('explore').click();
+  if (filesReady && startsWithPreview()) explore();
   else if (action !== 'status') {
     setupFocus();
   }
@@ -428,7 +457,7 @@ async function openFolder(folder, verify = false) {
     } else {
       displayFiles(result);
       folderDialog.close();
-      if (location.hash === '#preview') $('explore').click();
+      if (startsWithPreview()) explore();
       else setupFocus();
       return;
     }
@@ -741,7 +770,7 @@ function abortAuthRequests() {
     loginRequest = undefined;
     setServerBusy(false);
     $('galaxies').inert = false;
-    $('choose-folder').disabled = $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
+    $('choose-folder').disabled = $('back').disabled = server.disabled = account.disabled = false;
     $('refresh').querySelector('span').textContent = 'Refresh';
     submit.querySelector('span').textContent = 'Sign in';
   }
@@ -756,7 +785,7 @@ function reset() {
     fileRequest = undefined;
     selectingFolder = false;
     setServerBusy(false);
-    $('choose-folder').disabled = $('explore').disabled = $('preview').disabled = false;
+    $('choose-folder').disabled = false;
     $('client-files').setAttribute('aria-busy', 'false');
   }
   stopFolderRequest();
@@ -771,13 +800,12 @@ function reset() {
   $('notice').hidden = true;
   signedIn = undefined;
   server.hidden = false;
-  account.value = '';
+  account.value = $('password').value = '';
   roster.hidden = true;
   login.hidden = false;
 }
 function setupFocus() {
-  const target = !filesReady ? $('choose-folder') : preset?.previewOnly
-    ? $('explore') : account;
+  const target = !filesReady || preset?.previewOnly ? $('choose-folder') : account;
   target?.focus({ preventScroll:true });
 }
 $('back').onclick = () => {
@@ -786,8 +814,10 @@ $('back').onclick = () => {
   window.scrollTo(0, 0);
 };
 window.addEventListener('pagehide', reset);
-$('preview').onclick = () => { if (filesReady && !selectingFolder) showRoster(sample, true); };
-$('explore').onclick = () => explore();
+// The offline walkthrough has no button. It opens with Preview Offline.cmd or #preview.
+function startsWithPreview() {
+  return Boolean(preset?.previewOnly) || location.hash === '#preview';
+}
 function explore() {
   if (!filesReady || selectingFolder) return;
   abortAuthRequests();
@@ -809,7 +839,7 @@ async function loadRoster(refresh) {
   notice.hidden = true;
   setServerBusy(true);
   if (refresh) $('galaxies').inert = true;
-  $('choose-folder').disabled = $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = true;
+  $('choose-folder').disabled = $('back').disabled = server.disabled = account.disabled = true;
   $('refresh').querySelector('span').textContent = 'Refreshing…';
   submit.querySelector('span').textContent = 'Loading roster…';
   const controller = new AbortController();
@@ -834,7 +864,7 @@ async function loadRoster(refresh) {
       loginRequest = undefined;
       setServerBusy(false);
       $('galaxies').inert = false;
-      $('choose-folder').disabled = $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
+      $('choose-folder').disabled = $('back').disabled = server.disabled = account.disabled = false;
       $('refresh').querySelector('span').textContent = 'Refresh';
       submit.querySelector('span').textContent = 'Sign in';
     }
@@ -843,7 +873,7 @@ async function loadRoster(refresh) {
 $('refresh').onclick = () => loadRoster(true);
 $('credentials').onsubmit = event => {
   event.preventDefault();
-  return loadRoster(false);
+  return preset?.native ? openNative() : loadRoster(false);
 };
 
 try {

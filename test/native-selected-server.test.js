@@ -162,7 +162,7 @@ test('unselected default preserves legacy /api/target, config.json, localhost re
 
   const targetRes = await rawHttp(port, '/api/target');
   assert.equal(targetRes.status, 200);
-  assert.deepEqual(JSON.parse(targetRes.text), { host: '127.0.0.1', port: 41002 });
+  assert.deepEqual(JSON.parse(targetRes.text), { host: '127.0.0.1', port: 41002, native: '/native/' });
 
   const cfgRes = await rawHttp(port, '/native/config.json', { headers: { Origin: origin } });
   assert.equal(cfgRes.status, 200);

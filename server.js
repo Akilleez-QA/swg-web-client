@@ -35,8 +35,10 @@ const ROOT_NOTICES = new Map([
 const PREVIEW_ROUTES = new Set(['/api/game-files', '/api/preview', '/api/visual']);
 const POST_ROUTES = new Set([
   '/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action',
-  '/api/visual', '/api/preview', '/api/select-server', '/api/allow-server',
+  '/api/visual', '/api/preview', '/api/select-server', '/api/allow-server', '/api/native-sign-in',
 ]);
+// One sign-in from the start page waits here, in memory only, until the native client takes it.
+const SIGN_IN_WAIT_MS = 300000;
 const utf8Fatal = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const files = new Map([
@@ -638,6 +640,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     return Number.isSafeInteger(n) && n > 0 ? n : 0;
   };
   const inGame = () => Boolean(active || activeRelaySessions() > 0);
+  let nativeSignIn;
   const nativeRoute = native && !previewOnly
     ? createNativeApp({
         ...native,
@@ -748,7 +751,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
       if (req.method === 'GET' && req.url === '/api/target') return json(200,
         previewOnly ? { host: '', port: '', previewOnly: true, survey: !!surveyEditions.length, ...(surveyEditions.length && {surveyEditions}),
-          ...(fixtureEditions.length && {fixtureEditions}) } : defaults);
+          ...(fixtureEditions.length && {fixtureEditions}) } : nativeRoute ? { ...defaults, native: '/native/' } : defaults);
       // Offline mode has no world, login, check or action endpoint. An empty
       // hostname alone would still permit selecting a target in a POST.
       if (previewOnly && !PREVIEW_ROUTES.has(req.url))
@@ -946,6 +949,20 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           blocked: null,
           nextToken: nextToken(),
         });
+      }
+      if (req.url === '/api/native-sign-in') {
+        if (!nativeRoute) return json(404, { error: 'missing' });
+        const keys = Object.keys(data).sort().join();
+        if (keys === 'take' && data.take === true) {
+          const signIn = Date.now() < nativeSignIn?.until ? nativeSignIn : null;
+          nativeSignIn = undefined;
+          return json(200, signIn ? { username: signIn.username, password: signIn.password } : {});
+        }
+        if (keys !== 'password,username' || typeof data.username !== 'string' || typeof data.password !== 'string' ||
+            !data.username || data.username.length > 64 || data.password.length > 128 ||
+            /[\x00-\x1f\x7f]/.test(data.username + data.password)) throw new LoginError('invalid');
+        nativeSignIn = { username: data.username, password: data.password, until: Date.now() + SIGN_IN_WAIT_MS };
+        return json(200, { ok: true });
       }
       if (req.url === '/api/game-files') {
         let folder;

@@ -593,7 +593,7 @@ test('Transfer-Encoding: chunked and unexpected Content-Length on GET avoid desy
     );
     assert.equal(follow.status, 200, `follow-up after chunked GET ${path}`);
     assertLegacyBaselineHeaders(follow.headers, `follow-up after chunked GET ${path}`);
-    assert.deepEqual(JSON.parse(follow.body.toString('utf8')), DEFAULT_TARGET);
+    assert.deepEqual(JSON.parse(follow.body.toString('utf8')), { ...DEFAULT_TARGET, native: '/native/' });
   }
 
   // 2) GET /native/* with unexpected Content-Length body on keep-alive socket.
@@ -1090,7 +1090,7 @@ test('bare LF, obs-fold headers, Expect: 100-continue, and post-suite server liv
 
   const targetRes = await rawTcpSend(port, buildReq('GET', '/api/target', [`Host: ${host}`, 'Connection: close']));
   assert.equal(targetRes.status, 200);
-  assert.deepEqual(JSON.parse(targetRes.body.toString('utf8')), DEFAULT_TARGET);
+  assert.deepEqual(JSON.parse(targetRes.body.toString('utf8')), { ...DEFAULT_TARGET, native: '/native/' });
   assertLegacyBaselineHeaders(targetRes.headers, 'liveness /api/target');
 
   assert.deepEqual(uncaught, []);

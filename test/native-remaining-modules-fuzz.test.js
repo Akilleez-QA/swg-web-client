@@ -186,9 +186,9 @@ test('attachUserProfile switches Historical <-> HD cleanly with isolated options
   const SWGUSERFS = { async attach(opts) { seen.push({ ...opts, ignoredRootNames: opts.ignoredRootNames?.slice() }); } };
   await attachUserProfile({ SWGUSERFS }, { edition: 'historical', profileNamespace: 'swg-v1-historical-0123456789ab' }, {});
   await attachUserProfile({ SWGUSERFS }, { edition: 'hd', profileNamespace: 'swg-v1-hd-0123456789ab' }, {});
-  assert.deepEqual(seen[0].ignoredRootNames, ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', 'hd_environment.cfg', 'display_fit.cfg']);
+  assert.deepEqual(seen[0].ignoredRootNames, ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'start_page_sign_in.cfg']);
   assert.equal(typeof seen[0].mapRestoredFile, 'function');
-  assert.deepEqual(seen[1].ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'display_fit.cfg']);
+  assert.deepEqual(seen[1].ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'start_page_sign_in.cfg']);
   assert.equal(seen[1].mapRestoredFile, undefined);
 });
 

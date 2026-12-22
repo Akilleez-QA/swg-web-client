@@ -306,7 +306,7 @@ function buildRouteChecks(f, host) {
         assert.equal(res.status, 200);
         assertLegacyHeaders(res.headers, this.label);
         const body = assertJsonContentType(res, this.label);
-        assert.deepEqual(body, DEFAULT_TARGET);
+        assert.deepEqual(body, { ...DEFAULT_TARGET, native: '/native/' });
       },
     },
     {

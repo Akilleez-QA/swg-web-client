@@ -460,7 +460,7 @@ test('combined lifecycle: Historical -> HD (draw/mem64/loose/materials) -> fetch
   assert.equal(globalThis.__swgScreenSnapshot(), null);
   assert.equal(env.listenerCount('pagehide'), 1);
   assert.deepEqual(histState.attachOpts[0].ignoredRootNames, [
-    'historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', 'hd_environment.cfg', 'display_fit.cfg',
+    'historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'start_page_sign_in.cfg',
   ]);
   // Verify mapStockRestore strips HD leaks on Historical restore
   const dirtyHist = '\xef\xbb\xbf[ClientGraphics]\nsquarePixelWorldCamera=1\n// [NextGen]\n[clientterrain]\noutdoorSkyFillPercent=95\n[ClientAudio]\nhost=bad\n[ClientGame]\nkeep=1\n';

@@ -696,6 +696,63 @@ for (const system of ['posix', 'win32']) {
   });
 }
 
+for (const accepted of [true, false]) {
+  test('public/client.js: Sign in opens the native client' + (accepted ? '' : ' only once the server is accepted'), async () => {
+    const { doc, win, get } = createDomHarness();
+    const opened = [], selects = [];
+    const savedGlobals = ['document', 'window', 'location', 'history', 'fetch']
+      .map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    const signIns = [];
+    globalThis.document = doc;
+    globalThis.window = win;
+    win.location = { hash: '', pathname: '/', assign: (url) => opened.push(url) };
+    globalThis.location = win.location;
+    globalThis.history = { replaceState() {} };
+    const reply = (body, status = 200) => new Response(JSON.stringify(body), {
+      status, headers: { 'Content-Type': 'application/json' },
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      if (url === '/api/target') return reply({ host: '', port: '', native: '/native/' });
+      if (url === '/api/game-files') return reply({ ready: true, folder: '/Games/SWG', count: 10, archives: 2, edition: 'historical' });
+      if (url === '/api/select-server' && init.method === 'POST') {
+        selects.push(JSON.parse(init.body));
+        return accepted ? reply({ selected: { ip: '203.0.113.5', port: 44453 } }) : reply({ error: 'invalidServer' }, 400);
+      }
+      if (url === '/api/select-server') return reply({ selected: null });
+      if (url === '/api/native-sign-in') { signIns.push(JSON.parse(init.body)); return reply({ ok: true }); }
+      assert.fail('unexpected request: ' + url);
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    try {
+      await importWithPublicStubs(CLIENT_FIXTURE_URL + '-native-' + accepted);
+      await settle();
+      assert.ok(!get('submit').disabled);
+      if (accepted) {
+        // No address: the client uses login.cfg from the game folder.
+        get('credentials').onsubmit({ preventDefault() {} });
+        await settle();
+        assert.deepEqual(opened.splice(0), ['/native/']);
+        assert.equal(selects.length, 0);
+      }
+      get('login-host').value = '203.0.113.5';
+      get('login-port').value = '44453';
+      get('account').value = ' Pilot ';
+      get('password').value = 'a b';
+      get('credentials').onsubmit({ preventDefault() {} });
+      await settle();
+      assert.equal(selects.length, 1);
+      assert.deepEqual(opened, accepted ? ['/native/#sign-in'] : []);
+      assert.deepEqual(signIns, accepted ? [{ username: 'Pilot', password: 'a b' }] : []);
+    } finally {
+      win.dispatchEvent('pagehide');
+      for (const [k, desc] of savedGlobals) {
+        if (desc) Object.defineProperty(globalThis, k, desc);
+        else delete globalThis[k];
+      }
+    }
+  });
+}
+
 test('public/world.js: slash command ignores post-abort resolution and stream cancels on abort', async () => {
   const { doc, win, get } = createDomHarness();
   const savedGlobals = ['document', 'window', 'fetch', 'cancelAnimationFrame', 'requestAnimationFrame']

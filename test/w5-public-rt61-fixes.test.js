@@ -431,7 +431,13 @@ test('RT-61-02: client.js inerts galaxies on refresh, aborts pending auth/file r
     doc.getElementById('check').click();
     const checkCall = calls.at(-1);
     assert.equal(checkCall.url, '/api/check');
-    doc.getElementById('explore').click();
+    globalThis.location.hash = '#preview';
+    doc.getElementById('recheck-folder').click();
+    calls.at(-1).deferred.resolve(new Response(JSON.stringify({ ready: true, folder: 'C:\\SWG', edition: 'historical' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    await flush();
     assert.equal(checkCall.signal.aborted, true);
   }, { fetch: fetchMock });
   delete globalThis.__lastEnter;

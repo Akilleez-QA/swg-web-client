@@ -10,8 +10,8 @@ for (const edition of ['historical', 'hd']) {
     const profileNamespace = 'swg-v1-' + edition + '-0123456789ab';
     const inputs = { 'options.cfg': Uint8Array.of(7), 'user.cfg': Uint8Array.of(3) };
     const reserved = edition === 'historical'
-      ? ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', 'hd_environment.cfg', 'display_fit.cfg']
-      : ['historical.cfg', 'hd_environment.cfg', 'display_fit.cfg'];
+      ? ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'start_page_sign_in.cfg']
+      : ['historical.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'start_page_sign_in.cfg'];
     const calls = [];
     const SWGUSERFS = {
       async attach(options) {

@@ -273,6 +273,6 @@ test('public UI modules guard dictionary lookups with Object.hasOwn and avoid da
   assert.match(viewportSrc, /Object\.hasOwn\(errors,\s*error\.message\)/);
 
   const clientSrc = await readFile(new URL('../public/client.js', import.meta.url), 'utf8');
-  assert.match(clientSrc, /if \(location\.hash === '#preview'\)\s*\$\('explore'\)\.click\(\);/);
+  assert.match(clientSrc, /if \(startsWithPreview\(\)\) explore\(\);/);
   assert.doesNotMatch(clientSrc, /(?<!\? )errors\[error\.message\] \|\|/);
 });

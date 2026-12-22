@@ -578,7 +578,7 @@ test('non-relay paths and non-websocket upgrade values reject cleanly without ha
 
     // Server remains live for legacy and native GET routes.
     const targetRes = await rawExchange(srv.port, 'GET', '/api/target', [`Host: ${srv.local}`, 'Connection: close']);
-    assertServerAliveJson(targetRes, { host: '', port: '' }, 'liveness /api/target');
+    assertServerAliveJson(targetRes, { host: '', port: '', native: '/native/' }, 'liveness /api/target');
     assertLegacyHeaders(targetRes);
 
     const statusRes = await rawExchange(srv.port, 'GET', '/native/status.json', [`Host: ${srv.local}`, 'Connection: close']);
@@ -632,7 +632,7 @@ test('Connection: keep-alive, Upgrade with empty Upgrade stays normal HTTP witho
         assertNoLeakage(res, srv.appDir, canary);
 
         if (path === '/api/target') {
-          assert.deepEqual(JSON.parse(res.body.toString('utf8')), { host: '', port: '' });
+          assert.deepEqual(JSON.parse(res.body.toString('utf8')), { host: '', port: '', native: '/native/' });
         } else if (path === '/native/status.json') {
           const info = JSON.parse(res.body.toString('utf8'));
           assert.equal(info.ready, false);
@@ -648,7 +648,7 @@ test('Connection: keep-alive, Upgrade with empty Upgrade stays normal HTTP witho
       `Host: ${srv.local}`,
       'Connection: keep-alive, Upgrade',
     ]);
-    assertServerAliveJson(noUpgradeRes, { host: '', port: '' }, 'omitted Upgrade header');
+    assertServerAliveJson(noUpgradeRes, { host: '', port: '', native: '/native/' }, 'omitted Upgrade header');
     assertLegacyHeaders(noUpgradeRes);
 
     // Follow-up normal GET on the same keep-alive socket has zero header or body bleed.
@@ -801,7 +801,7 @@ test('Mulberry32 interleaved GETs and rejected upgrades show zero header or sock
             'Connection: close',
             `X-Probe-Canary: ${canary}`,
           ], { chunkSize });
-          assertServerAliveJson(res, { host: '', port: '' }, `norm[${i}] /api/target`);
+          assertServerAliveJson(res, { host: '', port: '', native: '/native/' }, `norm[${i}] /api/target`);
           assertLegacyHeaders(res);
           assertNoLeakage(res, srv.appDir, canary);
         })());
@@ -895,7 +895,7 @@ test('Mulberry32 interleaved GETs and rejected upgrades show zero header or sock
             assert.equal(res.status, 404);
             assertLegacyHeaders(res);
           } else if (path === '/api/target') {
-            assertServerAliveJson(res, { host: '', port: '' }, `norm[${i}] empty /api/target`);
+            assertServerAliveJson(res, { host: '', port: '', native: '/native/' }, `norm[${i}] empty /api/target`);
             assertLegacyHeaders(res);
           } else {
             assert.equal(res.status, 200);
@@ -1010,7 +1010,7 @@ test('rejected upgrades do not disrupt keep-alive alternation or valid /udp WebS
     await ka.ready;
     for (let round = 0; round < 5; round++) {
       const t = await ka.request('GET', '/api/target', [`Host: ${srv.local}`]);
-      assertServerAliveJson(t, { host: '', port: '' }, `ka round ${round} target`);
+      assertServerAliveJson(t, { host: '', port: '', native: '/native/' }, `ka round ${round} target`);
       assertLegacyHeaders(t);
 
       const s = await ka.request('GET', '/native/status.json', [`Host: ${srv.local}`]);

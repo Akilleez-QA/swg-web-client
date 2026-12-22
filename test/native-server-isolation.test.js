@@ -379,8 +379,8 @@ test('legacy routes never leak SWG_NATIVE_APP files, indices.json, loose.json, o
 
   const target = await rawHttp(port, '/api/target');
   assert.equal(target.status, 200);
-  assert.deepEqual(JSON.parse(target.body.toString('utf8')), { host: '127.0.0.1', port: 41002 });
-  assertNoSentinels(target.body.toString('utf8'), f.app, 'GET /api/target', ['/native/', 'native', 'appDir']);
+  assert.deepEqual(JSON.parse(target.body.toString('utf8')), { host: '127.0.0.1', port: 41002, native: '/native/' });
+  assertNoSentinels(target.body.toString('utf8'), f.app, 'GET /api/target', ['appDir']);
 
   const previewGet = await rawHttp(port, '/preview');
   assert.equal(previewGet.status, 404);

@@ -306,14 +306,14 @@ export async function attachUserProfile(Module, config, inputs, { screenshots, s
     // Reserved names may be staged this launch, but never replace those
     // inputs with a prior save from the profile. Keep HD options writable.
     if (config.edition === 'historical') {
-      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG, DISPLAY_CFG];
+      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG, DISPLAY_CFG, ACCOUNT_CFG];
       const { mapStockRestore } = await (stockPromise ?? loadStockModule());
       options.mapRestoredFile = mapStockRestore;
     }
     if (config.edition === 'source')
-      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG, DISPLAY_CFG];
+      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG, DISPLAY_CFG, ACCOUNT_CFG];
     if (config.edition === 'hd') {
-      options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG, DISPLAY_CFG];
+      options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG, DISPLAY_CFG, ACCOUNT_CFG];
       // Both @files are in the HD command line even when removed from the
       // selected install. A previous mount must not silently put them back.
       // Matching input edits and client-created nextgen.cfg stay writable.
@@ -501,7 +501,7 @@ async function watchBlockedServer(alive, tell, { every = 4000, get = () => getJs
   }
 }
 
-export const launchText = Object.freeze({ fatalLine, stopReason, blockedServerText, watchBlockedServer });
+export const launchText = Object.freeze({ fatalLine, stopReason, blockedServerText, watchBlockedServer, signInCfg });
 
 // The profile namespace selects both persistent filesystems. A missing or
 // mismatched value must never silently mount the shared fallback profile.
@@ -820,6 +820,26 @@ const TERRAIN_CFG = 'hd_environment.cfg';
 // later scales the picture, and the next start uses the new size. Historical keeps options.cfg.
 // Loaded last, so it overrides the earlier @files (ConfigFile reads a key's last value).
 const DISPLAY_CFG = 'display_fit.cfg';
+// The sign-in typed on the start page. The game connects with it once, and shows its own
+// sign-in screen if that fails. The file exists in memory only and is never saved with the profile.
+const ACCOUNT_CFG = 'start_page_sign_in.cfg';
+async function takeStartPageSignIn(signal) {
+  if (globalThis.location?.hash !== '#sign-in') return null;
+  try { globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search); } catch {}
+  try {
+    const response = await fetch('/api/native-sign-in', { method: 'POST', mode: 'same-origin', credentials: 'same-origin',
+      cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body: '{"take":true}',
+      signal: signal ?? undefined });
+    return response.ok ? signInCfg(await response.json()) : null;
+  } catch { return null; }
+}
+function signInCfg({ username, password } = {}) {
+  // ConfigFile reads a quoted value up to the next quote and has no escape for one.
+  const plain = v => typeof v === 'string' && /^[ !#-~]*$/.test(v);
+  if (!username || !plain(username)) return null;
+  return '[ClientGame]\n\tloginClientID="' + username + '"\n' +
+    (plain(password) ? '\tloginClientPassword="' + password + '"\n\tautoConnectToLoginServer=true\n' : '');
+}
 const RENDER_MIN = [640, 480], RENDER_MAX = [7680, 4320];
 export function renderSize(config, stage, { devicePixelRatio = globalThis.devicePixelRatio, search = globalThis.location?.search } = {}) {
   if (config?.edition !== 'hd') return null;
@@ -2070,6 +2090,8 @@ export async function boot(doc = document) {
     }
     // The window size (capped at the installed size) or an explicit ?render=WxH decides; saved window layouts are
     // brought to that size (carryLayouts), and the interface factor follows the height.
+    const signIn = await takeStartPageSignIn(bootSignal);
+    assertCurrent();
     if (config.edition === 'hd') {
       const installed = installedDisplay(['custom.cfg', 'remaster_gfx.cfg'].map(n => inputs[n]));
       fit = fitDisplay(fit, installed, null);
@@ -2080,6 +2102,7 @@ export async function boot(doc = document) {
       inputs[DISPLAY_CFG] = displayFitCfg(fit);
       FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
     }
+    if (signIn) FS.writeFile('/swg/' + ACCOUNT_CFG, signIn);
     // Built HD packs with new names: written after the profile is attached, so a saved copy never replaces it.
     if (packsMount) {
       FS.writeFile('/swg/' + PACKS_CFG, packsMount);
@@ -2179,6 +2202,7 @@ export async function boot(doc = document) {
     const launchArgs = terrain ? [...config.args, '@' + TERRAIN_CFG] : [...config.args];
     if (packsMount) launchArgs.push('@' + PACKS_CFG);
     if (fit) launchArgs.push('@' + DISPLAY_CFG);
+    if (signIn) launchArgs.push('@' + ACCOUNT_CFG);
     // With -sJSPI callMain returns a promise. Not awaited: under PROXY_TO_PTHREAD the game runs
     // on its own thread, and boot must not wait for main to finish. A rejection is reported
     // like an abort instead of becoming an unhandled rejection.
