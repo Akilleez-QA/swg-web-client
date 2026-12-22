@@ -427,11 +427,13 @@ test('F5-743 BOOT-PARSE: checkLaunch, sameLaunch, bindArchives, artworkNotice, s
   assert.deepEqual(displayOptions({ present: 'canvas', entry: 'c.mjs' }, 'IN', 'DR'), {
     canvas: 'IN',
     SWG_CANVAS: '#canvas',
+    SWG_FULLSCREEN: ':root',
     mainScriptUrlOrBlob: '/native/c.mjs',
   });
   assert.deepEqual(displayOptions({ present: 'draw', entry: 'c.mjs' }, 'IN', 'DR'), {
     canvas: 'DR',
     SWG_CANVAS: '#canvas',
+    SWG_FULLSCREEN: ':root',
   });
 });
 

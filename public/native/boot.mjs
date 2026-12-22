@@ -185,10 +185,11 @@ async function getJson(url, headers = {}, inspect, outerSignal = null) {
 
 // Module options for the two display contracts. present=draw: canvas #draw (offscreen,
 // moved to the pthread at link time), no mainScriptUrlOrBlob (assertion builds
-// reject it). present=canvas: as the boot harness.
+// reject it). present=canvas: as the boot harness. SWG_FULLSCREEN: the client's fullscreen takes the
+// whole page, which #canvas already fills, so the status line and dialogs stay visible in it.
 export function displayOptions(config, input, draw) {
-  if (config.present === 'draw') return { canvas: draw, SWG_CANVAS: '#canvas' };
-  return { canvas: input, SWG_CANVAS: '#canvas', mainScriptUrlOrBlob: BASE + config.entry };
+  if (config.present === 'draw') return { canvas: draw, SWG_CANVAS: '#canvas', SWG_FULLSCREEN: ':root' };
+  return { canvas: input, SWG_CANVAS: '#canvas', SWG_FULLSCREEN: ':root', mainScriptUrlOrBlob: BASE + config.entry };
 }
 
 /**

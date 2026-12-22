@@ -454,9 +454,9 @@ test('bindArchives supports Memory64 BigInt pointers', () => {
 
 test('present=draw follows the offscreen display contract; canvas keeps the harness options', () => {
   const input = { id: 'canvas' }, draw = { id: 'draw' };
-  assert.deepEqual(displayOptions({ present: 'draw', entry: 'SwgClient.mjs' }, input, draw), { canvas: draw, SWG_CANVAS: '#canvas' });
+  assert.deepEqual(displayOptions({ present: 'draw', entry: 'SwgClient.mjs' }, input, draw), { canvas: draw, SWG_CANVAS: '#canvas', SWG_FULLSCREEN: ':root' });
   assert.deepEqual(displayOptions({ present: 'canvas', entry: 'SwgClient.mjs' }, input, draw),
-    { canvas: input, SWG_CANVAS: '#canvas', mainScriptUrlOrBlob: '/native/SwgClient.mjs' });
+    { canvas: input, SWG_CANVAS: '#canvas', SWG_FULLSCREEN: ':root', mainScriptUrlOrBlob: '/native/SwgClient.mjs' });
   const dir = new URL('../public/native/', import.meta.url);
   const page = readFileSync(new URL('index.html', dir), 'utf8');
   const boot = readFileSync(new URL('boot.mjs', dir), 'utf8');
