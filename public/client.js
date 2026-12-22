@@ -272,7 +272,9 @@ function fileIssue({ issue, detail, ready }) {
     noRemaster: 'No HD library found. Run Install HD.cmd (or node tools/hd-library.mjs starter), then restart the gateway.',
     invalid: 'That is not a full folder path. Paste the whole path, starting with a drive letter on Windows or / on Mac and Linux.',
     drives: 'Could not list drives. Paste the installation path from File Explorer.',
-    folder: 'That folder is unavailable. Reconnect the drive or choose another installation.',
+    folder: detail === 'symbolic link'
+      ? 'That folder is a link to another folder, and links are not accepted. Choose the real folder it points to.'
+      : 'That folder is unavailable. Reconnect the drive or choose another installation.',
     index: 'Could not read ' + detail + '. Select the folder containing the game archives.',
     archive: 'Missing or incomplete archive ' + detail + '. Choose a complete SWG installation.',
     assets: 'Could not load .' + detail + ' assets from these archives. Check the game installation.',

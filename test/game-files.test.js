@@ -334,7 +334,8 @@ test('a pasted path is browsed, verified and saved on Mac and Linux',
     assert.deepEqual((await send({ action: 'browse', folder: dir })).folders, ['SWG Files']);
     assert.deepEqual(await send({ action: 'browse', folder: client }), { folder: client, parent: dir, folders: [], index: true });
     for (const name of ['link', 'missing', 'game-folders.json', 'SWG Files/demo.tre']) {
-      assert.deepEqual(await send({ action: 'browse', folder: join(dir, name) }), { issue: 'folder' }, name);
+      assert.deepEqual(await send({ action: 'browse', folder: join(dir, name) }),
+        { issue: 'folder', ...(name === 'link' && { detail: 'symbolic link' }) }, name);
       const res = await send({ action: 'use', folder: join(dir, name) });
       assert.equal(res.ready, false, name);
       assert.equal(res.issue, 'folder', name);
