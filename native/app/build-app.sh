@@ -82,6 +82,7 @@ em++ $LDFLAGS -O2 $objs -Wl,--start-group $libs -Wl,--end-group \
   --js-library $R/wasm/win32/js/library_swg_win32.js \
   --js-library $R/engine/client/library/clientDirectInput/src/linux/library_swg_dinput.js \
   --js-library $R/wasm/winsock/library_swg_winsock.js \
+  $([ -f $R/wasm/webgl/library_swg_webgl_views.js ] && echo "--js-library $R/wasm/webgl/library_swg_webgl_views.js") \
   -sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain,HEAPU8,PThread \
   -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_swg_win32_set_command_line,_swg_win32_set_identity,_swg_archive_add,_swg_archive_seal,_swg_archive_count,_swg_win32_pump_diag \
   -o $WEB/SwgClient.mjs 2> $OUT/link.log || { tail -40 $OUT/link.log; exit 1; }
