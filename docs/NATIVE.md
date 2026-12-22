@@ -152,7 +152,8 @@ into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed arc
 HD starts with `-- @custom.cfg @remaster_gfx.cfg`, as the native launchers do. `nextgen.cfg` is staged and
 writable for the options page but is not passed as `@nextgen.cfg`. HD draws at the window's real pixels,
 at most the installed resolution, and scales the interface with the height so the options window fits
-(page-written `@display_fit.cfg`, `PERF-02`). Saved window layouts keep the size they were made at;
+(page-written `@display_fit.cfg`, `PERF-02`). Saved window layouts follow the size: one copy per size is kept and
+a new size gets the nearest layout carried over;
 `?render=WxH` picks a size and wins; `?render=install` keeps the installed resolution.
 For anisotropic filtering, the last loaded `[NextGen/Renderer]` setting wins across loaded `@files` (for example, `remaster_gfx.cfg` overrides `custom.cfg`; `nextgen.cfg` is not passed as `@nextgen.cfg` at launch).
 Open `/native/#graphics` for [one-launch graphics profiles](ARCHITECTURE-64BIT.md#optional-native-terrain-profile).

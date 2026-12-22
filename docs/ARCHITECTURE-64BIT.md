@@ -110,9 +110,12 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
   `remaster_gfx.cfg` size, with `[ClientUserInterface] uiScalingFactor` following the height (installed
   2.0 at 2160 gives 1.0 at 1080), never so large that the options window leaves the screen, within the
   engine's 0.5..4 (`fitDisplay()`, written to a page-written `@display_fit.cfg`, `PERF-02`). At the
-  installed size nothing changes: no file by default. When saved window layouts
-  (`profiles/**/*.uis|.cht`) exist, `savedLayoutSize()` starts HD at their stored `RESO` size (keeping
-  a one-time `<file>.pre-fit.bak` copy); only `?render=WxH` overrides it. `?render=install` keeps the
+  installed size nothing changes: no file by default. Saved window layouts (`profiles/**/*.uis|.cht`)
+  follow that size (`carryLayouts()`): one copy per size group is kept as `<file>.<W>x<H>.fit` (sizes
+  within 15% share a group, so a browser toolbar does not start a new one) plus a one-time
+  `<file>.pre-fit.bak`; a group's own copy is used, otherwise the nearest is carried over in interface
+  units (each axis anchored to the nearer edge or the centre, every window kept on screen). A file that
+  cannot be read as a layout is left alone. `?render=WxH` picks a size and `?render=install` keeps the
   installed size. The size is chosen once per start.
 - **Memory64 companion-prefix detection (`lib/native-width.js`):** exports `WIDTH_PREFIX`
   (`128 KiB`) and `importsSharedMemory64(bytes, length)`. When `entry === 'SwgClient.mjs'` and
@@ -212,7 +215,7 @@ total) and audited by `npm run native:modules`.
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 13,321 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 92,242 B | 13 | Boot orchestrator, Memory64 `bigint` pointer support & pre-start `memory64` browser check, archive binding, profile mount that skips removed HD startup files, `savedLayoutSize()` (`PERF-02`), `SWG_UDP_ALLOW` mirror (`NET-01`), `SWG_UDP_RESOLVE` hook (`R2-NET-01`), `terminateAllThreads()` on crash (`R2-NET-06`), `JSPI` notice & non-awaited `callMain()` promise error handling, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot`, parallel cfg fetches & overlapped module loads, `openFilesPanel()` (`#files`), `SWG_FULLSCREEN: ':root'` focus restore, KLID layout detection (`BH-09`/`INP-19`), and player-friendly manifest errors (loaded by `public/native/index.html`). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 99,226 B | 13 | Boot orchestrator, Memory64 `bigint` pointer support & pre-start `memory64` browser check, archive binding, profile mount that skips removed HD startup files, `savedLayoutSize()` (`PERF-02`), `SWG_UDP_ALLOW` mirror (`NET-01`), `SWG_UDP_RESOLVE` hook (`R2-NET-01`), `terminateAllThreads()` on crash (`R2-NET-06`), `JSPI` notice & non-awaited `callMain()` promise error handling, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot`, parallel cfg fetches & overlapped module loads, `openFilesPanel()` (`#files`), `SWG_FULLSCREEN: ':root'` focus restore, KLID layout detection (`BH-09`/`INP-19`), and player-friendly manifest errors (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 55,760 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 11,167 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 18,824 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
@@ -394,4 +397,4 @@ through. Presence of shader code alone cannot verify the result on screen.
 
 Historical Preservation never requests either preset. Neither mode restores a
 saved file over the reserved name. The launch leaves `nextgen.cfg`, camera,
-bloom, post-processing and display resolution untouched (in HD, saved `.uis`/`.cht` layouts pin resolution via `savedLayoutSize()` / `@display_fit.cfg`, and otherwise HD draws at the window's real pixels up to the installed size with a matching interface factor; explicit `?render=WxH` wins).
+bloom, post-processing and display resolution untouched (in HD, saved `.uis`/`.cht` layouts are carried to the start size via `carryLayouts()`, and HD draws at the window's real pixels up to the installed size with a matching interface factor; explicit `?render=WxH` wins).

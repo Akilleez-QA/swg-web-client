@@ -751,8 +751,8 @@ const TERRAIN_CFG = 'hd_environment.cfg';
 // PERF-02: the HD install's remaster_gfx.cfg fixes the mode at 3840x2160 ("match the display")
 // whatever the window. By default the page draws at the window's real pixels (stage CSS size x
 // devicePixelRatio, so page zoom and display scale count), at most the installed size: a 1080p
-// screen no longer computes four times the pixels it shows. Saved window layouts still pin the
-// size they were made at (see savedLayoutSize). ?render=WxH picks a size explicitly and wins;
+// screen no longer computes four times the pixels it shows. Saved window layouts are brought to
+// that size (carryLayouts). ?render=WxH picks a size explicitly and wins;
 // ?render=install keeps the installed size. The size is chosen once per start: resizing the window
 // later scales the picture, and the next start uses the new size. Historical keeps options.cfg.
 // Loaded last, so it overrides the earlier @files (ConfigFile reads a key's last value).
@@ -840,6 +840,131 @@ function layoutReso(bytes) {
   const height = bytes[36] | (bytes[37] << 8) | (bytes[38] << 16) | (bytes[39] << 24);
   if (width < 64 || height < 64 || width > 16384 || height > 16384) return null;
   return { width, height };
+}
+// Layouts follow the drawing size. The engine keeps window sizes and positions only when the RESO in a layout file
+// equals the current size, so before each HD start every layout file is brought to the size of this start:
+//  - one copy per size group is kept beside it (<file>.<W>x<H>.fit, at that size; sizes within LAYOUT_NEAR of a kept
+//    one share its group, so a toolbar or bookmark bar does not start a new one), and the original once as .pre-fit.bak;
+//  - a group's own copy is used when there is one; otherwise the nearest layout is carried over: windows keep their
+//    interface units (the factor follows the height), each axis anchored to the nearer edge or the centre, and
+//    every window is kept on the screen.
+// A file that cannot be read as a layout is left exactly as it is.
+const LAYOUT_NEAR = 0.15, LAYOUT_KEEP_RE = /\.(\d{3,5})x(\d{3,5})\.fit$/;
+function layoutParse(bytes) {
+  const be = o => ((bytes[o] << 24) | (bytes[o + 1] << 16) | (bytes[o + 2] << 8) | bytes[o + 3]) >>> 0;
+  const le = o => bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16) | (bytes[o + 3] << 24);
+  const tag = o => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+  if (!layoutReso(bytes) || be(4) + 8 > bytes.length || be(16) + 20 > be(4) + 8) return null;
+  const windows = [];
+  const end = 20 + be(16);
+  let at = 24;
+  while (at < end) {
+    if (at + 8 > end) return null;
+    const len = be(at + 4), next = at + 8 + len;
+    if (next > end) return null;
+    if (tag(at) === 'FORM' && len >= 4 && tag(at + 8) === 'OWNE') {
+      const w = { size: null, loca: null };
+      for (let c = at + 12; c < next;) {
+        if (c + 8 > next) return null;
+        const n = be(c + 4);
+        if (c + 8 + n > next) return null;
+        if (tag(c) === 'SIZE' && n === 8) w.size = c + 8;
+        if (tag(c) === 'LOCA' && n === 8) w.loca = c + 8;
+        c += 8 + n;
+      }
+      if (w.size !== null || w.loca !== null) windows.push(w);
+    }
+    at = next;
+  }
+  return { reso: layoutReso(bytes), windows, le };
+}
+// The engine's interface size for a drawing size (CuiManager computeVirtualDimension, in float).
+function layoutUnits(width, height, installed) {
+  const f = width === installed.width && height === installed.height && installed.uiScale > 0 ? installed.uiScale : uiFactor(width, height, installed);
+  const fs = Math.fround(f), v = n => (fs === 1 ? n : Math.max(1, Math.trunc(Math.fround(Math.fround(Math.fround(n) / fs) + 0.5))));
+  return [v(width), v(height)];
+}
+function layoutCarry(bytes, target, installed) {
+  const parsed = layoutParse(bytes);
+  if (!parsed) return null;
+  const out = bytes.slice();
+  const put = (o, v) => { out[o] = v & 255; out[o + 1] = (v >>> 8) & 255; out[o + 2] = (v >>> 16) & 255; out[o + 3] = (v >>> 24) & 255; };
+  const from = layoutUnits(parsed.reso.width, parsed.reso.height, installed), to = layoutUnits(target.width, target.height, installed);
+  for (const w of parsed.windows) {
+    for (let axis = 0; axis < 2; axis++) {
+      const size = w.size === null ? 0 : parsed.le(w.size + 4 * axis);
+      const kept = Math.max(0, Math.min(size, to[axis]));
+      if (w.size !== null) put(w.size + 4 * axis, kept);
+      if (w.loca === null) continue;
+      const pos = parsed.le(w.loca + 4 * axis), d = to[axis] - from[axis], mid = pos + size / 2;
+      // nearer edge or the centre; trunc keeps a move and its reverse exact
+      const moved = mid < from[axis] / 3 ? pos : mid > (2 * from[axis]) / 3 ? pos + d : pos + Math.trunc(d / 2);
+      put(w.loca + 4 * axis, Math.max(0, Math.min(moved, to[axis] - kept)));
+    }
+  }
+  put(32, target.width); put(36, target.height);
+  return out;
+}
+function layoutNear(sizes, target) {
+  let best = null, score = Infinity;
+  for (const s of sizes) {
+    const dw = Math.abs(s.width - target.width) / s.width, dh = Math.abs(s.height - target.height) / s.height;
+    if (dw <= LAYOUT_NEAR && dh <= LAYOUT_NEAR && dw + dh < score) { best = s; score = dw + dh; }
+  }
+  return best;
+}
+const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+function carryLayouts(FS, target, installed, root = '/swg/profiles') {
+  const changed = [];
+  const walk = (dir, depth) => {
+    let names;
+    try { names = FS.readdir(dir); } catch { return; }
+    const set = new Set(names);
+    for (const name of names) {
+      if (name === '.' || name === '..') continue;
+      const path = dir + '/' + name;
+      let st;
+      try { st = FS.lstat ? FS.lstat(path) : FS.stat(path); } catch { continue; }
+      if (FS.isDir?.(st.mode)) { if (depth < 3) walk(path, depth + 1); continue; }
+      if (!FS.isFile?.(st.mode) || !LAYOUT_RE.test(name) || st.size < 40 || st.size > LAYOUT_MAX_BYTES) continue;
+      let live;
+      try { live = FS.readFile(path); } catch { continue; }
+      const reso = layoutParse(live)?.reso;
+      if (!reso) continue;                                   // not a layout we can read: leave it alone
+      const kept = names.flatMap(n => {
+        const m = n.startsWith(name + '.') && LAYOUT_KEEP_RE.exec(n.slice(name.length));
+        return m && n === name + '.' + m[1] + 'x' + m[2] + '.fit' ? [{ width: Number(m[1]), height: Number(m[2]), name: n }] : [];
+      });
+      const liveGroup = layoutNear(kept, reso);
+      if (reso.width === target.width && reso.height === target.height && !liveGroup) continue;  // nothing to do
+      const write = (p, data) => {
+        FS.writeFile(p, data);
+        if (!sameBytes(FS.readFile(p), data)) throw Error('layout copy not confirmed');
+      };
+      try {
+        if (!set.has(name + LAYOUT_BACKUP)) write(path + LAYOUT_BACKUP, live);
+        // keep the live layout as its group's copy, at the group's own size, so every size of a group is carried from
+        // the same copy and moving between them never drifts
+        const group = liveGroup ?? { width: reso.width, height: reso.height, name: name + '.' + reso.width + 'x' + reso.height + '.fit' };
+        const own = group.width === reso.width && group.height === reso.height ? live : layoutCarry(live, group, installed);
+        if (!own) continue;
+        write(dir + '/' + group.name, own);
+        if (!liveGroup) kept.push(group);
+        if (reso.width === target.width && reso.height === target.height) continue;
+        const source = layoutNear(kept, target);
+        const from = source ? FS.readFile(dir + '/' + source.name) : live;
+        const fromReso = layoutParse(from)?.reso;
+        const next = fromReso && fromReso.width === target.width && fromReso.height === target.height ? from : layoutCarry(from, target, installed);
+        if (!next) continue;
+        write(path, next);
+        changed.push(path);
+      } catch (error) {
+        console.warn('native client: layout carry-over skipped:', safeErrorText(error));
+      }
+    }
+  };
+  walk(root, 0);
+  return changed;
 }
 export function savedLayoutSize(FS, root = '/swg/profiles', { backup = true } = {}) {
   const found = new Map();
@@ -1868,10 +1993,14 @@ export async function boot(doc = document) {
       if (staged.length !== terrain.length || terrain.some((b, i) => b !== staged[i]))
         throw Error('Cannot confirm the mounted terrain settings. Reload with installed settings.');
     }
-    // Saved window layouts pin the size (see savedLayoutSize); an explicit ?render=WxH still wins.
-    // The window size is capped at the installed size, and the interface factor follows the height.
-    const layout = config.edition === 'hd' && fit?.source !== 'choice' ? savedLayoutSize(FS) : null;
-    fit = config.edition === 'hd' ? fitDisplay(fit, installedDisplay(['custom.cfg', 'remaster_gfx.cfg'].map(n => inputs[n])), layout) : null;
+    // The window size (capped at the installed size) or an explicit ?render=WxH decides; saved window layouts are
+    // brought to that size (carryLayouts), and the interface factor follows the height.
+    if (config.edition === 'hd') {
+      const installed = installedDisplay(['custom.cfg', 'remaster_gfx.cfg'].map(n => inputs[n]));
+      fit = fitDisplay(fit, installed, null);
+      const size = fit ?? (installed.width > 0 && installed.height > 0 ? { width: installed.width, height: installed.height } : null);
+      if (size) carryLayouts(FS, size, installed);
+    } else fit = null;
     if (fit) {
       inputs[DISPLAY_CFG] = displayFitCfg(fit);
       FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
