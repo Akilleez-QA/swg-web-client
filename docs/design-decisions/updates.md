@@ -4,6 +4,21 @@
 
 **Read every frame time with its setup.** Unless a line says otherwise, frame times on this page and in the audit come from our **test browser**: no window, forced onto the Vulkan graphics path, no display scaling, low priority, and next to other jobs on a shared computer. That is not desktop Chrome. "Before and after" in the same setup is still useful. The frame rate a player gets has not been measured yet.
 
+## 22 December 2026, round 3
+
+### Status
+
+- Two builds from tonight passed their test groups and the parity check: 176 open parity items, 139 of them visible to players, none added. One more visible gap, the small-plant distance, is known but not yet counted there. Neither build is a download yet.
+- **First desktop play test:** Akilleez played one of tonight's builds in desktop Chrome. It felt much faster, but the music played in fast forward and the character seemed to sprint. That is a bug, so the impression does not count as a speed result. No frame times were recorded.
+- **Music too fast (open):** Chrome gives its sound thread no usable timer. The game then decides the sound device has stalled and plays the music forward itself, on top of normal playback. Found by reading the code and checking Chrome's sound thread; the fix and its test are in progress.
+- **Movement too fast (open):** cause not known yet. The game clock and the walking speed are being measured against real time.
+- A frame recorder for normal play is on this branch: add `?perf=1` to the page address. With current builds it records how smoothly the page updates, not the game's own frame rate.
+
+### New findings (test browser)
+
+- 81% of the graphics calls in a recorded frame were redundant. Removing them left every pixel identical. Patches cut the calls from about 270,000 to 59,000 a frame. They are not in either build, because their picture check in the real game is not finished.
+- Copying the finished picture back costs about 24 ms a frame.
+
 ## 22 December 2026, round 2
 
 ### Status
