@@ -191,6 +191,16 @@ const files = new Map([
   ['/parity-harvester-power-grid.js', ['parity-harvester-power-grid.js', 'text/javascript']],
   ['/parity-resource-spawn-alerts.js', ['parity-resource-spawn-alerts.js', 'text/javascript']],
   ['/parity-ship-salvage-recycle.js', ['parity-ship-salvage-recycle.js', 'text/javascript']],
+  ['/parity-architect-harvester-deeds.js', ['parity-architect-harvester-deeds.js', 'text/javascript']],
+  ['/parity-bazaar-price-tracker.js', ['parity-bazaar-price-tracker.js', 'text/javascript']],
+  ['/parity-city-shuttleport-schedule.js', ['parity-city-shuttleport-schedule.js', 'text/javascript']],
+  ['/parity-combat-target-assist.js', ['parity-combat-target-assist.js', 'text/javascript']],
+  ['/parity-droid-crafting-bench.js', ['parity-droid-crafting-bench.js', 'text/javascript']],
+  ['/parity-entertainer-props-stage.js', ['parity-entertainer-props-stage.js', 'text/javascript']],
+  ['/parity-jedi-holocron-xp.js', ['parity-jedi-holocron-xp.js', 'text/javascript']],
+  ['/parity-space-chassis-paint.js', ['parity-space-chassis-paint.js', 'text/javascript']],
+  ['/parity-space-nebula-hazards.js', ['parity-space-nebula-hazards.js', 'text/javascript']],
+  ['/parity-weapon-experimentation-calc.js', ['parity-weapon-experimentation-calc.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
