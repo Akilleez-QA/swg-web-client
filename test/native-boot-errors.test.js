@@ -922,3 +922,17 @@ test('boot() refuses without the archive list (indices.json) and says so in a pl
   imported = globalThis.__swgRefusalImported === true;
   assert.equal(imported, false, 'the client module must not start');
 });
+
+test('MAC review 5: config.json 409 {error:"selection"} reaches the player as a sentence, not the bare word', async t => {
+  installBootEnv(t);
+  const { doc } = makeDom();
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/native/config.json') return Response.json({ error: 'selection' }, { status: 409 });
+    throw new Error('unexpected fetch: ' + url);
+  });
+  await assert.rejects(() => boot(doc), error => {
+    assert.notEqual(error.message, 'selection');
+    assert.match(error.message, /^The game folder could not be read, or it changed while the page was starting\. /);
+    return true;
+  });
+});

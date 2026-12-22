@@ -207,3 +207,36 @@ test('FILES-07/19: #files without SWGUSERFS.attach disables import controls with
   });
   assert.equal(els.get('files').open, false);
 });
+
+test('MAC review 6: the dialog closing during an import (a second Escape) waits for the whole import before the game starts', async (t) => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  let callMainAtClose = -1, writtenAtClose = -1;
+  const files = Array.from({ length: 3 }, (_, i) => ({
+    webkitRelativePath: `backup/profiles/char1/f${i}.txt`,
+    size: 1,
+    lastModified: 2000,
+    async arrayBuffer() { if (i === 1) await gate; return new Uint8Array([i]).buffer; },
+  }));
+  const run = runBoot(t, {
+    hash: '#files',
+    onFilesOpen: ({ els, done, calls }) => {
+      const input = els.get('profile-import-input');
+      input.files = files;
+      input.onchange();
+      els.get('profile-import-apply').onclick();
+      // Chromium closes a modal <dialog> on a second Escape even if cancel is prevented.
+      setTimeout(() => {
+        done();
+        callMainAtClose = calls.callMain;
+        writtenAtClose = calls.written.size;
+        setTimeout(release, 30);
+      }, 10);
+    },
+  });
+  const { calls } = await run;
+  assert.equal(callMainAtClose, 0, 'the game did not start while the import was running');
+  assert.ok(writtenAtClose < 3, 'the dialog closed mid-import');
+  assert.equal(calls.written.size, 3, 'every file of the import was written before the game started');
+  assert.equal(calls.callMain, 1);
+});

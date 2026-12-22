@@ -183,7 +183,7 @@ test('boot.mjs getJson enforces AbortSignal, status === 200, Content-Type, body 
   {
     const res = Response.json({ error: 12345 }, { status: 409 });
     mockFetch.mock.mockImplementation(async () => res);
-    await assert.rejects(() => boot(makeDom()), /^Error: 409$/);
+    await assert.rejects(() => boot(makeDom()), /^Error: The game folder could not be read/);  // config.json 409 becomes a sentence (MAC review 5)
   }
 });
 

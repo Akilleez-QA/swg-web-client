@@ -194,6 +194,15 @@ async function getJson(url, headers = {}, inspect, outerSignal = null) {
   }, FETCH_TIMEOUT_MS, outerSignal);
 }
 
+// MAC review 5: config.json answers 409 {error:'selection'} when the game folder or its files could
+// not be read; say so in a sentence instead of the bare code.
+function configError(error) {
+  const code = safeErrorText(error);
+  if (code === 'selection' || code === '409')
+    return Error('The game folder could not be read, or it changed while the page was starting. Check the folder in the web client, then reload the page.');
+  return error;
+}
+
 // Player-friendly diagnostics for known /native/archive/manifest pin errors (RC-2 / Blocker #4).
 // Unknown error strings pass through untouched for sanitization and contract tests.
 function manifestError(error, edition) {
@@ -1017,6 +1026,9 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
   let pendingPlan = null;
   let importAbort = null;
   let importing = false;
+  // MAC review 6: a running import always finishes before the game starts (Chromium closes a modal
+  // dialog on a second Escape even when cancel is prevented). It is never aborted half-way.
+  let importRun = null;
   let closed = false;
   if (hasUserFs) {
     const [{ planProfileImport, applyProfileImport }, { createUserFilesView }] = await Promise.all([
@@ -1053,8 +1065,12 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
         `${pendingPlan.skipped.length} skipped, ${pendingPlan.rejected.length} rejected.`;
       importBtn.disabled = pendingPlan.toImport.length === 0;
     };
-    importBtn.onclick = async () => {
-      if (closed || !pendingPlan || importing) return;
+    importBtn.onclick = () => {
+      if (closed || !pendingPlan || importing) return importRun ?? undefined;
+      importRun = runImport();
+      return importRun;
+    };
+    const runImport = async () => {
       importing = true;
       importBtn.disabled = true;
       fileInput.disabled = true;
@@ -1101,18 +1117,23 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
       const onCancel = event => {
         if (importing) event?.preventDefault?.();
       };
+      const afterImport = fn => {
+        if (!importing || !importRun) return fn();
+        note.textContent = 'Finishing the profile import before the game starts…';
+        importRun.then(fn, fn);
+      };
       const onClose = () => {
         if (settled || panel.open) return;
         settled = true;
         cleanup();
-        resolve();
+        afterImport(resolve);
       };
       const onAbort = () => {
         if (settled) return;
         settled = true;
         cleanup();
         try { panel.close?.(''); } catch {}
-        reject(outerSignal?.reason ?? Error('Native boot was superseded.'));
+        afterImport(() => reject(outerSignal?.reason ?? Error('Native boot was superseded.')));
       };
       if (outerSignal?.aborted) {
         cleanup();
@@ -1137,8 +1158,8 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
       }
     });
   } finally {
+    if (importRun) await importRun.catch(() => {});
     closed = true;
-    importAbort?.abort?.();
     doneBtn.disabled = false;
     fileInput.onchange = importBtn.onclick = doneBtn.onclick = null;
     view?.destroy();
@@ -1517,7 +1538,8 @@ export async function boot(doc = document) {
     if (isCurrent()) setNativeStatus(status, text + notice, state);
   };
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated.');
-  const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json', {}, undefined, bootSignal));
+  const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json', {}, undefined, bootSignal)
+    .catch(error => { throw configError(error); }));
   assertCurrent();
   if (!config?.ready) throw Error('Choose a game folder in the web client first.');
   checkLaunch(config);
@@ -1533,7 +1555,8 @@ export async function boot(doc = document) {
   }
   async function confirmSelection() {
     assertCurrent();
-    const latest = await getJson(BASE + 'config.json', { 'X-SWG-Boot': config.bootId }, undefined, bootSignal);
+    const latest = await getJson(BASE + 'config.json', { 'X-SWG-Boot': config.bootId }, undefined, bootSignal)
+      .catch(error => { throw configError(error); });
     assertCurrent();
     if (!sameLaunch(config, latest))
       throw Error('The game selection changed. Reload the page.');
