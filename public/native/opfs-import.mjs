@@ -4,11 +4,15 @@ const RANGE = 524288;
 const WORKER = 'native-archive-import';
 const HEX = /^[0-9a-f]{64}$/;
 
+const own = (obj, key) => (Object.hasOwn(obj, key) ? obj[key] : undefined);
+
 function eligible(files) {
   if (!Array.isArray(files) || files.length > 512) throw Error('Bad archive list');
   const rows = [], sizes = new Map(), ids = new Set(), names = new Set();
-  for (const [index, file] of files.entries()) {
-    const { id, name, bytes, sha256 } = file ?? {};
+  for (let index = 0; index < files.length; index++) {
+    const file = own(files, index);
+    if (!file || typeof file !== 'object') throw Error('Bad archive record');
+    const id = own(file, 'id'), name = own(file, 'name'), bytes = own(file, 'bytes'), sha256 = own(file, 'sha256');
     if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id) ||
         typeof name !== 'string' || !/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre|toc)$/.test(name) || name.includes('..') ||
         !Number.isInteger(bytes) || bytes < 36 || bytes > 2147483647 || ids.has(id) || names.has(name))
@@ -109,10 +113,21 @@ async function copyOne(dir, storage, request, row, report) {
   }
 
   const checkRoom = async remaining => {
-    if (!remaining || !storage.estimate) return;
-    const { quota, usage } = await storage.estimate();
-    if (Number.isFinite(quota) && Number.isFinite(usage) && quota - usage < remaining)
-      throw noSpace();
+    if (!remaining || typeof storage.estimate !== 'function') return;
+    const est = await storage.estimate();
+    if (!est || typeof est !== 'object') return;
+    const { quota, usage } = est;
+    if (typeof quota === 'bigint') {
+      const used = typeof usage === 'bigint' ? (usage > 0n ? usage : 0n)
+        : (Number.isFinite(usage) && usage > 0 ? BigInt(Math.ceil(usage)) : 0n);
+      if (quota - used < BigInt(remaining)) throw noSpace();
+      return;
+    }
+    if (quota === -Infinity) throw noSpace();
+    if (Number.isFinite(quota)) {
+      const used = Number.isFinite(usage) && usage > 0 ? usage : 0;
+      if (quota - used < remaining) throw noSpace();
+    }
   };
   let part;
   try { part = await dir.getFileHandle(key + '.part'); }
@@ -211,8 +226,8 @@ function importInWorker(rows, signal, progress, WorkerClass, fit) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      signal?.removeEventListener('abort', fail);
-      worker.terminate();
+      try { signal?.removeEventListener('abort', fail); } catch {}
+      try { worker.terminate(); } catch {}
       if (ok) resolve(ok);
       else reject(Error('Archive copy interrupted'));
     };
