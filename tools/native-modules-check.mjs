@@ -4,7 +4,7 @@
 // import/global restrictions, dynamic ESM import health, and optional
 // validateGraphV3() / validateGraphV4() self-verification.
 import { createHash } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -195,7 +195,7 @@ export function stripComments(source) {
     if (ch === '/' && next === '/') {
       out += '  ';
       i += 2;
-      while (i < len && source[i] !== '\n') {
+      while (i < len && source[i] !== '\n' && source[i] !== '\r' && source[i] !== '\u2028' && source[i] !== '\u2029') {
         out += ' ';
         i++;
       }
@@ -210,7 +210,8 @@ export function stripComments(source) {
           i += 2;
           break;
         }
-        out += source[i] === '\n' ? '\n' : ' ';
+        const c = source[i];
+        out += (c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029') ? c : ' ';
         i++;
       }
       continue;
@@ -269,7 +270,7 @@ function stripSource(source) {
   const recordCode = (str, trackDelimiters = true) => {
     for (let k = 0; k < str.length; k += 1) {
       const c = str[k];
-      if (c === ' ' || c === '\t' || c === '\r' || c === '\n') {
+      if (c === ' ' || c === '\t' || c === '\r' || c === '\n' || c === '\u2028' || c === '\u2029') {
         inWord = false;
         adjOp = '';
         adjEq = false;
@@ -348,7 +349,7 @@ function stripSource(source) {
   );
   const push = (str, isCode, trackDelimiters = true) => {
     withoutComments.push(str);
-    codeOnly.push(isCode ? str : str.replace(/[^\r\n]/g, ' '));
+    codeOnly.push(isCode ? str : str.replace(/[^\r\n\u2028\u2029]/g, ' '));
     if (isCode) recordCode(str, trackDelimiters);
     else {
       lastSig = '"';
@@ -363,7 +364,7 @@ function stripSource(source) {
     }
   };
   const pushComment = str => {
-    const blank = str.replace(/[^\r\n]/g, ' ');
+    const blank = str.replace(/[^\r\n\u2028\u2029]/g, ' ');
     withoutComments.push(blank);
     codeOnly.push(blank);
     inWord = false;
@@ -415,7 +416,7 @@ function stripSource(source) {
     if (ch === '/' && next === '/') {
       const start = i;
       i += 2;
-      while (i < n && source[i] !== '\n' && source[i] !== '\r') i += 1;
+      while (i < n && source[i] !== '\n' && source[i] !== '\r' && source[i] !== '\u2028' && source[i] !== '\u2029') i += 1;
       pushComment(source.slice(start, i));
       continue;
     }
@@ -433,8 +434,8 @@ function stripSource(source) {
       const start = i;
       i += 1;
       let inClass = false;
-      while (i < n && source[i] !== '\n' && source[i] !== '\r') {
-        if (source[i] === '\\' && i + 1 < n && source[i + 1] !== '\n' && source[i + 1] !== '\r') {
+      while (i < n && source[i] !== '\n' && source[i] !== '\r' && source[i] !== '\u2028' && source[i] !== '\u2029') {
+        if (source[i] === '\\' && i + 1 < n && source[i + 1] !== '\n' && source[i + 1] !== '\r' && source[i + 1] !== '\u2028' && source[i + 1] !== '\u2029') {
           i += 2;
           continue;
         }
@@ -583,22 +584,52 @@ const NODE_ONLY_RULES = [
   { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*(?:\?\.)?\s*\[\s*['"`](?:process|Buffer|require|module|exports|__dirname|__filename|global)['"`]\s*\]/g, scan: 'withoutComments' },
 ];
 
-export function scanNodeOnlyUsage(source) {
-  const { withoutComments, codeOnly } = stripSource(source);
-  const findings = [];
-  const commentFreeLines = withoutComments.split('\n');
-  const codeLines = codeOnly.split('\n');
-  for (let idx = 0; idx < codeLines.length; idx++) {
-    for (const { rule, regex, scan } of NODE_ONLY_RULES) {
-      const line = scan === 'withoutComments' ? commentFreeLines[idx] : codeLines[idx];
-      regex.lastIndex = 0;
-      let m;
-      while ((m = regex.exec(line)) !== null) {
-        findings.push({ rule, line: idx + 1, match: m[0] });
-      }
+function buildLineStarts(text) {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\r') {
+      if (text[i + 1] === '\n') i++;
+      starts.push(i + 1);
+    } else if (c === '\n' || c === '\u2028' || c === '\u2029') {
+      starts.push(i + 1);
     }
   }
-  return findings;
+  return starts;
+}
+
+function lineOfIndex(lineStarts, index) {
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (lineStarts[mid] <= index) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo + 1;
+}
+
+export function scanNodeOnlyUsage(source) {
+  const { withoutComments, codeOnly } = stripSource(source);
+  const lineStarts = buildLineStarts(codeOnly);
+  const rawFindings = [];
+  for (let ruleOrder = 0; ruleOrder < NODE_ONLY_RULES.length; ruleOrder++) {
+    const { rule, regex, scan } = NODE_ONLY_RULES[ruleOrder];
+    const target = scan === 'withoutComments' ? withoutComments : codeOnly;
+    regex.lastIndex = 0;
+    let m;
+    while ((m = regex.exec(target)) !== null) {
+      rawFindings.push({
+        rule,
+        line: lineOfIndex(lineStarts, m.index),
+        match: m[0],
+        index: m.index,
+        ruleOrder,
+      });
+    }
+  }
+  rawFindings.sort((a, b) => a.line - b.line || a.ruleOrder - b.ruleOrder || a.index - b.index);
+  return rawFindings.map(({ rule, line, match }) => ({ rule, line, match }));
 }
 
 function sha256Hex(buffer) {
@@ -618,27 +649,91 @@ export async function auditNativeModules(options = {}) {
     throw new Error('Invalid root directory');
   }
   const resolvedRoot = resolve(root);
-  const nativeDir = join(resolvedRoot, NATIVE_DIR_REL);
-  const ownMapPath = join(resolvedRoot, OWN_MAP_REL);
   const topErrors = [];
   const topWarnings = [];
 
-  if (!existsSync(ownMapPath)) {
+  let realRoot;
+  try {
+    if (!statSync(resolvedRoot).isDirectory()) {
+      throw new Error(`Missing ${OWN_MAP_REL}`);
+    }
+    realRoot = realpathSync(resolvedRoot);
+  } catch {
     throw new Error(`Missing ${OWN_MAP_REL}`);
   }
-  if (!existsSync(nativeDir) || !statSync(nativeDir).isDirectory()) {
-    throw new Error(`Missing ${NATIVE_DIR_REL}/ directory`);
+
+  const libDir = join(realRoot, 'lib');
+  const publicDir = join(realRoot, 'public');
+  const nativeDir = join(realRoot, NATIVE_DIR_REL);
+  const ownMapPath = join(realRoot, OWN_MAP_REL);
+
+  const sanitizeErr = err => redactSecrets(
+    safeText(err instanceof Error ? err.message : err)
+      .split(realRoot).join('.')
+      .split(resolvedRoot).join('.'),
+  );
+
+  const assertSafeDir = (dirPath, label, missingMsg) => {
+    let lst;
+    try {
+      lst = lstatSync(dirPath);
+    } catch {
+      throw new Error(missingMsg);
+    }
+    if (lst.isSymbolicLink()) {
+      let escapes = true;
+      try {
+        escapes = escapesBase(realRoot, realpathSync(dirPath));
+      } catch {
+        escapes = true;
+      }
+      throw new Error(escapes ? `${label} escapes repository root` : `${label} must not be a symlink`);
+    }
+    if (!lst.isDirectory()) {
+      throw new Error(missingMsg);
+    }
+    let realPath;
+    try {
+      realPath = realpathSync(dirPath);
+    } catch {
+      throw new Error(missingMsg);
+    }
+    if (escapesBase(realRoot, realPath)) {
+      throw new Error(`${label} escapes repository root`);
+    }
+    return realPath;
+  };
+
+  assertSafeDir(libDir, 'lib/', `Missing ${OWN_MAP_REL}`);
+  let ownLstat;
+  try {
+    ownLstat = lstatSync(ownMapPath);
+  } catch {
+    throw new Error(`Missing ${OWN_MAP_REL}`);
   }
-  const realRoot = realpathSync(resolvedRoot);
+  if (ownLstat.isSymbolicLink()) {
+    let escapes = true;
+    try {
+      escapes = escapesBase(realRoot, realpathSync(ownMapPath));
+    } catch {
+      escapes = true;
+    }
+    throw new Error(escapes ? `${OWN_MAP_REL} escapes repository root` : `${OWN_MAP_REL} must not be a symlink`);
+  }
   if (escapesBase(realRoot, realpathSync(ownMapPath))) {
     throw new Error(`${OWN_MAP_REL} escapes repository root`);
   }
 
+  assertSafeDir(publicDir, 'public/', `Missing ${NATIVE_DIR_REL}/ directory`);
+  const realNativeDir = assertSafeDir(nativeDir, `${NATIVE_DIR_REL}/`, `Missing ${NATIVE_DIR_REL}/ directory`);
+
   const ownSource = UTF8_FATAL.decode(readRegularBuffer(ownMapPath));
   const ownMap = parseOwnMap(ownSource);
 
-  const files = readdirSync(nativeDir, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith('.mjs'))
+  const dirEntries = readdirSync(realNativeDir, { withFileTypes: true })
+    .filter(entry => entry.name.endsWith('.mjs') && (entry.isFile() || entry.isSymbolicLink()));
+  const entryMap = new Map(dirEntries.map(entry => [entry.name, entry]));
+  const files = dirEntries
     .map(entry => entry.name)
     .sort(compareStrings);
 
@@ -664,22 +759,78 @@ export async function auditNativeModules(options = {}) {
 
   const modules = [];
   for (const file of files) {
-    const fullPath = join(nativeDir, file);
+    const fullPath = join(realNativeDir, file);
     const relPath = `${NATIVE_DIR_REL}/${file}`;
     const ownTarget = `native/${file}`;
+    const matches = ownMap.byTarget.get(ownTarget) ?? [];
+    const primary = matches[0] ?? null;
+    const registered = primary !== null;
     const errors = [];
     const warnings = [];
+
+    const dirEntry = entryMap.get(file);
+    let modLstat = null;
+    let realModPath = null;
+    try {
+      modLstat = lstatSync(fullPath);
+    } catch (err) {
+      errors.push(`Unreadable module: ${sanitizeErr(err)}`);
+    }
+    if (modLstat !== null && (dirEntry?.isSymbolicLink() || modLstat.isSymbolicLink())) {
+      let escapes = false;
+      try {
+        escapes = escapesBase(realRoot, realpathSync(fullPath));
+      } catch {
+        escapes = false;
+      }
+      errors.push(
+        escapes
+          ? `Symlinked module escapes repository root: ${relPath}`
+          : `Symlinked module not permitted: ${relPath}`,
+      );
+    } else if (modLstat !== null) {
+      try {
+        realModPath = realpathSync(fullPath);
+      } catch (err) {
+        errors.push(`Unreadable module: ${sanitizeErr(err)}`);
+      }
+      if (realModPath !== null && escapesBase(realRoot, realModPath)) {
+        errors.push(`Module escapes repository root: ${relPath}`);
+      }
+    }
+    if (errors.length > 0) {
+      modules.push({
+        file,
+        path: relPath,
+        route: primary?.route ?? null,
+        mimeType: primary?.mimeType ?? null,
+        registered,
+        bytes: 0,
+        sha256: sha256Hex(Buffer.alloc(0)),
+        nodeOnlyFindings: [],
+        imported: false,
+        importError: null,
+        exportCount: 0,
+        exports: [],
+        graphValidation: null,
+        errors,
+        warnings,
+        ok: false,
+      });
+      continue;
+    }
+
     let raw;
     try {
       raw = readRegularBuffer(fullPath);
     } catch (err) {
-      errors.push(`Unreadable module: ${redactSecrets(safeText(err instanceof Error ? err.message : err).split(realRoot).join('.').split(resolvedRoot).join('.'))}`);
+      errors.push(`Unreadable module: ${sanitizeErr(err)}`);
       modules.push({
         file,
         path: relPath,
-        route: null,
-        mimeType: null,
-        registered: false,
+        route: primary?.route ?? null,
+        mimeType: primary?.mimeType ?? null,
+        registered,
         bytes: 0,
         sha256: sha256Hex(Buffer.alloc(0)),
         nodeOnlyFindings: [],
@@ -706,9 +857,6 @@ export async function auditNativeModules(options = {}) {
     const bytes = raw.byteLength;
     const sha256 = sha256Hex(raw);
 
-    const matches = ownMap.byTarget.get(ownTarget) ?? [];
-    const primary = matches[0] ?? null;
-    const registered = primary !== null;
     if (!registered) {
       errors.push(`Unregistered in ${OWN_MAP_REL} OWN map (expected target "${ownTarget}")`);
     } else if (primary.mimeType !== 'text/javascript') {
@@ -729,41 +877,64 @@ export async function auditNativeModules(options = {}) {
       }
     }
 
+    const canImport = validUtf8 && registered && nodeOnlyFindings.length === 0;
     let imported = false;
     let importError = null;
     let exportsList = [];
     let graphValidation = null;
-    try {
-      const mod = await import(pathToFileURL(fullPath).href);
-      imported = true;
-      exportsList = Object.keys(mod).sort(compareStrings);
-      for (const name of ['validateGraphV3', 'validateGraphV4']) {
-        if (typeof mod[name] !== 'function') continue;
-        const result = mod[name]();
-        const gvErrors = Array.isArray(result?.errors) ? result.errors : [];
-        const gvWarnings = Array.isArray(result?.warnings) ? result.warnings : [];
-        const gvOk = result?.ok === true && gvErrors.length === 0;
-        const entry = {
-          validator: name,
-          ok: gvOk,
-          errors: gvErrors,
-          warnings: gvWarnings,
-          topologicalOrderCount: Array.isArray(result?.topologicalOrder) ? result.topologicalOrder.length : null,
-          stats: result?.stats ?? null,
-        };
-        if (graphValidation === null || (!gvOk && graphValidation.ok)) {
-          graphValidation = entry;
+    if (canImport) {
+      try {
+        const preImportStat = lstatSync(fullPath);
+        const preImportReal = realpathSync(fullPath);
+        if (
+          preImportStat.isSymbolicLink() ||
+          !preImportStat.isFile() ||
+          preImportReal !== realModPath ||
+          escapesBase(realRoot, preImportReal)
+        ) {
+          throw new Error(`Module changed or escapes repository root: ${relPath}`);
         }
-        if (!gvOk) {
-          errors.push(`${name}() failed (${gvErrors.length} error(s))`);
+        const mod = await import(pathToFileURL(preImportReal).href);
+        imported = true;
+        exportsList = Object.keys(mod).sort(compareStrings);
+        for (const name of ['validateGraphV3', 'validateGraphV4']) {
+          if (typeof mod[name] !== 'function') continue;
+          const result = mod[name]();
+          const hasValidErrors = Array.isArray(result?.errors);
+          const hasValidWarnings = Array.isArray(result?.warnings);
+          const gvErrors = hasValidErrors ? result.errors : [];
+          const gvWarnings = hasValidWarnings ? result.warnings : [];
+          const gvOk = result?.ok === true && hasValidErrors && hasValidWarnings && gvErrors.length === 0;
+          const entry = {
+            validator: name,
+            ok: gvOk,
+            errors: gvErrors,
+            warnings: gvWarnings,
+            topologicalOrderCount: Array.isArray(result?.topologicalOrder) ? result.topologicalOrder.length : null,
+            stats: result?.stats ?? null,
+          };
+          if (graphValidation === null || (!gvOk && graphValidation.ok)) {
+            graphValidation = entry;
+          }
+          if (!gvOk) {
+            if (!hasValidErrors || !hasValidWarnings) {
+              const badFields = [
+                !hasValidErrors ? 'errors' : null,
+                !hasValidWarnings ? 'warnings' : null,
+              ].filter(Boolean).join(', ');
+              errors.push(`${name}() returned non-array ${badFields}`);
+            } else {
+              errors.push(`${name}() failed (${gvErrors.length} error(s))`);
+            }
+          }
+          for (const w of gvWarnings) {
+            warnings.push(`${name} warning: ${redactSecrets(safeFormatIssue(w))}`);
+          }
         }
-        for (const w of gvWarnings) {
-          warnings.push(`${name} warning: ${redactSecrets(safeFormatIssue(w))}`);
-        }
+      } catch (err) {
+        importError = sanitizeErr(err);
+        errors.push(`Dynamic import failed: ${importError}`);
       }
-    } catch (err) {
-      importError = redactSecrets(safeText(err instanceof Error ? err.message : err).split(realRoot).join('.').split(resolvedRoot).join('.'));
-      errors.push(`Dynamic import failed: ${importError}`);
     }
 
     modules.push({
@@ -890,7 +1061,13 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   return report.ok ? 0 : 1;
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = import.meta.main ?? (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
 if (isMain) {
   main().then(
     code => {

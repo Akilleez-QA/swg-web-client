@@ -3,7 +3,7 @@
 // repository counts, doc link integrity, native/platform <-> native/replacement
 // mirror pairs, and lib/native-app.js OWN routes.
 import { createHash } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -112,7 +112,7 @@ export function parseArgs(argv) {
     }
     if (raw === '--root' || raw.startsWith('--root=')) {
       const value = raw === '--root' ? argv[++i] : raw.slice('--root='.length);
-      if (!value || (raw === '--root' && value.startsWith('-')) || value.includes('\0')) {
+      if (!value || !value.trim() || (raw === '--root' && value.startsWith('-')) || value.includes('\0')) {
         throw new UsageError('Missing value for --root');
       }
       out.root = resolve(value);
@@ -138,6 +138,53 @@ function listFilesBySuffix(rootDir, relDir, suffix) {
   return { present: true, count: files.length, files };
 }
 
+// Linear-time CommonMark-style backtick-run scanner for inline code spans.
+function stripInlineCode(line) {
+  if (!line.includes('`')) return line;
+  const len = line.length;
+  const runs = [];
+  const byLen = new Map();
+  let i = 0;
+  while (i < len) {
+    if (line.charCodeAt(i) !== 96) {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < len && line.charCodeAt(i) === 96) i += 1;
+    const runLen = i - start;
+    const idx = runs.length;
+    runs.push({ start, end: i, len: runLen });
+    let list = byLen.get(runLen);
+    if (!list) {
+      list = [];
+      byLen.set(runLen, list);
+    }
+    list.push(idx);
+  }
+  const ptrByLen = new Map();
+  let out = '';
+  let pos = 0;
+  let r = 0;
+  while (r < runs.length) {
+    const open = runs[r];
+    const list = byLen.get(open.len);
+    let p = ptrByLen.get(open.len) ?? 0;
+    while (p < list.length && list[p] <= r) p += 1;
+    ptrByLen.set(open.len, p);
+    if (p < list.length) {
+      const close = runs[list[p]];
+      out += line.slice(pos, open.start);
+      pos = close.end;
+      r = list[p] + 1;
+      continue;
+    }
+    r += 1;
+  }
+  if (pos === 0) return line;
+  return out + line.slice(pos);
+}
+
 function stripCodePreservingLines(text) {
   const lines = text.split(/\r?\n/);
   let fence = null;
@@ -149,7 +196,7 @@ function stripCodePreservingLines(text) {
         fence = fenceMatch[1];
         return '';
       }
-      return line.replace(/(`+)[^\n]*?\1/g, '');
+      return stripInlineCode(line);
     }
     if (
       fenceMatch &&
@@ -171,6 +218,14 @@ function parseLinkTarget(raw) {
     return closeIdx === -1 ? trimmed : trimmed.slice(1, closeIdx).trim();
   }
   return trimmed.split(/\s+/, 1)[0];
+}
+
+function tryRealpath(targetPath) {
+  try {
+    return realpathSync(targetPath);
+  } catch {
+    return null;
+  }
 }
 
 function escapesBase(baseDir, targetPath) {
@@ -273,50 +328,70 @@ function extractInlineLinks(line) {
 
 export function scanDocs(rootDir) {
   const docsDir = join(rootDir, 'docs');
-  const listing = listFilesBySuffix(rootDir, 'docs', '.md');
-  if (!listing.present) {
-    return {
-      present: false,
-      count: 0,
-      files: [],
-      linksChecked: 0,
-      brokenLinkCount: 0,
-      brokenLinks: [],
-    };
+  const emptyDocs = {
+    present: false,
+    count: 0,
+    files: [],
+    linksChecked: 0,
+    brokenLinkCount: 0,
+    brokenLinks: [],
+    symlinkCount: 0,
+    symlinks: [],
+  };
+  let docsLstat;
+  try {
+    docsLstat = lstatSync(docsDir);
+  } catch {
+    return emptyDocs;
+  }
+  if (!docsLstat.isSymbolicLink() && !docsLstat.isDirectory()) {
+    return emptyDocs;
   }
 
-  let realRoot = rootDir;
-  try {
-    realRoot = realpathSync(rootDir);
-  } catch {
-    realRoot = rootDir;
-  }
-  try {
-    if (escapesBase(realRoot, realpathSync(docsDir))) {
-      return {
-        present: false,
-        count: 0,
-        files: [],
-        linksChecked: 0,
-        brokenLinkCount: 1,
-        brokenLinks: [{ file: 'docs', line: 1, target: 'docs', reason: 'escapes-repo-root' }],
-      };
-    }
-  } catch {
+  const realRoot = tryRealpath(rootDir);
+  if (realRoot === null) {
     return {
-      present: false,
-      count: 0,
-      files: [],
-      linksChecked: 0,
+      ...emptyDocs,
       brokenLinkCount: 1,
       brokenLinks: [{ file: 'docs', line: 1, target: 'docs', reason: 'missing-target' }],
     };
   }
+  const realDocsDir = tryRealpath(docsDir);
+  if (realDocsDir === null) {
+    return {
+      ...emptyDocs,
+      brokenLinkCount: 1,
+      brokenLinks: [{ file: 'docs', line: 1, target: 'docs', reason: 'missing-target' }],
+    };
+  }
+  if (escapesBase(realRoot, realDocsDir)) {
+    return {
+      ...emptyDocs,
+      brokenLinkCount: 1,
+      brokenLinks: [{ file: 'docs', line: 1, target: 'docs', reason: 'escapes-repo-root' }],
+    };
+  }
+  if (!isDirectory(docsDir)) {
+    return emptyDocs;
+  }
+
+  const files = [];
+  const symlinks = [];
+  for (const entry of readdirSync(docsDir, { withFileTypes: true })) {
+    if (!entry.name.endsWith('.md')) continue;
+    if (entry.isSymbolicLink()) {
+      symlinks.push(`docs/${entry.name}`);
+    } else if (entry.isFile()) {
+      files.push(entry.name);
+    }
+  }
+  files.sort(compareAscii);
+  symlinks.sort(compareAscii);
 
   let linksChecked = 0;
   const brokenLinks = [];
 
-  for (const name of listing.files) {
+  for (const name of files) {
     const absPath = join(docsDir, name);
     let raw;
     try {
@@ -434,24 +509,29 @@ export function scanDocs(rootDir) {
 
   return {
     present: true,
-    count: listing.count,
-    files: listing.files,
+    count: files.length,
+    files,
     linksChecked,
     brokenLinkCount: brokenLinks.length,
     brokenLinks,
+    symlinkCount: symlinks.length,
+    symlinks,
   };
 }
 
-function walkFilesRelative(baseDir, curDir = baseDir, out = []) {
+function walkFilesRelative(baseDir, curDir = baseDir, out = [], symlinks = []) {
   for (const entry of readdirSync(curDir, { withFileTypes: true })) {
     const full = join(curDir, entry.name);
-    if (entry.isDirectory()) {
-      walkFilesRelative(baseDir, full, out);
+    const rel = relative(baseDir, full).split(sep).join('/');
+    if (entry.isSymbolicLink()) {
+      symlinks.push(rel);
+    } else if (entry.isDirectory()) {
+      walkFilesRelative(baseDir, full, out, symlinks);
     } else if (entry.isFile()) {
-      out.push(relative(baseDir, full).split(sep).join('/'));
+      out.push(rel);
     }
   }
-  return out;
+  return { files: out, symlinks };
 }
 
 function isCommentOnlyDiff(platBuf, replBuf) {
@@ -468,7 +548,8 @@ function isCommentOnlyDiff(platBuf, replBuf) {
   if (platLines.length !== replLines.length) return false;
   for (let i = 0; i < platLines.length; i += 1) {
     if (platLines[i] === replLines[i]) continue;
-    const bothCommentOnly = /^\s*\/\//.test(platLines[i]) && /^\s*\/\//.test(replLines[i]);
+    const isSingleLineComment = (line) => /^\s*\/\//.test(line) && !/\\\s*$/.test(line);
+    const bothCommentOnly = isSingleLineComment(platLines[i]) && isSingleLineComment(replLines[i]);
     if (!bothCommentOnly) return false;
   }
   return true;
@@ -479,66 +560,48 @@ export function scanMirrorPairs(rootDir) {
   const replDir = join(rootDir, 'native/replacement');
   const platformPresent = isDirectory(platDir);
   const replacementPresent = isDirectory(replDir);
+  const emptyMirror = {
+    present: false,
+    platformPresent,
+    replacementPresent,
+    count: 0,
+    identicalCount: 0,
+    commentOnlyCount: 0,
+    driftedCount: 0,
+    missingPlatformCount: 0,
+    symlinkCount: 0,
+    valid: false,
+    pairs: [],
+    drifted: [],
+    missingPlatform: [],
+    symlinks: [],
+  };
 
   if (!platformPresent || !replacementPresent) {
-    return {
-      present: false,
-      platformPresent,
-      replacementPresent,
-      count: 0,
-      identicalCount: 0,
-      commentOnlyCount: 0,
-      driftedCount: 0,
-      missingPlatformCount: 0,
-      valid: false,
-      pairs: [],
-      drifted: [],
-      missingPlatform: [],
-    };
+    return emptyMirror;
   }
 
-  let realRoot = rootDir;
-  try {
-    realRoot = realpathSync(rootDir);
-  } catch {
-    realRoot = rootDir;
-  }
-  try {
-    if (escapesBase(realRoot, realpathSync(platDir)) || escapesBase(realRoot, realpathSync(replDir))) {
-      return {
-        present: false,
-        platformPresent,
-        replacementPresent,
-        count: 0,
-        identicalCount: 0,
-        commentOnlyCount: 0,
-        driftedCount: 0,
-        missingPlatformCount: 0,
-        valid: false,
-        pairs: [],
-        drifted: [],
-        missingPlatform: [],
-      };
-    }
-  } catch {
-    return {
-      present: false,
-      platformPresent,
-      replacementPresent,
-      count: 0,
-      identicalCount: 0,
-      commentOnlyCount: 0,
-      driftedCount: 0,
-      missingPlatformCount: 0,
-      valid: false,
-      pairs: [],
-      drifted: [],
-      missingPlatform: [],
-    };
+  const realRoot = tryRealpath(rootDir);
+  const realPlatDir = tryRealpath(platDir);
+  const realReplDir = tryRealpath(replDir);
+  if (
+    realRoot === null ||
+    realPlatDir === null ||
+    realReplDir === null ||
+    escapesBase(realRoot, realPlatDir) ||
+    escapesBase(realRoot, realReplDir)
+  ) {
+    return emptyMirror;
   }
 
-  const platSet = new Set(walkFilesRelative(platDir));
-  const replFiles = walkFilesRelative(replDir).sort(compareAscii);
+  const platWalk = walkFilesRelative(platDir);
+  const replWalk = walkFilesRelative(replDir);
+  const platSet = new Set(platWalk.files);
+  const replFiles = replWalk.files.sort(compareAscii);
+  const symlinks = [
+    ...platWalk.symlinks.map((rel) => `native/platform/${rel}`),
+    ...replWalk.symlinks.map((rel) => `native/replacement/${rel}`),
+  ].sort(compareAscii);
 
   const candidates = [];
   const missingPlatform = [];
@@ -602,7 +665,7 @@ export function scanMirrorPairs(rootDir) {
     });
   }
 
-  const valid = pairs.length > 0 && drifted.length === 0 && missingPlatform.length === 0;
+  const valid = pairs.length > 0 && drifted.length === 0 && missingPlatform.length === 0 && symlinks.length === 0;
 
   return {
     present: true,
@@ -613,10 +676,12 @@ export function scanMirrorPairs(rootDir) {
     commentOnlyCount,
     driftedCount: drifted.length,
     missingPlatformCount: missingPlatform.length,
+    symlinkCount: symlinks.length,
     valid,
     pairs,
     drifted,
     missingPlatform,
+    symlinks,
   };
 }
 
@@ -709,22 +774,9 @@ export function scanOwnRoutes(rootDir) {
       missingTargets: [],
     };
   }
-  let realRoot = rootDir;
-  try {
-    realRoot = realpathSync(rootDir);
-  } catch {
-    realRoot = rootDir;
-  }
-  try {
-    if (escapesBase(realRoot, realpathSync(fileAbs))) {
-      return {
-        present: false,
-        count: 0,
-        routes: [],
-        missingTargets: [],
-      };
-    }
-  } catch {
+  const realRoot = tryRealpath(rootDir);
+  const realFileAbs = tryRealpath(fileAbs);
+  if (realRoot === null || realFileAbs === null || escapesBase(realRoot, realFileAbs)) {
     return {
       present: false,
       count: 0,
@@ -735,20 +787,34 @@ export function scanOwnRoutes(rootDir) {
   const text = UTF8_FATAL.decode(readRegularBuffer(fileAbs));
   const parsed = parseOwnRoutes(text);
   const publicDir = resolve(rootDir, 'public');
-  let realPublicDir = publicDir;
+  let realPublicDir = null;
+  let publicOk = false;
   try {
-    realPublicDir = realpathSync(publicDir);
+    const pubSt = lstatSync(publicDir);
+    if (!pubSt.isSymbolicLink() && pubSt.isDirectory()) {
+      const candidate = tryRealpath(publicDir);
+      if (candidate !== null && !escapesBase(realRoot, candidate)) {
+        realPublicDir = candidate;
+        publicOk = true;
+      }
+    }
   } catch {
-    realPublicDir = publicDir;
+    publicOk = false;
   }
   const routes = parsed.entries.map((entry) => {
-    const resolvedTarget = resolve(publicDir, entry.target);
     let exists = false;
-    if (!escapesBase(publicDir, resolvedTarget) && existsSync(resolvedTarget)) {
-      try {
-        exists = !escapesBase(realPublicDir, realpathSync(resolvedTarget));
-      } catch {
-        exists = false;
+    if (publicOk && realPublicDir !== null) {
+      const resolvedTarget = resolve(publicDir, entry.target);
+      if (!escapesBase(publicDir, resolvedTarget)) {
+        try {
+          const st = lstatSync(resolvedTarget);
+          if (!st.isSymbolicLink() && st.isFile()) {
+            const realTarget = tryRealpath(resolvedTarget);
+            exists = realTarget !== null && !escapesBase(realPublicDir, realTarget);
+          }
+        } catch {
+          exists = false;
+        }
       }
     }
     return { ...entry, exists };
@@ -776,7 +842,7 @@ export function summarizeRepo(rootDir = DEFAULT_ROOT) {
   const ownRoutes = scanOwnRoutes(resolvedRoot);
 
   const ownOk = ownRoutes.present && ownRoutes.count > 0 && ownRoutes.missingTargets.length === 0;
-  const checkOk = docs.present && docs.brokenLinkCount === 0 && mirrorPairs.valid && ownOk;
+  const checkOk = docs.present && docs.brokenLinkCount === 0 && (docs.symlinkCount ?? 0) === 0 && mirrorPairs.valid && ownOk;
 
   return {
     schemaVersion: 1,
@@ -826,7 +892,7 @@ export function formatMarkdownSummary(summary) {
     `| \`public/native/*.mjs\` modules | ${c.publicNativeModules} | ${summary.publicNativeModules.present ? 'ok' : 'missing'} |`,
     `| \`test/*.test.js\` suites | ${c.testSuites} | ${summary.tests.present ? 'ok' : 'missing'} |`,
     `| \`docs/*.md\` documents | ${c.docs} | ${summary.docs.present ? 'ok' : 'missing'} |`,
-    `| \`docs/*.md\` broken links | ${c.brokenDocLinks} | ${summary.docs.present && c.brokenDocLinks === 0 ? 'ok' : 'fail'} |`,
+    `| \`docs/*.md\` broken links | ${c.brokenDocLinks} | ${summary.docs.present && c.brokenDocLinks === 0 && (summary.docs.symlinkCount ?? 0) === 0 ? 'ok' : 'fail'} |`,
     `| \`tools/*.mjs\` scripts | ${c.tools} | ${summary.tools.present ? 'ok' : 'missing'} |`,
     `| \`native/platform/\` & \`native/replacement/\` mirror pairs | ${c.mirrorPairs} | ${mirrorStatus} (${c.mirrorPairsIdentical} identical, ${c.mirrorPairsCommentOnly} comment-only, ${c.mirrorPairsDrifted} drifted, ${c.mirrorPairsMissingPlatform} missing) |`,
     `| \`lib/native-app.js\` \`OWN\` routes | ${c.ownRoutes} | ${ownStatus} |`,
@@ -864,6 +930,12 @@ export function formatMarkdownSummary(summary) {
       lines.push(`- \`${item.file}:${item.line}\` \`${item.target}\` (${item.reason})`);
     }
   }
+  if (summary.docs.symlinks?.length > 0) {
+    lines.push('', '### Symlinked Docs');
+    for (const file of summary.docs.symlinks) {
+      lines.push(`- \`${file}\` (symlink-not-allowed)`);
+    }
+  }
 
   lines.push('', '## Mirror Pairs');
   if (summary.mirrorPairs.pairs.length === 0) {
@@ -877,6 +949,12 @@ export function formatMarkdownSummary(summary) {
     lines.push('', '### Missing Platform Counterparts');
     for (const item of summary.mirrorPairs.missingPlatform) {
       lines.push(`- \`${item.normalized}\` (expected \`${item.expectedPlatform}\`)`);
+    }
+  }
+  if (summary.mirrorPairs.symlinks?.length > 0) {
+    lines.push('', '### Symlinked Mirror Entries');
+    for (const file of summary.mirrorPairs.symlinks) {
+      lines.push(`- \`${file}\` (symlink-not-allowed)`);
     }
   }
 

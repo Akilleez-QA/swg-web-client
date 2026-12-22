@@ -679,12 +679,20 @@ test('git config insteadOf, pushInsteadOf, include.path, GIT_CONFIG_COUNT, multi
   clearUrlRules();
   vectors++;
 
-  // 7. Longest-prefix insteadOf precedence (specific fork rule beats broad github.com rule)
+  // 7. Broad github.com insteadOf fails closed when origin points at github.com/Cekis,
+  //    even if a specific fork identity override exists; without a hijacked origin,
+  //    longest-prefix insteadOf precedence for fork still passes.
   fx.git('config', 'url.https://evil.example/.insteadOf', 'https://github.com/');
   fx.git('config', 'url.https://github.com/Akilleez-QA/.insteadOf', 'https://github.com/Akilleez-QA/');
   res = fx.callGate();
-  assertStrictSchema(res, 'longest-prefix insteadOf');
+  assertStrictSchema(res, 'broad github.com insteadOf with origin');
+  assert.equal(res.ok, false);
+  assert.ok(res.targets.includes('other'));
+  fx.resetRemotes([['fork', VALID_FORK_HTTPS]]);
+  res = fx.callGate();
+  assertStrictSchema(res, 'longest-prefix insteadOf (fork-only)');
   assert.equal(res.ok, true);
+  fx.resetRemotes([['origin', UPSTREAM_ORIGIN, ['no_push']], ['fork', VALID_FORK_HTTPS]]);
   clearUrlRules();
   vectors++;
 

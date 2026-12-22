@@ -215,7 +215,6 @@ test('native-diag.mjs: empty/duplicate/leading-zero/bound flags and corrupt JSON
     { args: ['--json=true'], match: /Unknown option: --json/ },
     { args: ['--help=1'], match: /Unknown option: --help/ },
     { args: ['-j'], match: /Unexpected argument: -j/ },
-    { args: ['--url', 'http://evil.invalid', '--help'], match: /Refusing non-loopback/ },
     { args: ['--url', 'http://127.0.0.1:8787', '--port', '8788'], match: /mutually exclusive/ },
   ];
   for (const { args, match } of badArgCases) {
@@ -225,6 +224,11 @@ test('native-diag.mjs: empty/duplicate/leading-zero/bound flags and corrupt JSON
     assert.equal(res.stdout, '', `${label}: expected empty stdout`);
     assert.match(res.stderr, match, `${label}: unexpected stderr`);
   }
+  // RT-91: --help/-h takes precedence over --url/--port/--timeout validation.
+  const helpPrecedence = runCli(TOOLS.diag, ['--url', 'http://evil.invalid', '--help']);
+  assert.equal(helpPrecedence.status, 0);
+  assert.match(helpPrecedence.stdout, /^Usage:/);
+  assert.equal(helpPrecedence.stderr, '');
 
   // Duplicate --url applies last-flag-wins against an ephemeral loopback mock server.
   const okOrigin = await startCustomServer(t, (req, res) => {
@@ -437,18 +441,18 @@ test('native-modules-check.mjs: invalid --root, symlinks, file/dir swaps, and co
   assert.equal(JSON.parse(symOk.stdout).passedCount, 1);
   assert.equal(snapshotTree(validRoot), snapValid);
 
-  // Symlinked public/native directory succeeds cleanly.
+  // Symlinked public/native directory escaping root fails closed.
   const symNativeRoot = makeTempDir(t, 'swg-err-mod-symnative-');
   const externalNative = makeTempDir(t, 'swg-err-mod-extnative-');
   writeRel(externalNative, 'alpha.mjs', 'export const ok = true;\n');
   writeRel(symNativeRoot, 'lib/native-app.js', "const OWN = new Map([['native-alpha.mjs', ['native/alpha.mjs', 'text/javascript']]]);\n");
   mkdirSync(join(symNativeRoot, 'public'), { recursive: true });
   symlinkSync(externalNative, join(symNativeRoot, 'public', 'native'));
-  const symNativeOk = runCli(TOOLS.modules, ['--root', symNativeRoot, '--json', '--strict']);
-  assert.equal(symNativeOk.status, 0, symNativeOk.stderr || symNativeOk.stdout);
-  assert.equal(JSON.parse(symNativeOk.stdout).passedCount, 1);
+  const symNativeFail = runCli(TOOLS.modules, ['--root', symNativeRoot, '--json', '--strict']);
+  assertCleanNonZero(symNativeFail, 1, 'native-modules-check symlinked public/native escape');
+  assert.match(JSON.parse(symNativeFail.stdout).error, /escapes repository root/);
 
-  // Known quirk: symlinked .mjs file inside public/native is ignored by Dirent.isFile().
+  // Symlinked .mjs file inside public/native is explicitly detected and fails closed.
   const symFileRoot = makeTempDir(t, 'swg-err-mod-symfile-');
   const outsideMjs = writeRel(work, 'outside.mjs', 'export const x = 1;\n');
   writeRel(symFileRoot, 'lib/native-app.js', "const OWN = new Map([['native-a.mjs', ['native/a.mjs', 'text/javascript']]]);\n");
@@ -458,11 +462,13 @@ test('native-modules-check.mjs: invalid --root, symlinks, file/dir swaps, and co
   const symFileStrict = runCli(TOOLS.modules, ['--root', symFileRoot, '--json', '--strict']);
   assertCleanNonZero(symFileStrict, 1, 'native-modules-check symlinked .mjs strict');
   const symFileStrictJson = JSON.parse(symFileStrict.stdout);
-  assert.equal(symFileStrictJson.moduleCount, 0);
-  assert.equal(symFileStrictJson.orphanOwnRoutes.length, 1);
+  assert.equal(symFileStrictJson.moduleCount, 1);
+  assert.equal(symFileStrictJson.failedCount, 1);
+  assert.equal(symFileStrictJson.modules[0].imported, false);
+  assert.match(symFileStrictJson.modules[0].errors[0], /Symlinked module/);
   const symFileNonStrict = runCli(TOOLS.modules, ['--root', symFileRoot, '--json']);
-  assert.equal(symFileNonStrict.status, 0);
-  assert.equal(JSON.parse(symFileNonStrict.stdout).moduleCount, 0);
+  assertCleanNonZero(symFileNonStrict, 1, 'native-modules-check symlinked .mjs non-strict');
+  assert.equal(JSON.parse(symFileNonStrict.stdout).moduleCount, 1);
   assert.equal(snapshotTree(symFileRoot), snapSymFile);
 
   // Corrupt .mjs modules: syntax error, top-level throw, throwing validator, contradictory validator.
@@ -636,12 +642,11 @@ test('native-repo-summary.mjs: --root edges, symlinks, file/dir swaps, and inval
     assert.match(res.stderr, match);
   }
 
-  // Under --json, fatal errors emit structured JSON on stdout with empty stderr.
+  // Under --json, fatal missing/invalid root errors emit structured JSON on stdout with empty stderr.
   for (const [label, target] of [
     ['missing-root', missingRoot],
     ['file-as-dir', dummyFile],
     ['broken-symlink', brokenLink],
-    ['whitespace-root', '   '],
   ]) {
     const res = runCli(TOOLS.repo, ['--root', target, '--json']);
     assertCleanNonZero(res, 1, `native-repo-summary ${label}`);
@@ -651,6 +656,9 @@ test('native-repo-summary.mjs: --root edges, symlinks, file/dir swaps, and inval
     assert.equal(parsed.checkOk, false);
     assert.match(parsed.error, /Repository root directory not found/);
   }
+  const wsRes = runCli(TOOLS.repo, ['--root', '   ', '--json']);
+  assertCleanNonZero(wsRes, 2, 'native-repo-summary whitespace-root');
+  assert.match(wsRes.stderr, /Missing value for --root/);
 
   // Symlink to valid fixture root succeeds with --check and mutates nothing.
   const validRoot = makeValidRepoFixture(t);

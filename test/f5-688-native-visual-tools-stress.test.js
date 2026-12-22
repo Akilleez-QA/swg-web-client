@@ -345,7 +345,7 @@ test('native-render-graph-summary rejects NUL --root, runaway MAX_UBO_BINDINGS, 
   writeRel(outside, 'render-graph-v4.mjs', 'export function validateGraphV4() { return { ok: true, errors: [], warnings: [] }; }\n');
   mkdirSync(join(repo, 'public/native'), { recursive: true });
   symlinkSync(join(outside, 'render-graph-v4.mjs'), join(repo, 'public/native/render-graph-v4.mjs'));
-  await assert.rejects(() => summarizeRenderGraph({ root: repo }), /escapes repository root/);
+  await assert.rejects(() => summarizeRenderGraph({ root: repo }), /must not traverse symlinks/);
 
   // Runaway MAX_UBO_BINDINGS must fail cleanly instead of OOMing.
   assert.throws(

@@ -195,6 +195,13 @@ function checkAcceptedInvariant(bytes, length) {
         const kind = readByte();
         if (kind === 0) {
           readU(32);
+        } else if (kind === 1) {
+          assert.ok([0x70, 0x6f, 0x69].includes(readByte()));
+          const flags = readByte();
+          assert.ok([0, 1, 4, 5].includes(flags));
+          const bits = (flags & 4) ? 64 : 32;
+          const min = readU(bits);
+          if (flags & 1) assert.ok(min <= readU(bits));
         } else if (kind === 2) {
           assert.equal(found, false, 'duplicate memory import must never be accepted');
           assert.equal(mod, 'env');
@@ -205,7 +212,7 @@ function checkAcceptedInvariant(bytes, length) {
           assert.ok(min <= max && max <= 2 ** 48);
           found = true;
         } else if (kind === 3) {
-          assert.ok([0x7f, 0x7e, 0x7d, 0x7c, 0x7b, 0x70, 0x6f].includes(readByte()));
+          assert.ok([0x7f, 0x7e, 0x7d, 0x7c, 0x7b, 0x70, 0x6f, 0x69].includes(readByte()));
           assert.ok(readByte() <= 1);
         } else if (kind === 4) {
           assert.equal(readByte(), 0);
@@ -455,8 +462,8 @@ test('deterministic adversarial Wasm fuzz corpus (320+ payloads) fails closed wi
   expectResult('twoEnvMemories', buildWasm(importVector(importEntry('env', 'memory', memDesc(7, 1, 8)), importEntry('env', 'memory', memDesc(7, 1, 8)))), false);
   expectResult('envMemThenOtherMem', buildWasm(importVector(importEntry('env', 'memory', memDesc(7, 1, 8)), importEntry('other', 'mem', memDesc(3, 1, 8)))), false);
   expectResult('otherMemThenEnvMem', buildWasm(importVector(importEntry('other', 'mem', memDesc(3, 1, 8)), importEntry('env', 'memory', memDesc(7, 1, 8)))), false);
-  // Table import (kind 1) and invalid kinds fail closed.
-  expectResult('tableImportBeforeMem64', buildWasm(importVector(importEntry('env', 'table', tableDesc()), importEntry('env', 'memory', memDesc(7, 1, 8)))), false);
+  // Table import (kind 1) is supported before memory64; invalid kinds fail closed.
+  expectResult('tableImportBeforeMem64', buildWasm(importVector(importEntry('env', 'table', tableDesc()), importEntry('env', 'memory', memDesc(7, 1, 8)))), true);
   for (const kind of [5, 6, 0x7f, 0x80, 0xff]) {
     expectResult(`invalidImportKind[${kind}]`, buildWasm(importVector(importEntry('env', 'x', [kind, 0]))), false);
   }
