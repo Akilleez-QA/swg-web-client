@@ -74,8 +74,8 @@ Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }`
 | `/native/native-audio-zones.mjs` | [audio-zones.mjs](../public/native/audio-zones.mjs) | `text/javascript` |
 | `/native/native-boot.mjs` | [boot.mjs](../public/native/boot.mjs) | `text/javascript` |
 | `/native/native-frustum-hiz-cull.mjs` | [frustum-hiz-cull.mjs](../public/native/frustum-hiz-cull.mjs) | `text/javascript` |
-| `/native/native-opfs-import.mjs` | [opfs-import.mjs](../public/native/opfs-import.mjs) | `text/javascript` |
 | `/native/native-haptics.mjs` | [haptics.mjs](../public/native/haptics.mjs) | `text/javascript` |
+| `/native/native-opfs-import.mjs` | [opfs-import.mjs](../public/native/opfs-import.mjs) | `text/javascript` |
 | `/native/native-pbr-profile.mjs` | [pbr-profile.mjs](../public/native/pbr-profile.mjs) | `text/javascript` |
 | `/native/native-render-graph-slots.mjs` | [render-graph-slots.mjs](../public/native/render-graph-slots.mjs) | `text/javascript` |
 | `/native/native-render-graph-v3.mjs` | [render-graph-v3.mjs](../public/native/render-graph-v3.mjs) | `text/javascript` |
@@ -266,8 +266,8 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
 |---|---|
 | `version` | Literal `1` |
 | `edition` | `"historical"` \| `"source"` \| `"hd"` |
-| `files` | `1..512` rows; unique `name` matching `/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre\|toc)$/` (no `..`); unique `id` (`[0-9a-f]{32}`); `bytes` integer `36..2147483647`; `priority` `null` or integer `0..99` |
-| `indices.json` pin sidecar | Regular non-symlink file, `1..524288` bytes; `role` in `["stock","source","hd"]`; `head` integer `1..min(bytes, 16777216)` (16 MiB); `sha256` 64 lowercase hex; optional `indexHash` 64 lowercase hex (index block `<= 8388608` bytes / 8 MiB) |
+| `files` | `1..512` rows; unique `name` matching `/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre\|toc)$/` (no `..`); unique `id` (`[0-9a-f]{32}`); `bytes` integer `36..2147483647`; `priority` `null` or integer `0..99`; optional `sha256` (64 lowercase hex whole-file digest from `fileSha256`) |
+| `indices.json` pin sidecar | Regular non-symlink file, `1..524288` bytes; `role` in `["stock","source","hd"]`; `head` integer `1..min(bytes, 16777216)` (16 MiB); `sha256` 64 lowercase hex; optional `indexHash` 64 lowercase hex (index block `<= 8388608` bytes / 8 MiB); optional `fileSha256` 64 lowercase hex (must equal `sha256` when `head === bytes`) |
 | `loose` (HD only) | `1..1024` rows from optional `loose.json` (`1..524288` bytes); strictly ascending unique `name` (`< 260` chars); unique `id` (`[0-9a-f]{32}`); cumulative `bytes <= 33554432` (32 MiB) |
 | Fixed HD root `loose` sizes | `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`) |
 | Fixed HD shader `loose` sizes | `shaders_nextgen/gl07_parity/fullscreen_quad_vs30.cso` (`344`), `ssao_fast_ps30.cso` (`8540`), `aces_colorgrade_ps30.cso` (`8992`); verified for SM3.0 magic (`0xfffe0300` VS / `0xffff0300` PS) and end token `0xffff` |

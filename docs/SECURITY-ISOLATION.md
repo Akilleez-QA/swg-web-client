@@ -132,8 +132,8 @@ The `OWN` map reserves 12 routes served exclusively from `public/native/`:
 | `/native/native-audio-zones.mjs` | `public/native/audio-zones.mjs` | `text/javascript` |
 | `/native/native-boot.mjs` | `public/native/boot.mjs` | `text/javascript` |
 | `/native/native-frustum-hiz-cull.mjs` | `public/native/frustum-hiz-cull.mjs` | `text/javascript` |
-| `/native/native-opfs-import.mjs` | `public/native/opfs-import.mjs` | `text/javascript` |
 | `/native/native-haptics.mjs` | `public/native/haptics.mjs` | `text/javascript` |
+| `/native/native-opfs-import.mjs` | `public/native/opfs-import.mjs` | `text/javascript` |
 | `/native/native-pbr-profile.mjs` | `public/native/pbr-profile.mjs` | `text/javascript` |
 | `/native/native-render-graph-slots.mjs` | `public/native/render-graph-slots.mjs` | `text/javascript` |
 | `/native/native-render-graph-v3.mjs` | `public/native/render-graph-v3.mjs` | `text/javascript` |
@@ -210,7 +210,7 @@ strictly validated display overrides, and strips from stock cfgs:
 | `head` | Integer `1..min(bytes, 16777216)` (`MAX_HEAD` = 16 MiB). |
 | `sha256` | Lowercase 64-hex string covering the first `head` bytes. |
 | `indexHash` | Optional (`null` / omitted) or lowercase 64-hex string; requires `head >= 32`, `offset + size <= bytes`, and `size <= 8388608` (`MAX_INDEX` = 8 MiB). |
-| Manifest projection | Exposes only `{ name, id, bytes, priority }` with random opaque 32-hex `randomBytes(16)` IDs; extra pin fields never leak. |
+| Manifest projection | Exposes only `{ name, id, bytes, priority }` (plus optional `sha256` from validated `fileSha256`) with random opaque 32-hex `randomBytes(16)` IDs; extra pin fields never leak. |
 
 ### `validateLoose(rows, edition)` & `bindLoose()` (`lib/native-app.js`)
 

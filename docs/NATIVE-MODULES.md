@@ -54,7 +54,7 @@ Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` (`{ rumble,
 ### `public/native/opfs-import.mjs` — `/native/native-opfs-import.mjs`
 
 The default continues to read from the selected local installation through the Range adapter.
-A build with the pinned OPFS reader and a catalog with [whole-file digests](ARCHITECTURE-64BIT.md#route-map)
+A build with the pinned OPFS reader and a catalog with [whole-file digests](ARCHITECTURE-64BIT.md#security-isolation-contract)
 can opt in to a second copy in browser storage. Open `/native/?opfs=import` and confirm the
 storage estimate to copy the selected edition. Each file resumes from its partial length.
 The worker reads back the entire copy and checks its digest before publishing it under
@@ -70,8 +70,9 @@ Missing and evicted files still use local Range reads. A new digest requires a n
 Origin storage can retain older copies until cleared. Clearing site data also removes saved
 browser preferences. This feature never writes into the installed game directory.
 
-- **Exports** include `attachArchiveCache` and `importArchives`.
-- **Tests** run in `test/native-pins-to-boot-e2e.test.js`.
+- **Exports (2):**
+  - Functions: `attachArchiveCache`, `importArchives`
+- **Tests:** `test/native-pins-to-boot-e2e.test.js`
 
 ### `public/native/screenshots.mjs` — `/native/native-screenshots.mjs`
 
