@@ -341,4 +341,54 @@ describe('FILES-06 lib/native-cfg-includes.js', () => {
       });
     });
   });
+
+  it('fast-rejects inputs without .include while preserving UTF-16LE/BE BOM includes and line numbers', () => {
+    const noIncStr = '[ClientGraphics]\nscreenWidth=1920\nscreenHeight=1080\n';
+    const noIncBuf = Buffer.from(noIncStr, 'latin1');
+    const noIncView = new Uint8Array(noIncBuf.buffer, noIncBuf.byteOffset, noIncBuf.byteLength);
+    assert.deepEqual(extractCfgIncludes(noIncStr), { includes: [], rejected: [] });
+    assert.deepEqual(extractCfgIncludes(noIncBuf), { includes: [], rejected: [] });
+    assert.deepEqual(extractCfgIncludes(noIncView), { includes: [], rejected: [] });
+
+    // UTF-16LE and UTF-16BE buffers/views lack ASCII '.include' byte sequence but must still decode and extract.
+    const u16Body = '[Section]\nkey=val\n.include "sub/a.inc"\nfoo=bar\n.include ""\n';
+    const u16Le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(u16Body, 'utf16le')]);
+    const u16BeBody = Buffer.from(u16Body, 'utf16le');
+    u16BeBody.swap16();
+    const u16Be = Buffer.concat([Buffer.from([0xfe, 0xff]), u16BeBody]);
+    const u16LeView = new Uint8Array(u16Le.buffer, u16Le.byteOffset, u16Le.byteLength);
+    const u16BeView = new Uint8Array(u16Be.buffer, u16Be.byteOffset, u16Be.byteLength);
+
+    for (const sample of [u16Le, u16Be, u16LeView, u16BeView]) {
+      const parsed = extractCfgIncludes(sample);
+      assert.deepEqual(parsed.includes, [{ raw: 'sub/a.inc', line: 3 }]);
+      assert.deepEqual(parsed.rejected, [{ raw: '', line: 5, reason: 'empty' }]);
+    }
+
+    // UTF-16LE/BE without any .include fast-rejects cleanly after decode.
+    const u16EmptyLe = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('a=1\nb=2\n', 'utf16le')]);
+    const u16EmptyBeBody = Buffer.from('a=1\nb=2\n', 'utf16le');
+    u16EmptyBeBody.swap16();
+    const u16EmptyBe = Buffer.concat([Buffer.from([0xfe, 0xff]), u16EmptyBeBody]);
+    assert.deepEqual(extractCfgIncludes(u16EmptyLe), { includes: [], rejected: [] });
+    assert.deepEqual(extractCfgIncludes(u16EmptyBe), { includes: [], rejected: [] });
+  });
+
+  it('short-circuits repeated missing includes before readConfinedFile while keeping maxDepth/maxFiles precedence', () => {
+    withTempRoot(root => {
+      writeCfg(root, 'root.cfg', '.include "ghost.cfg"\n.include "a.cfg"\n.include "b.cfg"\n');
+      writeCfg(root, 'a.cfg', '.include "ghost.cfg"\n.include "deep.cfg"\n');
+      writeCfg(root, 'b.cfg', '.include "ghost.cfg"\n');
+      writeCfg(root, 'deep.cfg', '.include "ghost.cfg"\n');
+
+      // maxDepth=2: root(0)->ghost(1, missing), a(1)->ghost(2, skipped via missingSeen),
+      // deep(2)->ghost(3, exceeds maxDepth so still rejected as max-depth!).
+      const res = discoverCfgIncludes(root, { seeds: ['root.cfg'], maxDepth: 2 });
+      assert.deepEqual(res.missing, [{ relPath: 'ghost.cfg', includedBy: 'root.cfg' }]);
+      assert.deepEqual(res.rejected, [
+        { raw: 'ghost.cfg', relPath: 'ghost.cfg', includedBy: 'deep.cfg', reason: 'max-depth' },
+      ]);
+      assert.deepEqual(res.files.map(f => f.relPath), ['root.cfg', 'a.cfg', 'deep.cfg', 'b.cfg']);
+    });
+  });
 });

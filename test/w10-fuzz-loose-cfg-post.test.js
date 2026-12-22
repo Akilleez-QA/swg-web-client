@@ -1037,3 +1037,112 @@ test('W10 fuzz cfg-includes: win32 pre-read sameRealPath admits NTFS case diff, 
     Object.defineProperty(process, 'platform', origPlatform);
   }
 });
+
+test('W10 fuzz cfg-includes: win32 activeRealSet reports case-aliased cycles without false cycles on case-aliased diamonds', (t) => {
+  const root = makeTempDir(t, 'w10-cfginc-realcycle-');
+  const aLower = writeRel(root, 'a.cfg', '.include "b.cfg"\n');
+  writeRel(root, 'b.cfg', '.include "A.CFG"\n');
+  const aUpper = writeRel(root, 'A.CFG', '.include "b.cfg"\n');
+
+  const selfLower = writeRel(root, 'self.cfg', '.include "SELF.CFG"\n');
+  const selfUpper = writeRel(root, 'SELF.CFG', '.include "SELF.CFG"\n');
+
+  writeRel(root, 'diamond.cfg', '.include "x.cfg"\n.include "y.cfg"\n');
+  writeRel(root, 'x.cfg', '.include "shared.inc"\n');
+  writeRel(root, 'y.cfg', '.include "SHARED.INC"\n');
+  const sharedLower = writeRel(root, 'shared.inc', 'ok=1\n');
+  const sharedUpper = writeRel(root, 'SHARED.INC', 'ok=1\n');
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    Object.defineProperty(realpathSync, 'native', {
+      value(p, opts) {
+        if (p === aUpper) return aLower;
+        if (p === selfUpper) return selfLower;
+        if (p === sharedUpper) return sharedLower;
+        return ORIG_REALPATH_NATIVE.call(this, p, opts);
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    // Mutual case-aliased cycle a.cfg -> b.cfg -> A.CFG is reported in cycles.
+    const mutual = discoverCfgIncludes(root, { seeds: ['a.cfg'] });
+    assert.deepEqual(mutual.files.map(f => f.relPath), ['a.cfg', 'b.cfg']);
+    assert.deepEqual(mutual.cycles, [
+      { relPath: 'A.CFG', includedBy: 'b.cfg', stack: ['a.cfg', 'b.cfg', 'A.CFG'] },
+    ]);
+    assert.equal(mutual.rejected.length, 0);
+
+    // Self case-aliased cycle self.cfg -> SELF.CFG is reported in cycles.
+    const selfRes = discoverCfgIncludes(root, { seeds: ['self.cfg'] });
+    assert.deepEqual(selfRes.files.map(f => f.relPath), ['self.cfg']);
+    assert.deepEqual(selfRes.cycles, [
+      { relPath: 'SELF.CFG', includedBy: 'self.cfg', stack: ['self.cfg', 'SELF.CFG'] },
+    ]);
+
+    // Non-cycle case-aliased diamond deduplicates cleanly without false cycles.
+    const diamond = discoverCfgIncludes(root, { seeds: ['diamond.cfg'] });
+    assert.deepEqual(diamond.files.map(f => f.relPath), ['diamond.cfg', 'x.cfg', 'shared.inc', 'y.cfg']);
+    assert.deepEqual(diamond.cycles, []);
+    assert.equal(diamond.rejected.length, 0);
+  } finally {
+    Object.defineProperty(realpathSync, 'native', ORIG_REALPATH_NATIVE_DESC);
+    Object.defineProperty(process, 'platform', origPlatform);
+  }
+});
+
+test('W10 fuzz loose: win32 pre-read sameRealPath admits NTFS case diff, rejects symlinks, and post-read realpath_drift_case still rejects', (t) => {
+  const root = makeTempDir(t, 'w10-loose-win32-');
+  const cfgPath = writeRel(root, 'client.cfg', '[SharedFile]\nsearchPath_00_1=override\n');
+  const assetPath = writeRel(root, 'override/ui/hud.ui', '<ui>ntfs</ui>');
+  const overrideDir = join(root, 'override');
+  const uiDir = join(root, 'override', 'ui');
+  const symDir = join(root, 'symov');
+  symlinkSync(overrideDir, symDir, 'dir');
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const upperBase = p => join(dirname(p), basename(p).toUpperCase());
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    // Consistent NTFS case difference pre- and post-read succeeds for cfg, dirs, and asset.
+    Object.defineProperty(realpathSync, 'native', {
+      value(p, opts) {
+        if (p === cfgPath || p === overrideDir || p === uiDir || p === assetPath) return upperBase(p);
+        return ORIG_REALPATH_NATIVE.call(this, p, opts);
+      },
+      configurable: true,
+      writable: true,
+    });
+    const ok = indexLooseOverrides(root, 'source', { configFiles: ['client.cfg'] });
+    assert.deepEqual(ok.files.map(f => f.name), ['ui/hud.ui']);
+    assert.equal(ok.rejected.length, 0);
+
+    // Symlinked mount dir is still rejected on win32.
+    const symRes = indexLooseOverrides(root, 'source', { configText: '', roots: ['symov'] });
+    assert.equal(symRes.files.length, 0);
+    assert.deepEqual(symRes.rejected.map(r => [r.relPath, r.reason]), [['symov', 'symlink']]);
+    Object.defineProperty(realpathSync, 'native', ORIG_REALPATH_NATIVE_DESC);
+
+    // Post-read realpath_drift_case MUST still fail closed with 'changed' even on win32 (cfg & asset).
+    const cfgSpec = buildFaultSpec('realpath_drift_case', ORIG_LSTAT_SYNC(cfgPath, { bigint: true }), cfgPath, root);
+    const cfgDrift = withPostReadHooks(
+      { targetPaths: cfgPath, ...cfgSpec },
+      () => indexLooseOverrides(root, 'source', { configFiles: ['client.cfg'] }),
+    );
+    assert.equal(cfgDrift.result.files.length, 0);
+    assert.deepEqual(cfgDrift.result.rejected.map(r => [r.relPath, r.reason]), [['client.cfg', 'changed']]);
+
+    const assetSpec = buildFaultSpec('realpath_drift_case', ORIG_LSTAT_SYNC(assetPath, { bigint: true }), assetPath, root);
+    const assetDrift = withPostReadHooks(
+      { targetPaths: assetPath, ...assetSpec },
+      () => indexLooseOverrides(root, 'source', { configFiles: ['client.cfg'] }),
+    );
+    assert.equal(assetDrift.result.files.length, 0);
+    assert.deepEqual(assetDrift.result.rejected.map(r => [r.relPath, r.reason]), [['override/ui/hud.ui', 'changed']]);
+  } finally {
+    Object.defineProperty(realpathSync, 'native', ORIG_REALPATH_NATIVE_DESC);
+    Object.defineProperty(process, 'platform', origPlatform);
+  }
+});

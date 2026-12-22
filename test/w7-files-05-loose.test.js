@@ -457,3 +457,45 @@ test('FILES-05: enforces maxFileBytes, maxTotalBytes, maxFiles, maxDepth, minFil
   const names = run1.files.map(f => f.name);
   assert.deepEqual(names, [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 });
+
+test('FILES-05: stripBidiAndBom handles UTF-8 BOM under Latin-1 fallback and hashScratch reuses cleanly across sizes', t => {
+  const root = makeTempDir(t);
+
+  // Direct parseSearchEntries with single/repeated Latin-1-decoded UTF-8 BOM and mixed UTF-16 BOM.
+  const direct = parseSearchEntries(
+    '\xef\xbb\xbf[SharedFile]\n\xef\xbb\xbf\uFEFF\xef\xbb\xbfsearchPath_00_10=ov\n',
+    { source: 'client.cfg' },
+  );
+  assert.equal(direct.rejected.length, 0);
+  assert.deepEqual(direct.entries.map(e => e.relPath), ['ov']);
+
+  // On-disk cfg with raw UTF-8 BOM + invalid UTF-8 high byte (0xff) forcing Latin-1 fallback in readRegularUtf8.
+  const bomLatinCfg = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf]),
+    Buffer.from('[SharedFile]\n# latin1 '),
+    Buffer.from([0xff, 0xfe, 0x0a]),
+    Buffer.from('searchPath_00_20=ov\n'),
+  ]);
+  writeRel(root, 'client.cfg', bomLatinCfg);
+
+  // Varying file sizes around 64 KiB scratch boundary to confirm zero cross-file hash bleed.
+  const samples = [
+    ['ov/00_empty.dds', Buffer.alloc(0)],
+    ['ov/01_small.dds', Buffer.from('hello')],
+    ['ov/02_exact64k.dds', Buffer.alloc(64 * 1024, 0xab)],
+    ['ov/03_over150k.dds', Buffer.alloc(150 * 1024, 0xcd)],
+    ['ov/04_tiny_after_big.dds', Buffer.from('xyz')],
+  ];
+  for (const [rel, buf] of samples) writeRel(root, rel, buf);
+
+  const indexed = indexLooseOverrides(root, 'source', { configFiles: ['client.cfg'] });
+  assert.equal(indexed.rejected.length, 0);
+  assert.equal(indexed.files.length, samples.length);
+  const byRel = new Map(indexed.files.map(f => [f.relPath, f]));
+  for (const [rel, buf] of samples) {
+    const row = byRel.get(rel);
+    assert.ok(row, `missing indexed file ${rel}`);
+    assert.equal(row.bytes, buf.length);
+    assert.equal(row.sha256, sha256(buf), `sha256 mismatch for ${rel}`);
+  }
+});

@@ -516,3 +516,65 @@ test('immutability and isolation: frozen pins accepted, mutations do not cross c
   assert.deepEqual(out2.get('options.cfg'), opts1Before);
   assert.equal(out2.get('client.cfg'), clientBuf); // Unmodified cfg shares input Buffer by contract.
 });
+
+test('displayFile normalizeFirstEq linear time, single-pass slash reject, and stockMounts activeIndex/priority validation', () => {
+  const retailPins = [{ role: 'stock', name: 'sku0_client.toc', priority: 0 }];
+
+  // Linear-time behavior on 100k spaces without '=' (previously O(N^2) under /\s*=\s*/)
+  // and 50k spaces around '=' matching mountSet.
+  const t0 = performance.now();
+  const noEqCustom = '[SharedFile]\na' + ' '.repeat(100_000) + 'b\n[ClientGraphics]\nscreenWidth=1920\n';
+  const noEqOut = historicalFiles(mapOf({ 'custom.cfg': noEqCustom }), retailPins);
+  assert.equal(
+    noEqOut.get('historical.cfg').toString('latin1'),
+    '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0_client.toc\n',
+  );
+
+  const wideEqCustom = [
+    '[SharedFile]',
+    'maxSearchPriority' + '\t \u00a0'.repeat(100) + '=' + ' '.repeat(10_000) + '0',
+    'searchTOC_00_0' + ' '.repeat(50_000) + '=' + ' '.repeat(50_000) + 'sku0_client.toc',
+    '[ClientGraphics]',
+    'screenWidth=1920',
+  ].join('\n');
+  const wideEqOut = historicalFiles(mapOf({ 'custom.cfg': wideEqCustom }), retailPins);
+  assert.equal(
+    wideEqOut.get('historical.cfg').toString('latin1'),
+    '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0_client.toc\n[ClientGraphics]\nscreenWidth=1920\n',
+  );
+  assert.ok(performance.now() - t0 < 500, 'displayFile normalizeFirstEq must stay linear');
+
+  // Single-pass displayFile still rejects entire file if '//' appears after valid display keys.
+  const lateSlash = historicalFiles(
+    mapOf({
+      'custom.cfg': '[ClientGraphics]\nscreenWidth=1920\n// trailing slash comment\n',
+      'remaster_gfx.cfg': '[ClientGraphics]\nscreenHeight=1080\n\u200e// bidi slash\n',
+    }),
+    retailPins,
+  );
+  assert.equal(
+    lateSlash.get('historical.cfg').toString('latin1'),
+    '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0_client.toc\n',
+  );
+
+  // Priority validation still runs when all active pins are retail TOCs (activeIndex.size === 0).
+  for (const badPriority of [-1, 1.5, Number.NaN, '0']) {
+    assert.throws(
+      () => historicalFiles(mapOf({}), [{ role: 'stock', name: 'sku0_client.toc', priority: badPriority }]),
+      /Invalid stock priority/,
+    );
+  }
+
+  // Non-retail activeIndex lookup preserves case-insensitivity, priority matching, and conflict checks.
+  const nonRetailPins = [
+    { role: 'stock', name: 'sku0_client.toc', priority: 0 },
+    { role: 'stock', name: 'custom_stock.tre', priority: 4 },
+  ];
+  const clientBuf = Buffer.from('[SharedFile]\nsearchTree_07_4=CUSTOM_STOCK.TRE\n', 'latin1');
+  const resolved = historicalFiles(new Map([['client.cfg', clientBuf]]), nonRetailPins);
+  assert.equal(
+    resolved.get('historical.cfg').toString('latin1'),
+    '[SharedFile]\nmaxSearchPriority=4\nsearchTOC_00_0=sku0_client.toc\nsearchTree_07_4=custom_stock.tre\n',
+  );
+  assert.equal(resolved.get('client.cfg').toString('latin1'), '[SharedFile]\n');
+});
