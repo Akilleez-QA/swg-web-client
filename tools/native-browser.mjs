@@ -1,6 +1,15 @@
 // Private Chromium control pipe. No debugging port or existing browser session.
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
+function formatError(error) {
+  try {
+    if (error && typeof error === 'object' && typeof error.message === 'string') return error.message;
+    return String(error);
+  } catch {
+    return 'unknown error';
+  }
+}
+
 export function controller(child) {
   const pending = new Map();
   let id = 0, buffer = '', bufferBytes = 0, discarding = false, closed = false;
@@ -71,8 +80,7 @@ export function controller(child) {
       clearTimeout(timer);
       pending.delete(n);
       if (msg && Object.hasOwn(msg, 'error') && msg.error !== undefined && msg.error !== null) {
-        const error = msg.error;
-        reject(Error(method + ': ' + (error?.message ?? String(error))));
+        reject(Error(method + ': ' + formatError(msg.error)));
       } else resolve(msg?.result);
     });
     try {

@@ -457,7 +457,8 @@ test('native-bench rejects non-finite percentiles and NaN/Infinity/negative samp
   assert.throws(() => summarizeSamples([1, 2], Infinity, 10), /Invalid bytesTotal/);
   assert.throws(() => summarizeSamples([1, 2], 100, NaN), /Invalid totalDurationMs/);
   assert.throws(() => summarizeSamples([1, 2], 100, Infinity), /Invalid totalDurationMs/);
-  assert.equal(summarizeSamples([0, 0], 100, -5).durationMs, 0.001);
+  assert.throws(() => summarizeSamples([0, 0], 100, -5), /Invalid totalDurationMs/);
+  assert.equal(summarizeSamples([0, 0], 100, 0).durationMs, 0.001);
 });
 
 test('native-coverage snapshots watch targets against post-validation mutation and rejects invalid member bounds', t => {

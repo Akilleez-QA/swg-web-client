@@ -35,6 +35,7 @@ function safeText(value) {
 function redactSecrets(text) {
   return safeText(text)
     .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b[P_]|\x90)[^\x1b\x9c]*(?:\x1b\\|\x9c)/g, '')
     .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b[@-Z\\-_]/g, '')
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
@@ -54,13 +55,21 @@ function redactSecrets(text) {
       const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
       return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
     })
+    .replace(/((?:Authorization|Proxy-Authorization)"\s*:\s*")(?:\\.|[^\r\n"\\])*/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
+    .replace(/((?:Authorization|Proxy-Authorization)'\s*:\s*')(?:\\.|[^\r\n'\\])*/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
-    .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
+    .replace(/(^|[\s'"`(\[\x7b<,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])\x7d]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'")
-    .replace(/(^|[\s'"`(\[=,:;])(?:\/(?!\/)[^\s/'"`<>#,;\])]+(?:\/[^\s/'"`<>#,;\])]*)+|[A-Za-z]:[\\/][^\s'"`<>#,;\])]*)/g, '$1[PATH]')
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\|\\\\)[^']*'/gi, "$1'[PATH]'")
+    .replace(/(^|[\s'"`(\[\x7b<=,:;])(?:\/(?!\/)[^\s/'"`<>#,;\])\x7d]+(?:\/[^\s/'"`<>#,;\])\x7d]*)+|[A-Za-z]:[\\/][^\s'"`<>#,;\])\x7d]*|\\\\[^\s\\'"`<>#,;\])\x7d]+\\[^\s'"`<>#,;\])\x7d]*)/g, '$1[PATH]')
     .replace(/[\r\n]+/g, '');
 }
 
@@ -167,7 +176,7 @@ export function summarizeSamples(samplesMs, bytesTotal, totalDurationMs) {
   if (typeof bytesTotal !== 'number' || !Number.isFinite(bytesTotal) || bytesTotal < 0) {
     throw Error(`Invalid bytesTotal: ${redactSecrets(bytesTotal)}`);
   }
-  if (typeof totalDurationMs !== 'number' || !Number.isFinite(totalDurationMs)) {
+  if (totalDurationMs !== undefined && (typeof totalDurationMs !== 'number' || !Number.isFinite(totalDurationMs) || totalDurationMs < 0)) {
     throw Error(`Invalid totalDurationMs: ${redactSecrets(totalDurationMs)}`);
   }
   const safeBytesTotal = normalizeZero(bytesTotal);

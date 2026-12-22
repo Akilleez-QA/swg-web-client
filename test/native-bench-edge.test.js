@@ -346,7 +346,8 @@ test('percentile and summarizeSamples handle edge cases and preserve quantile mo
   assert.equal(summarizeSamples([1], 0, 1).throughputMBps, 0);
   assert.equal(tinyThroughput.requestsPerSec, 1);
 
-  const zeroSamples = summarizeSamples([0, 0, 0], 300, -5);
+  assert.throws(() => summarizeSamples([0, 0, 0], 300, -5), /Invalid totalDurationMs/);
+  const zeroSamples = summarizeSamples([0, 0, 0], 300, 0);
   assert.equal(zeroSamples.durationMs, 0.001);
   assert.ok(Number.isFinite(zeroSamples.requestsPerSec) && zeroSamples.requestsPerSec > 0);
   assert.ok(Number.isFinite(zeroSamples.throughputMBps) && zeroSamples.throughputMBps > 0);
