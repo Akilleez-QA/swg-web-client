@@ -122,6 +122,34 @@ test('app files are allow-listed by name and type', async t => {
     assert.equal((await get(path, { 'X-SWG-Archive': 'range-v1' })).status, 404, path);
 });
 
+test('MOD-PORT-163: app files are cached by content tag and revalidated each start', async t => {
+  const f = fixture(t);
+  const { get } = await start(t, { native: { appDir: f.app }, folder: f.game });
+  const first = await get('/native/SwgClient.wasm');
+  assert.equal(first.status, 200);
+  await first.arrayBuffer();
+  assert.equal(first.headers.get('cache-control'), 'private, no-cache');
+  const tag = first.headers.get('etag');
+  const expected = '"' + createHash('sha256').update(Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])).digest('base64url') + '"';
+  assert.equal(tag, expected);
+  // Unchanged build: 304 with no body and the isolation headers kept.
+  const again = await get('/native/SwgClient.wasm', { 'If-None-Match': tag });
+  assert.equal(again.status, 304);
+  assert.equal(again.headers.get('etag'), tag);
+  assert.equal(again.headers.get('cross-origin-embedder-policy'), 'require-corp');
+  assert.equal((await again.arrayBuffer()).byteLength, 0);
+  assert.equal((await get('/native/SwgClient.wasm', { 'If-None-Match': 'W/"x", ' + tag })).status, 304);
+  // New build in place: new bytes, new tag, full body.
+  writeFileSync(join(f.app, 'SwgClient.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0]));
+  const fresh = await get('/native/SwgClient.wasm', { 'If-None-Match': tag });
+  assert.equal(fresh.status, 200);
+  assert.notEqual(fresh.headers.get('etag'), tag);
+  assert.equal((await fresh.arrayBuffer()).byteLength, 9);
+  // The entry module gets the same treatment; API and page responses stay no-store.
+  assert.equal((await get('/native/SwgClient.mjs')).headers.get('cache-control'), 'private, no-cache');
+  assert.equal((await get('/native/config.json')).headers.get('cache-control'), 'private, no-store');
+});
+
 test('config names the allowed cfgs, the launcher arguments and the same-origin relay', async t => {
   const f = fixture(t);
   const { get, port, state } = await start(t, { native: { appDir: f.app, present: 'draw' }, folder: f.game });

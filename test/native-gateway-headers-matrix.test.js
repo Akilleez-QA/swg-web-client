@@ -15,6 +15,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
 import { createNativeApp, MAX_RANGE, nativeHeaders } from '../lib/native-app.js';
+// MOD-PORT-163: a served client build file (SwgClient.mjs/.wasm, workers) carries a content ETag
+// and 'private, no-cache'; every other /native/ response stays 'private, no-store'.
+const APP_FILE_LABEL = /SwgClient|\.worker\.js|\bwasm\b|\.m?js\b/;
+const nativeCache = (label, etag) => {
+  if (etag !== undefined && etag !== null) {
+    assert.match(String(label), APP_FILE_LABEL, `${label}: ETag only on client build files`);
+    return 'private, no-cache';
+  }
+  return 'private, no-store';
+};
+
 
 const sha = buf => createHash('sha256').update(buf).digest('hex');
 
@@ -75,7 +86,7 @@ function assertNativeSecurityHeaders(headers, port, label) {
   assert.equal(getHeader(headers, 'cross-origin-resource-policy'), 'same-origin', `${label}: CORP`);
   assert.equal(getHeader(headers, 'x-content-type-options'), 'nosniff', `${label}: X-Content-Type-Options`);
   assert.equal(getHeader(headers, 'referrer-policy'), 'no-referrer', `${label}: Referrer-Policy`);
-  assert.equal(getHeader(headers, 'cache-control'), 'private, no-store', `${label}: Cache-Control`);
+  assert.equal(getHeader(headers, 'cache-control'), nativeCache(label, getHeader(headers, 'etag')), `${label}: Cache-Control`);
 
   const rawCsp = getHeader(headers, 'content-security-policy');
   const csp = parseCsp(rawCsp);
@@ -111,7 +122,7 @@ function assertGatewayBaselineHeaders(headers, label) {
   assert.deepEqual(csp.get('object-src'), ["'none'"], `${label}: object-src`);
   assert.deepEqual(csp.get('base-uri'), ["'none'"], `${label}: base-uri`);
   assert.deepEqual(csp.get('form-action'), ["'none'"], `${label}: form-action`);
-  assert.match(String(getHeader(headers, 'cache-control')), /\bno-store\b/, `${label}: Cache-Control no-store`);
+  assert.match(String(getHeader(headers, 'cache-control')), /\bno-(?:store|cache)\b/, `${label}: Cache-Control no-store or no-cache`);
 }
 
 function makeFixture(t, { withIndices = true } = {}) {

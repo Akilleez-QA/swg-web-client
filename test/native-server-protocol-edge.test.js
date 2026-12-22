@@ -352,8 +352,14 @@ function assertSanitizedHeaders(headers, label, secrets) {
   }
 }
 
+// MOD-PORT-163: the client build (SwgClient.*) is revalidated by content tag, not no-store.
+const APP_FILE_LABEL = /SwgClient|\.worker\.js|\bwasm\b|\.m?js\b/;
 function assertFullNativeHeaders(headers, port, label) {
   const expected = nativeHeaders(port);
+  if (getHeader(headers, 'etag') !== undefined) {
+    assert.match(label, APP_FILE_LABEL, `${label}: ETag only on client build files`);
+    expected['Cache-Control'] = 'private, no-cache';
+  }
   for (const [k, v] of Object.entries(expected)) {
     assert.equal(getHeader(headers, k), v, `${label}: native header ${k}`);
   }
@@ -943,7 +949,7 @@ test('multi-range Range headers and zero-byte cfg edges return strict 416 or ign
   assert.deepEqual(uncaught, []);
 });
 
-test('If-None-Match, If-Modified-Since, If-Unmodified-Since, and If-Range never yield 304/412 and preserve no-store', async t => {
+test('If-None-Match, If-Modified-Since, If-Unmodified-Since, and If-Range never yield 304/412 and preserve no-store (client build: tag revalidation only)', async t => {
   const uncaught = trackUncaught(t);
   const fx = makeFixture(t, 'conditional');
   const { port, host } = await startServer(t, fx);
@@ -979,14 +985,20 @@ test('If-None-Match, If-Modified-Since, If-Unmodified-Since, and If-Range never 
         port,
         buildReq('GET', path, [`Host: ${host}`, ...baseHeaders, ...condHeaders, 'Connection: close']),
       );
-      assert.equal(res.status, 200, `${path} (${label}): must not return 304/412`);
-      assert.equal(res.headers.etag, undefined, `${path} (${label}): no ETag`);
+      // MOD-PORT-163: the client build carries a content ETag; only a matching If-None-Match
+      // ('*' here, since the tags above are made up) answers 304. Dates never do.
+      const appFile = path === '/native/SwgClient.wasm';
+      const notModified = appFile && condHeaders.some(h => h === 'If-None-Match: *');
+      assert.equal(res.status, notModified ? 304 : 200, `${path} (${label}): status`);
+      if (appFile) assert.match(String(res.headers.etag), /^"[A-Za-z0-9_-]{43}"$/, `${path} (${label}): content ETag`);
+      else assert.equal(res.headers.etag, undefined, `${path} (${label}): no ETag`);
       assert.equal(res.headers['last-modified'], undefined, `${path} (${label}): no Last-Modified`);
       assertSanitizedHeaders(res.headers, `${path} (${label})`, fx.secrets);
       assertNoLeaks(res.raw, `${path} (${label})`, fx.secrets);
       if (isNative) assertFullNativeHeaders(res.headers, port, `${path} (${label})`);
       else assertLegacyBaselineHeaders(res.headers, `${path} (${label})`);
-      if (expectedBuf) assert.deepEqual(res.body, expectedBuf, `${path} (${label}): full body`);
+      if (expectedBuf && !notModified) assert.deepEqual(res.body, expectedBuf, `${path} (${label}): full body`);
+      if (notModified) assert.equal(res.body.length, 0, `${path} (${label}): 304 has no body`);
     }
   }
 

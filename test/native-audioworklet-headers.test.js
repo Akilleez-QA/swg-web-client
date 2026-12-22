@@ -7,6 +7,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
 import { MAX_RANGE, nativeHeaders } from '../lib/native-app.js';
+// MOD-PORT-163: a served client build file (SwgClient.mjs/.wasm, workers) carries a content ETag
+// and 'private, no-cache'; every other /native/ response stays 'private, no-store'.
+const APP_FILE_LABEL = /SwgClient|\.worker\.js|\bwasm\b|\.m?js\b/;
+const nativeCache = (label, etag) => {
+  if (etag !== undefined && etag !== null) {
+    assert.match(String(label), APP_FILE_LABEL, `${label}: ETag only on client build files`);
+    return 'private, no-cache';
+  }
+  return 'private, no-store';
+};
+
 
 const sha = b => createHash('sha256').update(b).digest('hex');
 
@@ -38,7 +49,7 @@ function assertNativeIsolationHeaders(headers, port, label) {
   assert.equal(get('cross-origin-resource-policy'), 'same-origin', `${label}: CORP`);
   assert.equal(get('x-content-type-options'), 'nosniff', `${label}: X-Content-Type-Options`);
   assert.equal(get('referrer-policy'), 'no-referrer', `${label}: Referrer-Policy`);
-  assert.equal(get('cache-control'), 'private, no-store', `${label}: Cache-Control`);
+  assert.equal(get('cache-control'), nativeCache(label, get('etag')), `${label}: Cache-Control`);
 
   const rawCsp = get('content-security-policy');
   const csp = parseCsp(rawCsp);

@@ -10,6 +10,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateway } from '../server.js';
+// MOD-PORT-163: a served client build file (SwgClient.mjs/.wasm, workers) carries a content ETag
+// and 'private, no-cache'; every other /native/ response stays 'private, no-store'.
+const APP_FILE_LABEL = /SwgClient|\.worker\.js|\bwasm\b|\.m?js\b/;
+const nativeCache = (label, etag) => {
+  if (etag !== undefined && etag !== null) {
+    assert.match(String(label), APP_FILE_LABEL, `${label}: ETag only on client build files`);
+    return 'private, no-cache';
+  }
+  return 'private, no-store';
+};
+
 
 // Resolve symlinks so server.js's `import.meta.url === pathToFileURL(process.argv[1]).href`
 // guard matches even when run from a symlinked temp harness.
@@ -153,7 +164,7 @@ function assertNativeIsolationHeaders(headers, label) {
   assert.equal(headers['cross-origin-opener-policy'], 'same-origin', `${label}: COOP`);
   assert.equal(headers['cross-origin-embedder-policy'], 'require-corp', `${label}: COEP`);
   assert.equal(headers['cross-origin-resource-policy'], 'same-origin', `${label}: CORP`);
-  assert.equal(headers['cache-control'], 'private, no-store', `${label}: Cache-Control`);
+  assert.equal(headers['cache-control'], nativeCache(label, headers['etag']), `${label}: Cache-Control`);
   assert.match(String(headers['content-security-policy']), /'wasm-unsafe-eval'/, `${label}: native CSP`);
 }
 
