@@ -266,6 +266,7 @@ oversized input. This check measures delivery only. Inspect the actual frames fo
   - Validates both selected outputs before writing either file.
 - **Flags** (all except `--skip-non-hd` require a value; duplicate, unknown, or missing-value flags fail; at least one `--out-*` is required and both output paths must be distinct; no `-h`/`--help`):
   - `--base-indices <file>` — Existing `indices.json` to retain untouched archive rows from.
+  - `--stock-dir <game-dir>` — Game folder to build the first `stock` and `source` rows from (requires `--out-indices`; not with `--base-indices`). Follows `client.cfg` and its includes, pins the mounted `.toc` files whole, the archives they name as `stock`, and other `searchTree` archives as `source`. A named archive that is missing, linked, incomplete or mounted twice fails the run. HD mounts are skipped with a note.
   - `--hd-dir <dir>` — Directory containing HD texture/geometry `.tre` shards.
   - `--pbr-dir <dir>` — Directory containing HD PBR ORM `.tre` shards.
   - `--mount-cfg <file>` — Flat `[SharedFile]` config defining `maxSearchPriority` and `searchTree_00_<n>` mounts (requires `--out-indices`).
@@ -337,6 +338,7 @@ npm run native:diag -- --port 8787 --json
 npm run native:bench -- --iterations 100 --json
 
 # 4. Generate validated native pin sidecars
+npm run pins -- --stock-dir <game-dir> --out-indices <out.json>
 npm run pins -- --base-indices <base.json> --hd-dir <hd-dir> --pbr-dir <pbr-dir> --out-indices <out.json>
 npm run pins -- --loose-dir <game-dir> --out-loose <loose.json>
 ```

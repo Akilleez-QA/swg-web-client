@@ -7,6 +7,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLooseProgram, looseProgramAltSizes, looseProgramSizes, looseProgramUntranslatedSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 import { parseUniqueJson } from '../lib/native-artwork.js';
+import { MAX_HEAD_BYTES, normalizeArchiveRelPath, parseSharedFileCfg, validateArchiveMagic } from '../lib/native-archives.js';
+import { HD_CFG_NAMES, discoverCfgIncludes } from '../lib/native-cfg-includes.js';
 import { sameRealPath } from '../lib/native-cfg-includes.js';
 
 const INT_MAX = 2147483647;
@@ -15,6 +17,7 @@ const MAX_PIN_FILE = 512 * 1024;
 const MAX_CFG_FILE = 1024 * 1024;
 const HEAD_BYTES = 36;
 const MAGIC_TRE5 = Buffer.from('EERT5000', 'ascii');
+const MAGIC_TRE6 = Buffer.from('EERT6000', 'ascii');
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
@@ -50,7 +53,7 @@ function redactSecrets(text) {
 }
 
 function parseArgs(argv) {
-  const options = new Set(['base-indices', 'hd-dir', 'pbr-dir', 'mount-cfg', 'hash-dir', 'out-indices',
+  const options = new Set(['base-indices', 'stock-dir', 'hd-dir', 'pbr-dir', 'mount-cfg', 'hash-dir', 'out-indices',
     'base-loose', 'loose-dir', 'out-loose']);
   const flags = new Set(['skip-non-hd']);
   const out = {};
@@ -72,7 +75,7 @@ function parseArgs(argv) {
   return out;
 }
 
-function readRegularText(path, maxBytes, label) {
+function readRegularBytes(path, maxBytes, label) {
   const abs = resolve(path);
   const before = lstatSync(abs, { bigint: true });
   if (!before.isFile() || before.nlink !== 1n || !sameRealPath(abs, realpathSync.native(abs))) {
@@ -100,13 +103,17 @@ function readRegularText(path, maxBytes, label) {
         BigInt(total) !== before.size || !sameRealPath(abs, realpathSync.native(abs))) {
       throw Error(`${label} changed during read: ${basename(path)}`);
     }
-    return UTF8_FATAL.decode(buf.subarray(0, total));
+    return buf.subarray(0, total);
   } catch (err) {
     hasError = true;
     throw err;
   } finally {
     try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
   }
+}
+
+function readRegularText(path, maxBytes, label) {
+  return UTF8_FATAL.decode(readRegularBytes(path, maxBytes, label));
 }
 
 function readSliceFd(fd, name, offset, length, fileSize) {
@@ -239,6 +246,57 @@ function isHdArchiveName(name, pbr, mounts) {
   return name.startsWith('akilleez_hd_') || name.startsWith('full_hd_');
 }
 
+// One TREE archive: header and index pins, no payload read. An archive reached only through a
+// TOC (`member`) is pinned by its header: a TREE 0006 file has no index of its own.
+function readTreRow(dir, name, role, inputs, member = false) {
+  const full = join(dir, name);
+  const stat = lstatSync(full, { bigint: true });
+  if (!stat.isFile() || !sameRealPath(full, realpathSync.native(full)) || stat.nlink !== 1n) throw Error(`Not a regular file: ${basename(full)}`);
+  inputs?.add(process.platform === 'win32' ? full.toLowerCase() : full);
+  inputs?.add(`${stat.dev}:${stat.ino}`);
+  const bytes = Number(stat.size);
+  if (stat.size !== BigInt(bytes) || bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
+  const beforeStamp = stamp(stat);
+  const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  let head, indexBuf;
+  let hasError = false;
+  try {
+    const fdBefore = fstatSync(fd, { bigint: true });
+    if (!fdBefore.isFile() || fdBefore.nlink !== 1n || stamp(fdBefore) !== beforeStamp) {
+      throw Error(`TRE changed during read: ${name}`);
+    }
+    head = readSliceFd(fd, name, 0, HEAD_BYTES, fdBefore.size);
+    if (!head.subarray(0, 8).equals(MAGIC_TRE5) && !(member && head.subarray(0, 8).equals(MAGIC_TRE6))) throw Error(`Invalid TRE magic in ${name}: ${head.subarray(0, 8).toString('latin1').replace(/[^\x20-\x7e]/g, '?')}`);
+    if (!member) {
+      const indexOffset = head.readUInt32LE(12);
+      const indexSize = head.readUInt32LE(20) + head.readUInt32LE(28);
+      if (indexOffset < HEAD_BYTES || indexSize <= 0 || indexSize > MAX_INDEX || indexOffset + indexSize > bytes) {
+        throw Error(`TRE index out of bounds in ${name}: offset=${indexOffset} size=${indexSize} bytes=${bytes}`);
+      }
+      indexBuf = readSliceFd(fd, name, indexOffset, indexSize, fdBefore.size);
+    }
+    const fdAfter = fstatSync(fd, { bigint: true });
+    const pathAfter = lstatSync(full, { bigint: true });
+    if (stamp(fdAfter) !== beforeStamp || stamp(pathAfter) !== beforeStamp || !sameRealPath(full, realpathSync.native(full))) {
+      throw Error(`TRE changed during read: ${name}`);
+    }
+  } catch (err) {
+    hasError = true;
+    throw err;
+  } finally {
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
+  }
+  return {
+    name,
+    role,
+    priority: null,
+    bytes,
+    head: HEAD_BYTES,
+    sha256: sha256(head),
+    ...(indexBuf && { indexHash: sha256(indexBuf) }),
+  };
+}
+
 function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {}, inputs = null) {
   const abs = realpathSync.native(resolve(dir));
   const files = readdirSync(abs, { withFileTypes: true })
@@ -255,50 +313,7 @@ function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {},
       skipped++;
       continue;
     }
-    const full = join(abs, name);
-    const stat = lstatSync(full, { bigint: true });
-    if (!stat.isFile() || !sameRealPath(full, realpathSync.native(full)) || stat.nlink !== 1n) throw Error(`Not a regular file: ${basename(full)}`);
-    inputs?.add(process.platform === 'win32' ? full.toLowerCase() : full);
-    inputs?.add(`${stat.dev}:${stat.ino}`);
-    const bytes = Number(stat.size);
-    if (stat.size !== BigInt(bytes) || bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
-    const beforeStamp = stamp(stat);
-    const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    let head, indexBuf;
-    let hasError = false;
-    try {
-      const fdBefore = fstatSync(fd, { bigint: true });
-      if (!fdBefore.isFile() || fdBefore.nlink !== 1n || stamp(fdBefore) !== beforeStamp) {
-        throw Error(`TRE changed during read: ${name}`);
-      }
-      head = readSliceFd(fd, name, 0, HEAD_BYTES, fdBefore.size);
-      if (!head.subarray(0, 8).equals(MAGIC_TRE5)) throw Error(`Invalid TRE magic in ${name}: ${head.subarray(0, 8).toString('latin1').replace(/[^\x20-\x7e]/g, '?')}`);
-      const indexOffset = head.readUInt32LE(12);
-      const indexSize = head.readUInt32LE(20) + head.readUInt32LE(28);
-      if (indexOffset < HEAD_BYTES || indexSize <= 0 || indexSize > MAX_INDEX || indexOffset + indexSize > bytes) {
-        throw Error(`TRE index out of bounds in ${name}: offset=${indexOffset} size=${indexSize} bytes=${bytes}`);
-      }
-      indexBuf = readSliceFd(fd, name, indexOffset, indexSize, fdBefore.size);
-      const fdAfter = fstatSync(fd, { bigint: true });
-      const pathAfter = lstatSync(full, { bigint: true });
-      if (stamp(fdAfter) !== beforeStamp || stamp(pathAfter) !== beforeStamp || !sameRealPath(full, realpathSync.native(full))) {
-        throw Error(`TRE changed during read: ${name}`);
-      }
-    } catch (err) {
-      hasError = true;
-      throw err;
-    } finally {
-      try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
-    }
-    rows.push({
-      name,
-      role: 'hd',
-      priority: null,
-      bytes,
-      head: HEAD_BYTES,
-      sha256: sha256(head),
-      indexHash: sha256(indexBuf),
-    });
+    rows.push(readTreRow(abs, name, 'hd', inputs));
   }
   if (skipped > 0) console.error(`Skipped ${skipped} non-HD archive(s) in ${basename(dir)}`);
   if (!rows.length) throw Error('No new TRE archives found in the selected directory');
@@ -319,15 +334,158 @@ function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {},
   return rows;
 }
 
+// Archives of a SKU TOC with the byte count each must have at least. A 36-byte header (record
+// count at 12, archive count at 28, name table size at 32) precedes the NUL-terminated archive
+// names and the 24-byte records. Same layout as indexToc() in lib/assets.js.
+function tocArchives(toc, label) {
+  const malformed = why => Error(`Malformed ${label}: ${why}`);
+  const magic = validateArchiveMagic(toc, 'toc', toc.length, { validateIndexBounds: true });
+  if (!magic.ok) throw malformed(magic.reason);
+  const start = 36 + toc.readUInt32LE(32), end = start + toc.readUInt32LE(12) * 24;
+  if (end > toc.length) throw malformed('records run past the end of the file');
+  const names = toc.toString('latin1', 36, start).split('\0');
+  if (names.pop() !== '' || !names.length || names.length !== toc.readUInt32LE(28))
+    throw malformed('archive names do not match their count');
+  const archives = names.map(raw => {
+    const norm = normalizeArchiveRelPath(raw, { expectedKind: 'tre' });
+    if (!norm.ok || norm.parts.length !== 1) throw malformed('invalid archive name');
+    return { name: norm.name, minBytes: 0 };
+  });
+  for (let at = start; at < end; at += 24) {
+    const archive = archives[toc.readUInt16LE(at + 2)];
+    if (!archive) throw malformed('record without an archive');
+    const length = toc.readUInt32LE(at + 16);
+    const packed = toc[at] === 0 ? length : toc.readUInt32LE(at + 20) || length;
+    if (packed) archive.minBytes = Math.max(archive.minBytes, toc.readUInt32LE(at + 12) + packed);
+  }
+  return archives;
+}
+
+// Stock and source rows for a game folder. The folder's own client.cfg and its .include chain
+// name the mounted archives, and each mounted TOC names the archives it reads from. Other files
+// in the folder are never picked up, and every named archive must be present.
+function scanStockDir(dir, inputs) {
+  let root;
+  try {
+    root = realpathSync.native(resolve(dir));
+    if (!lstatSync(root).isDirectory()) throw Error('not a directory');
+  } catch {
+    throw Error('--stock-dir is not a readable game folder');
+  }
+  const onDisk = new Set(readdirSync(root));
+  const protect = name => {
+    const full = join(root, name);
+    const stat = lstatSync(full, { bigint: true });
+    inputs.add(process.platform === 'win32' ? full.toLowerCase() : full);
+    inputs.add(`${stat.dev}:${stat.ino}`);
+  };
+
+  const found = discoverCfgIncludes(root, { seeds: ['client.cfg'], rejectHardlinks: false, includeBuffers: true });
+  if (found.missing.some(row => row.relPath === 'client.cfg')) throw Error('No client.cfg in --stock-dir');
+  const hdCfgs = new Set();
+  for (const file of found.files) {
+    if (HD_CFG_NAMES.includes(file.relPath.toLowerCase()) || hdCfgs.has(file.includedBy)) hdCfgs.add(file.relPath);
+  }
+  const problems = [
+    ...found.rejected.map(row => [row.relPath ?? row.raw, row.reason, row.includedBy]),
+    ...found.cycles.map(row => [row.relPath, 'include cycle', row.includedBy]),
+  ].filter(([, , by]) => !hdCfgs.has(by));
+  if (problems.length) {
+    const [name, reason, by] = problems[0];
+    throw Error(`Cannot read configuration${by ? ` included by ${by}` : ''} (${reason}): ${name}`);
+  }
+  for (const row of found.missing) {
+    if (!hdCfgs.has(row.includedBy)) console.error(`Note: ${row.includedBy} includes ${row.relPath}, which does not exist`);
+  }
+  if (hdCfgs.size) console.error(`Note: skipped HD configuration ${[...hdCfgs].join(', ')}; pin HD archives with --hd-dir`);
+
+  const mounts = new Map();
+  let max;
+  for (const file of found.files) {
+    protect(file.relPath);
+    if (hdCfgs.has(file.relPath)) continue;
+    const parsed = parseSharedFileCfg(file.buffer, { source: file.relPath });
+    if (parsed.rejected.length) {
+      const { rawPath, reason } = parsed.rejected[0];
+      throw Error(`Invalid mount in ${file.relPath} (${reason}): ${rawPath}`);
+    }
+    max = parsed.maxSearchPriority ?? max;
+    for (const entry of parsed.entries) {
+      const norm = normalizeArchiveRelPath(entry.rawPath, { expectedKind: entry.kind });
+      const reason = !norm.ok ? norm.reason : norm.parts.length !== 1 ? 'archives must be directly in the game folder'
+        : entry.priority > 99 ? 'priority is above 99' : null;
+      if (reason) throw Error(`Invalid mount in ${file.relPath} (${reason}): ${entry.rawPath}`);
+      if (isHdArchiveName(norm.name, false) || isHdArchiveName(norm.name, true)) {
+        console.error(`Note: skipped HD archive ${norm.name} mounted in ${file.relPath}; pin it with --hd-dir or --pbr-dir`);
+        continue;
+      }
+      const earlier = mounts.get(norm.name);
+      if (earlier) throw Error(`Duplicate mount of ${norm.name}: ${earlier.key} in ${earlier.source} and ${entry.key} in ${file.relPath}`);
+      mounts.set(norm.name, entry);
+    }
+  }
+  for (const [name, entry] of mounts) {
+    if (max !== undefined && entry.priority > max)
+      throw Error(`Unreachable mount of ${name} in ${entry.source}: priority ${entry.priority} is above maxSearchPriority ${max}`);
+  }
+
+  // Name every missing archive at once, before reading any.
+  const requirePresent = entries => {
+    const missing = [];
+    for (const [name, source] of entries) {
+      if (onDisk.has(name)) continue;
+      const other = [...onDisk].find(file => file.toLowerCase() === name);
+      if (!other) missing.push(`${name} (named in ${source})`);
+      else if (process.platform !== 'win32') throw Error(`Archive file names must be lower case: rename ${other} to ${name}`);
+    }
+    if (missing.length) {
+      throw Error('Missing from the game folder: ' + missing.slice(0, 10).join(', ') +
+        (missing.length > 10 ? ` and ${missing.length - 10} more` : ''));
+    }
+  };
+
+  const tocs = [...mounts].filter(([, mount]) => mount.kind === 'toc').sort(([, a], [, b]) => a.priority - b.priority);
+  const trees = [...mounts].filter(([, mount]) => mount.kind === 'tre').sort(([, a], [, b]) => b.priority - a.priority);
+  if (!tocs.length) throw Error('No searchTOC mount in client.cfg or the files it includes');
+  requirePresent([...tocs, ...trees].map(([name, mount]) => [name, mount.source]));
+
+  const rows = [];
+  const members = new Map();
+  for (const [name, { priority }] of tocs) {
+    protect(name);
+    const toc = readRegularBytes(join(root, name), MAX_HEAD_BYTES, 'Archive table');
+    for (const archive of tocArchives(toc, name)) {
+      const known = members.get(archive.name);
+      if (known) known.minBytes = Math.max(known.minBytes, archive.minBytes);
+      else members.set(archive.name, { minBytes: archive.minBytes, source: name });
+    }
+    rows.push({ name, role: 'stock', priority, bytes: toc.length, head: toc.length, sha256: sha256(toc) });
+  }
+  requirePresent([...members].map(([name, member]) => [name, member.source]));
+  for (const [name, { minBytes, source }] of members) {
+    // A retail archive may also be mounted by itself; it stays one stock row.
+    const mount = mounts.get(name);
+    const row = readTreRow(root, name, 'stock', inputs, !mount);
+    if (row.bytes < minBytes) throw Error(`Incomplete archive ${name}: ${source} needs ${minBytes} bytes, found ${row.bytes}`);
+    rows.push({ ...row, priority: mount?.priority ?? null });
+  }
+  for (const [name, { priority }] of trees) {
+    if (!members.has(name)) rows.push({ ...readTreRow(root, name, 'source', inputs), priority });
+  }
+  return rows;
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args['out-indices'] && !args['out-loose']) {
-    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--skip-non-hd] [--hash-dir <game-dir>] [--out-indices <file>] [--loose-dir <dir>] [--base-loose <file>] [--out-loose <file>]');
+    throw Error('Usage: generate-native-pins.mjs [--base-indices <file> | --stock-dir <game-dir>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--skip-non-hd] [--hash-dir <game-dir>] [--out-indices <file>] [--loose-dir <dir>] [--base-loose <file>] [--out-loose <file>]');
   }
 
   const archiveInputs = new Set();
   if (args['hash-dir'] && !args['out-indices']) throw Error('--hash-dir requires --out-indices');
   if (args['mount-cfg'] && !args['out-indices']) throw Error('--mount-cfg requires --out-indices');
+  if (args['stock-dir'] && !args['out-indices']) throw Error('--stock-dir requires --out-indices');
+  if (args['stock-dir'] && args['base-indices']) throw Error('Use --stock-dir or --base-indices, not both');
   if (args['base-loose'] && !args['out-loose']) throw Error('--base-loose requires --out-loose');
   if (args['out-loose'] && args['out-indices'] && resolve(args['out-loose']) === resolve(args['out-indices']))
     throw Error('Use separate paths for each pin list');
@@ -361,6 +519,12 @@ function main() {
         const pbr = material.test(row.name) ||
           (!row.name.startsWith('akilleez_hd_') && row.priority >= 85 && row.priority <= 94);
         if (row.role === 'hd' && args[pbr ? 'pbr-dir' : 'hd-dir']) continue;
+        indexRows.push(row);
+        existingNames.add(row.name);
+      }
+    }
+    if (args['stock-dir']) {
+      for (const row of scanStockDir(args['stock-dir'], archiveInputs)) {
         indexRows.push(row);
         existingNames.add(row.name);
       }

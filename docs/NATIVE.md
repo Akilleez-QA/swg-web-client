@@ -63,6 +63,19 @@ and 2 means the input could not be read as JSON within 1 MiB and 15 seconds. The
 are for spotting stalls. A moving counter says nothing about the scene's contents,
 the GPU frame rate or visual parity.
 
+## Create the archive list
+
+`indices.json` lists the game archives the client may read. Make the first one from your game folder:
+
+```sh
+npm run pins -- --stock-dir "$GAME_DIR" --out-indices "$APP_DIR/indices.json"
+```
+
+The tool reads `client.cfg` and the files it includes, then adds the archives they mount and the
+ones the `.toc` files name. Other `.tre` files in the folder are left out. If a named archive is missing, the tool
+names it and writes nothing. Add `--hd-dir` to the same command to include an HD pack. An existing
+list at the output path is replaced.
+
 ## Refresh local HD resources
 
 To retain a reviewed UI, appearance and texture selection while refreshing an HD install,
