@@ -188,3 +188,20 @@ test('recipe: a recipe cut short is refused without touching the output folder',
   await assert.rejects(run(w), e => e.code === 'recipe');
   assert.deepEqual(readdirSync(w.out), []);
 });
+
+test('recipe: one file may take pieces from up to 32 originals; 33 is refused', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hd-recipe-many-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const client = join(dir, 'client'), out = join(dir, 'out');
+  mkdirSync(client); mkdirSync(out);
+  const parts = Array.from({ length: 33 }, (_, i) => ['test/piece_' + i + '.msh', randomBytes(64)]);
+  tre(join(client, 'made_up_pieces.tre'), parts);
+  const item = n => ({ path: 'test/joined.msh', src: parts.slice(0, n), ops: parts.slice(0, n).map((_, i) => [0, i, 8, 16]), own: Buffer.alloc(0),
+    data: Buffer.concat(parts.slice(0, n).map(([, b]) => b.subarray(8, 24))) });
+  const ok = recipe(join(dir, 'ok.recipe'), [item(32)]);
+  const built = await buildFromRecipe({ recipe: join(dir, 'ok.recipe'), client, out, enabled: true, freeBytes: () => 2 ** 40 });
+  assert.equal(built.state, 'built');
+  assert.ok(readFileSync(built.path).equals(ok));
+  recipe(join(dir, 'too_many.recipe'), [item(33)], { name: 'made_up_other.tre' });
+  await assert.rejects(buildFromRecipe({ recipe: join(dir, 'too_many.recipe'), client, out, enabled: true, freeBytes: () => 2 ** 40 }), e => e.code === 'recipe');
+});

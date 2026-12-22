@@ -1125,8 +1125,10 @@ if (isMain) {
     perfDir: process.env.SWG_NATIVE_PERF_DIR || fileURLToPath(new URL('./runtime/perf/', import.meta.url)),
     // HD packs built from recipes: only with SWG_HD_RECIPES=1 and a published catalog. Otherwise nothing changes.
     hdPacks: process.env.SWG_HD_RECIPES === '1' && recipeCatalog?.published && recipeCatalog.packs?.length
+      // Our own folders only: the player's game installation is read, never written.
       ? createHdPacks({ catalog: recipeCatalog, workDir: process.env.SWG_HD_RECIPE_DIR ||
-          fileURLToPath(new URL('./runtime/hd-recipes/', import.meta.url)) })
+          fileURLToPath(new URL('./runtime/hd-recipes/', import.meta.url)),
+        packDir: process.env.SWG_HD_PACK_DIR || fileURLToPath(new URL('./runtime/hd-packs/', import.meta.url)) })
       : null,
   } : undefined;
   // A native app without indices.json starts with no game archives and then crashes: say so at once.

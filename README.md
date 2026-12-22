@@ -104,8 +104,15 @@ See [the native client guide](docs/NATIVE.md) and [the native HTTP/WS API refere
 Behind `SWG_HD_RECIPES=1`, and only once a release publishes recipes, `/native/` first shows a page listing the HD
 packs that are not built yet, the download size and the disk space needed (packs plus recipes plus 1 GB). Nothing is
 downloaded until you press **Download and build**. Small recipe files come from this project's GitHub release and are
-checked against pinned SHA-256 digests; each pack is then built from your own game files into your game folder and
-added to the native client's archive list (`indices.json`) at the mount priority the release gives it.
+checked against pinned SHA-256 digests; each pack is then built from your own game files.
+
+**Your game installation is not changed.** Your game files are only read. The packs, the recipes and the list of
+built packs (`registered.json`) are kept in this client's own folders: `runtime/hd-packs/` and `runtime/hd-recipes/`
+(or `SWG_HD_PACK_DIR` and `SWG_HD_RECIPE_DIR`, which must not be inside the game installation). Only a pack that
+passed its final check is listed. The native client mounts listed packs from there at the mount priority the release
+gives them, in the same order as today's packs; a built pack with the name of an installed one is used instead of it,
+and the installed file stays where it is. If a listed pack is later deleted or changed, the game starts without it,
+says so, and the HD packs page offers to build it again.
 
 **How a pack is checked.** A complete pack must match the released archive's SHA-256 byte for byte. If an original
 game file is missing or modified in your game folder, only the files that need it are left out; the rest of the pack is

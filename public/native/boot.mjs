@@ -686,7 +686,35 @@ function setNativeStatus(status, text, state) {
 // publisher URLs, raw errors or game-provided text.
 // The artwork notice, followed by what is missing of the HD model packs (if anything).
 export function artworkNotice(config, headers) {
-  return artworkUpdateNotice(config, headers) + modelsNotice(config, headers);
+  return artworkUpdateNotice(config, headers) + modelsNotice(config, headers) + builtNotice(config, headers);
+}
+// HD packs built from recipes that could not be used: the game starts without them.
+const BUILT_NAME_RE = /^akilleez_hd_[a-z0-9_]{1,48}\.tre$/;
+function builtNotice(config, headers) {
+  if (config?.edition !== 'hd') return '';
+  const value = headers?.get?.('X-SWG-HD-Built');
+  const m = typeof value === 'string' ? /^missing=([^;]*);changed=(.*)$/.exec(value) : null;
+  if (!m) return '';
+  const names = t => (t ? t.split(',') : []);
+  const missing = names(m[1]), changed = names(m[2]);
+  if (!missing.length && !changed.length || [...missing, ...changed].some(n => !BUILT_NAME_RE.test(n)) || missing.length + changed.length > 64) return '';
+  const list = l => l.slice(0, 5).join(', ') + (l.length > 5 ? ' and ' + (l.length - 5) + ' more' : '');
+  const parts = [];
+  if (missing.length) parts.push('Built HD pack' + (missing.length > 1 ? 's' : '') + ' not found: ' + list(missing) + '.');
+  if (changed.length) parts.push('Built HD pack' + (changed.length > 1 ? 's' : '') + ' changed since it was built: ' + list(changed) + '.');
+  return ' ' + parts.join(' ') + ' The game starts without ' + (missing.length + changed.length > 1 ? 'them' : 'it') +
+    '; open the HD packs page (/native/?hd=packs) to build ' + (missing.length + changed.length > 1 ? 'them' : 'it') + ' again.';
+}
+// The search entries for built HD packs with new names (manifest.mount); the game's own cfgs do not name them.
+const PACKS_CFG = 'hd_packs.cfg';
+function packsCfg(mount) {
+  if (!Array.isArray(mount) || !mount.length || mount.length > 64) return null;
+  let text = '[SharedFile]\n';
+  for (const row of mount) {
+    if (!BUILT_NAME_RE.test(row?.name) || !Number.isInteger(row?.priority) || row.priority < 0 || row.priority > 99) return null;
+    text += '\tsearchTree_00_' + row.priority + '=' + row.name + '\n';
+  }
+  return new TextEncoder().encode(text);
 }
 function artworkUpdateNotice(config, headers) {
   if (config?.edition !== 'hd' || config?.memory64 !== true) return '';
@@ -1585,7 +1613,7 @@ export async function boot(doc = document) {
         getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId },
           headers => {
             if (!isCurrent()) return;
-            const models = modelsNotice(config, headers);
+            const models = modelsNotice(config, headers) + builtNotice(config, headers);
             notice = artworkNotice(config, headers);
             if (notice && headers.get('X-SWG-Artwork') === 'offline') {
               setBootTitle('SWG native client — artwork update unavailable');
@@ -1597,6 +1625,8 @@ export async function boot(doc = document) {
     : null;
   assertCurrent();
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
+  const packsMount = config.edition === 'hd' && catalog?.mount !== undefined ? packsCfg(catalog.mount) : null;
+  if (config.edition === 'hd' && catalog?.mount !== undefined && !packsMount) throw Error('The list of built HD packs is not valid. Reload the page.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
   const terrain = await chooseEnvironment(doc, config, catalog, notice, bootSignal);
   assertCurrent();
@@ -1802,6 +1832,13 @@ export async function boot(doc = document) {
       inputs[DISPLAY_CFG] = displayFitCfg(fit);
       FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
     }
+    // Built HD packs with new names: written after the profile is attached, so a saved copy never replaces it.
+    if (packsMount) {
+      FS.writeFile('/swg/' + PACKS_CFG, packsMount);
+      const staged = FS.readFile('/swg/' + PACKS_CFG);
+      if (staged.length !== packsMount.length || packsMount.some((b, i) => b !== staged[i]))
+        throw Error('Cannot confirm the built HD pack list. Reload the page.');
+    }
     if (fit) {
       const staged = FS.readFile('/swg/' + DISPLAY_CFG), want = inputs[DISPLAY_CFG];
       if (staged.length !== want.length || want.some((b, i) => b !== staged[i]))
@@ -1889,6 +1926,7 @@ export async function boot(doc = document) {
       }
     }
     const launchArgs = terrain ? [...config.args, '@' + TERRAIN_CFG] : [...config.args];
+    if (packsMount) launchArgs.push('@' + PACKS_CFG);
     if (fit) launchArgs.push('@' + DISPLAY_CFG);
     // With -sJSPI callMain returns a promise. Not awaited: under PROXY_TO_PTHREAD the game runs
     // on its own thread, and boot must not wait for main to finish. A rejection is reported
