@@ -541,10 +541,10 @@ export function artworkNotice(config, headers) {
 
 const TERRAIN_CFG = 'hd_environment.cfg';
 // PERF-02: the HD install's remaster_gfx.cfg fixes the mode at 3840x2160 ("match the display")
-// whatever the window. Render at the page's real backing size instead (stage CSS size x
-// devicePixelRatio), as native renders at its window/mode size: a 4K full-screen page is still
-// 4K, a 1500x813 window no longer pays for 4K. Historical keeps the player's options.cfg size,
-// as native does. ?render=install keeps the installed size; ?render=WxH picks one explicitly.
+// whatever the window. ?render=window renders at the page's real backing size instead (stage CSS
+// size x devicePixelRatio): a 1500x813 window no longer pays for 4K. It is opt-in because a size
+// change resets saved window layouts (see renderSize). ?render=WxH picks a size explicitly; no
+// choice (or ?render=install) keeps the installed size. Historical keeps options.cfg, as native.
 // Loaded last, so it overrides the earlier @files (ConfigFile reads a key's last value).
 const DISPLAY_CFG = 'display_fit.cfg';
 const RENDER_MIN = [640, 480], RENDER_MAX = [7680, 4320];
@@ -552,9 +552,13 @@ export function renderSize(config, stage, { devicePixelRatio = globalThis.device
   const clamp = (v, i) => Math.min(RENDER_MAX[i], Math.max(RENDER_MIN[i], v));
   let choice = null;
   try { choice = new URLSearchParams(typeof search === 'string' ? search : '').get('render'); } catch {}
-  if (choice === 'install') return null;
+  // Layout guard: CuiSettings (load_form_0006) and CuiChatHistory (load_0003) drop every saved
+  // window position and size when the stored screen size differs from the current one by even a
+  // pixel, and the next save overwrites the layout. Saved layouts were made at the installed
+  // 3840x2160, so the window fit is opt-in (?render=window) until layouts are kept per size.
   const explicit = typeof choice === 'string' ? /^([1-9]\d{2,4})x([1-9]\d{2,4})$/.exec(choice) : null;
   if (explicit) return { width: clamp(Number(explicit[1]), 0), height: clamp(Number(explicit[2]), 1), source: 'choice' };
+  if (choice !== 'window') return null;
   if (config?.edition !== 'hd' || typeof stage?.getBoundingClientRect !== 'function') return null;
   const rect = stage.getBoundingClientRect();
   const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
