@@ -497,6 +497,10 @@ test('full boot() happy path for edition="historical" verifies ["--"] args, no l
   assert.equal(state.opts.SWG_CANVAS, '#canvas');
   assert.equal('mainScriptUrlOrBlob' in state.opts, false);
   assert.equal(state.opts.SWG_UDP_RELAY_URL, config.udp);
+  // R2-NET-01: the page supplies the shim's resolver hook; a failed lookup answers null.
+  assert.equal(typeof state.opts.SWG_UDP_RESOLVE, 'function');
+  assert.equal(await state.opts.SWG_UDP_RESOLVE('login.example.test'), null);
+  assert.equal(await state.opts.SWG_UDP_RESOLVE(''), null);
   assert.equal(state.opts.thisProgram, '/swg/SwgClient_r.exe');
   assert.equal(state.opts.locateFile('SwgClient.wasm'), '/native/SwgClient.wasm');
   assert.equal(dom.draw.hidden, true);

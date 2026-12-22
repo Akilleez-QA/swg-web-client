@@ -55,6 +55,7 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/config.json` | `200`, `403`, `405`, `409` | `application/json` | Committing launch config (mints/rotates `bootId`) |
 | `GET /native/status.json` | `200`, `403`, `405`, `409` | `application/json` | Read-only launch metadata (never rotates `bootId`) |
 | `GET /native/udp-stats.json` | `200`, `403`, `405` | `application/json` | Sanitized live UDP relay counters |
+| `GET /native/resolve?name=<host>` | `200`, `400`, `403`, `404`, `405`, `429` | `application/json` | R2-NET-01: IPv4 addresses for the shim's `SWG_UDP_RESOLVE`, only those the relay accepts (loopback, RFC 1918, `SWG_UDP_ALLOW`); one `name` (DNS syntax, at most 253 chars, not numeric), 3 s timeout, at most 8 answers, 20-request burst refilled every 500 ms |
 | `GET /native/<app-file>` | `200`, `403`, `404`, `405`, `409` | `text/javascript` or `application/wasm` | Startup-scanned Emscripten files from `SWG_NATIVE_APP` (`409` on open-time identity mismatch) |
 | `GET /native/terrain.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain profile (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1` if compatible; `404` `{ "error": "unavailable" }`) |
 | `GET /native/materials.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain + 23 material/lighting switches (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1`; `404` `{ "error": "unavailable" }`) |

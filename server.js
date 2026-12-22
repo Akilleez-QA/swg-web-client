@@ -416,7 +416,7 @@ const ERROR_STATUS = new Map([
   ['offline', 504], ['incomplete', 504], ['internal', 500],
 ]);
 
-export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow } = {}) {
+export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow, relayLog } = {}) {
   // NET-01: operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
   const udpAllowList = parseRelayAllowList(udpAllow);
   const surveyEditions=previewOnly?['historical','hd'].filter(e=>studyFor(survey,e)):[];
@@ -677,7 +677,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
     }
   });
-  relay = previewOnly ? null : attachUdpRelay(server, { allow: relayPolicy(udpAllowList) });
+  relay = previewOnly ? null : attachUdpRelay(server, { allow: relayPolicy(udpAllowList), log: relayLog });
   const nativeClose = server.close.bind(server);
   let closing = false;
   server.close = callback => {
@@ -734,7 +734,7 @@ if (isMain) {
     const { coverageCLI } = await import('./lib/native-coverage.js');
     native.coverage = coverageCLI(process.argv[watch + 1]);
   }
-  const server = gateway(target,game,{previewOnly,survey,fixtures,native,udpAllow:process.env.SWG_UDP_ALLOW});
+  const server = gateway(target,game,{previewOnly,survey,fixtures,native,udpAllow:process.env.SWG_UDP_ALLOW,relayLog:m=>console.log(m)});
   const hasCoverage = Boolean(native?.coverage);
   let shuttingDown = false;
   const shutdown = sig => {

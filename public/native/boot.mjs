@@ -371,6 +371,20 @@ function udpAllowList(config) {
   return out;
 }
 
+// R2-NET-01: the shim's SWG_UDP_RESOLVE hook. Answers "a.b.c.d" strings or null; never throws.
+const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+async function resolveHostName(name) {
+  if (typeof name !== 'string' || !name || name.length > 253) return null;
+  try {
+    const r = await fetch(BASE + 'resolve?name=' + encodeURIComponent(name),
+      { redirect: 'error', mode: 'same-origin', credentials: 'omit', cache: 'no-store' });
+    if (r.status !== 200) { await cancelBody(r); return null; }
+    const list = await r.json();
+    const ok = Array.isArray(list) ? list.filter(ip => typeof ip === 'string' && IPV4_RE.test(ip)).slice(0, 8) : [];
+    return ok.length ? ok : null;
+  } catch { return null; }
+}
+
 function sameStringList(x, y) {
   if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
   for (let i = 0; i < x.length; i++) {
@@ -956,6 +970,8 @@ export async function boot(doc = document) {
     SWG_UDP_RELAY_URL: config.udp,
     // NET-01: the gateway's operator allow-list; the shim mirrors the relay's policy.
     ...(udpAllowList(config).length && { SWG_UDP_ALLOW: udpAllowList(config) }),
+    // R2-NET-01: host names resolve through the gateway, which returns only relay-allowed addresses.
+    SWG_UDP_RESOLVE: resolveHostName,
     thisProgram: '/swg/SwgClient_r.exe',
     locateFile: f => BASE + f,
     print: t => console.log(t),
