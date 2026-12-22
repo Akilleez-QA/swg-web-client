@@ -572,8 +572,10 @@ function formTarget() {
 
 function serverChanged() {
   const target = formTarget();
-  host.setCustomValidity(validHost(target.host) || (preset?.native ? validServerName : validHostName)(target.host) ? '' : 'Enter the server address or host name supplied by the operator.');
-  port.setCustomValidity(/^\d{1,5}$/.test(port.value.trim()) && validPort(target.port)
+  // Both empty: the native client takes the server from the game folder's login.cfg.
+  const empty = Boolean(preset?.native) && !target.host && !port.value.trim();
+  host.setCustomValidity(empty || validHost(target.host) || (preset?.native ? validServerName : validHostName)(target.host) ? '' : 'Enter the server address or host name supplied by the operator.');
+  port.setCustomValidity(empty || /^\d{1,5}$/.test(port.value.trim()) && validPort(target.port)
     ? '' : 'Enter a UDP port from 1 to 65535.');
   useLocal.hidden = !preset?.host || matchesPreset(target);
   $('notice').hidden = true;

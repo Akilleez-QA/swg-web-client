@@ -2,10 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
+import { validHost, validHostName, validPort } from '../public/endpoint.js';
 import { launchText } from '../public/native/boot.mjs';
 
 async function start(t, native = true) {
@@ -53,4 +54,22 @@ test('the client signs in by itself only when the settings file can hold the val
     assert.equal(signInCfg({ username: 'Pilot', password }), '[ClientGame]\n\tloginClientID="Pilot"\n');
   assert.equal(signInCfg({ username: 'a"\n[X]', password: '' }), null);
   assert.equal(signInCfg({}), null);
+});
+
+test('the browser lets Sign in through with an empty server field only for the native client', () => {
+  const source = readFileSync(new URL('../public/client.js', import.meta.url), 'utf8');
+  const body = ['formTarget', 'serverChanged'].map(name => new RegExp(`^function ${name}\\(\\) \\{\\n[^]*?^\\}`, 'm').exec(source)[0]).join('\n');
+  const blocked = (preset, address, number) => {
+    const field = value => ({ value, message: '', setCustomValidity(text) { this.message = text; } });
+    const host = field(address), port = field(number), other = { classList: { remove() {} } };
+    const args = { preset, host, port, validHost, validHostName, validServerName: validHostName, validPort, matchesPreset: () => false, useLocal: {}, $: () => other, server: other };
+    new Function(...Object.keys(args), body + '\nserverChanged();')(...Object.values(args));
+    return [Boolean(host.message), Boolean(port.message)];
+  };
+  const native = { native: '/native/' };
+  assert.deepEqual(blocked(native, '', ''), [false, false]);
+  assert.deepEqual(blocked(native, '127.0.0.3', '44453'), [false, false]);
+  assert.deepEqual(blocked(native, '127.0.0.3', ''), [false, true]);
+  assert.deepEqual(blocked(native, '', '44453'), [true, false]);
+  assert.deepEqual(blocked({}, '', ''), [true, true]);
 });
