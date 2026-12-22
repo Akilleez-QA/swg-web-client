@@ -851,12 +851,11 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
     }
     try {
       outerSignal?.addEventListener?.('abort', onAbort, { once: true });
+      if (panel.open) {
+        try { panel.close?.(''); } catch {}
+      }
       panel.addEventListener('close', onClose, { once: true });
       if (!panel.open) panel.showModal();
-      else {
-        try { panel.close?.(''); } catch {}
-        panel.showModal();
-      }
     } catch (error) {
       if (!settled) {
         settled = true;
@@ -1011,8 +1010,11 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
       }
       try {
         outerSignal?.addEventListener?.('abort', onAbort, { once: true });
+        if (panel.open) {
+          try { panel.close?.(''); } catch {}
+        }
         panel.addEventListener('close', onClose, { once: true });
-        panel.showModal();
+        if (!panel.open) panel.showModal();
         doneBtn.focus?.({ preventScroll: true });
       } catch (error) {
         if (!settled) {
@@ -1137,6 +1139,22 @@ function watchRuntimeErrors(config, onFault) {
   return () => {
     target.removeEventListener?.('error', onError);
     target.removeEventListener?.('unhandledrejection', onRejection);
+  };
+}
+function watchContextLoss(canvases, onLost, onRestored) {
+  const attached = [];
+  for (const el of new Set(canvases)) {
+    if (typeof el?.addEventListener === 'function') {
+      el.addEventListener('webglcontextlost', onLost);
+      el.addEventListener('webglcontextrestored', onRestored);
+      attached.push(el);
+    }
+  }
+  return () => {
+    for (const el of attached) {
+      el.removeEventListener?.('webglcontextlost', onLost);
+      el.removeEventListener?.('webglcontextrestored', onRestored);
+    }
   };
 }
 
@@ -1279,6 +1297,7 @@ async function startPerfRecorder(Module, doc, { config, fit, terrain, jspi }) {
 
 let activeFrameDetach;
 let activeFullscreenDetach;
+let activeCrashDetach;
 let activePagehide;
 let activeProfileDetach;
 let activeBootAbort;
@@ -1313,6 +1332,10 @@ export async function boot(doc = document) {
     activeFullscreenDetach();
     activeFullscreenDetach = undefined;
   }
+  if (activeCrashDetach) {
+    activeCrashDetach();
+    activeCrashDetach = undefined;
+  }
   if (activePagehide) {
     globalThis.removeEventListener?.('pagehide', activePagehide);
     activePagehide = undefined;
@@ -1339,6 +1362,19 @@ export async function boot(doc = document) {
     if (published || !isCurrent()) return;
     published = true;
     globalThis.__swgBootTelemetry = telemetry.finalize();
+  };
+  let unwatchFullscreen = () => {};
+  let unwatchCrash = () => {};
+  let crashedModule;
+  // R2-NET-06: a crashed client must let go of its relay sockets, as a native process's
+  // ports close when it dies. They live in the network pthread (NET-07/08); ending the
+  // threads closes them, so the server sees the port go away instead of waiting out its
+  // 46 s silence timeout with the character still in the world.
+  let threadsEnded = false;
+  const endThreads = mod => {
+    if (threadsEnded || !mod) return;
+    threadsEnded = true;
+    try { mod.PThread?.terminateAllThreads?.(); } catch (error) { console.warn('native client: thread stop failed:', safeErrorText(error)); }
   };
   try {
   const status = doc.getElementById('status');
@@ -1408,7 +1444,6 @@ export async function boot(doc = document) {
   let fit = renderSize(config, doc.getElementById('stage'));
   input.focus({ preventScroll: true });
   let userProfile, haptics, frameDetach;
-  let unwatchFullscreen = () => {};
   const onFullscreenChange = () => {
     if (isCurrent() && !doc.fullscreenElement) input.focus?.({ preventScroll: true });
   };
@@ -1427,20 +1462,9 @@ export async function boot(doc = document) {
   const save = () => { try { userProfile?.flush(); } catch (error) { console.warn('native client: profile flush failed:', safeErrorText(error)); } };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch (error) { console.warn('native client: haptics stop failed:', safeErrorText(error)); } };
   const safeText = safeErrorText;
-  // R2-NET-06: a crashed client must let go of its relay sockets, as a native process's
-  // ports close when it dies. They live in the network pthread (NET-07/08); ending the
-  // threads closes them, so the server sees the port go away instead of waiting out its
-  // 46 s silence timeout with the character still in the world.
-  let threadsEnded = false;
-  const endThreads = mod => {
-    if (threadsEnded) return;
-    threadsEnded = true;
-    try { mod?.PThread?.terminateAllThreads?.(); } catch (error) { console.warn('native client: thread stop failed:', safeErrorText(error)); }
-  };
-  let crashedModule;
   // R2-BH-01: one crash path for onAbort, a rejected callMain promise and errors that escape
   // the runtime (a trap in a pthread arrives as a window error from the Worker, not as onAbort).
-  let crashed = false, unwatchCrash = () => {}, perf = null;
+  let crashed = false, perf = null;
   // The status always shows the latest report (onAbort may fire more than once); the
   // side effects run on the first.
   const crash = (mod, what) => {
@@ -1547,6 +1571,9 @@ export async function boot(doc = document) {
         return null;
       })
     : Promise.resolve(null);
+  const hapticsPromise = import(
+    import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
+  ).then(mod => ({ ok: true, mod }), error => ({ ok: false, error }));
   await confirmSelection();
   let screenshots = null;
   if (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace) {
@@ -1555,9 +1582,6 @@ export async function boot(doc = document) {
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter({ revokeDelayMs: 60_000 });
   }
   userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots }));
-  const hapticsPromise = import(
-    import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
-  ).then(mod => ({ ok: true, mod }), error => ({ ok: false, error }));
   let onPagehide;
   const detachProfile = () => {
     const detach = profileDetach.get(userProfile);
@@ -1647,7 +1671,7 @@ export async function boot(doc = document) {
       }
     }
     await confirmSelection();
-    onPagehide = () => { perf?.stop(); unwatchFullscreen(); detachFrame(); stopHaptics(); save(); };
+    onPagehide = () => { perf?.stop(); unwatchCrash(); unwatchFullscreen(); detachFrame(); stopHaptics(); save(); };
     if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
     activePagehide = onPagehide;
     globalThis.addEventListener?.('pagehide', onPagehide);
@@ -1676,7 +1700,29 @@ export async function boot(doc = document) {
     if (ran && typeof ran.then === 'function') {
       ran.then(undefined, error => crash(Module, error));
     }
-    unwatchCrash = watchRuntimeErrors(config, what => crash(Module, what));
+    const detachRuntime = watchRuntimeErrors(config, what => crash(Module, what));
+    const detachContext = watchContextLoss(
+      [input, draw],
+      () => {
+        if (!isCurrent()) return;
+        stopHaptics();
+        save();
+        say('The graphics context was lost (graphics card reset). Reload the page.', 'error');
+      },
+      () => {
+        if (!isCurrent() || crashed) return;
+        say('The graphics context was restored. Reload the page if the display does not recover.');
+      },
+    );
+    let crashDetached = false;
+    unwatchCrash = () => {
+      if (crashDetached) return;
+      crashDetached = true;
+      detachRuntime();
+      detachContext();
+      if (activeCrashDetach === unwatchCrash) activeCrashDetach = undefined;
+    };
+    activeCrashDetach = unwatchCrash;
     return Module;
   } catch (error) {
     if (onPagehide && activePagehide === onPagehide) {
@@ -1684,14 +1730,19 @@ export async function boot(doc = document) {
       activePagehide = undefined;
     }
     perf?.stop();
+    unwatchCrash();
     unwatchFullscreen();
     detachFrame();
     if (isCurrent()) installScreenReader(null, screenEpoch);
     stopHaptics();
     detachProfile();
+    endThreads(Module);
     throw error;
   }
   } catch (err) {
+    unwatchCrash();
+    unwatchFullscreen();
+    if (crashedModule) endThreads(crashedModule);
     if (err === SUPERSEDED || (!isCurrent() && bootSignal?.aborted)) return null;
     throw err;
   } finally {
