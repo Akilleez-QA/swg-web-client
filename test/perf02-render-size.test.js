@@ -63,7 +63,8 @@ test('PERF-02 display_fit.cfg sets only the ClientGraphics mode keys', () => {
 // a profile without saved layouts: a saved layout's size replaces it (fitDisplay).
 test('PERF-02 layout guard: a saved layout pins its size over the measured window size', async () => {
   const boot = (await import('node:fs')).readFileSync(new URL('../public/native/boot.mjs', import.meta.url), 'utf8');
-  const fitDisplay = new Function(/^const RENDER_MIN = .*$/m.exec(boot)[0] + '\n' + /^function uiFactor\([\s\S]*?^\}$/m.exec(boot)[0] + '\n' +
+  const fitDisplay = new Function(/^const RENDER_MIN = .*$/m.exec(boot)[0] + '\n' + /^const DISPLAY_REFERENCE = .*$/m.exec(boot)[0] + '\n' +
+    /^const displayReference = [\s\S]*?^\};$/m.exec(boot)[0] + '\n' + /^function uiFactor\([\s\S]*?^\}$/m.exec(boot)[0] + '\n' +
     /^const OPTIONS_WINDOW = .*$/m.exec(boot)[0] + '\n' + /^function fitDisplay\([\s\S]*?^\}$/m.exec(boot)[0] + '\nreturn fitDisplay;')();
   const { readFileSync, existsSync } = await import('node:fs');
   const src = new URL('../native/source/engine/client/library/clientUserInterface/src/shared/core/CuiSettings.cpp', import.meta.url);

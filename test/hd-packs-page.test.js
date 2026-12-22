@@ -394,3 +394,58 @@ test('hd packs: our folders inside the game installation are refused', async t =
   }
   assert.deepEqual(await snapshot(o.game), before);
 });
+
+// A made-up settings file standing in for the release's new-player graphics settings.
+const madeUpGfx = Buffer.from('[ClientGraphics]\n\tmadeUpSetting=1\n[NextGen/Renderer]\n\tmadeUpOther=2\n');
+function withSettings(w) {
+  w.files.set('remaster_gfx.cfg', madeUpGfx);
+  return { ...w.catalog, settings: { name: 'remaster_gfx.cfg', bytes: madeUpGfx.length, sha256: sha(madeUpGfx) } };
+}
+
+test('hd packs: a new player gets our graphics settings from our own folder; the installation is not changed', async t => {
+  const w = world(t), catalog = withSettings(w);
+  const before = await snapshot(w.game);
+  const packs = createHdPacks({ catalog, workDir: w.work, packDir: w.packs, fetcher: w.fetcher, freeBytes: () => 2 ** 40 });
+  const s = await serve(t, w, packs);
+  const st = await (await s.get('/native/hd-packs.json')).json();
+  assert.deepEqual([st.settings, st.missing], ['missing', 2]);
+  assert.match(summary(st), /The graphics settings for new players are downloaded too \(a few KB\)\.$/);
+  assert.equal(rows(st).at(-1).state, 'Not downloaded');
+  assert.equal((await s.get('/native/cfg/remaster_gfx.cfg')).status, 404);
+  await s.post('/native/hd-packs/start');
+  const end = await settle(packs, w.game);
+  assert.equal(end.state, 'ready', end.message);
+  assert.equal(end.settings, 'ready');
+  assert.ok(readFileSync(join(w.packs, 'remaster_gfx.cfg')).equals(madeUpGfx));
+  // the game is given it as remaster_gfx.cfg, which its start line already names
+  const served = await s.get('/native/cfg/remaster_gfx.cfg');
+  assert.equal(served.status, 200);
+  assert.ok(Buffer.from(await served.arrayBuffer()).equals(madeUpGfx));
+  const config = await (await s.get('/native/config.json')).json();
+  assert.ok(config.cfgs.includes('remaster_gfx.cfg'));
+  assert.deepEqual(await snapshot(w.game), before);
+  // a copy changed by hand is not given to the game and is fetched again
+  writeFileSync(join(w.packs, 'remaster_gfx.cfg'), 'changed by hand\n');
+  assert.equal(packs.status(w.game).settings, 'missing');
+  assert.equal(packs.settingsFor(w.game), null);
+  assert.equal((await s.get('/native/cfg/remaster_gfx.cfg')).status, 404);
+});
+
+test('hd packs: a player who has a remaster_gfx.cfg keeps theirs, unchanged; ours is not fetched', async t => {
+  const w = world(t), catalog = withSettings(w);
+  const theirs = Buffer.from('[ClientGraphics]\n\tscreenWidth=2560\n\tscreenHeight=1440\n');
+  writeFileSync(join(w.game, 'remaster_gfx.cfg'), theirs);
+  const before = await snapshot(w.game);
+  const packs = createHdPacks({ catalog, workDir: w.work, packDir: w.packs, fetcher: w.fetcher, freeBytes: () => 2 ** 40 });
+  const s = await serve(t, w, packs);
+  const st = await (await s.get('/native/hd-packs.json')).json();
+  assert.deepEqual([st.settings, st.missing], ['yours', 2]);
+  assert.match(rows(st).at(-1).state, /^Your own file is used/);
+  await s.post('/native/hd-packs/start');
+  const end = await settle(packs, w.game);
+  assert.equal(end.state, 'ready', end.message);
+  assert.ok(!w.calls.some(c => c.url.endsWith('/remaster_gfx.cfg')));
+  assert.ok(!existsSync(join(w.packs, 'remaster_gfx.cfg')));
+  assert.ok(Buffer.from(await (await s.get('/native/cfg/remaster_gfx.cfg')).arrayBuffer()).equals(theirs));
+  assert.deepEqual(await snapshot(w.game), before);
+});

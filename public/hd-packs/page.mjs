@@ -4,12 +4,18 @@ const STATE = { ready: 'Built', partial: 'Built without some files', missing: 'N
   downloading: 'Downloading recipe', building: 'Building', checking: 'Checking' };
 const mb = n => (n >= 2 ** 30 ? (n / 2 ** 30).toFixed(1) + ' GB' : Math.max(n ? 1 : 0, Math.round(n / 2 ** 20)) + ' MB');
 
+// The new player's graphics settings (remaster_gfx.cfg), when the release has them.
+const SETTINGS = { missing: 'Not downloaded', ready: 'Downloaded to the HD pack folder',
+  yours: 'Your own file is used, unchanged (it is in your game folder)' };
+const settingsText = s => (s.settings === 'missing' ? ' The graphics settings for new players are downloaded too (a few KB).' : '');
+
 export function summary(s) {
+  if (!s.missing && s.settings === 'missing') return 'The graphics settings for new players are not downloaded yet. Press Download and build.';
   if (!s.missing) return 'All HD packs are built. You can start the game.' + (s.partial ? ' ' + s.partial + (s.partial === 1 ? ' pack is' : ' packs are') +
     ' without some files because an original game file is missing or modified. After repairing your game folder, press Try again to complete ' +
     (s.partial === 1 ? 'it.' : 'them.') : '');
   return s.missing + ' HD pack' + (s.missing === 1 ? ' is' : 's are') + ' not built yet. Start downloads ' + s.downloadText +
-    ' of recipes and needs ' + s.diskText + ' of free disk space' + (s.freeText ? ' (' + s.freeText + ' free).' : '.');
+    ' of recipes and needs ' + s.diskText + ' of free disk space' + (s.freeText ? ' (' + s.freeText + ' free).' : '.') + settingsText(s);
 }
 
 export function rows(s) {
@@ -18,7 +24,7 @@ export function rows(s) {
     const done = downloading ? p.download.done : p.build.done, total = downloading ? p.download.bytes : p.build.bytes;
     const left = p.left ? ' (' + p.left + ' file' + (p.left === 1 ? '' : 's') + ' left out: ' + p.leftNames.join(', ') + (p.left > p.leftNames.length ? ' and ' + (p.left - p.leftNames.length) + ' more' : '') + ')' : '';
     return { name: p.name, state: (STATE[p.state] ?? p.state) + left, done, total, text: mb(done) + ' of ' + mb(total) };
-  });
+  }).concat(s.settings ? [{ name: 'remaster_gfx.cfg', state: SETTINGS[s.settings], done: 0, total: 0, text: '' }] : []);
 }
 
 async function call(method, path) {
@@ -36,15 +42,18 @@ function render(doc, s) {
     const tr = doc.createElement('tr');
     const name = doc.createElement('td'); name.textContent = r.name;
     const state = doc.createElement('td'); state.textContent = r.state;
-    const cell = doc.createElement('td'), bar = doc.createElement('progress');
-    bar.max = r.total || 1; bar.value = r.done; bar.setAttribute('aria-label', r.name + ': ' + r.text);
-    const label = doc.createElement('span'); label.textContent = r.text;
-    cell.append(bar, label);
+    const cell = doc.createElement('td');
+    if (r.total) {
+      const bar = doc.createElement('progress');
+      bar.max = r.total; bar.value = r.done; bar.setAttribute('aria-label', r.name + ': ' + r.text);
+      const label = doc.createElement('span'); label.textContent = r.text;
+      cell.append(bar, label);
+    }
     tr.append(name, state, cell);
     return tr;
   }));
   const start = doc.getElementById('hd-start'), pause = doc.getElementById('hd-pause');
-  start.disabled = s.state === 'working' || !(s.missing || s.partial);
+  start.disabled = s.state === 'working' || !(s.missing || s.partial || s.settings === 'missing');
   start.textContent = !s.missing && s.partial ? 'Try again' : s.state === 'paused' || s.state === 'stopped' ? 'Continue' : 'Download and build';
   pause.hidden = s.state !== 'working';
   doc.getElementById('hd-continue').textContent = s.missing ? 'Continue to game without them' : 'Continue to game';

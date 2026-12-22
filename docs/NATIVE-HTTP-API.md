@@ -204,7 +204,9 @@ the switch and a published catalog, nothing below is served and every other resp
 - `GET /native/hd-packs.mjs`, `GET /native/hd-packs.css`: the page's own script and style.
 - `GET /native/hd-packs.json`: per pack its state (`ready`, `partial`, `missing`, `interrupted`, `other`, `downloading`,
   `building`, `checking`), download and build progress, the download still needed, the disk space needed (packs plus
-  recipes plus 1 GiB) and the free space, and a plain message. `409 {"error":"selection"}` without an HD folder.
+  recipes plus 1 GiB) and the free space, and a plain message. When the catalog has new-player graphics settings,
+  `settings` is `missing`, `ready` (our verified copy in the pack folder) or `yours` (the game folder has its own
+  `remaster_gfx.cfg`, which is used unchanged; ours is not fetched). `409 {"error":"selection"}` without an HD folder.
 - `POST /native/hd-packs/start`, `POST /native/hd-packs/pause` (header `X-SWG-HD: 1` required, else `403`): start or
   continue the work, or pause it. Nothing is downloaded before the first start. Recipes come only from
   `https://github.com/Akilleez-QA/swg-web-client/releases/download/<tag>/`, following redirects only to GitHub's own
@@ -215,7 +217,10 @@ the switch and a published catalog, nothing below is served and every other resp
   installed pack of the same name, or as a new archive listed in `manifest.mount`, for which the page writes
   `hd_packs.cfg` (`[SharedFile] searchTree_00_<priority>=<name>`). A listed pack that is gone or changed is left out
   and named in `X-SWG-HD-Built: missing=…;changed=…`; the page says the game starts without it. A file whose original game file is missing or modified is left
-  out and named; the rest of the pack is built (see the README for how such a pack is checked).
+  out and named; the rest of the pack is built (see the README for how such a pack is checked). A disk that fills
+  up while writing (`ENOSPC`, `EFBIG`, `EDQUOT`) gives a plain message; the work so far is kept. The settings file is
+  fetched the same way, written to the pack folder, and served as `GET /native/cfg/remaster_gfx.cfg` only while the
+  game folder has none and our copy matches its pin.
 
 ## One-launch graphics settings
 
@@ -311,8 +316,8 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
   is the number of selected update paths (0 to 1024). Zero means installed files
   only and is emitted only when a feed is configured. Neither header appears on
   Historical launches or on local-only launches with zero staged updates.
-- `X-SWG-HD-Models` reports the all-or-none HD model pack set (`akilleez_hd_wave2_geom_01..04.tre`)
-  on HD launches: either `complete` or `missing=<list>;changed=<list>`.
+- `X-SWG-HD-Models` reports the all-or-none HD model pack set (the pinned `akilleez_hd_wave2_geom_01..06.tre`)
+  on HD launches: either `complete` or `missing=<list>;changed=<list>;of=<size of the set>`.
 - **Schema & bounds:**
 
 | Field / Sidecar | Constraints |

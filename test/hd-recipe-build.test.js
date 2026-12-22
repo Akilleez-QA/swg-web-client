@@ -205,3 +205,23 @@ test('recipe: one file may take pieces from up to 32 originals; 33 is refused', 
   recipe(join(dir, 'too_many.recipe'), [item(33)], { name: 'made_up_other.tre' });
   await assert.rejects(buildFromRecipe({ recipe: join(dir, 'too_many.recipe'), client, out, enabled: true, freeBytes: () => 2 ** 40 }), e => e.code === 'recipe');
 });
+
+test('recipe: running out of space while writing gives a plain message and keeps the work so far', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'hd-recipe-full-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const client = join(dir, 'client'), out = join(dir, 'out');
+  mkdirSync(client); mkdirSync(out);
+  const big = randomBytes(200000);
+  tre(join(client, 'made_up_big.tre'), [['test/big.msh', big]]);
+  recipe(join(dir, 'big.recipe'), [{ path: 'test/big_hd.msh', src: [['test/big.msh', big]], ops: [[0, 0, 0, big.length]], own: Buffer.alloc(0), data: big }]);
+  const lib = new URL('../lib/hd-recipe.js', import.meta.url).href;
+  const script = `process.on('SIGXFSZ', () => {});
+    const { buildFromRecipe } = await import(${JSON.stringify(lib)});
+    try { await buildFromRecipe({ recipe: ${JSON.stringify(join(dir, 'big.recipe'))}, client: ${JSON.stringify(client)}, out: ${JSON.stringify(out)}, enabled: true, freeBytes: () => 2 ** 40 }); console.log('built'); }
+    catch (e) { console.log(JSON.stringify({ code: e.code, message: e.message })); }`;
+  // a file size limit of 64 KiB makes the write fail with EFBIG half way, as a full disk would with ENOSPC
+  const r = spawnSync('bash', ['-c', 'ulimit -f 64; exec "$0" --input-type=module -e "$1"', process.execPath, script], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(r.stdout.trim()), { code: 'space', message: 'The disk ran out of space while the HD pack was being written. The work so far is kept.' }, r.stderr);
+  assert.ok(readdirSync(out).some(n => n.endsWith('.part')), 'the partial file is kept');
+});

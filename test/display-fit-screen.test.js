@@ -10,7 +10,8 @@ import { renderSize, displayFitCfg } from '../public/native/boot.mjs';
 const src = readFileSync(new URL('../public/native/boot.mjs', import.meta.url), 'utf8');
 const piece = re => { const m = re.exec(src); assert.ok(m, String(re)); return m[0]; };
 const { fitDisplay, installedDisplay, uiFactor, OPTIONS_WINDOW } = new Function([
-  piece(/^const RENDER_MIN = .*$/m), piece(/^const DISPLAY_KEYS = .*$/m),
+  piece(/^const RENDER_MIN = .*$/m), piece(/^const DISPLAY_KEYS = .*$/m), piece(/^const DISPLAY_REFERENCE = .*$/m),
+  piece(/^const displayReference = [\s\S]*?^\};$/m),
   piece(/^function installedDisplay\(texts\) \{[\s\S]*?^\}$/m), piece(/^const OPTIONS_WINDOW = .*$/m),
   piece(/^function uiFactor\([\s\S]*?^\}$/m), piece(/^function fitDisplay\([\s\S]*?^\}$/m),
   'return { fitDisplay, installedDisplay, uiFactor, OPTIONS_WINDOW };'].join('\n'))();
@@ -115,4 +116,22 @@ test('display fit: changing the window while the game runs keeps this start\'s s
   const first = start(1920, 1080, 1), next = start(2560, 1440, 1);
   assert.deepEqual([first.width, first.height, first.uiScale], [1920, 1080, 1]);
   assert.deepEqual([next.width, next.height, next.uiScale], [2560, 1440, 1.333]);
+});
+
+test('display fit: without installed values (no remaster_gfx.cfg) the remaster reference 3840x2160 at 2.0 is used, and the file is always written', () => {
+  const none = installedDisplay([]);
+  assert.deepEqual(none, {});
+  const at = (w, h, dpr = 1, search = '') => fitDisplay(renderSize(hd, stage(w, h), { devicePixelRatio: dpr, search }), none);
+  // the same factors as with the installed file ...
+  for (const [w, h, f] of [[1280, 720, 0.666], [1920, 1080, 1], [2560, 1440, 1.333]]) {
+    const fit = at(w, h);
+    assert.deepEqual([fit.width, fit.height, fit.uiScale], [w, h, f]);
+    assert.ok(fits(fit, w, h));
+  }
+  // ... the same cap, but at 3840x2160 the size and factor are written, since nothing else names them
+  assert.equal(text(at(1600, 900, 2.4)), '[ClientGraphics]\n\tscreenWidth=3840\n\tscreenHeight=2160\n[ClientUserInterface]\n\tuiScalingFactor=2.000\n');
+  assert.deepEqual([at(5120, 2880).width, at(5120, 2880).height], [3840, 2160]);
+  // only a factor: the reference size; only a size: the engine's default factor 1.0 at that size
+  assert.deepEqual(fitDisplay(renderSize(hd, stage(1920, 1080), { devicePixelRatio: 1, search: '' }), { uiScale: 2 }).uiScale, 1);
+  assert.deepEqual(fitDisplay(renderSize(hd, stage(1920, 1080), { devicePixelRatio: 1, search: '' }), { width: 2560, height: 1440 }).uiScale, 0.75);
 });

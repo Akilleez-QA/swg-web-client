@@ -730,19 +730,23 @@ function artworkUpdateNotice(config, headers) {
   return ' Selected ' + count + ' ' + label + ' artwork file' + (count === '1' ? '' : 's') + '.';
 }
 
-// HD model packs (wave2_geom 01-04): the gateway mounts all four or none. Say plainly which
-// are missing or changed; the game still runs with HD textures on the original models.
+// HD model packs (wave2_geom 01-06, the pinned set): the gateway mounts all of them or none. Say plainly which
+// are missing or changed; the game still runs with HD textures on the original models. `of` is the size of the
+// set (an older gateway leaves it out: four packs).
 function modelsNotice(config, headers) {
   if (config?.edition !== 'hd') return '';
   const value = headers?.get?.('X-SWG-HD-Models');
   if (typeof value !== 'string' || value === 'complete') return '';
-  const m = /^missing=((?:0[1-4](?:,0[1-4]){0,3})?);changed=((?:0[1-4](?:,0[1-4]){0,3})?)$/.exec(value);
+  const m = /^missing=((?:0[1-6](?:,0[1-6]){0,5})?);changed=((?:0[1-6](?:,0[1-6]){0,5})?)(?:;of=([1-6]))?$/.exec(value);
   if (!m || (!m[1] && !m[2])) return '';
+  const of = Number(m[3] ?? 4), nums = s => (s ? s.split(',') : []);
+  if (nums(m[1]).length + nums(m[2]).length > of || new Set([...nums(m[1]), ...nums(m[2])]).size !== nums(m[1]).length + nums(m[2]).length) return '';
   const name = n => 'akilleez_hd_wave2_geom_' + n + '.tre';
   const list = s => s.split(',').map(name).join(', ');
+  const none = nums(m[1]).length === of;
   const parts = [];
-  if (m[1]) parts.push((m[1].length === 11 ? 'The HD model packs are not installed (' : 'Missing HD model pack' +
-    (m[1].includes(',') ? 's: ' : ': ')) + list(m[1]) + (m[1].length === 11 ? ').' : '.'));
+  if (m[1]) parts.push((none ? 'The HD model packs are not installed (' : 'Missing HD model pack' +
+    (m[1].includes(',') ? 's: ' : ': ')) + list(m[1]) + (none ? ').' : '.'));
   if (m[2]) parts.push('Not the released file' + (m[2].includes(',') ? 's' : '') + ': ' + list(m[2]) + '.');
   return ' ' + parts.join(' ') + ' Using HD textures on the original models.';
 }
@@ -810,16 +814,26 @@ function uiFactor(width, height, installed = {}) {
 // Final size for this start, once the installed cfgs and the profile's saved layouts are known.
 // At the installed size the file is exactly what it was before the interface factor existed: no
 // file for the default, only the mode keys for a layout or a ?render= choice.
+// Without installed values (a player with no remaster_gfx.cfg, or one without display keys) the remaster's own
+// 3840x2160 at 2.0 is the cap and the reference for the factor; the config is then always written. An installed
+// size without a factor draws at the engine's default factor, 1.0.
+const DISPLAY_REFERENCE = Object.freeze({ width: 3840, height: 2160, uiScale: 2 });
+const displayReference = installed => {
+  const size = installed.width > 0 && installed.height > 0;
+  return { width: size ? installed.width : DISPLAY_REFERENCE.width, height: size ? installed.height : DISPLAY_REFERENCE.height,
+    uiScale: installed.uiScale > 0 ? installed.uiScale : size ? 1 : DISPLAY_REFERENCE.uiScale };
+};
 function fitDisplay(fit, installed = {}, layout = null) {
   if (!fit && !layout) return null;
+  const ref = displayReference(installed);
   let size = fit?.source === 'choice' ? fit : layout ?? fit;
   if (size.source === 'screen' || size.source === 'window') {
-    const k = installed.width > 0 && installed.height > 0 ? Math.min(1, installed.width / size.width, installed.height / size.height) : 1;
+    const k = Math.min(1, ref.width / size.width, ref.height / size.height);
     size = { width: Math.max(RENDER_MIN[0], Math.round(size.width * k)), height: Math.max(RENDER_MIN[1], Math.round(size.height * k)), source: size.source };
   }
   if (size.width === installed.width && size.height === installed.height)
     return size.source === 'screen' ? null : { width: size.width, height: size.height, source: size.source };
-  return { width: size.width, height: size.height, source: size.source, uiScale: uiFactor(size.width, size.height, installed) };
+  return { width: size.width, height: size.height, source: size.source, uiScale: uiFactor(size.width, size.height, ref) };
 }
 // Layout size. The engine saves the screen size with each character's window layout
 // (profiles/<login>/<cluster>/<id>.uis, CuiSettings; .cht, CuiChatHistory: FORM UIST|... >
@@ -1998,8 +2012,8 @@ export async function boot(doc = document) {
     if (config.edition === 'hd') {
       const installed = installedDisplay(['custom.cfg', 'remaster_gfx.cfg'].map(n => inputs[n]));
       fit = fitDisplay(fit, installed, null);
-      const size = fit ?? (installed.width > 0 && installed.height > 0 ? { width: installed.width, height: installed.height } : null);
-      if (size) carryLayouts(FS, size, installed);
+      const ref = displayReference(installed);
+      carryLayouts(FS, fit ?? { width: ref.width, height: ref.height }, ref);
     } else fit = null;
     if (fit) {
       inputs[DISPLAY_CFG] = displayFitCfg(fit);

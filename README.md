@@ -112,7 +112,14 @@ built packs (`registered.json`) are kept in this client's own folders: `runtime/
 passed its final check is listed. The native client mounts listed packs from there at the mount priority the release
 gives them, in the same order as today's packs; a built pack with the name of an installed one is used instead of it,
 and the installed file stays where it is. If a listed pack is later deleted or changed, the game starts without it,
-says so, and the HD packs page offers to build it again.
+says so, and the HD packs page offers to build it again. If the disk fills up while a pack is being written, the page
+says so plainly; the work so far is kept, and Start continues it once there is space.
+
+**Graphics settings for new players.** When the release includes them, Start also downloads the remaster's graphics
+settings (`remaster_gfx.cfg`, a few KB, checked against its pinned SHA-256) into the HD pack folder, and the game is
+given them from there as `remaster_gfx.cfg`, the name its start line already uses. If your game folder already has a
+`remaster_gfx.cfg`, yours is used, unchanged, and ours is not downloaded. Without screen size settings the window size
+is fitted against the remaster's 3840x2160 at interface scale 2.0.
 
 **How a pack is checked.** A complete pack must match the released archive's SHA-256 byte for byte. If an original
 game file is missing or modified in your game folder, only the files that need it are left out; the rest of the pack is
