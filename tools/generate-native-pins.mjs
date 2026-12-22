@@ -170,10 +170,15 @@ const material = /^akilleez_hd_pbr_orm_(\d{2})\.tre$/;
 const texture = /^akilleez_hd_core_tex_(\d{2})\.tre$/;
 const geometry = /^akilleez_hd_wave2_geom_(\d{2})\.tre$/;
 
-// The native extended texture set ends at 85. The compact texture set ends
-// at 80 and leaves 85 for the first material archive. Keep numbering gaps.
-function nativePriority(name) {
-  for (const [pattern, start, count] of [[texture, 60, 26], [geometry, 95, 4], [material, 85, 10]]) {
+// Native extended layout (no geom_05): core_tex 01..26 -> 60..85, pbr_orm 01..10 -> 85..94,
+// wave2_geom 01..04 -> 95..98, compat_source -> 99. Current 60..89 layout (with geom_05,
+// matching lib/visual-mounts.js): core_tex 01..22 -> 60..81, wave2_geom 01..05 -> 84..88,
+// compat_source -> 89.
+function nativePriority(name, geom5 = false) {
+  const specs = geom5
+    ? [[texture, 60, 22], [geometry, 84, 5], [material, 85, 10]]
+    : [[texture, 60, 26], [geometry, 95, 4], [material, 85, 10]];
+  for (const [pattern, start, count] of specs) {
     const match = pattern.exec(name);
     if (!match) continue;
     const n = Number(match[1]);
@@ -261,14 +266,15 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
   const regular = rows.filter(row => !row.name.includes('compat_source'));
   if (pbr && regular.length > 10) throw Error(`Priority overflow in ${basename(dir)}: 95 > 94`);
   if (!pbr) regular.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const priorities = regular.map(row => nativePriority(row.name));
+  const geom5 = !pbr && regular.some(row => row.name === 'akilleez_hd_wave2_geom_05.tre');
+  const priorities = regular.map(row => nativePriority(row.name, geom5));
   if (!pbr && regular.length > 25 && priorities.includes(null))
     throw Error(`Too many full_hd shards (${regular.length} > 25)`);
   regular.forEach((row, i) => {
     // Retain the original compact layout for custom archives.
     row.priority = priorities[i] ?? (pbr ? 85 + i : i < 21 ? 60 + i : 95 + i - 21);
   });
-  for (const row of rows) if (row.priority === null) row.priority = 99;
+  for (const row of rows) if (row.priority === null) row.priority = geom5 ? 89 : 99;
   return rows;
 }
 
