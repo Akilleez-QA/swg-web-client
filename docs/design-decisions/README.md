@@ -1,8 +1,10 @@
 # Why the game was built this way, and what still makes sense
 
-A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 and in the browser. 1054 decisions in seven areas, 22 December 2026. This is a first pass from reading code, settings and data.
+A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 and in the browser. 1054 decisions in seven areas, 22 December 2026. This is a first pass and is still being extended.
 
 **On this page:** [Summary](#summary) · [Why things were done this way](#why-things-were-done-this-way) · [What to modernise first](#what-to-modernise-first) · [What must not change](#what-must-not-change) · [Decisions for Akilleez](#decisions-for-akilleez) · [Everything that no longer makes sense](#everything-that-no-longer-makes-sense) · [What was not covered](#what-was-not-covered) · [How to read the full record](#how-to-read-the-full-record)
+
+**Latest:** [corrections, numbers and findings from each round](updates.md)
 
 **Full record:** [Feel and preservation baseline](feel-and-preservation.md) · [World: terrain, plants, objects, space](world.md) · [Materials, shaders and render passes](materials-and-rendering.md) · [Engine core, threads and simulation](engine-core.md) · [Loading, files and memory](loading-and-memory.md) · [Interface, sound, effects and input](interface-sound-input.md) · [Browser port, network and movement](browser-port-and-network.md)
 
@@ -37,7 +39,7 @@ A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 a
 - **It is a first pass by all seven auditors.** Several systems were only partly read or not reached. The coverage chapter names them.
 - **It comes from reading.** The auditors read source code, settings and game data. They changed nothing and tested almost nothing in a running game.
 - **The reasons are often our best reading.** The original authors rarely wrote down why. Many entries say whether a reason was stated, counted from the code, or inferred.
-- **Timings are for ranking only.** Nearly all come from one still view on Rori at 4K on a shared computer. Towns, crowds, fights and space were not measured. Savings overlap, so they must not be added up.
+- **Timings are for ranking only.** They come from our test browser, not from desktop Chrome, and nearly all from one still view on Rori at 4K on a shared computer. Towns, crowds, fights and space were not measured. Savings overlap, so they must not be added up.
 - **The plant distance still needs a look in the game.** The 1,024 m on native and 64 m in the browser come from reading code and settings. [GEO-46](world.md#geo-46), [UIFX-100](interface-sound-input.md#uifx-100)
 
 ### The ground test
@@ -201,7 +203,7 @@ Today’s speed at three steady frame rates. Following time at 60 would give the
 
 #### Smaller points
 
-These entries also mention a choice for you. Claude’s recommendation is to leave all of them as they are for now.
+These entries also mention a choice for you. My recommendation is to leave all of them as they are for now.
 
 - [KEEP-35](feel-and-preservation.md#keep-35) Unseen characters stop choosing new animations after 30 frames
 - [KEEP-40](feel-and-preservation.md#keep-40) Thrown sword is tested once per frame
