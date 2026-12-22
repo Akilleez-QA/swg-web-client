@@ -79,7 +79,7 @@ addToLibrary({
       // and calls this only on a miss.
       dirOps.lookup = (parent, name) => {
         var lower = name.toLowerCase();
-        for (var key in parent.contents) if (key.toLowerCase() === lower) return parent.contents[key];
+        for (var key in parent.contents) if (Object.prototype.hasOwnProperty.call(parent.contents, key) && key.toLowerCase() === lower) return parent.contents[key];
         return memDir.lookup(parent, name);
       };
       dirOps.mknod = (parent, name, mode, dev) => {
@@ -92,9 +92,9 @@ addToLibrary({
       };
       // FS found the node case-insensitively; MEMFS removes parent.contents[name], so pass the stored name.
       var stored = (parent, name) => {
-        if (name in parent.contents) return name;
+        if (Object.prototype.hasOwnProperty.call(parent.contents, name)) return name;
         var lower = name.toLowerCase();
-        for (var key in parent.contents) if (key.toLowerCase() === lower) return key;
+        for (var key in parent.contents) if (Object.prototype.hasOwnProperty.call(parent.contents, key) && key.toLowerCase() === lower) return key;
         return name;
       };
       dirOps.unlink = (parent, name) => {
@@ -116,9 +116,10 @@ addToLibrary({
         // MoveFileEx onto a name that differs only in case replaces that entry.
         var lower = newName.toLowerCase();
         for (var key in newDir.contents) {
+          if (!Object.prototype.hasOwnProperty.call(newDir.contents, key)) continue;
           var other = newDir.contents[key];
           if (key !== newName && key.toLowerCase() === lower && other !== oldNode) {
-            if (FS.isDir(other.mode)) for (var _ in other.contents) throw new FS.ErrnoError({{{ cDefs.ENOTEMPTY }}});
+            if (FS.isDir(other.mode)) for (var _ in other.contents) if (Object.prototype.hasOwnProperty.call(other.contents, _)) throw new FS.ErrnoError({{{ cDefs.ENOTEMPTY }}});
             FS.hashRemoveNode(other);
             delete newDir.contents[key];
             SWGUSERFS.queue(state, 'del', SWGUSERFS.relative(state, FS.getPath(newDir), key));
@@ -177,11 +178,15 @@ addToLibrary({
       if (typeof indexedDB !== 'undefined') {
         state.db = await SWGUSERFS.openDb(namespace);
         var rows = await SWGUSERFS.readAll(state.db);
-        rows.sort((a, b) => a.path.split('/').length - b.path.split('/').length || (a.path < b.path ? -1 : 1));
+        rows.sort((a, b) => {
+          var ap = typeof a?.path === 'string' ? a.path : '';
+          var bp = typeof b?.path === 'string' ? b.path : '';
+          return ap.split('/').length - bp.split('/').length || (ap < bp ? -1 : ap > bp ? 1 : 0);
+        });
         // FILES-14: a large file is one row { kind: 'file', size, chunks: n } plus n rows { kind: 'chunk', path,
         // index, bytes } keyed '<lowercase path>\0<index>'. Reassemble; a file missing a chunk is dropped whole.
         var chunkRows = new Map(), used = new Set();
-        for (var row of rows) if (row?.kind === 'chunk' && typeof row.path === 'string' && Number.isInteger(row.index) && SWGUSERFS.bytes(row.bytes)) {
+        for (var row of rows) if (row?.kind === 'chunk' && typeof row.path === 'string' && Number.isInteger(row.index) && row.index >= 0 && SWGUSERFS.bytes(row.bytes)) {
           var ck = row.path.toLowerCase();
           if (!chunkRows.has(ck)) chunkRows.set(ck, []);
           chunkRows.get(ck)[row.index] = SWGUSERFS.bytes(row.bytes);
@@ -200,7 +205,6 @@ addToLibrary({
           // Rows only ever name paths inside the folder; anything else is not ours to restore.
           var rel = SWGUSERFS.clean(row?.path);
           if (!rel || rel !== row.path || (row.kind !== 'dir' && !(row.contents instanceof Uint8Array))) { stale.push(row?.path); continue; }
-          if (row.chunks) { used.add(rel.toLowerCase()); state.chunks.set(rel.toLowerCase(), row.chunks); }
           // A file the page also stages (e.g. nextgen.cfg, which the native options page rewrites) is the
           // client's copy only while the folder's copy is still the one it replaced (row.base). If the
           // folder's file changed since (launcher, user, other edition tools), the folder is newer: as on
@@ -208,6 +212,7 @@ addToLibrary({
           if (ignored.size && ignored.has(rel.split('/', 1)[0].toLowerCase())) continue;
           var input = state.inputs.get(rel.toLowerCase());
           if (input !== undefined && row.base !== input) { stale.push(row.path); state.stats.skipped++; continue; }
+          if (row.kind === 'file' && row.chunks) { used.add(rel.toLowerCase()); state.chunks.set(rel.toLowerCase(), row.chunks); }
           var full = PATH.join2(mountpoint, row.path);
           if (row.kind === 'dir') FS.mkdirTree(full);
           else {
@@ -254,14 +259,22 @@ addToLibrary({
       return out;
     },
 
-    readFile(path, state = SWGUSERFS.mounts[0]) { return FS.readFile(PATH.join2(state.mountpoint, path)); },
+    readFile(path, state = SWGUSERFS.mounts[0]) {
+      if (!state) throw Error('SWGUSERFS: not mounted');
+      var rel = SWGUSERFS.clean(path);
+      if (!rel) throw Error('SWGUSERFS: path outside the game folder: ' + path);
+      return FS.readFile(PATH.join2(state.mountpoint, rel));
+    },
 
     // Hands a written file to the user (native: it is in the game folder), e.g. a screenshot.
     download(path, state = SWGUSERFS.mounts[0]) {
-      var blob = new Blob([SWGUSERFS.readFile(path, state)], { type: 'application/octet-stream' });
+      if (!state) throw Error('SWGUSERFS: not mounted');
+      var rel = SWGUSERFS.clean(path);
+      if (!rel) throw Error('SWGUSERFS: path outside the game folder: ' + path);
+      var blob = new Blob([SWGUSERFS.readFile(rel, state)], { type: 'application/octet-stream' });
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = PATH.basename(path);
+      a.download = PATH.basename(rel);
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     },
@@ -408,7 +421,7 @@ addToLibrary({
             var had = state.chunks.get(lower) || 0;
             if (data.length <= C) {
               row.contents = data.slice(); state.stats.bytes += data.length;
-              for (var i = 0; i < had; i++) store.delete(lower + '\0' + i);
+              for (var i = 0; i < had; i++) { var ck = lower + '\0' + i; store.delete(ck); state.keys.delete(ck); removed.push(ck); }
               if (had) { chunkCounts.push([lower, had]); state.chunks.delete(lower); }
             } else {
               // FILES-14: only the chunks from the first changed byte on are rewritten (a chat log append rewrites
@@ -428,7 +441,7 @@ addToLibrary({
           }
           store.put(row, lower); state.keys.add(lower); state.stats.puts++;
         };
-        var tree = node => { put(node); if (FS.isDir(node.mode)) for (var k in node.contents) tree(node.contents[k]); };
+        var tree = node => { put(node); if (FS.isDir(node.mode)) for (var k in node.contents) if (Object.prototype.hasOwnProperty.call(node.contents, k)) tree(node.contents[k]); };
         for (var [op, what] of ops) {
           if (op === 'del') del(what);
           else if (op === 'tree') tree(what);
@@ -467,16 +480,23 @@ addToLibrary({
       return new Promise((ok, bad) => {
         var req = indexedDB.open('swg-userfs:' + namespace, 1);
         req.onupgradeneeded = () => req.result.createObjectStore(SWGUSERFS.STORE);
-        req.onsuccess = () => ok(req.result);
+        req.onsuccess = () => {
+          var db = req.result;
+          db.onversionchange = () => { db.close(); };
+          ok(db);
+        };
         req.onerror = () => bad(req.error);
+        req.onblocked = () => bad(Error('SWGUSERFS: IndexedDB open blocked'));
       });
     },
 
     readAll(db) {
       return new Promise((ok, bad) => {
-        var req = db.transaction(SWGUSERFS.STORE, 'readonly').objectStore(SWGUSERFS.STORE).getAll();
+        var tx = db.transaction(SWGUSERFS.STORE, 'readonly');
+        var req = tx.objectStore(SWGUSERFS.STORE).getAll();
         req.onsuccess = () => ok(req.result);
         req.onerror = () => bad(req.error);
+        tx.onabort = tx.onerror = () => bad(tx.error || Error('SWGUSERFS: IndexedDB read failed'));
       });
     },
   },

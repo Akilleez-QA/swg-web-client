@@ -123,12 +123,21 @@ var LibrarySwgWinsock = {
       var step = function() {
         var idx = SWGWS.out / 4 + 2;
         var seen = Atomics.load(HEAP32, idx);   // read before draining: a later push changes it
-        SWGWS.drain();
-        if (typeof Atomics.waitAsync == 'function') {
-          var w = Atomics.waitAsync(HEAP32, idx, seen, SWGWS.stalled ? 5 : Infinity);
-          if (w.async) w.value.then(step); else setTimeout(step, SWGWS.stalled ? 5 : 0);
-        } else {
-          setTimeout(step, 4);                  // no waitAsync: poll
+        try {
+          SWGWS.drain();
+        } catch (e) {
+          // keep the pump loop alive if draining throws
+        }
+        try {
+          if (typeof Atomics.waitAsync == 'function') {
+            var w = Atomics.waitAsync(HEAP32, idx, seen, SWGWS.stalled ? 5 : Infinity);
+            if (w.async) w.value.then(step, function() { SWGWS.pumping = false; });
+            else setTimeout(step, SWGWS.stalled ? 5 : 0);
+          } else {
+            setTimeout(step, 4);                  // no waitAsync: poll
+          }
+        } catch (e) {
+          SWGWS.pumping = false;
         }
       };
       step();
@@ -141,14 +150,22 @@ var LibrarySwgWinsock = {
     },
 
     send: function(s, frame) {
-      if (s.open) s.ws.send(frame);
+      if (s.open && s.ws) {
+        try { s.ws.send(frame); }
+        catch (e) {
+          if (!s.dead) { s.pending.push(frame); s.pendingBytes += frame.length; }
+          if (s.onLost) s.onLost(s.ws);
+          else s.open = false;
+        }
+      }
       else { s.pending.push(frame); s.pendingBytes += frame.length; }
     },
 
     url: function() {
       var u = SWGWS.config('SWG_UDP_RELAY_URL', null);
       if (u) return u;
-      var loc = globalThis.location;
+      var loc = typeof location !== 'undefined' ? location : (typeof globalThis !== 'undefined' ? globalThis.location : null);
+      if (!loc) return '';
       // NET-20: the relay accepts the loopback page origin only and speaks plain ws. A loopback host is a
       // secure context even over https, so ws:// is allowed there (no mixed-content block); elsewhere https
       // pages need wss.
@@ -184,15 +201,19 @@ var LibrarySwgWinsock = {
   swg_winsock_js_open__deps: ['$SWGWS', '$UTF8ToString', 'swg_winsock_web_config', 'swg_winsock_web_reserve', 'swg_winsock_web_commit', 'swg_winsock_web_state', 'swg_winsock_web_unreachable',
                                'swg_winsock_web_outq'],
   swg_winsock_js_open: function(slot, gen) {
-    var s = { gen: gen, ws: null, open: false, dead: false, pending: [], pendingBytes: 0, backoff: 100, everOpen: false, sid: null };
+    var s = { gen: gen, ws: null, lastWs: null, open: false, dead: false, pending: [], pendingBytes: 0, backoff: 100, everOpen: false, sid: null, reconnectTimer: 0, onLost: null };
     SWGWS.socks[slot] = s;
     SWGWS.opened[slot] = gen;
     if (!SWGWS.out) SWGWS.out = {{{ from64Expr('_swg_winsock_web_outq()') }}};
     SWGWS.pump();
     var mine = function() { return SWGWS.socks[slot] === s; };
+    var clearReconnect = function() {
+      if (s.reconnectTimer) { clearTimeout(s.reconnectTimer); s.reconnectTimer = 0; }
+    };
     var down = function() {
       if (!mine() || s.dead) return;
-      s.dead = true; s.open = false; s.pending = []; s.pendingBytes = 0;
+      clearReconnect();
+      s.dead = true; s.open = false; s.lastWs = null; s.pending = []; s.pendingBytes = 0;
       _swg_winsock_web_state(slot, gen, 2);
     };
     var resumeFrame = function() {
@@ -210,29 +231,54 @@ var LibrarySwgWinsock = {
     // NET-03: the WebSocket dropped (or a reopen failed): keep the socket, hold datagrams, reopen with backoff
     var lost = function(ws) {
       if (!mine() || s.dead || s.ws !== ws) return;
-      s.ws = null; s.open = false;
+      s.lastWs = ws; s.ws = null; s.open = false;
       _swg_winsock_web_state(slot, gen, 0);
       var delay = s.backoff;
       s.backoff = Math.min(s.backoff * 2, 8000);
-      setTimeout(function() { if (mine() && !s.dead && !s.ws) connect(); }, delay);
+      clearReconnect();
+      s.reconnectTimer = setTimeout(function() {
+        s.reconnectTimer = 0;
+        if (mine() && !s.dead && !s.ws) connect();
+      }, delay);
     };
+    s.onLost = lost;
     var connect = function() {
       var ws;
       try { ws = SWGWS.create(SWGWS.url()); }
       catch (e) { if (s.everOpen) { s.ws = {}; lost(s.ws); } else down(); return; }
-      s.ws = ws;
+      s.ws = ws; s.lastWs = null;
       ws.binaryType = 'arraybuffer';
       ws.onopen = function() {
         if (!mine() || s.ws !== ws) return;
         s.open = true; s.everOpen = true; s.backoff = 100;
         var hello = resumeFrame();
-        if (hello) ws.send(hello);
-        for (var i = 0; i < s.pending.length; i++) ws.send(s.pending[i]);
+        if (hello) {
+          try { ws.send(hello); }
+          catch (e) { lost(ws); return; }
+        }
+        for (var i = 0; i < s.pending.length; i++) {
+          try { ws.send(s.pending[i]); }
+          catch (e) {
+            s.pending = s.pending.slice(i);
+            var bytes = 0;
+            for (var j = 0; j < s.pending.length; j++) bytes += s.pending[j].length;
+            s.pendingBytes = bytes;
+            lost(ws);
+            return;
+          }
+        }
         s.pending = []; s.pendingBytes = 0;
         _swg_winsock_web_state(slot, gen, 1);
       };
       ws.onmessage = function(e) { receive(ws, e); };
-      ws.onclose = function() { lost(ws); };
+      ws.onclose = function(e) {
+        var code = e && e.code;
+        if (code === 1002 || code === 1007 || code === 1009) {
+          if (mine() && (s.ws === ws || s.lastWs === ws)) { s.ws = null; s.lastWs = null; down(); }
+          return;
+        }
+        lost(ws);
+      };
       ws.onerror = function() { lost(ws); };
     };
     var receive = function(ws, e) {
@@ -286,7 +332,7 @@ var LibrarySwgWinsock = {
     if (typeof list == 'string') list = list.split(',');
     if (!Array.isArray(list)) return 0;
     for (var i = 0; i < list.length && n < max; i++) {
-      var m = /^\s*(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?\s*$/.exec(String(list[i]));
+      var m = /^\s*(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})(?:\/(0|[1-9]\d?))?\s*$/.exec(String(list[i]));
       if (!m || +m[1] > 255 || +m[2] > 255 || +m[3] > 255 || +m[4] > 255) continue;
       var bits = m[5] === undefined ? 32 : +m[5];
       if (bits < 16 || bits > 32) continue;   // a server allow-list, never a wide "open proxy" block
@@ -307,6 +353,7 @@ var LibrarySwgWinsock = {
     if (!s || s.gen !== gen) return;
     delete SWGWS.socks[slot];
     s.dead = true;
+    if (s.reconnectTimer) { clearTimeout(s.reconnectTimer); s.reconnectTimer = 0; }
     if (s.ws) { try { s.ws.close(); } catch (e) {} }
   }
 };

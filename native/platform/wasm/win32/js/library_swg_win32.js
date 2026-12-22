@@ -105,7 +105,7 @@ var LibrarySwgWin32 = {
       if (/^Key[A-Z]$/.test(c)) return c.charCodeAt(3);
       if (/^Digit[0-9]$/.test(c)) return c.charCodeAt(5);
       var named = { 'Space': 0x20, 'Enter': 0x0D, 'Tab': 0x09, 'Escape': 0x1B, 'Backspace': 0x08 };
-      return named[c] || 0;
+      return Object.hasOwn(named, c) ? named[c] : 0;
     },
 
     // Ctrl (without Alt) characters, as ToUnicode gives them with the US
@@ -263,8 +263,9 @@ var LibrarySwgWin32 = {
     // Promise of it, else an in-page modal dialog over the whole page, else alert/confirm (no document).
     messageBoxOpen: null,
     messageBox: function(text, caption, buttons, icon, def, idx) {
-      var labels = [['OK'], ['OK', 'Cancel'], ['Abort', 'Retry', 'Ignore'], ['Yes', 'No', 'Cancel'], ['Yes', 'No'],
-                    ['Retry', 'Cancel'], ['Cancel', 'Try Again', 'Continue']][buttons];
+      var table = [['OK'], ['OK', 'Cancel'], ['Abort', 'Retry', 'Ignore'], ['Yes', 'No', 'Cancel'], ['Yes', 'No'],
+                   ['Retry', 'Cancel'], ['Cancel', 'Try Again', 'Continue']];
+      var labels = (typeof buttons == 'number' && buttons >= 0 && buttons < table.length && (buttons | 0) === buttons) ? table[buttons] : table[0];
       var done = function(i) {
         i = (typeof i == 'number' && i >= 0 && i < labels.length) ? (i | 0) : labels.length - 1;
         Atomics.store(HEAP32, idx, i + 1);
@@ -323,13 +324,26 @@ var LibrarySwgWin32 = {
       } catch (e) { done(-1); }
     },
     imeCandidates: function(list, selection, pageStart, pageSize) {
-      list = list || [];
-      var s = list.map(function(c) { return String(c); }).join('\0');
+      list = Array.isArray(list) ? list : [];
+      var maxChars = 4096, parts = [], count = 0, used = 0;
+      for (var k = 0; k < list.length; ++k) {
+        var item = String(list[k]);
+        var add = item.length + (count > 0 ? 1 : 0);
+        if (used + add > maxChars) break;
+        parts.push(item);
+        used += add;
+        count++;
+      }
+      var s = parts.join('\0');
       var n = s.length, p = _malloc(Math.max(2, n * 2));
-      for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
-      _swg_win32_input_ime_candidates({{{ to64('p') }}}, n, list.length, selection | 0,
-        pageStart === undefined ? -1 : pageStart | 0, pageSize | 0);
-      _free(p);
+      if (!p) return;
+      try {
+        for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
+        _swg_win32_input_ime_candidates({{{ to64('p') }}}, n, count, selection | 0,
+          pageStart === undefined ? -1 : pageStart | 0, pageSize | 0);
+      } finally {
+        _free(p);
+      }
     },
     imeCandidateAction: function(action, value) {
       var f = SWGWIN32.config('SWG_IME_CANDIDATE_ACTION', null);
@@ -458,7 +472,7 @@ var LibrarySwgWin32 = {
       }
       var vk = SWGWIN32.vk(e);
       if (!vk) return;
-      var s = SWGWIN32.scan[e.code] || 0;
+      var s = Object.hasOwn(SWGWIN32.scan, e.code) ? SWGWIN32.scan[e.code] : 0;
       post(down, vk, s, down ? SWGWIN32.chars(e) : [], e.repeat, down && e.key === 'Dead');
     }
     function isPasteShortcut(e) {
@@ -586,6 +600,7 @@ var LibrarySwgWin32 = {
     // ---------------------------------------------------------------- clipboard
     function fromPage(text) {
       if (typeof text != 'string') return;
+      if (text.length > 256 * 1024) text = text.slice(0, 256 * 1024);
       SWGWIN32.clipboardText = text;
       withStackSave(function() { var p = stringToUTF8OnStack(text); _swg_win32_clipboard_from_page({{{ to64('p') }}}); });
     }
@@ -610,9 +625,13 @@ var LibrarySwgWin32 = {
       // kind 0 start, 1 update (composition + caret), 2 commit ('' = cancelled)
       var ime = function(kind, s, caret) {
         var n = Math.min(s.length, 2048 /* INP-29: Win32User cs_imeTextMax */), p = _malloc(Math.max(2, n * 2));
-        for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
-        _swg_win32_input_ime(kind, {{{ to64('p') }}}, n, caret);
-        _free(p);
+        if (!p) return;
+        try {
+          for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
+          _swg_win32_input_ime(kind, {{{ to64('p') }}}, n, caret);
+        } finally {
+          _free(p);
+        }
       };
       listen(ta, 'compositionstart', function() {
         imeComposing = true;

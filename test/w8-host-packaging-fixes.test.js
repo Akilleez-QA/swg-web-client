@@ -43,11 +43,17 @@ test('W8: host/PackageClient.ps1 enforces reparse-point rejection, root confinem
   assert.match(src, /\$nodeCmd\s*=\s*Get-Command\s+node\.exe\s+-CommandType\s+Application\b/);
   assert.match(src, /if\s*\(-not\s+\$nodeCmd\s+-or\s+\[string\]::IsNullOrWhiteSpace\(\$nodeCmd\.Source\)\)/);
 
-  // Absolute file:// import of lib/destination.js via $root arg (no Push-Location CWD reliance).
+  // Absolute file:// import of lib/destination.js via $root arg (no Push-Location CWD reliance),
+  // strict IPv4 pre-check (blocking PS 5.1 quote-splitting), and writing destination()'s validated JSON.
   assert.doesNotMatch(src, /\bPush-Location\b/);
   assert.doesNotMatch(src, /from\s+'\.\/lib\/destination\.js'/);
+  assert.match(src, /\$Address\s+-notmatch\s+'\\A\(\?:0\|\[1-9\]\\d\{0,2\}\)\(\?:\\\.\(\?:0\|\[1-9\]\\d\{0,2\}\)\)\{3\}\\z'/);
   assert.match(src, /pathToFileURL\(path\.join\(process\.argv\[1\],\s*'lib',\s*'destination\.js'\)\)/);
+  assert.match(src, /const r = destination\(null,\{host:process\.argv\[2\],port:Number\(process\.argv\[3\]\)\}\);\s*console\.log\(JSON\.stringify\(r\)\);/);
   assert.match(src, /--\s+\$root\s+\$Address\s+\$LoginPort\b/);
+  assert.doesNotMatch(src, /ConvertTo-Json/);
+  assert.match(src, /\$preset\s*=\s*\$presetLines\[0\]\.Trim\(\)/);
+  assert.match(src, /\$writer\.WriteLine\(\$preset\)/);
 
   // Deterministic sorting and case-sensitive extension matching (-cin).
   assert.match(src, /Get-ChildItem\s+-LiteralPath\s+\$folderPath\s+-File\s*\|\s*Sort-Object\s+-Property\s+Name/);
@@ -103,6 +109,12 @@ test('W8: Windows .cmd wrappers avoid bare powershell.exe, avoid CWD node.exe hi
   for (const [rel, re] of psWrapperExpect) {
     const src = readUtf8(rel);
     assert.match(src, /setlocal\s+DisableDelayedExpansion/i, `${rel} missing DisableDelayedExpansion`);
+    assert.match(src, /set\s+"NoDefaultCurrentDirectoryInExePath=1"/i, `${rel} missing NoDefaultCurrentDirectoryInExePath=1`);
+    assert.match(src, /if\s+not\s+defined\s+SystemRoot\s+exit\s+\/b\s+1/i, `${rel} missing SystemRoot guard`);
+    assert.ok(
+      src.search(/if\s+not\s+defined\s+SystemRoot\s+exit\s+\/b\s+1/i) < src.search(/%SystemRoot%\\System32\\/i),
+      `${rel} must guard SystemRoot before invoking System32`,
+    );
     assert.match(src, re, `${rel} should invoke System32 powershell.exe explicitly`);
     assert.doesNotMatch(src, /^\s*powershell\.exe\b/im, `${rel} must not invoke bare powershell.exe`);
     assert.match(src, /set\s+"RESULT=%ERRORLEVEL%"/i, `${rel} missing RESULT capture`);
@@ -113,7 +125,12 @@ test('W8: Windows .cmd wrappers avoid bare powershell.exe, avoid CWD node.exe hi
     const src = readUtf8(rel);
     assert.match(src, /setlocal\s+DisableDelayedExpansion/i, `${rel} missing DisableDelayedExpansion`);
     assert.match(src, /set\s+"NoDefaultCurrentDirectoryInExePath=1"/i, `${rel} missing NoDefaultCurrentDirectoryInExePath=1`);
-    assert.match(src, /"%SystemRoot%\\System32\\where\.exe"\s+node\.exe/i, `${rel} must resolve node.exe via System32 where.exe`);
+    assert.match(src, /if\s+not\s+defined\s+SystemRoot\s+exit\s+\/b\s+1/i, `${rel} missing SystemRoot guard`);
+    assert.ok(
+      src.search(/if\s+not\s+defined\s+SystemRoot\s+exit\s+\/b\s+1/i) < src.search(/%SystemRoot%\\System32\\/i),
+      `${rel} must guard SystemRoot before invoking System32`,
+    );
+    assert.match(src, /'\^""%SystemRoot%\\System32\\where\.exe"\s+"\$PATH:node\.exe"\^"\s+2\^>nul'/i, `${rel} must resolve node.exe via System32 where.exe with $PATH:node.exe and cmd /c quoting`);
     assert.doesNotMatch(src, /^\s*node\.exe\b/im, `${rel} must not invoke bare node.exe`);
     assert.match(src, /"%NODE_EXE%"\s+/i, `${rel} must invoke resolved NODE_EXE`);
     assert.match(src, /set\s+"RESULT=%ERRORLEVEL%"[\s\S]*?pause[\s\S]*?exit\s+\/b\s+%RESULT%/i, `${rel} must capture RESULT before pause and exit with it`);

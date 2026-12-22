@@ -90,10 +90,17 @@ if ($includePreset -ne $PSBoundParameters.ContainsKey('LoginPort')) {
 
 & $node -e "if(process.platform!=='win32'||process.arch!=='x64'||parseInt(process.versions.node)<24) process.exit(1)"
 if ($LASTEXITCODE -ne 0) { throw 'The package requires Windows x64 and Node.js 24 or newer.' }
+$preset = $null
 if ($includePreset) {
+    if ($null -eq $Address -or $Address -notmatch '\A(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}\z') {
+        throw 'Check the supplied server settings.'
+    }
     Assert-ConfinedPath $root (Join-Path $root 'lib/destination.js') 'lib/destination.js' | Out-Null
-    & $node --input-type=module -e "import path from 'node:path'; import {pathToFileURL} from 'node:url'; const {destination} = await import(pathToFileURL(path.join(process.argv[1], 'lib', 'destination.js')).href); destination(null,{host:process.argv[2],port:Number(process.argv[3])});" -- $root $Address $LoginPort
-    if ($LASTEXITCODE -ne 0) { throw 'Check the supplied server settings.' }
+    $presetLines = @(& $node --input-type=module -e "import path from 'node:path'; import {pathToFileURL} from 'node:url'; const {destination} = await import(pathToFileURL(path.join(process.argv[1], 'lib', 'destination.js')).href); const r = destination(null,{host:process.argv[2],port:Number(process.argv[3])}); console.log(JSON.stringify(r));" -- $root $Address $LoginPort)
+    if ($LASTEXITCODE -ne 0 -or $presetLines.Count -ne 1 -or [string]::IsNullOrWhiteSpace($presetLines[0])) {
+        throw 'Check the supplied server settings.'
+    }
+    $preset = $presetLines[0].Trim()
 }
 
 $portableFile = Assert-ConfinedPath $root (Join-Path $PSScriptRoot 'Portable.txt') 'START HERE.txt'
@@ -137,7 +144,6 @@ try {
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $files[$name], $prefix + $name) | Out-Null
     }
     if ($includePreset) {
-        $preset = [ordered]@{host=$Address; port=$LoginPort} | ConvertTo-Json
         $entry = $zip.CreateEntry($prefix + 'server-address.json')
         $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
         try { $writer.WriteLine($preset) } finally { $writer.Dispose() }
