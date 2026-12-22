@@ -208,9 +208,11 @@ the switch and a published catalog, nothing below is served and every other resp
 - `POST /native/hd-packs/start`, `POST /native/hd-packs/pause` (header `X-SWG-HD: 1` required, else `403`): start or
   continue the work, or pause it. Nothing is downloaded before the first start. Recipes come only from
   `https://github.com/Akilleez-QA/swg-web-client/releases/download/<tag>/`, following redirects only to GitHub's own
-  download hosts, and each is checked against its pinned SHA-256. Packs are built by `lib/hd-recipe.js` into the HD
-  library folder (or `runtime/hd-packs/`), never into the game folder. A file whose original game file is missing or
-  modified is left out and named; the rest of the pack is built.
+  download hosts, and each is checked against its pinned SHA-256. Packs are built by `lib/hd-recipe.js` into the game
+  folder, where the native client reads HD archives. A pack that passed its final check is added to the app folder's
+  `indices.json` at the catalog's mount priority (a priority another archive already has is refused) and the archive
+  list is read again, so the next game start mounts it. A file whose original game file is missing or modified is left
+  out and named; the rest of the pack is built (see the README for how such a pack is checked).
 
 ## One-launch graphics settings
 

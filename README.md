@@ -99,6 +99,22 @@ SWG_UDP_ALLOW="203.0.113.10,203.0.113.11" node server.js --native-app path/to/na
 
 See [the native client guide](docs/NATIVE.md) and [the native HTTP/WS API reference](docs/NATIVE-HTTP-API.md) for graphics profiles (`#graphics`), profile import (`#files`), and diagnostics.
 
+### HD packs built on your computer (not released yet)
+
+Behind `SWG_HD_RECIPES=1`, and only once a release publishes recipes, `/native/` first shows a page listing the HD
+packs that are not built yet, the download size and the disk space needed (packs plus recipes plus 1 GB). Nothing is
+downloaded until you press **Download and build**. Small recipe files come from this project's GitHub release and are
+checked against pinned SHA-256 digests; each pack is then built from your own game files into your game folder and
+added to the native client's archive list (`indices.json`) at the mount priority the release gives it.
+
+**How a pack is checked.** A complete pack must match the released archive's SHA-256 byte for byte. If an original
+game file is missing or modified in your game folder, only the files that need it are left out; the rest of the pack is
+built. Such a pack cannot match the released checksum, so it is checked instead file by file: every file in it matches
+its own SHA-256 from the recipe, and the list of files left out (and of the originals they need) is written to
+`<pack>.partial.json` beside the pack, with the pack's own SHA-256. The page names up to five of them. After you repair
+your game folder, press **Try again**: the kept recipe is used again, and the pack is rebuilt only when one of the
+originals it lacked has appeared or changed. With the right originals it becomes the complete, released pack.
+
 ## Choose a visual edition
 
 Use the selector on the game folder screen, before opening a scene. Leave the world to switch editions. The gateway validates the new reader before replacing the current one. Restart the gateway after changing installed archives.

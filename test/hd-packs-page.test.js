@@ -22,9 +22,9 @@ function world(t) {
   writeFileSync(join(app, 'indices.json'), JSON.stringify([{ name: 'sku0_client.toc', role: 'stock', priority: 0, bytes: toc.length, head: toc.length, sha256: sha(toc) }]));
   const a = simplePack(game, 'made_up_one.tre', 'akilleez_hd_test_a.tre');
   const b = simplePack(game, 'made_up_two.tre', 'akilleez_hd_test_b.tre', 9000);
-  const pack = (p, name) => ({ name, bytes: p.archive.length, sha256: sha(p.archive),
+  const pack = (p, name, priority) => ({ name, priority, bytes: p.archive.length, sha256: sha(p.archive),
     recipe: { name: name.replace(/\.tre$/, '.recipe'), bytes: p.recipe.length, sha256: sha(p.recipe) } });
-  const catalog = { published: true, tag: 'made-up-tag.1', packs: [pack(a, 'akilleez_hd_test_a.tre'), pack(b, 'akilleez_hd_test_b.tre')] };
+  const catalog = { published: true, tag: 'made-up-tag.1', packs: [pack(a, 'akilleez_hd_test_a.tre', 61), pack(b, 'akilleez_hd_test_b.tre', 62)] };
   const files = new Map([[catalog.packs[0].recipe.name, a.recipe], [catalog.packs[1].recipe.name, b.recipe]]);
   const calls = [];
   // GitHub-like: the release address redirects to the download host, which honours Range.
@@ -51,7 +51,7 @@ async function serve(t, w, hdPacks) {
   const origin = 'http://127.0.0.1:' + server.address().port;
   const get = path => fetch(origin + path);
   const post = (path, headers = { 'X-SWG-HD': '1' }) => fetch(origin + path, { method: 'POST', headers });
-  return { get, post };
+  return { get, post, origin };
 }
 const settle = async (packs, folder) => { await packs.idle(); return packs.status(folder); };
 
@@ -194,7 +194,7 @@ test('hd packs: a pack built without some files is shown as built, with the file
     { path: 'test/lost_hd.msh', src: [['test/lost.msh', lost]], ops: [[0, 0, 0, 2000]], own: Buffer.alloc(0), data: lost },
   ];
   const { recipe, archive } = recipeBytes(items, { name: 'akilleez_hd_test_c.tre', pack: 'akilleez_hd_test_c' });
-  const catalog = { published: true, tag: 'made-up-tag.1', packs: [{ name: 'akilleez_hd_test_c.tre', bytes: archive.length, sha256: sha(archive),
+  const catalog = { published: true, tag: 'made-up-tag.1', packs: [{ name: 'akilleez_hd_test_c.tre', priority: 63, bytes: archive.length, sha256: sha(archive),
     recipe: { name: 'akilleez_hd_test_c.recipe', bytes: recipe.length, sha256: sha(recipe) } }] };
   w.files.set('akilleez_hd_test_c.recipe', recipe);
   const packs = createHdPacks({ catalog, workDir: w.work, fetcher: w.fetcher, freeBytes: () => 2 ** 40 });
@@ -205,16 +205,79 @@ test('hd packs: a pack built without some files is shown as built, with the file
   assert.equal(st.message, 'All HD packs are built. akilleez_hd_test_c.tre was built without 1 file whose original game file is missing in your game folder: test/lost_hd.msh.');
   assert.equal(rows(st)[0].state, 'Built without some files (1 file left out: test/lost_hd.msh)');
   assert.equal(packs.needed(w.game), false);
-  assert.deepEqual(readdirSync(w.work), []);
+  assert.equal(st.partial, 1);
+  assert.match(summary(st), /1 pack is without some files .* press Try again to complete it\.$/);
+  assert.deepEqual(readdirSync(w.work), ['akilleez_hd_test_c.recipe'], 'kept, so the pack can be completed later without a download');
 });
 
-test('hd packs: built packs go to the HD library folder when one is installed, never the game folder', async t => {
-  const { packFolder } = await import('../lib/hd-recipe-packs.js');
-  const w = world(t);
-  const file = join(w.root, 'hd-library.json'), lib = join(w.root, 'library'), fallback = join(w.root, 'fallback');
-  assert.equal(packFolder(file, fallback)(), fallback);
-  writeFileSync(file, JSON.stringify({ version: 1, root: lib, tier: 'core', id: 'x', stamps: [] }));
-  assert.equal(packFolder(file, fallback)(), lib);
-  writeFileSync(file, JSON.stringify({ root: 'relative/path' }));
-  assert.equal(packFolder(file, fallback)(), fallback);
+// A pack replacing a stock file, and a second pack replacing the same file again: the release's mount order decides.
+function overrideWorld(t) {
+  const root = mkdtempSync(join(tmpdir(), 'hd-mount-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = join(root, 'app'), game = join(root, 'game'), work = join(root, 'work');
+  mkdirSync(app); mkdirSync(game);
+  writeFileSync(join(app, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
+  const stock = randomBytes(4000), name = 'appearance/made_up_rock.msh';
+  tre(join(game, 'made_up_stock.tre'), [[name, stock]]);
+  const variant = (packName, own) => recipeBytes([{ path: name, src: [[name, stock]], ops: [[0, 0, 0, 3000], [1, own.length]], own,
+    data: Buffer.concat([stock.subarray(0, 3000), own]) }], { name: packName, pack: packName.replace(/\.tre$/, '') });
+  const w = variant('akilleez_hd_test_w.tre', Buffer.from('first pack')), z = variant('akilleez_hd_test_z.tre', Buffer.from('second pack, wins'));
+  const entry = (v, packName, priority) => ({ name: packName, priority, bytes: v.archive.length, sha256: sha(v.archive),
+    recipe: { name: packName.replace(/\.tre$/, '.recipe'), bytes: v.recipe.length, sha256: sha(v.recipe) } });
+  const files = new Map([['akilleez_hd_test_w.recipe', w.recipe], ['akilleez_hd_test_z.recipe', z.recipe]]);
+  const fetcher = async url => {
+    const body = files.get(new URL(url).pathname.split('/').pop());
+    return { status: 200, headers: new Headers(), body: (async function* () { yield body; })() };
+  };
+  return { root, app, game, work, name, stock, fetcher, w, z, entry };
+}
+// What the native client would read: the archives of the served manifest, highest mount priority first.
+async function winner(s, game, name) {
+  const { readTree } = await import('../lib/visual-mounts.js');
+  const { openSync: open, closeSync: close, statSync } = await import('node:fs');
+  const manifest = await (await fetch(s.origin + '/native/archive/manifest', { headers: { 'X-SWG-Archive': 'range-v1' } })).json();
+  const mounted = manifest.files.filter(f => f.priority !== null).sort((a, b) => b.priority - a.priority);
+  for (const f of mounted) {
+    const path = join(game, f.name), fd = open(path, 'r');
+    try {
+      const e = readTree(fd, f.name, statSync(path).size, f.priority, 2 ** 25).get(name);
+      if (e) return { archive: f.name, bytes: readFileSync(path).subarray(e.offset, e.offset + e.packed) };
+    } finally { close(fd); }
+  }
+}
+
+test('hd packs: a built pack is added to the game\'s archive list and its file wins over the stock one', async t => {
+  const o = overrideWorld(t);
+  const { pinRow } = await import('../lib/hd-recipe-packs.js');
+  writeFileSync(join(o.app, 'indices.json'), JSON.stringify([{ ...pinRow(join(o.game, 'made_up_stock.tre'), 'made_up_stock.tre', 1), role: 'stock' }]));
+  const catalog = { published: true, tag: 'made-up-tag.1', packs: [o.entry(o.w, 'akilleez_hd_test_w.tre', 61)] };
+  const packs = createHdPacks({ catalog, workDir: o.work, fetcher: o.fetcher, freeBytes: () => 2 ** 40 });
+  const s = await serve(t, { app: o.app, game: o.game }, packs);
+  assert.equal((await winner(s, o.game, o.name)).archive, 'made_up_stock.tre');
+  await s.post('/native/hd-packs/start');
+  const st = await settle(packs, o.game);
+  assert.equal(st.state, 'ready', st.message);
+  const rows = JSON.parse(readFileSync(join(o.app, 'indices.json'), 'utf8'));
+  assert.deepEqual(rows.map(r => [r.name, r.role, r.priority]), [['made_up_stock.tre', 'stock', 1], ['akilleez_hd_test_w.tre', 'hd', 61]]);
+  const after = await winner(s, o.game, o.name);
+  assert.equal(after.archive, 'akilleez_hd_test_w.tre');
+  assert.ok(after.bytes.equals(Buffer.concat([o.stock.subarray(0, 3000), Buffer.from('first pack')])));
+});
+
+test('hd packs: two packs with the same file: the release order decides, and a shared priority is refused', async t => {
+  const o = overrideWorld(t);
+  const { pinRow, registerPin } = await import('../lib/hd-recipe-packs.js');
+  writeFileSync(join(o.app, 'indices.json'), JSON.stringify([{ ...pinRow(join(o.game, 'made_up_stock.tre'), 'made_up_stock.tre', 1), role: 'stock' }]));
+  // red case: equal priorities would leave the winner to chance
+  assert.throws(() => createHdPacks({ catalog: { published: true, tag: 'made-up-tag.1', packs: [o.entry(o.w, 'akilleez_hd_test_w.tre', 70), o.entry(o.z, 'akilleez_hd_test_z.tre', 70)] }, workDir: o.work }),
+    /catalog is not valid/);
+  const catalog = { published: true, tag: 'made-up-tag.1', packs: [o.entry(o.z, 'akilleez_hd_test_z.tre', 72), o.entry(o.w, 'akilleez_hd_test_w.tre', 71)] };
+  const packs = createHdPacks({ catalog, workDir: o.work, fetcher: o.fetcher, freeBytes: () => 2 ** 40 });
+  const s = await serve(t, { app: o.app, game: o.game }, packs);
+  await s.post('/native/hd-packs/start');
+  assert.equal((await settle(packs, o.game)).state, 'ready');
+  const win = await winner(s, o.game, o.name);
+  assert.equal(win.archive, 'akilleez_hd_test_z.tre', 'the higher release priority wins, whatever order they were built in');
+  assert.ok(win.bytes.equals(Buffer.concat([o.stock.subarray(0, 3000), Buffer.from('second pack, wins')])));
+  assert.throws(() => registerPin(o.app, o.game, 'akilleez_hd_test_w.tre', 72), e => e.plain === 'mount priority 72 is already used by akilleez_hd_test_z.tre');
 });

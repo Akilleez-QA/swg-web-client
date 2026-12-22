@@ -81,6 +81,30 @@ test('recipe: files whose original is missing or modified are left out, counted 
   await assert.rejects(run(w, { partial: false }), e => e.code === 'missing' && /test\/c\.dds/.test(e.message));
 });
 
+test('recipe: a later run with the right original completes a partial pack; without a change it rebuilds nothing', async t => {
+  const w = made(t);
+  tre(join(w.client, 'made_up_old.tre'), [['test/a.msh', w.aOld], ['test/b.sht', w.b]]);
+  assert.equal((await run(w)).state, 'partial');
+  let built = 0;
+  const again = await run(w, { progress: p => { if (p.phase === 'building') built++; } });
+  assert.equal(again.present, true);
+  assert.equal(built, 0);
+  // still the wrong copy: one rebuild, then the partial pack stays and the next start is quiet again
+  const c2 = Buffer.from(w.c); c2[10] ^= 1;
+  tre(join(w.client, 'made_up_old.tre'), [['test/a.msh', w.aOld], ['test/b.sht', w.b], ['test/c.dds', c2]]);
+  assert.equal((await run(w)).present, true);
+  built = 0;
+  assert.equal((await run(w, { progress: p => { if (p.phase === 'building') built++; } })).present, true);
+  assert.equal(built, 0);
+  // the right original: complete
+  utimesSync(join(w.client, 'made_up_old.tre'), new Date(), new Date(Date.now() + 9000));
+  tre(join(w.client, 'made_up_old.tre'), [['test/a.msh', w.aOld], ['test/b.sht', w.b], ['test/c.dds', w.c]]);
+  const done = await run(w);
+  assert.equal(done.state, 'built');
+  assert.ok(readFileSync(join(w.out, 'made_up_built.tre')).equals(w.expected));
+  assert.deepEqual(readdirSync(w.out), ['made_up_built.tre']);
+});
+
 test('recipe: an original of the right size but other bytes is found while building and its file left out', async t => {
   const w = made(t);
   const c2 = Buffer.from(w.c); c2[4000] ^= 1;

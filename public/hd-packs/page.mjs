@@ -5,7 +5,9 @@ const STATE = { ready: 'Built', partial: 'Built without some files', missing: 'N
 const mb = n => (n >= 2 ** 30 ? (n / 2 ** 30).toFixed(1) + ' GB' : Math.max(n ? 1 : 0, Math.round(n / 2 ** 20)) + ' MB');
 
 export function summary(s) {
-  if (!s.missing) return 'All HD packs are built. You can start the game.';
+  if (!s.missing) return 'All HD packs are built. You can start the game.' + (s.partial ? ' ' + s.partial + (s.partial === 1 ? ' pack is' : ' packs are') +
+    ' without some files because an original game file is missing or modified. After repairing your game folder, press Try again to complete ' +
+    (s.partial === 1 ? 'it.' : 'them.') : '');
   return s.missing + ' HD pack' + (s.missing === 1 ? ' is' : 's are') + ' not built yet. Start downloads ' + s.downloadText +
     ' of recipes and needs ' + s.diskText + ' of free disk space' + (s.freeText ? ' (' + s.freeText + ' free).' : '.');
 }
@@ -42,8 +44,8 @@ function render(doc, s) {
     return tr;
   }));
   const start = doc.getElementById('hd-start'), pause = doc.getElementById('hd-pause');
-  start.disabled = s.state === 'working' || !s.missing;
-  start.textContent = s.state === 'paused' || s.state === 'stopped' ? 'Continue' : 'Download and build';
+  start.disabled = s.state === 'working' || !(s.missing || s.partial);
+  start.textContent = !s.missing && s.partial ? 'Try again' : s.state === 'paused' || s.state === 'stopped' ? 'Continue' : 'Download and build';
   pause.hidden = s.state !== 'working';
   doc.getElementById('hd-continue').textContent = s.missing ? 'Continue to game without them' : 'Continue to game';
 }

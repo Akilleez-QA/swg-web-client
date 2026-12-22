@@ -15,8 +15,7 @@ import { attachUdpRelay, parseRelayAllowList, relayPolicy } from './lib/udp-rela
 import { DEFAULT_NATIVE_PRESENT, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { recipes as recipeCatalog } from './lib/hd-release.js';
-import { createHdPacks, packFolder } from './lib/hd-recipe-packs.js';
-import { libraryFile } from './lib/hd-library.js';
+import { createHdPacks } from './lib/hd-recipe-packs.js';
 import { previewScene } from './lib/scene.js';
 import { loadEditionSurveys,studyFor } from './lib/rori-editions.js';
 import { compileFixtures, fixturesFor, loadFixtures } from './lib/rori-fixtures.js';
@@ -1127,9 +1126,7 @@ if (isMain) {
     // HD packs built from recipes: only with SWG_HD_RECIPES=1 and a published catalog. Otherwise nothing changes.
     hdPacks: process.env.SWG_HD_RECIPES === '1' && recipeCatalog?.published && recipeCatalog.packs?.length
       ? createHdPacks({ catalog: recipeCatalog, workDir: process.env.SWG_HD_RECIPE_DIR ||
-          fileURLToPath(new URL('./runtime/hd-recipes/', import.meta.url)),
-        packDir: packFolder(process.env.SWG_HD_LIBRARY || libraryFile, process.env.SWG_HD_PACK_DIR ||
-          fileURLToPath(new URL('./runtime/hd-packs/', import.meta.url))) })
+          fileURLToPath(new URL('./runtime/hd-recipes/', import.meta.url)) })
       : null,
   } : undefined;
   // A native app without indices.json starts with no game archives and then crashes: say so at once.
