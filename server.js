@@ -576,7 +576,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     if (!selectedServer || typeof ip !== 'string') return;
     if (ip === selectedServer.ip || ip === selectedServer.connectionIp) return;
     if (!validHost(ip) || !checkServerIp(ip).ok) return;
-    lastBlocked = { ip, port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0, at: Date.now() };
+    const validP = Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0;
+    const nextPort = validP || (lastBlocked?.ip === ip ? lastBlocked.port : 0);
+    lastBlocked = { ip, port: nextPort, at: Date.now() };
   };
   const effectiveRelayAllow = ip => {
     if (!selectedServer) return baseRelayPolicy(ip);
@@ -703,10 +705,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       if (req.method === 'GET' && req.url === '/api/select-server') {
         const site = req.headers['sec-fetch-site'];
         if (site !== undefined && site !== 'same-origin') return json(403, { error: 'origin' });
-        const relayBlocked = relay?.lastBlocked?.();
-        const blocked = lastBlocked && relayBlocked && relayBlocked.ip === lastBlocked.ip && relayBlocked.port > 0
-          ? { ip: lastBlocked.ip, port: relayBlocked.port }
-          : (lastBlocked ? { ip: lastBlocked.ip, port: lastBlocked.port } : null);
+        const blocked = lastBlocked ? { ip: lastBlocked.ip, port: lastBlocked.port } : null;
         return json(200, {
           selected: selectedServer ? {
             host: selectedServer.host,
@@ -794,11 +793,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         const nextToken = () => mintSelectToken();
         const keys = Object.keys(data);
         if (req.url === '/api/allow-server') {
-          if (keys.length !== 2 || !Object.hasOwn(data, 'host') || typeof data.host !== 'string') {
+          if (keys.length !== 2 || !Object.hasOwn(data, 'host') || typeof data.host !== 'string' || !validHost(data.host)) {
             return json(400, { error: 'invalid', message: 'Invalid server approval request.', nextToken: nextToken() });
           }
-          if (pending || choosing) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
-          if (!validHost(data.host) || !selectedServer || !lastBlocked || data.host !== lastBlocked.ip) {
+          if (pending === '/api/select-server') return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
+          if (!selectedServer || !lastBlocked || data.host !== lastBlocked.ip) {
             return json(409, { error: 'noBlockedServer', message: 'No matching blocked game server to allow.', nextToken: nextToken() });
           }
           const verdict = checkServerIp(data.host);
@@ -859,10 +858,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         try {
           resolved = await resolveDestination(named, resolveHost, 3000, ip => {
             const verdict = checkServerIp(ip, { allowDefault: Boolean(defaults.host && named.host === defaults.host && validHost(named.host)) });
-            if (!verdict.ok && !blockedVerdict) blockedVerdict = verdict;
+            if (!verdict.ok && verdict.reason !== 'invalid' && !blockedVerdict) blockedVerdict = verdict;
             return verdict.ok;
           });
         } catch {
+          if (controller.signal.aborted || res.destroyed) return;
           if (blockedVerdict) {
             return json(403, { error: 'blockedAddress', reason: blockedVerdict.reason, message: blockedVerdict.message, nextToken: nextToken() });
           }

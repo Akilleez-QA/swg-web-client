@@ -568,3 +568,89 @@ test('Commit D3b red-team fixes: .255 broadcast, defaultHost DNS bypass, blocked
   assert.ok(clientOut.trimEnd().endsWith('.include "login.cfg"'));
   assert.doesNotMatch(clientOut, /loginServerAddress0=/);
 });
+
+test('Commit D3c residual fixes: .255/32 allowlist, allow-server 400/busy, preserve UDP port on resolve, malformed DNS, style isolation', async t => {
+  const { parseRelayAllowList, relayAllowed } = await import('../lib/udp-relay.js');
+  // 1. parseRelayAllowList rejects .255/32 directed broadcasts while keeping relayAllowed contract.
+  for (const bad of ['203.0.113.255/32', '192.168.1.255/32', '10.0.0.255/32', '127.0.0.255/32']) {
+    assert.throws(() => parseRelayAllowList(bad), /SWG_UDP_ALLOW/, `expected throw for ${bad}`);
+  }
+  assert.equal(relayAllowed('127.255.255.255'), true);
+
+  const f = makeFixture(t);
+  let resolveHook;
+  const { server, port, origin } = await startServer(t, {
+    defaults: { host: '127.0.0.1', port: 41002 },
+    game: f.game,
+    options: {
+      native: { appDir: f.appDir },
+      resolveHost: async host => (resolveHook ? resolveHook(host) : []),
+    },
+  });
+
+  // 2. POST /api/allow-server returns 400 invalid for non-validHost values.
+  let { token } = await fetchRootToken(port);
+  for (const badHost of ['192.168.1.255', '169.254.1.1', 'not-an-ip']) {
+    const r = await postJson(port, origin, '/api/allow-server', { token, host: badHost });
+    assert.equal(r.status, 400, `expected 400 for ${badHost}`);
+    assert.equal(r.json.error, 'invalid');
+    token = r.json.nextToken;
+  }
+
+  // 3. POST /api/allow-server returns 409 busy while POST /api/select-server DNS is in flight.
+  const tokA = token;
+  const tokB = (await fetchRootToken(port)).token;
+  let dnsStarted, releaseDns;
+  const started = new Promise(r => { dnsStarted = r; });
+  resolveHook = () => new Promise(resolve => {
+    dnsStarted();
+    releaseDns = () => resolve([{ address: '203.0.113.10', family: 4 }]);
+  });
+  const selPromise = postJson(port, origin, '/api/select-server', { token: tokA, target: { host: 'slow2.example.test', port: 44453 } });
+  await started;
+  const busyAllow = await postJson(port, origin, '/api/allow-server', { token: tokB, host: '198.51.100.20' });
+  assert.equal(busyAllow.status, 409);
+  assert.equal(busyAllow.json.error, 'busy');
+  releaseDns();
+  const selDone = await selPromise;
+  assert.equal(selDone.status, 200);
+  resolveHook = undefined;
+
+  // 4. Same-IP /native/resolve after UDP block preserves recorded port (not zeroed to 0).
+  const ws = await openWs(t, port, origin);
+  await waitFor(() => server.listening);
+  ws.write(clientFrame(Buffer.concat([addrHeader('198.51.100.20', 44463), Buffer.from('p')])));
+  await waitFor(async () => false, 30).catch(() => {});
+  resolveHook = async () => [{ address: '198.51.100.20', family: 4 }];
+  await rawHttp(port, '/native/resolve?name=game.example.test', { headers: { Origin: origin } });
+  const state = JSON.parse((await rawHttp(port, '/api/select-server', {
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+  })).text);
+  assert.deepEqual(state.blocked, { ip: '198.51.100.20', port: 44463 });
+
+  // 5. Malformed non-IPv4 DNS entry returns 400 invalidServer (not 403 blockedAddress).
+  ws.destroy();
+  await new Promise(r => setTimeout(r, 30));
+  const tokClear = (await fetchRootToken(port)).token;
+  const cleared = await postJson(port, origin, '/api/select-server', { token: tokClear, clear: true });
+  assert.equal(cleared.status, 200);
+  resolveHook = async () => [{ address: 'not-an-ip', family: 4 }];
+  const badDns = await postJson(port, origin, '/api/select-server', { token: cleared.json.nextToken, target: { host: 'bad-dns.example.test', port: 44453 } });
+  assert.equal(badDns.status, 400);
+  assert.equal(badDns.json.error, 'invalidServer');
+
+  // 6. applyLoginTarget strips \v/\f-separated keys and trailing .include lines.
+  const out = applyLoginTarget(new Map([
+    ['client.cfg', Buffer.from('.include "login.cfg"trailing\nloginServerAddress0\v=1.2.3.4\nloginServerPort0\f=9999\n.include "user.cfg"\n', 'latin1')],
+  ]), { ip: '203.0.113.10', port: 44453 }).get('client.cfg').toString('latin1');
+  assert.doesNotMatch(out, /loginServer(?:Address|Port)/);
+  assert.ok(out.trimEnd().endsWith('.include "login.cfg"'));
+
+  // 7. public/style.css contains balanced braces and zero '/native/' substrings.
+  const cssRes = await rawHttp(port, '/style.css');
+  assert.equal(cssRes.status, 200);
+  assert.equal(cssRes.text.includes('/native/'), false);
+  const opens = (cssRes.text.match(/\{/g) || []).length;
+  const closes = (cssRes.text.match(/\}/g) || []).length;
+  assert.equal(opens, closes);
+});

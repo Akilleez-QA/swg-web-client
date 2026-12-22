@@ -114,6 +114,13 @@ async function postSelectApi(path, data) {
 }
 
 let selectMutationEpoch = 0;
+let serverBusy = false;
+
+function syncSelectButtons() {
+  const disabled = selectingServer || serverBusy || !preset || Boolean(preset.previewOnly);
+  $('select-server').disabled = disabled;
+  $('allow-blocked-server').disabled = disabled || !blockedServerIp;
+}
 
 function renderServerChoice() {
   const note = $('server-selected-note');
@@ -137,14 +144,15 @@ function renderServerChoice() {
     text.textContent = '';
     bar.hidden = true;
   }
+  syncSelectButtons();
 }
 
 async function syncServerChoice() {
-  if (preset?.previewOnly) return;
+  if (selectingServer || !preset || preset.previewOnly) return;
   const myEpoch = selectMutationEpoch;
   try {
     const state = await api('select-server');
-    if (myEpoch !== selectMutationEpoch) return;
+    if (myEpoch !== selectMutationEpoch || selectingServer) return;
     selectedServer = state.selected ?? null;
     blockedServerIp = typeof state.blocked?.ip === 'string' ? state.blocked.ip : null;
     renderServerChoice();
@@ -154,11 +162,11 @@ async function syncServerChoice() {
 }
 
 async function pollServerChoice() {
-  if (!selectedServer || preset?.previewOnly || document.hidden) return;
+  if (selectingServer || !selectedServer || !preset || preset.previewOnly || document.hidden) return;
   const myEpoch = selectMutationEpoch;
   try {
     const state = await api('select-server');
-    if (myEpoch !== selectMutationEpoch) return;
+    if (myEpoch !== selectMutationEpoch || selectingServer) return;
     selectedServer = state.selected ?? null;
     blockedServerIp = typeof state.blocked?.ip === 'string' ? state.blocked.ip : null;
     renderServerChoice();
@@ -179,7 +187,7 @@ function startSelectPoll() {
 }
 
 async function chooseServerForPlay() {
-  if (selectingServer || preset?.previewOnly) return;
+  if (selectingServer || serverBusy || !preset || preset.previewOnly) return;
   const target = formTarget();
   const note = $('server-selected-note');
   if (!target.host || !validPort(target.port)) {
@@ -191,8 +199,7 @@ async function chooseServerForPlay() {
   selectToken = '';
   selectMutationEpoch += 1;
   selectingServer = true;
-  $('select-server').disabled = true;
-  $('allow-blocked-server').disabled = true;
+  syncSelectButtons();
   try {
     const res = await postSelectApi('select-server', { token, target });
     if (res.ok && res.data.selected) {
@@ -212,19 +219,17 @@ async function chooseServerForPlay() {
     note.hidden = false;
   } finally {
     selectingServer = false;
-    $('select-server').disabled = false;
-    $('allow-blocked-server').disabled = false;
+    syncSelectButtons();
   }
 }
 
 async function approveBlockedServer() {
-  if (selectingServer || !blockedServerIp || preset?.previewOnly) return;
+  if (selectingServer || serverBusy || !blockedServerIp || !preset || preset.previewOnly) return;
   const token = selectToken;
   selectToken = '';
   selectMutationEpoch += 1;
   selectingServer = true;
-  $('select-server').disabled = true;
-  $('allow-blocked-server').disabled = true;
+  syncSelectButtons();
   const note = $('server-selected-note');
   try {
     const res = await postSelectApi('allow-server', { token, host: blockedServerIp });
@@ -244,8 +249,7 @@ async function approveBlockedServer() {
     note.hidden = false;
   } finally {
     selectingServer = false;
-    $('select-server').disabled = false;
-    $('allow-blocked-server').disabled = false;
+    syncSelectButtons();
   }
 }
 
@@ -254,7 +258,7 @@ $('allow-blocked-server').onclick = approveBlockedServer;
 if (typeof window.addEventListener === 'function') window.addEventListener('pagehide', stopSelectPoll);
 if (typeof document.addEventListener === 'function') {
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !preset?.previewOnly) syncServerChoice();
+    if (!document.hidden && preset && !preset.previewOnly) syncServerChoice();
   });
 }
 
@@ -625,12 +629,10 @@ function serverChanged() {
 }
 
 function setServerBusy(busy) {
+  serverBusy = Boolean(busy);
   for (const control of [host, port, useLocal, editions, $('refresh'), $('check')]) control.disabled = busy;
-  if (!preset?.previewOnly) {
-    $('select-server').disabled = busy || selectingServer;
-    $('allow-blocked-server').disabled = busy || selectingServer;
-  }
   submit.disabled = busy || !filesReady || selectingFolder || Boolean(preset?.previewOnly);
+  syncSelectButtons();
 }
 
 host.oninput = port.oninput = serverChanged;
@@ -946,7 +948,7 @@ try {
     serverChanged();
     server.disabled = host.disabled = port.disabled = false;
     $('server-choice').hidden = false;
-    $('select-server').disabled = false;
+    syncSelectButtons();
     await syncServerChoice();
   }
   await setupFiles('status');
