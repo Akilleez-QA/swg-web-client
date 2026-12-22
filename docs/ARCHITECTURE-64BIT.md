@@ -183,6 +183,8 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
    plus the 6-byte address header; graceful opcode `8` Close frames pause reads and drain
    pending/in-flight UDP sends (bounded by `CLOSE_DRAIN_MS = 1000`, `CLOSE_FLUSH_MS = 25` fallback,
    `R2-NET-02`) before echoing close and tearing down UDP sockets.
+   destinations, plus an explicit operator allow-list (`SWG_UDP_ALLOW`, `/16` or narrower). Client WebSocket frames must be masked and are capped at `65507` payload bytes
+   plus the 6-byte address header.
 7. **Upstream push safety (`origin=no_push`):** `tools/flywheel-remotes.mjs` verifies that every
    push destination either targets `Akilleez-QA/swg-web-client` or is locked to `no_push`,
    preventing accidental pushes upstream.
@@ -199,7 +201,7 @@ total) and audited by `npm run native:modules`.
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 12,813 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 47,914 B | 12 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount that skips removed HD startup files (with `stopUserFs()` detach and full IDBFS rollback on mount/sync failure), `role="alert"|"status"` status updates, `confirmSelection()` `X-SWG-Boot` check, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 48,710 B | 12 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount that skips removed HD startup files, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 41,874 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 10,259 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 16,057 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |

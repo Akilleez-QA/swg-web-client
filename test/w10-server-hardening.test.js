@@ -263,6 +263,8 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
             format: 'module',
             shortCircuit: true,
             source: \`
+              export function parseRelayAllowList() { return []; }
+              export function relayPolicy() { return () => true; }
               export function attachUdpRelay() {
                 return globalThis.__w10AttachRelay();
               }
@@ -275,6 +277,7 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
             shortCircuit: true,
             source: \`
               export const DEFAULT_NATIVE_PRESENT = 'draw';
+              export function loadArchiveIdSecret() { return undefined; }
               export function hasDuplicateHost() { return false; }
               export function nativeHeaders(port) {
                 return { 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Test-Port': String(port) };
@@ -535,7 +538,7 @@ test('W10 fix 3 & 4: localPort captured once from req.socket (surviving null ser
       },
       load(url, context, nextLoad) {
         if (url === 'mock:udp-relay') {
-          return { format: 'module', shortCircuit: true, source: 'export function attachUdpRelay() { return undefined; }' };
+          return { format: 'module', shortCircuit: true, source: 'export function parseRelayAllowList() { return []; } export function relayPolicy() { return () => true; } export function attachUdpRelay() { return undefined; }' };
         }
         if (url === 'mock:native-app') {
           return {
@@ -543,6 +546,7 @@ test('W10 fix 3 & 4: localPort captured once from req.socket (surviving null ser
             shortCircuit: true,
             source: \`
               export const DEFAULT_NATIVE_PRESENT = 'draw';
+              export function loadArchiveIdSecret() { return undefined; }
               export function hasDuplicateHost() { return false; }
               export function nativeHeaders(port) {
                 return {

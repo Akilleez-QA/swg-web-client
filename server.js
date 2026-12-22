@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
-import { attachUdpRelay } from './lib/udp-relay.js';
+import { attachUdpRelay, parseRelayAllowList, relayPolicy } from './lib/udp-relay.js';
 import { DEFAULT_NATIVE_PRESENT, createNativeApp, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { previewScene } from './lib/scene.js';
@@ -416,7 +416,9 @@ const ERROR_STATUS = new Map([
   ['offline', 504], ['incomplete', 504], ['internal', 500],
 ]);
 
-export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native } = {}) {
+export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow } = {}) {
+  // NET-01: operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
+  const udpAllowList = parseRelayAllowList(udpAllow);
   const surveyEditions=previewOnly?['historical','hd'].filter(e=>studyFor(survey,e)):[];
   const fixtureEditions=surveyEditions.filter(e=>fixturesFor(fixtures,e,studyFor(survey,e)));
   const manual = defaults.host === '' && defaults.port === '' && defaults.gamePort == null;
@@ -425,7 +427,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   // The native WebAssembly client is opt-in (SWG_NATIVE_APP); offline previews never offer it.
   let relay;
   const nativeRoute = native && !previewOnly
-    ? createNativeApp({ ...native, game, udpStats: () => relay?.stats?.() ?? null })
+    ? createNativeApp({ ...native, game, udpAllow: udpAllowList, udpStats: () => relay?.stats?.() ?? null })
     : null;
   let pending;
   let choosing = false;
@@ -675,7 +677,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
     }
   });
-  relay = previewOnly ? null : attachUdpRelay(server);
+  relay = previewOnly ? null : attachUdpRelay(server, { allow: relayPolicy(udpAllowList) });
   const nativeClose = server.close.bind(server);
   let closing = false;
   server.close = callback => {
@@ -729,7 +731,7 @@ if (isMain) {
     const { coverageCLI } = await import('./lib/native-coverage.js');
     native.coverage = coverageCLI(process.argv[watch + 1]);
   }
-  const server = gateway(target,game,{previewOnly,survey,fixtures,native});
+  const server = gateway(target,game,{previewOnly,survey,fixtures,native,udpAllow:process.env.SWG_UDP_ALLOW});
   const hasCoverage = Boolean(native?.coverage);
   let shuttingDown = false;
   const shutdown = sig => {

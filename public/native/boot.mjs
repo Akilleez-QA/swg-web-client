@@ -358,6 +358,19 @@ export function checkLaunch(config) {
     throw Error('Invalid native selection. Reload the page.');
 }
 
+// NET-01: SWG_UDP_ALLOW entries from the gateway (dotted IPv4 or CIDR /16..32). Anything
+// malformed is dropped here; the shim and the relay each enforce the same bounds again.
+const ALLOW_ENTRY_RE = /^(?:\d{1,3}\.){3}\d{1,3}\/(?:1[6-9]|2\d|3[0-2])$/;
+function udpAllowList(config) {
+  const list = config?.udpAllow;
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 32; i++) {
+    if (Object.hasOwn(list, i) && typeof list[i] === 'string' && ALLOW_ENTRY_RE.test(list[i])) out.push(list[i]);
+  }
+  return out;
+}
+
 function sameStringList(x, y) {
   if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
   for (let i = 0; i < x.length; i++) {
@@ -369,6 +382,7 @@ function sameStringList(x, y) {
 export function sameLaunch(a, b) {
   return !!a?.ready && !!b?.ready && a.bootId === b.bootId && a.edition === b.edition && a.profileNamespace === b.profileNamespace &&
     a.entry === b.entry && a.present === b.present && a.udp === b.udp && a.archives === b.archives &&
+    sameStringList(udpAllowList(a), udpAllowList(b)) &&
     (a.memory64 === true) === (b.memory64 === true) &&
     sameStringList(a.args, b.args) && sameStringList(a.cfgs, b.cfgs);
 }
@@ -940,6 +954,8 @@ export async function boot(doc = document) {
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: '00000409',
     SWG_UDP_RELAY_URL: config.udp,
+    // NET-01: the gateway's operator allow-list; the shim mirrors the relay's policy.
+    ...(udpAllowList(config).length && { SWG_UDP_ALLOW: udpAllowList(config) }),
     thisProgram: '/swg/SwgClient_r.exe',
     locateFile: f => BASE + f,
     print: t => console.log(t),

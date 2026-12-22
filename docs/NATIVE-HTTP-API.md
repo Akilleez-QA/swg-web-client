@@ -366,6 +366,14 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 - `172.16.0.0/12` (RFC 1918)
 - `192.168.0.0/16` (RFC 1918)
 
+Operator allow-list (NET-01). `SWG_UDP_ALLOW` adds the deployment's own login and game servers:
+a comma- or space-separated list of exact IPv4 addresses or CIDR blocks of `/16` or narrower
+(at most 32 entries). Entries must be canonical (no host bits set) and unicast; `0.0.0.0/8`,
+`169.254.0.0/16`, `224.0.0.0/4` and `240.0.0.0/4` are refused. Any invalid entry stops the
+gateway at startup, so a typo never opens the relay. Every other destination stays denied.
+`config.json` carries the normalized list as `udpAllow` (omitted when empty) and the page passes
+it to the client as `SWG_UDP_ALLOW`, so the shim's `sendto` check matches the relay.
+
 ## Verification
 
 Contract tests covering these routes and invariants:
