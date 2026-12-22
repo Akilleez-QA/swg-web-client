@@ -21,6 +21,9 @@
 // ======================================================================
 
 bool UdpLibraryMT::ms_useNetworkThread;
+#if defined(__EMSCRIPTEN__)
+bool UdpLibraryMT::ms_deferCallbacks;   // R2-NET-10
+#endif
 
 // ======================================================================
 

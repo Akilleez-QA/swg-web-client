@@ -85,6 +85,12 @@ bool s_updating = false;
 bool s_logBackloggedPackets = true;
 bool s_removing = false;
 static std::vector<Connection *>     deferredDisconnects;
+#if defined(__EMSCRIPTEN__)
+static bool s_inMainThreadUpdate = false;   // R2-NET-10
+static bool s_pumping = false;
+static int  s_pumpSkips = 0;
+static int  s_pumpRuns = 0;
+#endif
 uint64 s_currentFrame = 0;
 
 //-----------------------------------------------------------------------
@@ -149,7 +155,13 @@ void NetworkHandler::dispatch()
 {
 	LogManager::update();
 
+#if defined(__EMSCRIPTEN__)
+	s_inMainThreadUpdate = true;   // R2-NET-10: the incoming event buffer must not grow while it is walked
 	UdpLibraryMT::mainThreadUpdate();
+	s_inMainThreadUpdate = false;
+#else
+	UdpLibraryMT::mainThreadUpdate();
+#endif
 
 	if (!services.inputQueue.empty())
 	{
@@ -159,7 +171,15 @@ void NetworkHandler::dispatch()
 		unsigned int const processTimeMilliseconds = static_cast<unsigned int>(ConfigSharedNetwork::getNetworkHandlerDispatchThrottleTimeMilliseconds());
 		unsigned int const queueSize = static_cast<unsigned int>(ConfigSharedNetwork::getNetworkHandlerDispatchQueueSize());
 
+#if defined(__EMSCRIPTEN__)
+		// R2-NET-10 (UB review): a pump inside a message handler can add to the queue while this loop empties it;
+		// take at most the messages that were queued when dispatch started (today nothing can join meanwhile, so
+		// this is exactly today's count) and leave the rest to the next frame.
+		size_t taken = 0;
+		while (taken++ < startQueueSize && !services.inputQueue.empty() && (services.inputQueue.size() > queueSize || (!throttle || (throttle && ((Clock::timeMs() - startTime) < processTimeMilliseconds)))))
+#else
 		while (!services.inputQueue.empty() && (services.inputQueue.size() > queueSize || (!throttle || (throttle && ((Clock::timeMs() - startTime) < processTimeMilliseconds)))))
+#endif
 		{
 			std::deque<IncomingData>::iterator i = services.inputQueue.begin();
 
@@ -391,6 +411,67 @@ void NetworkHandler::remove()
 	DebugFlags::unregisterFlag(ms_logThrottle);
 	DebugFlags::unregisterFlag(s_logBackloggedPackets);
 }
+
+//-----------------------------------------------------------------------
+
+#if defined(__EMSCRIPTEN__)
+// R2-NET-10 (browser build only). The game thread can wait a long time inside one frame (a world load working
+// off finished file requests, or one read waiting for the file worker). With useNetworkThread off, as on native,
+// nothing services the UDP connections then: no acknowledgements or keep-alives go out, and the server's queue
+// for us grows until it drops the session. The file wait calls this (throttled by the caller) to give the UDP
+// managers transport time only:
+//   - received data goes to services.inputQueue exactly as in update(); only dispatch() hands it to the game,
+//     so nothing reaches the game earlier or in another order;
+//   - connect-complete / terminated callbacks are queued as incoming events (the network-thread path) and
+//     reach the game at the start of the next dispatch(), before that frame's input queue, as today;
+//   - no TCP, no deferredDisconnects, no deferred manager destruction, no dispatch;
+//   - does nothing inside update() (s_updating), inside dispatch's event walk, when nested, during remove(), or
+//     with the network thread on;
+//   - does nothing while the input queue holds more than [SharedNetwork] pumpTransportQueueLimitBytes
+//     (64 MiB): the client does not grow without bound. Above it the managers get no time, so nothing is
+//     acknowledged and the server's own limits (pending-bytes overflow, unacknowledged timeout) decide, as today.
+//     The limit only trades browser memory against keeping the session; 64 MiB is about 5 min at 200 KB/s.
+void NetworkHandler::pumpTransport()
+{
+	if (s_pumping || s_updating || s_inMainThreadUpdate || s_removing || UdpLibraryMT::getUseNetworkThread())
+		return;
+	static int const limit = ConfigFile::getKeyInt("SharedNetwork", "pumpTransportQueueLimitBytes", 64 * 1024 * 1024);
+	if (limit > 0)
+	{
+		int queued = 0;
+		for (std::deque<IncomingData>::const_iterator q = services.inputQueue.begin(); q != services.inputQueue.end(); ++q)
+			queued += (*q).byteStream.getSize();
+		if (queued > limit)
+		{
+			++s_pumpSkips;
+			return;
+		}
+	}
+	s_pumping = true;
+	++s_pumpRuns;
+	s_updating = true;
+	UdpLibraryMT::setDeferCallbacks(true);
+	{
+		Guard lock(UdpLibraryMT::getMutex());
+		std::set<UdpManagerMT *> const managers(services.udpServices);
+		for (std::set<UdpManagerMT *>::const_iterator i = managers.begin(); i != managers.end(); ++i)
+			(*i)->GiveTime();
+	}
+	UdpLibraryMT::setDeferCallbacks(false);
+	s_updating = false;
+	s_pumping = false;
+}
+
+int NetworkHandler::getPumpTransportSkips()
+{
+	return s_pumpSkips;
+}
+
+int NetworkHandler::getPumpTransportRuns()
+{
+	return s_pumpRuns;
+}
+#endif
 
 //-----------------------------------------------------------------------
 

@@ -20,6 +20,9 @@ public:
 	~Gate();
 
 	void wait();
+#ifdef __EMSCRIPTEN__
+	bool wait(int milliseconds); // false: still closed after that time
+#endif
 
 	void close();
 	void open();

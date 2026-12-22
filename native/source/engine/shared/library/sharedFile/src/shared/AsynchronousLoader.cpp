@@ -10,6 +10,9 @@
 
 #include "sharedDebug/DebugFlags.h"
 #include "sharedFile/ConfigSharedFile.h"
+#ifdef __EMSCRIPTEN__
+#include "sharedFile/FileStreamer.h"
+#endif
 #include "sharedFile/Iff.h"
 #include "sharedFile/MemoryFile.h"
 #include "sharedFile/TreeFile.h"
@@ -633,6 +636,9 @@ void AsynchronousLoader::processCallbacks()
 				// pitch the loaded files
 				TreeFile::clearCachedFiles();
 			}
+#ifdef __EMSCRIPTEN__
+			FileStreamer::serviceWait(); // the whole queue may take minutes in this one frame
+#endif
 
 			// free any resources that this asynchronous load still owns
 			if (request->cachedFiles)

@@ -21,6 +21,11 @@
 
 #include <string>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <pthread.h>
+#endif
+
 // ======================================================================
 
 bool FileStreamer::ms_installed;
@@ -34,6 +39,63 @@ namespace FileStreamerNamespace
 }
 
 using namespace FileStreamerNamespace;
+
+#ifdef __EMSCRIPTEN__
+
+namespace FileStreamerNamespace
+{
+	// The first call comes late enough to leave ordinary frames alone. In a long wait the calls have to follow quickly:
+	// the server sends on only when it gets acknowledgements (at 250 ms it could send 39 KB/s, at 50 ms 207 KB/s).
+	int const     cms_firstWaitServiceMilliseconds = 250;
+	int const     cms_waitServiceMilliseconds = 50;
+	void        (*ms_waitService)();
+	pthread_t     ms_waitServiceThread;
+	bool          ms_inWaitService;
+	double        ms_nextWaitService;
+
+	// The function is published last and read first, so other threads see its thread. The rest belongs to that thread alone.
+	bool hasWaitService()
+	{
+		return __atomic_load_n(&ms_waitService, __ATOMIC_ACQUIRE) && pthread_equal(ms_waitServiceThread, pthread_self()) && !ms_inWaitService;
+	}
+}
+
+// ----------------------------------------------------------------------
+/**
+ * May be set once, and taken away with NULL by the same thread.
+ */
+
+void FileStreamer::setWaitService(void (*waitService)())
+{
+	if (waitService)
+	{
+		ms_waitServiceThread = pthread_self();
+		waitServiced();
+	}
+	__atomic_store_n(&ms_waitService, waitService, __ATOMIC_RELEASE);
+}
+
+// ----------------------------------------------------------------------
+
+void FileStreamer::serviceWait()
+{
+	if (!hasWaitService() || emscripten_get_now() < ms_nextWaitService)
+		return;
+
+	ms_inWaitService = true;
+	(*ms_waitService)();
+	ms_inWaitService = false;
+	ms_nextWaitService = emscripten_get_now() + cms_waitServiceMilliseconds;
+}
+
+// ----------------------------------------------------------------------
+
+void FileStreamer::waitServiced()
+{
+	ms_nextWaitService = emscripten_get_now() + cms_firstWaitServiceMilliseconds;
+}
+
+#endif
 
 // ======================================================================
 // Install the FileStreamer
@@ -235,8 +297,19 @@ int FileStreamer::File::read(int offset, void *destinationBuffer, int numberOfBy
 	FileStreamerThread::submitRequest(newRequest);
 
 	// wait for the request to complete
+#ifdef __EMSCRIPTEN__
+	if (hasWaitService())
+	{
+		while (!gate->wait(cms_waitServiceMilliseconds))
+			serviceWait();
+	}
+	else
+#endif
 	gate->wait();
 	gate->close();
+#ifdef __EMSCRIPTEN__
+	serviceWait(); // many short reads in a row
+#endif
 
 	DEBUG_FATAL(returnValue < 0, ("failed to set the return value"));
 	return returnValue;

@@ -43,6 +43,19 @@ void Gate::wait()
 
 // ----------------------------------------------------------------------
 
+#ifdef __EMSCRIPTEN__
+
+bool Gate::wait(int const milliseconds)
+{
+	DWORD const result = WaitForSingleObject(handle, static_cast<DWORD>(milliseconds));
+	FATAL(result != WAIT_OBJECT_0 && result != WAIT_TIMEOUT, ("WaitForSingleObject failed"));
+	return result == WAIT_OBJECT_0;
+}
+
+// ----------------------------------------------------------------------
+
+#endif
+
 void Gate::close()
 {
 	const BOOL result = ResetEvent(handle);

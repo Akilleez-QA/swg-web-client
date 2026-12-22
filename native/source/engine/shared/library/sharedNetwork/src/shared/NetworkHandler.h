@@ -46,6 +46,11 @@ public:
 	static const std::vector<std::pair<std::string, std::string> > &  getInterfaceAddresses ();
 	static bool                 isAddressLocal      (const std::string & address);
 	static void                 update              ();
+#if defined(__EMSCRIPTEN__)
+	static void                 pumpTransport       ();   // R2-NET-10, browser build: see NetworkHandler.cpp
+	static int                  getPumpTransportSkips();  // R2-NET-10: pumps skipped at the input-queue limit
+	static int                  getPumpTransportRuns();   // R2-NET-10: pumps that gave the managers time
+#endif
 	static void                 clearBytesThisFrame ();
 	static void                 reportMessage       (const std::string & message, const int size);
 

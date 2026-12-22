@@ -32,6 +32,13 @@ public:
 
 	static RecursiveMutex &getMutex();
 	static bool getUseNetworkThread();
+#if defined(__EMSCRIPTEN__)
+	// R2-NET-10 (browser build): while NetworkHandler::pumpTransport runs, connect-complete and terminated
+	// callbacks go through the incoming event queue, exactly as with the network thread, and reach the game in
+	// the next dispatch. Received data is not affected (it already waits in NetworkHandler's input queue).
+	static bool getDeferCallbacks();
+	static void setDeferCallbacks(bool defer);
+#endif
 	static void registerUdpManager(UdpManager *udpManager);
 	static void unregisterUdpManager(UdpManager *udpManager);
 	static void pushOutgoingEvent(EventBase *event);
@@ -46,6 +53,9 @@ private:
 	UdpLibraryMT& operator=(UdpLibraryMT const &);
 
 	static bool ms_useNetworkThread;
+#if defined(__EMSCRIPTEN__)
+	static bool ms_deferCallbacks;
+#endif
 };
 
 // ----------------------------------------------------------------------
@@ -54,6 +64,18 @@ inline bool UdpLibraryMT::getUseNetworkThread()
 {
 	return ms_useNetworkThread;
 }
+
+#if defined(__EMSCRIPTEN__)
+inline bool UdpLibraryMT::getDeferCallbacks()
+{
+	return ms_deferCallbacks;
+}
+
+inline void UdpLibraryMT::setDeferCallbacks(bool defer)
+{
+	ms_deferCallbacks = defer;
+}
+#endif
 
 // ======================================================================
 

@@ -93,7 +93,11 @@ void UdpConnectionHandlerInternal::OnConnectComplete(UdpConnection *con)
 {
 	UdpConnectionMT *conMT = reinterpret_cast<UdpConnectionMT *>(con->GetPassThroughData());
 	NOT_NULL(conMT);
+#if defined(__EMSCRIPTEN__)
+	if (UdpLibraryMT::getUseNetworkThread() || UdpLibraryMT::getDeferCallbacks())   // R2-NET-10
+#else
 	if (UdpLibraryMT::getUseNetworkThread())
+#endif
 		Events::pushIncomingEventConnectComplete(conMT);
 	else if (m_owner)
 		m_owner->OnConnectComplete(conMT);
@@ -105,7 +109,11 @@ void UdpConnectionHandlerInternal::OnTerminated(UdpConnection *con)
 {
 	UdpConnectionMT *conMT = reinterpret_cast<UdpConnectionMT *>(con->GetPassThroughData());
 	NOT_NULL(conMT);
+#if defined(__EMSCRIPTEN__)
+	if (UdpLibraryMT::getUseNetworkThread() || UdpLibraryMT::getDeferCallbacks())   // R2-NET-10
+#else
 	if (UdpLibraryMT::getUseNetworkThread())
+#endif
 		Events::pushIncomingEventTerminated(conMT);
 	else if (m_owner)
 		m_owner->OnTerminated(conMT);

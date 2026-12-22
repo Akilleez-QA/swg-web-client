@@ -48,6 +48,14 @@ public:
 	static int     getFileSize(const char *fileName);
 	static File   *open(const char *fileName, bool randomAccess=false);
 
+#ifdef __EMSCRIPTEN__
+	// Files can come over a slow connection. While the thread that set this waits for one, or works off finished loads,
+	// the function is called after 250 ms without a regular call and then about every 50 ms, never inside itself. It must not read files: a thread has one read gate.
+	static void    setWaitService(void (*waitService)());
+	static void    serviceWait();
+	static void    waitServiced(); // the regular call was just made: start the 250 ms again
+#endif
+
 private:
 
 	static bool  ms_installed;
