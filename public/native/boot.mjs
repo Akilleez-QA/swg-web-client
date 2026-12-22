@@ -387,6 +387,8 @@ function hasSelectedServer(config) {
   return config?.selectedServer !== undefined && config?.selectedServer !== null;
 }
 
+const isIpv4 = host => IPV4_RE.test(host) && host.split('.').every(o => /^(?:0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255);
+
 function validSelectedServer(value) {
   if (value === undefined || value === null) return true;
   if (typeof value !== 'object' || Array.isArray(value)) return false;
@@ -395,9 +397,7 @@ function validSelectedServer(value) {
   const id = Object.hasOwn(value, 'id') ? value.id : undefined;
   const name = Object.hasOwn(value, 'name') ? value.name : undefined;
   if (typeof host !== 'string' || !host.length || host.length > 253 ||
-      !(IPV4_RE.test(host)
-        ? host.split('.').every(o => /^(?:0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)
-        : SERVER_HOST_RE.test(host.toLowerCase())))
+      !(isIpv4(host) || SERVER_HOST_RE.test(host.toLowerCase())))
     return false;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
   if (id !== undefined && (typeof id !== 'string' || !SERVER_ID_RE.test(id))) return false;
@@ -484,11 +484,14 @@ const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 async function resolveHostName(name) {
   if (typeof name !== 'string' || !name || name.length > 253) return null;
   try {
-    const r = await fetch(BASE + 'resolve?name=' + encodeURIComponent(name),
-      { redirect: 'error', mode: 'same-origin', credentials: 'omit', cache: 'no-store' });
-    if (r.status !== 200) { await cancelBody(r); return null; }
-    const list = await r.json();
-    const ok = Array.isArray(list) ? list.filter(ip => typeof ip === 'string' && IPV4_RE.test(ip)).slice(0, 8) : [];
+    const list = await withTimeout(async signal => {
+      const init = { redirect: 'error', mode: 'same-origin', credentials: 'omit', cache: 'no-store' };
+      if (signal) init.signal = signal;
+      const r = await fetch(BASE + 'resolve?name=' + encodeURIComponent(name), init);
+      if (r.status !== 200 || hasUnexpectedMime(r, 'application/json')) { await cancelBody(r); return null; }
+      return r.json();
+    });
+    const ok = Array.isArray(list) ? list.filter(ip => typeof ip === 'string' && isIpv4(ip)).slice(0, 8) : [];
     return ok.length ? ok : null;
   } catch { return null; }
 }
@@ -916,6 +919,7 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
       reject(outerSignal?.reason ?? Error('Native boot was superseded.'));
     };
     if (outerSignal?.aborted) {
+      cleanup();
       reject(outerSignal.reason ?? Error('Native boot was superseded.'));
       return;
     }
@@ -1826,6 +1830,10 @@ export async function boot(doc = document) {
     perf = await startPerfRecorder(Module, doc, { config, fit, terrain, jspi });
     assertCurrent();
     if (crashed || runtimeEnded) {
+      if (onPagehide && activePagehide === onPagehide) {
+        globalThis.removeEventListener?.('pagehide', onPagehide);
+        activePagehide = undefined;
+      }
       perf?.stop();
       unwatchCrash();
       return Module;

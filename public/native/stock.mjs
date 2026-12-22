@@ -174,7 +174,7 @@ function hasUnsafePathValue(line, ascii = false) {
           i++;
         }
       } else {
-        while (i < part.length && /\s/.test(part[i])) i++;
+        while (i < part.length && /[\s\x85]/.test(part[i])) i++;
       }
       if (i >= part.length || part[i] === '#' || part[i] === ';') break;
       let value;
@@ -209,7 +209,7 @@ function hasUnsafePathValue(line, ascii = false) {
             i++;
           }
         } else {
-          while (i < part.length && !/[\s"#;]/.test(part[i])) i++;
+          while (i < part.length && !/[\s\x85"#;]/.test(part[i])) i++;
         }
         value = part.slice(start, i);
         if (value === '//') continue;
@@ -272,7 +272,7 @@ export function filterStockConfig(name, text, overridden) {
   for (const rawLine of body.split(/\r\n?|\n/)) {
     const trimmed = rawLine.trim();
     const line = ascii ? trimmed : stripFilterEdges(rawLine);
-    const policyLine = ascii ? line : stripBidiFormat(line);
+    const policyLine = ascii ? line : stripFilterEdges(stripBidiFormat(rawLine));
     if (line !== trimmed) changed = true;
     if (!policyLine || policyLine[0] === ';' || policyLine[0] === '#') continue;
     // Unlike '#' and ';', a leading '//' does not suppress directives, headers,
@@ -354,11 +354,10 @@ export function filterStockConfig(name, text, overridden) {
       ? (ascii ? stripFilterLeading(suspectKey, true, true).trim() : stripInvisibleAll(stripFilterLeading(suspectKey, true, true)).trim())
       : undefined;
     const altKey = altSuspect && /^[a-z0-9_]+$/i.test(altSuspect) ? altSuspect : undefined;
-    const hasUnsafePath = hasUnsafePathValue(line, ascii);
     if (isForbiddenKey(sectionKey, matchKey) ||
         (altKey && isForbiddenKey(sectionKey, altKey)) ||
         (sectionKeySpaced && sectionKeySpaced !== sectionKey && (isForbiddenKey(sectionKeySpaced, matchKey) || (altKey && isForbiddenKey(sectionKeySpaced, altKey)))) ||
-        hasUnsafePath ||
+        hasUnsafePathValue(line, ascii) ||
         overridden?.(section, matchKey) ||
         policyLine.startsWith('.') ||
         chained || line.includes('\0')) {
@@ -416,9 +415,10 @@ export function mapStockRestore(path, bytes) {
     name = (escaped ? '../' : '') + parts.join('/').toLowerCase();
   }
   if (!startup.has(name)) return bytes;
+  const src = bytes.slice();
   let text = '';
-  for (let i = 0; i < bytes.length; i += 8192)
-    text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  for (let i = 0; i < src.length; i += 8192)
+    text += String.fromCharCode(...src.subarray(i, i + 8192));
   const clean = filterStockConfig(name, text);
   if (clean === text) return bytes;
   const mapped = new Uint8Array(clean.length);
