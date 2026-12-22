@@ -48,10 +48,16 @@ function redactSecrets(text) {
 function parseArgs(argv) {
   const options = new Set(['base-indices', 'hd-dir', 'pbr-dir', 'mount-cfg', 'hash-dir', 'out-indices',
     'base-loose', 'loose-dir', 'out-loose']);
+  const flags = new Set(['skip-non-hd']);
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const key = arg.slice(2);
+    if (arg.startsWith('--') && flags.has(key)) {
+      if (Object.hasOwn(out, key)) throw Error('Duplicate pin option: ' + redactSecrets(arg));
+      out[key] = true;
+      continue;
+    }
     const val = argv[i + 1];
     if (!arg.startsWith('--') || !options.has(key)) throw Error('Unknown pin option: ' + redactSecrets(arg));
     if (!val || val.startsWith('--') || val.includes('\0')) throw Error(`Missing value for --${key}`);
@@ -75,9 +81,9 @@ function readRegularText(path, maxBytes, label) {
     if (!st.isFile() || st.nlink !== 1n) throw Error(`${label} is not a regular file: ${basename(path)}`);
     if (stamp(st) !== stamp(before)) throw Error(`${label} changed during read: ${basename(path)}`);
     if (st.size > BigInt(maxBytes)) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${basename(path)}`);
-    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    const buf = Buffer.allocUnsafe(Number(st.size) + 1);
     let total = 0;
-    while (total <= maxBytes) {
+    while (total < buf.length) {
       const got = readSync(fd, buf, total, buf.length - total, total);
       if (got <= 0) break;
       total += got;
@@ -128,7 +134,8 @@ function pinFiles(dir, rows, inputs) {
     try {
       const changed = () => Error('Archive changed during whole-file pinning: ' + row.name);
       if (stamp(fstatSync(fd, { bigint: true })) !== stamp(before)) throw changed();
-      const whole = createHash('sha256'), head = createHash('sha256');
+      const whole = createHash('sha256');
+      const head = row.head === row.bytes ? null : createHash('sha256');
       const index = Object.hasOwn(row, 'indexHash') && row.indexHash ? createHash('sha256') : null;
       let start, end;
       for (let pos = 0; pos < row.bytes;) {
@@ -140,7 +147,7 @@ function pinFiles(dir, rows, inputs) {
         }
         const chunk = scratch.subarray(0, n);
         whole.update(chunk);
-        if (pos < row.head) head.update(chunk.subarray(0, row.head - pos));
+        if (head && pos < row.head) head.update(chunk.subarray(0, row.head - pos));
         if (index) {
           if (pos === 0) {
             start = chunk.readUInt32LE(12);
@@ -156,7 +163,7 @@ function pinFiles(dir, rows, inputs) {
       if (stamp(fstatSync(fd, { bigint: true })) !== stamp(before) ||
           stamp(lstatSync(file, { bigint: true })) !== stamp(before) || realpathSync.native(file) !== file) throw changed();
       const digest = whole.digest('hex');
-      if (head.digest('hex') !== row.sha256 || (index && index.digest('hex') !== row.indexHash) ||
+      if ((head ? head.digest('hex') : digest) !== row.sha256 || (index && index.digest('hex') !== row.indexHash) ||
           (Object.hasOwn(row, 'fileSha256') && row.fileSha256 !== undefined && row.fileSha256 !== digest))
         throw Error('Archive differs from existing pin: ' + row.name);
       row.fileSha256 = digest;
@@ -169,15 +176,15 @@ function pinFiles(dir, rows, inputs) {
 const material = /^akilleez_hd_pbr_orm_(\d{2})\.tre$/;
 const texture = /^akilleez_hd_core_tex_(\d{2})\.tre$/;
 const geometry = /^akilleez_hd_wave2_geom_(\d{2})\.tre$/;
+const SPECS_GEOM5 = [[texture, 60, 22], [geometry, 84, 5], [material, 85, 10]];
+const SPECS_EXTENDED = [[texture, 60, 26], [geometry, 95, 4], [material, 85, 10]];
 
 // Native extended layout (no geom_05): core_tex 01..26 -> 60..85, pbr_orm 01..10 -> 85..94,
 // wave2_geom 01..04 -> 95..98, compat_source -> 99. Current 60..89 layout (with geom_05,
 // matching lib/visual-mounts.js): core_tex 01..22 -> 60..81, wave2_geom 01..05 -> 84..88,
 // compat_source -> 89.
 function nativePriority(name, geom5 = false) {
-  const specs = geom5
-    ? [[texture, 60, 22], [geometry, 84, 5], [material, 85, 10]]
-    : [[texture, 60, 26], [geometry, 95, 4], [material, 85, 10]];
+  const specs = geom5 ? SPECS_GEOM5 : SPECS_EXTENDED;
   for (const [pattern, start, count] of specs) {
     const match = pattern.exec(name);
     if (!match) continue;
@@ -211,17 +218,29 @@ function mountMap(file) {
   return trees;
 }
 
-function scanTreDir(dir, pbr, skipNames, mounts) {
+function isHdArchiveName(name, pbr, mounts) {
+  if (mounts) return mounts.has(name);
+  if (pbr) return material.test(name) || name.startsWith('pbr_orm_sidecar_');
+  if (name.startsWith('akilleez_hd_web_')) return false;
+  return name.startsWith('akilleez_hd_') || name.startsWith('full_hd_');
+}
+
+function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false) {
   const abs = realpathSync.native(resolve(dir));
   const files = readdirSync(abs, { withFileTypes: true })
     .filter(e => e.name.endsWith('.tre') && e.isFile())
     .map(e => e.name)
     .sort();
   const rows = [];
+  let skipped = 0;
   for (const name of files) {
     if (skipNames.has(name)) continue;
     // Both native groups can share a directory.
     if (pbr ? name.startsWith('akilleez_hd_') && !material.test(name) : material.test(name)) continue;
+    if (skipNonHd && !isHdArchiveName(name, pbr, mounts)) {
+      skipped++;
+      continue;
+    }
     const full = join(abs, name);
     const stat = lstatSync(full, { bigint: true });
     if (!stat.isFile() || realpathSync.native(full) !== full || stat.nlink !== 1n) throw Error(`Not a regular file: ${basename(full)}`);
@@ -261,11 +280,11 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
       indexHash: sha256(indexBuf),
     });
   }
+  if (skipped > 0) console.error(`Skipped ${skipped} non-HD archive(s) in ${basename(dir)}`);
   if (!rows.length) throw Error('No new TRE archives found in the selected directory');
   if (mounts) return rows;
   const regular = rows.filter(row => !row.name.includes('compat_source'));
   if (pbr && regular.length > 10) throw Error(`Priority overflow in ${basename(dir)}: 95 > 94`);
-  if (!pbr) regular.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const geom5 = !pbr && regular.some(row => row.name === 'akilleez_hd_wave2_geom_05.tre');
   const priorities = regular.map(row => nativePriority(row.name, geom5));
   if (!pbr && regular.length > 25 && priorities.includes(null))
@@ -281,7 +300,7 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args['out-indices'] && !args['out-loose']) {
-    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--hash-dir <game-dir>] [--out-indices <file>] [--loose-dir <dir>] [--base-loose <file>] [--out-loose <file>]');
+    throw Error('Usage: generate-native-pins.mjs [--base-indices <file>] [--hd-dir <dir>] [--pbr-dir <dir>] [--mount-cfg <file>] [--skip-non-hd] [--hash-dir <game-dir>] [--out-indices <file>] [--loose-dir <dir>] [--base-loose <file>] [--out-loose <file>]');
   }
 
   const archiveInputs = new Set();
@@ -307,7 +326,7 @@ function main() {
       if (Array.isArray(rawBase)) {
         for (const row of rawBase) {
           if (row && typeof row === 'object' && !Array.isArray(row) &&
-              ['__proto__', 'constructor', 'prototype'].some(key => Object.hasOwn(row, key))) {
+              (Object.hasOwn(row, '__proto__') || Object.hasOwn(row, 'constructor') || Object.hasOwn(row, 'prototype'))) {
             throw Error('invalid archive pin');
           }
         }
@@ -326,7 +345,7 @@ function main() {
     }
     for (const key of ['hd-dir', 'pbr-dir']) {
       if (!args[key]) continue;
-      for (const row of scanTreDir(args[key], key === 'pbr-dir', existingNames, mounts)) {
+      for (const row of scanTreDir(args[key], key === 'pbr-dir', existingNames, mounts, Boolean(args['skip-non-hd']))) {
         indexRows.push(row);
         existingNames.add(row.name);
       }
@@ -374,13 +393,18 @@ function main() {
         if (!sizes.has(name)) sizes.set(name, looseProgramSizes.get(name));
       }
     }
+    const programStats = new Map();
     for (const [name, size] of looseProgramSizes) {
-      if (lstatSync(join(baseDir, name), { throwIfNoEntry: false })) sizes.set(name, size);
+      const st = lstatSync(join(baseDir, name), { bigint: true, throwIfNoEntry: false });
+      if (st) {
+        sizes.set(name, size);
+        programStats.set(name, st);
+      }
     }
     const looseRows = [];
     for (const [name, expectedBytes] of [...sizes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const full = join(baseDir, name);
-      const stat = lstatSync(full, { bigint: true, throwIfNoEntry: false });
+      const stat = programStats.get(name) ?? lstatSync(full, { bigint: true, throwIfNoEntry: false });
       if (!stat) throw Error(`ENOENT: missing loose root file: ${basename(full)}`);
       if (!stat.isFile() || stat.nlink !== 1n || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
       const bytes = Number(stat.size);

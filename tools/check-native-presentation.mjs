@@ -11,10 +11,12 @@ const stdinTimeoutMs = 15_000;
 const minWindowMs = 15_000;
 const maxGapMs = 7_500;
 const stallMs = 10_000;
+const ISO_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function timestamp(value) {
   if (Number.isSafeInteger(value) && value >= 0) return value === 0 ? 0 : value;
-  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) return null;
+  if (typeof value !== 'string' || !ISO_RE.test(value)) return null;
   const ms = Date.parse(value);
   return Number.isSafeInteger(ms) && ms >= 0 && new Date(ms).toISOString() === value ? (ms === 0 ? 0 : ms) : null;
 }
@@ -27,13 +29,15 @@ export function evaluatePresentation(samples) {
   let first, prev, prevTime, start, lastChange;
   let longestFlatMs = 0, longestFlatUpperMs = 0, largestGapMs = 0;
   let wasFlat = false;
+  const probe = { swgScreen: null };
   for (let i = 0; i < samples.length; i++) {
     if (!Object.hasOwn(samples, i)) return hold('shape');
     const row = samples[i];
     if (!Array.isArray(row) || row.length !== 2 || !Object.hasOwn(row, 0) || !Object.hasOwn(row, 1)) return hold('shape');
     const time = timestamp(row[0]);
     if (time === null || (prev && time <= prevTime)) return hold('time');
-    const s = screenSnapshot({ swgScreen: row[1] });
+    probe.swgScreen = row[1];
+    const s = screenSnapshot(probe);
     if (!s || !s.active || !s.shown || !s.width || !s.height) return hold('no-display');
     if (!prev) {
       first = s;
@@ -103,7 +107,7 @@ async function main() {
     try { stat = fstatSync(0); } catch {}
     if (stat?.isFile() && stat.size > limit) throw Error();
     const raw = await readBoundedStdin(process.stdin, { maxBytes: limit, timeoutMs: stdinTimeoutMs });
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
+    const text = UTF8_FATAL.decode(raw);
     const input = parseUniqueJson(text);
     const result = evaluatePresentation(input);
     console.log(JSON.stringify(result));
