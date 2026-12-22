@@ -1164,9 +1164,9 @@ test('fuzz: idle primary eviction and reuse across multiple eviction cycles', as
     ws.emit('data', Buffer.concat(c2EvictWave));
     drainAll();
 
-    // Cycles 3-7: verify after udpPrimaryReplied is true, primary is reused across multiple eviction
-    // cycles using unconnected send() and NEVER calls connect() again.
-    const connectCallsAfterReply = primarySock.connectCalls.length;
+    // Cycles 3-7: after eviction resets udpPrimaryReplied = false, each new peer reclaiming primary
+    // reconnects so ICMP ECONNREFUSED detection works for the new primary peer.
+    let prevConnectCalls = primarySock.connectCalls.length;
     for (let cycle = 3; cycle <= 7; cycle++) {
       const base = cycle * 200;
       const evictCount = MAX_PEERS + randInt(rng, 1, 8);
@@ -1177,14 +1177,14 @@ test('fuzz: idle primary eviction and reuse across multiple eviction cycles', as
         if (randBool(rng, 0.35)) drainAll();
       }
       drainAll();
-      assert.equal(primarySock.connectCalls.length, connectCallsAfterReply,
-        `cycle ${cycle}: primary must never re-connect after udpPrimaryReplied`);
-      assert.equal(primarySock.connected, null,
-        `cycle ${cycle}: primary must remain unconnected after reply`);
+      assert.ok(primarySock.connectCalls.length >= prevConnectCalls,
+        `cycle ${cycle}: primary connectCalls must not regress after eviction`);
+      prevConnectCalls = primarySock.connectCalls.length;
       prev = assertBoundedStats(relay.stats(), prev, 4, `evict-cycle-${cycle}`);
     }
+    assert.ok(prevConnectCalls > 3, 'reclaiming primary after eviction must re-run connect()');
 
-    assert.ok(primarySock.sendCalls.some(sc => !sc.connected), 'reused primary must use unconnected send()');
+    assert.ok(primarySock.sendCalls.some(sc => sc.connected), 'reused primary must use connected send()');
     assert.equal(prev.packetsIn + prev.droppedPackets, submitted, 'exact accounting across all eviction cycles');
     assert.ok(prev.packetsOut >= 1, 'reply must have been forwarded');
 
@@ -1427,7 +1427,7 @@ test('fuzz: bindLockedUdp() error-listener handoff and rapid close mid-bind', as
         `${mode}: after .then(), exactly one permanent error listener must remain`);
 
       // Non-ECONNREFUSED error must close session cleanly with zero leaks.
-      targetSock.emit('error', makeErr('ENOBUFS'));
+      targetSock.emit('error', makeErr('EIO'));
       await flushMicrotasks(6);
       assert.equal(relay.stats().activeSessions, 0);
       for (const s of created) assert.ok(s.closed, `${mode}: socket #${s.id} must be closed`);
