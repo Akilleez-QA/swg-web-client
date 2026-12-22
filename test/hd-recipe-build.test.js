@@ -1,55 +1,14 @@
 // HD packs rebuilt from a recipe and the player's own client. Made-up bytes only: no game files.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, utimesSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, writeFileSync, existsSync, readdirSync, utimesSync, rmSync } from 'node:fs';
+import { readTree } from '../lib/visual-mounts.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { buildFromRecipe, nameCrc, readRecipe, applyRecipeOps } from '../lib/hd-recipe.js';
-
-const sha = b => createHash('sha256').update(b).digest('hex');
-const u32 = (...v) => Buffer.from(new Uint32Array(v).buffer);
-
-// A stock-style archive: members zlib-compressed, tables compressed.
-function tre(path, files) {
-  const f = files.map(([n, d]) => [nameCrc(n), n, d]).sort((a, b) => a[0] - b[0]);
-  const body = [], toc = [], names = [];
-  let at = 36, nameAt = 0;
-  for (const [c, n, d] of f) {
-    const z = deflateSync(d);
-    toc.push(u32(c, d.length, at, 2, z.length, nameAt)); body.push(z); names.push(Buffer.from(n + '\0'));
-    at += z.length; nameAt += n.length + 1;
-  }
-  const tz = deflateSync(Buffer.concat(toc)), nz = deflateSync(Buffer.concat(names));
-  writeFileSync(path, Buffer.concat([Buffer.from('EERT5000'), u32(f.length, at, 2, tz.length, 2, nz.length, nameAt), ...body, tz, nz]));
-}
-
-// The released archive, written independently of the builder: stored members, CRC order, names, MD5 list.
-function released(files) {
-  const f = files.map(x => ({ ...x, crc: nameCrc(x.path) })).sort((a, b) => a.crc - b.crc);
-  let at = 36, nameAt = 0;
-  const toc = [], names = [];
-  for (const x of f) { toc.push(u32(x.crc, x.data.length, at, 0, x.data.length, nameAt)); names.push(Buffer.from(x.path + '\0')); at += x.data.length; nameAt += x.path.length + 1; }
-  const md5 = f.map(x => createHash('md5').update(x.data).digest());
-  return Buffer.concat([Buffer.from('EERT5000'), u32(f.length, at, 0, 24 * f.length, 0, nameAt, nameAt), ...f.map(x => x.data), ...toc, ...names, ...md5]);
-}
-
-// items: [{ path, data, src: [[name, bytes]], ops: [[...u32]], own }]
-function recipe(path, items, { name = 'made_up_built.tre', pack = 'made_up' } = {}) {
-  const blocks = [];
-  let off = 0;
-  const put = b => { const z = deflateSync(b); blocks.push(z); const r = [off, z.length, b.length]; off += z.length; return r; };
-  const files = [...items].sort((a, b) => (a.path < b.path ? -1 : 1)).map(x => ({
-    path: x.path, size: x.data.length, sha256: sha(x.data), src: x.src.map(([n, b]) => ({ path: n, size: b.length, sha256: sha(b) })),
-    ops: put(Buffer.concat(x.ops.map(o => u32(...o)))), own: put(x.own),
-  }));
-  const archive = released(items);
-  const head = Buffer.from(JSON.stringify({ format: 1, pack, output: { name, files: files.length, bytes: archive.length, sha256: sha(archive) }, files }));
-  const z = deflateSync(head);
-  writeFileSync(path, Buffer.concat([Buffer.from('HDRCP001'), u32(z.length, head.length), z, ...blocks]));
-  return archive;
-}
+import { buildFromRecipe, readRecipe, applyRecipeOps } from '../lib/hd-recipe.js';
+import { sha, u32, tre, recipe } from './hd-recipe-fixture.mjs';
 
 // Two made-up client archives: 'new' holds a later a.msh, 'old' the earlier one plus b.sht and c.dds.
 function made(t) {
@@ -96,17 +55,50 @@ test('recipe: switched off unless asked for', async t => {
   assert.deepEqual(readdirSync(w.out), []);
 });
 
-test('recipe: a missing or different original is named before anything is written', async t => {
+test('recipe: files whose original is missing or modified are left out, counted and named; the rest is built', async t => {
   const w = made(t);
+  // missing original: c_hd.dds is left out
   tre(join(w.client, 'made_up_old.tre'), [['test/a.msh', w.aOld], ['test/b.sht', w.b]]);
-  await assert.rejects(run(w), e => e.code === 'missing' && /test\/c\.dds/.test(e.message) && e.files.join() === 'test/c.dds');
-  assert.deepEqual(readdirSync(w.out), []);
-  tre(join(w.client, 'made_up_old.tre'), [['test/a.msh', w.aOld], ['test/b.sht', w.b], ['test/c.dds', randomBytes(10)]]);
-  await assert.rejects(run(w), e => e.code === 'different' && /test\/c\.dds/.test(e.message));
-  const c2 = Buffer.from(w.c); c2[4000] ^= 1;   // same size, other bytes
+  const r = await run(w);
+  assert.equal(r.state, 'partial');
+  assert.deepEqual(r.skipped, ['test/c_hd.dds']);
+  assert.deepEqual(r.originals, { missing: ['test/c.dds'], different: [] });
+  assert.equal(r.message, 'made_up_built.tre was built without 1 file whose original game file is missing in your game folder: test/c_hd.dds.');
+  const built = readFileSync(join(w.out, 'made_up_built.tre'));
+  assert.equal(sha(built), r.sha256);
+  const fd = openSync(join(w.out, 'made_up_built.tre'), 'r');
+  const entries = readTree(fd, 'made_up_built.tre', built.length, 0, 2 ** 25);
+  closeSync(fd);
+  assert.deepEqual([...entries.keys()].sort(), ['test/a.msh', 'test/ours.dds', 'test/w2_b.sht']);
+  for (const [name, e] of entries) {
+    const item = w.items.find(x => x.path === name);
+    assert.ok(built.subarray(e.offset, e.offset + e.length).equals(item.data), name);
+  }
+  assert.ok(existsSync(join(w.out, 'made_up_built.tre.partial.json')));
+  assert.equal((await run(w)).present, true);
+  // the old behaviour on request: stop and name it
+  rmSync(join(w.out, 'made_up_built.tre')); rmSync(join(w.out, 'made_up_built.tre.partial.json'));
+  await assert.rejects(run(w, { partial: false }), e => e.code === 'missing' && /test\/c\.dds/.test(e.message));
+});
+
+test('recipe: an original of the right size but other bytes is found while building and its file left out', async t => {
+  const w = made(t);
+  const c2 = Buffer.from(w.c); c2[4000] ^= 1;
   tre(join(w.client, 'made_up_old.tre'), [['test/a.msh', w.aOld], ['test/b.sht', w.b], ['test/c.dds', c2]]);
-  await assert.rejects(run(w), e => e.code === 'different' && /original game file test\/c\.dds differs/.test(e.message));
-  assert.ok(!existsSync(join(w.out, 'made_up_built.tre')));
+  const r = await run(w);
+  assert.equal(r.state, 'partial');
+  assert.deepEqual(r.originals, { missing: [], different: ['test/c.dds'] });
+  assert.match(r.message, /original game file is modified in your game folder: test\/c_hd\.dds\.$/);
+  await assert.rejects(run({ ...w, out: mkdtempSync(join(w.dir, 'o2-')) }, { partial: false }), e => e.code === 'different' && /test\/c\.dds differs/.test(e.message));
+});
+
+test('recipe: when no file at all can be built, the originals are named and nothing is kept', async t => {
+  const w = made(t);
+  rmSync(join(w.client, 'made_up_old.tre')); rmSync(join(w.client, 'made_up_new.tre'));
+  const only = join(w.dir, 'only.recipe');
+  recipe(only, w.items.filter(x => x.src.length));
+  await assert.rejects(run({ ...w, recipe: only }), e => e.code === 'missing' && /3 original game files are not in your game folder: /.test(e.message));
+  assert.deepEqual(readdirSync(w.out), []);
 });
 
 test('recipe: an interrupted build resumes from its journal and ends identical', async t => {

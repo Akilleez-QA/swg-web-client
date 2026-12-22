@@ -194,6 +194,24 @@ Optional local frame-telemetry sink backed by [native-perf-log.js](../lib/native
 - **Strict allow-list:** every record is reconstructed from allow-listed fields for `type` in `"session"`, `"s"`, `"slow"`, or `"end"` (dropping unknown keys and free text; `s` accepts `act` in `"loading" | "running" | "standing" | "walking" | "unknown"`, optional numeric `speed`, `area`, `planet`, frame timings, memory counters, and letter-named numeric `parts` and `counts` maps of up to 32 `/^[A-Za-z]{1,16}$/` keys; `slow` records frames over 33 ms with numeric `t`, optional integer `missed`, and `rows` of up to 64 numeric arrays of ≤ 64 numbers each). `session` records receive server `at` timestamp and optional `build` prefix from `SwgClient.wasm`'s `ETag`.
 - **Storage caps & responses:** returns `204` (empty body) on write or when all lines were skipped, `507 { "error": "full" }` when per-file size exceeds `PERF_MAX_FILE = 64 MiB` or directory file count reaches `PERF_MAX_FILES = 512`, and `500 { "error": "write" }` on filesystem error.
 
+### HD packs built from recipes (`SWG_HD_RECIPES=1` only)
+
+Off by default, and the catalog (`recipes` in `lib/hd-release.js`) stays unpublished until the release decides. Without
+the switch and a published catalog, nothing below is served and every other response is unchanged.
+
+- `GET /native/` serves the HD pack page (`public/hd-packs/index.html`) instead of the game while an HD pack is not built
+  for the chosen HD folder. `GET /native/?hd=later` always serves the game.
+- `GET /native/hd-packs.mjs`, `GET /native/hd-packs.css`: the page's own script and style.
+- `GET /native/hd-packs.json`: per pack its state (`ready`, `partial`, `missing`, `interrupted`, `other`, `downloading`,
+  `building`, `checking`), download and build progress, the download still needed, the disk space needed (packs plus
+  recipes plus 1 GiB) and the free space, and a plain message. `409 {"error":"selection"}` without an HD folder.
+- `POST /native/hd-packs/start`, `POST /native/hd-packs/pause` (header `X-SWG-HD: 1` required, else `403`): start or
+  continue the work, or pause it. Nothing is downloaded before the first start. Recipes come only from
+  `https://github.com/Akilleez-QA/swg-web-client/releases/download/<tag>/`, following redirects only to GitHub's own
+  download hosts, and each is checked against its pinned SHA-256. Packs are built by `lib/hd-recipe.js` into the HD
+  library folder (or `runtime/hd-packs/`), never into the game folder. A file whose original game file is missing or
+  modified is left out and named; the rest of the pack is built.
+
 ## One-launch graphics settings
 
 `GET /native/terrain.cfg` and `GET /native/materials.cfg` require the
