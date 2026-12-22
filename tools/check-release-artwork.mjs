@@ -134,6 +134,55 @@ export async function checkConfiguredFeed(source, request = fetch) {
   });
 }
 
+function cleanReasonText(input) {
+  const firstLine = String(input ?? '').replace(/[\r\n]+/g, '\n').split('\n', 1)[0];
+  const redacted = firstLine
+    .replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s'"`<>)]*/gi, '[URL]')
+    .replace(/(?<![^\s@:/'"`<>])[^\s@:/'"`<>]+:[^\s@:/'"`<>]+@/g, '[REDACTED]@')
+    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
+    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
+    .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|auth|key|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|session|security_token|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
+    .replace(/(?<![A-Za-z0-9])[A-Za-z]:\\[^\s'"`<>)]*/g, '[PATH]')
+    .replace(/(?:^|(?<=[\s'"`(=\[,;:]))\/[^\s'"`<>)]*/g, '[PATH]')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .trim();
+  return redacted.length > 200 ? redacted.slice(0, 197) + '...' : redacted;
+}
+
+export function sanitizeFailureReason(error) {
+  if (error === null || error === undefined) return 'Unknown error';
+  const rawCode = typeof error === 'object' && typeof error.code === 'string' && /^[A-Z0-9_]{2,40}$/.test(error.code)
+    ? error.code
+    : '';
+  const causeCode = typeof error === 'object' && error.cause && typeof error.cause === 'object' &&
+      typeof error.cause.code === 'string' && /^[A-Z0-9_]{2,40}$/.test(error.cause.code)
+    ? error.cause.code
+    : '';
+  if (rawCode === 'ERR_ASSERTION' || (typeof error === 'object' && error?.name === 'AssertionError')) {
+    const op = typeof error.operator === 'string' && /^[a-zA-Z0-9_]{1,24}$/.test(error.operator)
+      ? error.operator
+      : '';
+    if (error.generatedMessage === false && typeof error.message === 'string' && error.message.trim()) {
+      return cleanReasonText(error.message);
+    }
+    return op ? `Assertion failed (${op})` : 'Assertion failed';
+  }
+  const rawMessage = typeof error === 'string'
+    ? error
+    : (typeof error?.message === 'string' && error.message.trim()
+      ? error.message
+      : (typeof error?.name === 'string' && error.name.trim() ? error.name : 'Unknown error'));
+  const cleaned = cleanReasonText(rawMessage);
+  const codeTag = rawCode && !cleaned.includes(rawCode) ? rawCode : (causeCode && !cleaned.includes(causeCode) ? causeCode : '');
+  if (codeTag) return cleaned ? `${cleaned} (${codeTag})` : codeTag;
+  return cleaned || 'Unknown error';
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length === 3 && process.argv[2] === '--configured') {
     try {
@@ -142,8 +191,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         console.log(row.phase + ' · ' + row.files + ' selected · ' + row.decodedBytes +
           ' decoded bytes · ' + row.requests + ' network requests');
       console.log('PASS configured artwork, cache reuse and offline fallback');
-    } catch {
-      console.error('Check SWG_NATIVE_ARTWORK_URL, the published index and its files. Retry if publication changed.');
+    } catch (error) {
+      console.error(`Check SWG_NATIVE_ARTWORK_URL, the published index and its files. Retry if publication changed. (${sanitizeFailureReason(error)})`);
       process.exitCode = 1;
     }
   } else if (process.argv.length !== 3 || process.argv[2] !== '--github') {
@@ -154,8 +203,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       await checkReleaseArtwork(fetch);
       console.log('PASS GitHub ranges, digest validation, cache reuse, offline fallback and rollback');
-    } catch {
-      console.error('Release check failed. Check network access and pinned release availability.');
+    } catch (error) {
+      console.error(`Release check failed. Check network access and pinned release availability. (${sanitizeFailureReason(error)})`);
       process.exitCode = 1;
     }
   }

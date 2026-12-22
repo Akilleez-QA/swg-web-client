@@ -41,16 +41,28 @@ export function activityGraphic(report) {
   if (!t || typeof t !== 'object' || Array.isArray(t) ||
       !countKeys.every(k => Object.hasOwn(t, k) && isCount(t[k])) ||
       !Number.isSafeInteger(t.added + t.removed) || !Number.isSafeInteger(lines(t)) ||
-      t.bulkLines > t.added + t.removed || t.bulkCommits > t.commits)
+      t.bulkLines > t.added + t.removed || t.bulkCommits > t.commits ||
+      t.added + t.removed !== lines(t) + t.bulkLines)
     throw Error('Invalid activity totals.');
   if (!Array.isArray(bins) || !bins.length || bins.length > maxBins)
     throw Error('Invalid activity bins.');
+  const binSum = Object.create(null);
+  for (const k of countKeys) binSum[k] = 0;
   for (let i = 0; i < bins.length; i++) {
     const b = bins[i];
     if (!Object.hasOwn(bins, i) || !b || typeof b !== 'object' || Array.isArray(b) ||
-        !countKeys.every(k => Object.hasOwn(b, k) && isCount(b[k])) || !Number.isSafeInteger(lines(b)))
+        !countKeys.every(k => Object.hasOwn(b, k) && isCount(b[k])) ||
+        !Number.isSafeInteger(b.added + b.removed) || !Number.isSafeInteger(lines(b)) ||
+        b.bulkLines > b.added + b.removed || b.bulkCommits > b.commits ||
+        b.added + b.removed !== lines(b) + b.bulkLines)
       throw Error('Invalid activity bins.');
+    for (const k of countKeys) {
+      if (!Number.isSafeInteger(binSum[k] + b[k])) throw Error('Invalid activity bins.');
+      binSum[k] += b[k];
+    }
   }
+  if (!countKeys.every(k => binSum[k] === t[k]))
+    throw Error('Invalid activity totals.');
   if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(start) ||
       !Number.isFinite(first) || !Number.isFinite(last) || last < first ||
       Math.abs(first) > maxEpoch || Math.abs(last + step) > maxEpoch ||

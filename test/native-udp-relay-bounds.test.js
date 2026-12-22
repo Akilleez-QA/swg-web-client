@@ -355,7 +355,12 @@ test('live relay drops broadcast, multicast, CGNAT, link-local, metadata, and RF
       makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', echoPort), sentinel])),
     ]));
 
-    const reply = await ws.nextFrame();
+    let reply = await ws.nextFrame();
+    // NET-05 emits an ICMP unreachable control frame for closed 127.0.0.1:65535.
+    if (reply.data.subarray(0, 6).equals(Buffer.alloc(6))) {
+      assert.equal(reply.data.subarray(6).toString('ascii'), 'SWG-ICMP/1 unreach 127.0.0.1 65535');
+      reply = await ws.nextFrame();
+    }
     assert.deepEqual(reply.data.subarray(6), sentinel);
     await waitFor(() => relay.stats().droppedPackets === blocked.length && relay.stats().packetsIn === 2);
 

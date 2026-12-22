@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { constants, unlinkSync } from 'node:fs';
 import { lstat, open, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { selectRockSource } from '../lib/rock-orm.js';
 
 const release = '7f1e8f516ecc676cdf575e646a2b7326dd5546e56283e27b3518612cb8320c5f';
@@ -178,7 +179,9 @@ async function main(args) {
   console.log('Verified all four rock materials. Keep the receipt private.');
 }
 
-main(process.argv.slice(2)).catch(err => {
-  console.error(redactSecrets(err?.message ?? String(err)));
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch(err => {
+    console.error(redactSecrets(err?.message ?? String(err)));
+    process.exitCode = 1;
+  });
+}
