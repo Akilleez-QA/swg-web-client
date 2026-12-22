@@ -368,9 +368,10 @@ function checkGameAudioCpp(source, relPath) {
     );
   }
 
+  // AV-10/AV-11 renamed the movie stream's render() to renderBus(mix, frames, layout); the E5-102 checks apply to either.
   const movieStructBody = extractBlock(code, /\bstruct\s+GameMovieStream\b[^{]*\{/);
   const movieRenderBody = movieStructBody
-    ? extractBlock(movieStructBody, /\bvoid\s+render\s*\([^)]*\)\s*\{/)
+    ? extractBlock(movieStructBody, /\bvoid\s+render(?:Bus)?\s*\([^)]*\)\s*\{/)
     : null;
   if (!movieRenderBody) {
     failures.push(
