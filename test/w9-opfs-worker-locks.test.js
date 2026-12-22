@@ -354,8 +354,7 @@ test('W9 worker handler bug check: empty rows in fit mode posts ready with verif
     now: () => 0,
   }, async ({ messages, dispatchMessage }) => {
     await dispatchMessage({ mode: 'fit', rows: [] });
-    // Real quirk: importArchives returns 0 early (line 200) without calling verified([]).
-    assert.deepEqual(messages, [{ type: 'ready', verified: undefined }]);
+    assert.deepEqual(messages, [{ type: 'ready', verified: [] }]);
     assert.deepEqual(locks.releases, [LOCK_NAME]);
   });
 
@@ -407,7 +406,7 @@ test('W9 worker handler: invalid payloads, abort message, and missing navigator.
       now: () => 0,
     }, async ({ messages, dispatchMessage }) => {
       await dispatchMessage(payload);
-      assert.deepEqual(messages, [{ type: 'error' }]);
+      assert.deepEqual(messages, [{ type: 'error', code: 'manifest' }]);
       assert.equal(calls.length, 0);
       assert.equal(store.getDirectoryCalls(), 0);
       assert.equal(locks.held.size, 0);
@@ -424,7 +423,7 @@ test('W9 worker handler: invalid payloads, abort message, and missing navigator.
     now: () => 0,
   }, async ({ messages, dispatchMessage }) => {
     await dispatchMessage([]);
-    assert.deepEqual(messages, [{ type: 'error' }]);
+    assert.deepEqual(messages, [{ type: 'error', code: 'failed' }]);
   });
 });
 
@@ -442,7 +441,7 @@ test('W9 worker locks: busy-tab (lock === null) rejects immediately and releases
     now: () => 0,
   }, async ({ messages, dispatchMessage }) => {
     await dispatchMessage([row]);
-    assert.deepEqual(messages, [{ type: 'error' }]);
+    assert.deepEqual(messages, [{ type: 'error', code: 'busy' }]);
     assert.equal(calls.length, 0);
     assert.equal(store.getDirectoryCalls(), 0);
     assert.deepEqual(locks.requests, [{ name: LOCK_NAME, opts: { ifAvailable: true } }]);
@@ -461,7 +460,7 @@ test('W9 worker locks: busy-tab (lock === null) rejects immediately and releases
     now: () => 0,
   }, async ({ messages, dispatchMessage }) => {
     await dispatchMessage([row]);
-    assert.deepEqual(messages, [{ type: 'error' }]);
+    assert.deepEqual(messages, [{ type: 'error', code: 'failed' }]);
     assert.equal(locks.held.size, 0);
     assert.deepEqual(locks.releases, [LOCK_NAME]);
   });
@@ -732,7 +731,7 @@ test('W9 fetchChunk: truncated, oversized (unbounded arrayBuffer buffering), hea
     const { fetchFn } = makeRangeFetch(new Map(), { onFetch: async () => fakeResponse });
     await assert.rejects(importArchives([row], store.storage, fetchFn), /Short archive slice/);
     assert.equal(bufferedBytes, 4096);
-    assert.equal(bodyCanceled, false);
+    assert.equal(bodyCanceled, true);
   }
 
   // 4. Header mismatches cancel response body WITHOUT calling arrayBuffer().

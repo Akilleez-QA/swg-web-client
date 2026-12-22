@@ -136,8 +136,7 @@ into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed arc
 `_seal`), changes directory to `/swg` and calls `callMain` with the validated arguments for the same boot.
 HD starts with `-- @custom.cfg @remaster_gfx.cfg`, as the native launchers do. `nextgen.cfg` is staged and
 writable for the options page but is not passed as `@nextgen.cfg`.
-For anisotropic filtering, the last `[NextGen/Renderer]` setting wins. For example,
-`anisotropyLevel=4` in `nextgen.cfg` overrides `anisotropyLevel=16` in `remaster_gfx.cfg`.
+For anisotropic filtering, the last loaded `[NextGen/Renderer]` setting wins across loaded `@files` (for example, `remaster_gfx.cfg` overrides `custom.cfg`; `nextgen.cfg` is not passed as `@nextgen.cfg` at launch).
 Open `/native/#graphics` for [one-launch graphics profiles](ARCHITECTURE-64BIT.md#optional-native-terrain-profile).
 **Remastered terrain** requests 16× filtering, ground blending and outdoor lighting.
 **HD materials & lighting** adds foliage, building surfaces, window and lamp lighting on compatible builds.

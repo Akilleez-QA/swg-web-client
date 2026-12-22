@@ -344,7 +344,8 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 | `FrameReader` protocol checks | Unmasked client frame, non-zero `rsv` bits, reserved opcodes (`3..7`, `11..15`), fragmented (`!fin`) or oversized (`> 125` B) control frames, unstarted continuation opcode `0` (or new data opcode mid-fragment), or `> 128` fragments throw `FrameError(..., 1002)` closing the session | None (`activeSessions--`) |
 | Oversized frame or message | Single frame or fragmented sum `> 65513` bytes throws `FrameError('frame', 1009)` closing the session | None (`activeSessions--`) |
 | Invalid close frame | Length `1` or close code outside `1000..1003`, `1007..1011`, `3000..4999` closes with `1002`; invalid UTF-8 reason closes with `1007` | None (`activeSessions--`) |
-| Opcode `8` (Close) | Idempotent close echoing close code (default `1000`); trailing frames in same TCP chunk ignored | None (`activeSessions--`) |
+| Opcode `8` (Close) | Idempotent graceful close: removes `data` listener, pauses reads, drains `bindPromise` + `pendingUdp` + `inFlightUdp` (bounded by `.unref()`'d `CLOSE_DRAIN_MS = 1000`), then closes UDP sockets and echoes close code (default `1000`; `.unref()`'d `CLOSE_FLUSH_MS = 25` destroy fallback); trailing frames in same TCP chunk ignored | None (`activeSessions--`) |
+| `relay.close()` / server `close` | Immediately closes all active sessions with code `1001` (bypasses graceful drain) | None (`activeSessions--`) |
 | Opcode `9` (Ping) | Echoes opcode `10` (Pong) with identical payload (when `socket.writableLength <= 4194304`) and refreshes idle timer | None |
 | Opcode `10` (Pong) or `1` (Text) | Ignored | None |
 | Opcode `2` with `length < 6` | Dropped (unstarted opcode `0` throws `FrameError('fragment', 1002)` and closes the session) | `droppedPackets++` |
@@ -352,7 +353,7 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 | Destination `port === 0` | Dropped | `droppedPackets++` |
 | UDP → WS when `socket.writableLength > 4194304` or `writableLength + frameLen > 4194304` (4 MiB) | Dropped | `droppedPackets++` |
 | Outbound queue cap (`pendingUdp.length >= 4096` or `pendingUdpBytes + payload.length > 4194304`) | Datagram dropped, warning logged, TCP socket paused (`MAX_INFLIGHT_UDP = 64`, `UDP_LOW_WATER = 32`) | `droppedPackets++` |
-| `ECONNREFUSED` on connected peer | Emits synthetic binary WS frame with header `0.0.0.0:0` and payload `SWG-ICMP/1 unreach <ip> <port>` (rate-limited: burst `2`, cooldown `250 ms` per peer; dropped if `writableLength` would exceed 4 MiB) | `droppedPackets++` only if write-buffer full |
+| `ECONNREFUSED` on connected peer | Emits synthetic binary WS frame with header `0.0.0.0:0` and payload `SWG-ICMP/1 unreach <ip> <port>` (rate-limited via LRU `unreachState` capped at `MAX_PEERS = 64`: burst `2`, cooldown `250 ms` per peer; dropped if `writableLength` would exceed 4 MiB) | `droppedPackets++` only if write-buffer full |
 | Valid outbound datagram (`port` in `1..65535`) | Backpressured/queued and sent via UDPv4 | `packetsIn++`, `bytesIn += payload.length` |
 | Valid inbound datagram (known peer, under 4 MiB write buffer limit) | Sent as binary WS frame | `packetsOut++`, `bytesOut += msg.length` |
 

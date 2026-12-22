@@ -91,7 +91,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 Runs `tools/flywheel-eval.mjs` with CPU-only environment overrides and enforces four gates:
 
 1. `tests` — executes all 398 `test/*.test.js` files via `node --test --test-isolation=process --test-concurrency=12` (capped to `min(12, max(1, files.length))`). Measured wall time dropped from `90.5 s` (`012036e`, 1,946 tests) / `43.2 s` (`964607a`, 1,956 tests) to `20.7–29.3 s` after `--test-concurrency=12` (`fcc9a88`); at `a8f4e52` the gate ran **2,024** tests (`2,013` pass, `0` fail, `11` skipped) in **`25.2 s`**.
-2. `nativeProbe` — launches a temporary loopback `gateway()` with synthetic HD fixtures (`present: 'draw'`) and checks `/native/`, COOP/COEP headers, `userfs+idbfs` boot support, `#stage { height: 100vh; }`, `/native/config.json` (`edition: 'hd'`, `profileNamespace`, `@nextgen.cfg`), and `/native/archive/manifest` (4 loose entries).
+2. `nativeProbe` — launches a temporary loopback `gateway()` with synthetic HD fixtures (`present: 'draw'`) and checks `/native/`, COOP/COEP headers, `userfs+idbfs` boot support, `#stage { height: 100vh; }`, `/native/config.json` (`edition: 'hd'`, `profileNamespace`, no `@nextgen.cfg` arg), and `/native/archive/manifest` (4 loose entries).
 3. `remotes` — runs `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
 4. `pins` — when `--indices` or `--loose` is provided, validates each sidecar via `parsePins()` / `validateLoose()` from `lib/native-app.js`.
 

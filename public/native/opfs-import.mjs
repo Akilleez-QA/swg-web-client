@@ -63,17 +63,50 @@ class Sha256 {
 
 
 async function fetchChunk(request, row, start, end) {
+  const expected = end - start;
   const res = await request('/native/archive/' + row.id, {
     method: 'GET', mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error',
     headers: { 'X-SWG-Archive': 'range-v1', Range: `bytes=${start}-${end - 1}` },
   });
   if (res.status !== 206 || res.headers.get('Content-Range') !== `bytes ${start}-${end - 1}/${row.bytes}` ||
-      res.headers.get('Content-Length') !== String(end - start) || res.headers.has('Content-Encoding')) {
+      res.headers.get('Content-Length') !== String(expected) || res.headers.has('Content-Encoding')) {
     try { await res.body?.cancel(); } catch {}
     throw Error('Archive slice unavailable');
   }
+  if (typeof res.body?.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunk = new Uint8Array(expected);
+    let offset = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!(value instanceof Uint8Array)) {
+          try { await reader.cancel?.(); } catch {}
+          throw Error('Short archive slice');
+        }
+        if (value.byteLength === 0) continue;
+        if (offset + value.byteLength > expected) {
+          try { await reader.cancel?.(); } catch {}
+          throw Error('Short archive slice');
+        }
+        chunk.set(value, offset);
+        offset += value.byteLength;
+      }
+      if (offset !== expected) {
+        try { await reader.cancel?.(); } catch {}
+        throw Error('Short archive slice');
+      }
+      return chunk;
+    } finally {
+      try { reader.releaseLock?.(); } catch {}
+    }
+  }
   const chunk = new Uint8Array(await res.arrayBuffer());
-  if (chunk.length !== end - start) throw Error('Short archive slice');
+  if (chunk.length !== expected) {
+    try { await res.body?.cancel(); } catch {}
+    throw Error('Short archive slice');
+  }
   return chunk;
 }
 
@@ -211,7 +244,10 @@ async function copyOne(dir, storage, request, row, report) {
 // an invalid response or an integrity error still stops the entire import.
 export async function importArchives(files, storage, request, progress = () => {}, { fit = false, verified } = {}) {
   const rows = eligible(files);
-  if (!rows.length) return 0;
+  if (!rows.length) {
+    verified?.([]);
+    return 0;
+  }
   const root = await storage.getDirectory();
   const dir = await root.getDirectoryHandle('swg-archives', { create: true });
   const seen = new Set();
@@ -229,6 +265,24 @@ export async function importArchives(files, storage, request, progress = () => {
   }
   verified?.(ready.slice());
   return ready.length;
+}
+
+const ERROR_CODES = new Set(['busy', 'quota', 'manifest', 'slice', 'integrity', 'stalled', 'rename', 'failed']);
+function errorCode(error) {
+  if (error?.name === 'QuotaExceededError') return 'quota';
+  switch (error?.message) {
+    case 'Archive import busy': return 'busy';
+    case 'Bad archive list':
+    case 'Bad archive record':
+    case 'Bad archive digest': return 'manifest';
+    case 'Archive slice unavailable':
+    case 'Short archive slice': return 'slice';
+    case 'Archive copy did not match the catalog': return 'integrity';
+    case 'Archive copy stalled':
+    case 'Invalid partial archive length': return 'stalled';
+    case 'Atomic archive rename unavailable': return 'rename';
+    default: return 'failed';
+  }
 }
 
 if (typeof DedicatedWorkerGlobalScope === 'function' && globalThis instanceof DedicatedWorkerGlobalScope &&
@@ -252,8 +306,8 @@ if (typeof DedicatedWorkerGlobalScope === 'function' && globalThis instanceof De
         await copy();
       });
       globalThis.postMessage({ type: 'ready', verified });
-    } catch {
-      globalThis.postMessage({ type: 'error' });
+    } catch (error) {
+      globalThis.postMessage({ type: 'error', code: errorCode(error) });
     }
   }, { once: true });
 }
@@ -262,16 +316,16 @@ function importInWorker(rows, signal, progress, WorkerClass, fit) {
   return new Promise((resolve, reject) => {
     const worker = new WorkerClass(import.meta.url, { type: 'module', name: WORKER });
     let timer, settled = false;
-    const finish = ok => {
+    const finish = (ok, code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try { signal?.removeEventListener('abort', fail); } catch {}
       try { worker.terminate(); } catch {}
       if (ok) resolve(ok);
-      else reject(Error('Archive copy interrupted'));
+      else reject(Error(code ? `Archive copy interrupted (${code})` : 'Archive copy interrupted'));
     };
-    const fail = () => finish(false);
+    const fail = code => finish(false, ERROR_CODES.has(code) ? code : undefined);
     const watch = () => {
       clearTimeout(timer);
       timer = setTimeout(fail, 60000);
@@ -280,6 +334,7 @@ function importInWorker(rows, signal, progress, WorkerClass, fit) {
       worker.onerror = worker.onmessageerror = fail;
       worker.onmessage = ({ data }) => {
         if (settled) return;
+        if (data?.type === 'error') return fail(data.code);
         if (data?.type === 'ready') {
           if (!fit) return finish(rows);
           const hashes = data.verified;
