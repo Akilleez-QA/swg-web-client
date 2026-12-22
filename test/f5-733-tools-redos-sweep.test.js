@@ -19,6 +19,7 @@ const CPU_ENV = {
 };
 
 const AUDITED_TOOLS = [
+  'check-hd-stock-overlap.mjs',
   'flywheel-activity.mjs',
   'flywheel-doctor.mjs',
   'flywheel-eval.mjs',

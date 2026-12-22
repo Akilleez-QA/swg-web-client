@@ -65,5 +65,6 @@ $h = (Get-FileHash -Algorithm SHA256 .\SWG-Web-Client-Windows-x64.zip).Hash.ToLo
 ## 5. Publication Gate (Requires Explicit Owner Approval)
 
 - [ ] Confirm Starter (`akilleez-hd-starter.1`) and Core/Full (`akilleez-hd-web-preview.1`) archive compatibility statements in release notes.
+- [ ] Run `node tools/check-hd-stock-overlap.mjs --stock-dir <stock-dir> --hd-dir <hd-dir>` and verify exit `0` (zero unchanged stock SWG files inside any published HD remaster pack).
 - [ ] Draft release notes stating: no game files bundled, loopback-only gateway, tested vs. unverified platforms.
 - [ ] Wait for explicit owner go-ahead before creating tag, GitHub release, or uploading `SWG-Web-Client-Windows-x64.zip` and `SHA256SUMS.txt`.

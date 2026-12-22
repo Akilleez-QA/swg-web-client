@@ -332,10 +332,11 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
 | `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only | Report counts across `public/native/*.mjs`, `test/*.test.js`, `docs/*.md`, `tools/*.mjs`, mirror pairs, and `OWN` routes. |
 
-Additional standalone and library utilities in `tools/` (14 non-aliased scripts; see
-[TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) for all 25 `tools/*.mjs` scripts, flags, and exit codes):
+Additional standalone and library utilities in `tools/` (15 non-aliased scripts; see
+[TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) for all 26 `tools/*.mjs` scripts, flags, and exit codes):
 
 - `tools/activity-graphic.mjs`, `tools/flywheel-activity.mjs` — commit-activity report and SVG infographic helpers.
+- `tools/check-hd-stock-overlap.mjs` — read-only TRE5 gate ensuring HD packs contain zero unchanged stock SWG files.
 - `tools/check-native-presentation.mjs`, `tools/check-native-refresh.mjs`, `tools/check-native-viewport.mjs` — headless Chromium checks for presentation, refresh, and 4K layout scaling.
 - `tools/check-release-artwork.mjs`, `tools/export-native-artwork.mjs`, `tools/index-release-artwork.mjs`, `tools/native-artwork.mjs`, `tools/stage-release-artwork.mjs` — release artwork indexing, verification, export, and staging helpers.
 - `tools/flywheel-remotes.mjs` — shared remote push-URL safety gate imported by the evaluator and doctor.
