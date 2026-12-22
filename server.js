@@ -167,6 +167,19 @@ const files = new Map([
   ['/parity-space-duty-missions.js', ['parity-space-duty-missions.js', 'text/javascript']],
   ['/parity-space-pob-interior.js', ['parity-space-pob-interior.js', 'text/javascript']],
   ['/parity-treasure-map-digging.js', ['parity-treasure-map-digging.js', 'text/javascript']],
+  ['/parity-combat-specials-stances.js', ['parity-combat-specials-stances.js', 'text/javascript']],
+  ['/parity-creature-taming-training.js', ['parity-creature-taming-training.js', 'text/javascript']],
+  ['/parity-droid-command-programming.js', ['parity-droid-command-programming.js', 'text/javascript']],
+  ['/parity-droid-module-programming.js', ['parity-droid-module-programming.js', 'text/javascript']],
+  ['/parity-gcw-perk-vendor.js', ['parity-gcw-perk-vendor.js', 'text/javascript']],
+  ['/parity-guild-hall-maintenance.js', ['parity-guild-hall-maintenance.js', 'text/javascript']],
+  ['/parity-house-deco-editor.js', ['parity-house-deco-editor.js', 'text/javascript']],
+  ['/parity-pilot-squadron-accolades.js', ['parity-pilot-squadron-accolades.js', 'text/javascript']],
+  ['/parity-roadmap-rewards-track.js', ['parity-roadmap-rewards-track.js', 'text/javascript']],
+  ['/parity-scout-camp-tracking.js', ['parity-scout-camp-tracking.js', 'text/javascript']],
+  ['/parity-secure-trade-handshake.js', ['parity-secure-trade-handshake.js', 'text/javascript']],
+  ['/parity-space-station-dock.js', ['parity-space-station-dock.js', 'text/javascript']],
+  ['/parity-static-loot-scripts.js', ['parity-static-loot-scripts.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
