@@ -823,6 +823,130 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
   return full;
 }
 
+// Only the explicit #files page pauses startup to import a profile folder (FILES-07)
+// or browse/download persisted /swg user files (FILES-19). Closed <dialog> adds no
+// overlay over #canvas during play.
+async function openFilesPanel(doc, module, config, outerSignal = null) {
+  if (doc.location?.hash !== '#files') return false;
+  const panel = doc.getElementById('files');
+  const fileInput = doc.getElementById('profile-import-input');
+  const importBtn = doc.getElementById('profile-import-apply');
+  const note = doc.getElementById('files-note');
+  const host = doc.getElementById('user-files-host');
+  const doneBtn = doc.getElementById('files-continue');
+  if (!panel || !fileInput || !importBtn || !note || !host || !doneBtn) return false;
+  const hasUserFs = Boolean(module.SWGUSERFS && typeof module.SWGUSERFS.attach === 'function' && config.profileNamespace);
+  if (!hasUserFs) {
+    fileInput.disabled = true;
+    importBtn.disabled = true;
+    note.textContent = 'Persistent user storage is unavailable in this build. File import and browsing are disabled.';
+  }
+  let view = null;
+  let pendingPlan = null;
+  let importAbort = null;
+  let importing = false;
+  if (hasUserFs) {
+    const [{ planProfileImport, applyProfileImport }, { createUserFilesView }] = await Promise.all([
+      import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-profile-import.mjs' : './profile-import.mjs'),
+      import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-user-files.mjs' : './user-files.mjs'),
+    ]);
+    if (outerSignal?.aborted) throw outerSignal.reason ?? Error('Native boot was superseded.');
+    view = createUserFilesView({ userFs: module.SWGUSERFS, document: doc, container: host });
+    fileInput.disabled = false;
+    importBtn.disabled = true;
+    fileInput.onchange = () => {
+      const files = fileInput.files;
+      if (!files?.length) {
+        pendingPlan = null;
+        importBtn.disabled = true;
+        return;
+      }
+      pendingPlan = planProfileImport(files, {
+        mountPoint: '/swg',
+        targetFs: module.FS,
+        stripTopDirectory: true,
+        conflictPolicy: 'skip-newer',
+      });
+      note.textContent = `Ready to import ${pendingPlan.toImport.length} file(s) (${pendingPlan.totalBytes} B); ` +
+        `${pendingPlan.skipped.length} skipped, ${pendingPlan.rejected.length} rejected.`;
+      importBtn.disabled = pendingPlan.toImport.length === 0;
+    };
+    importBtn.onclick = async () => {
+      if (!pendingPlan || importing) return;
+      importing = true;
+      importBtn.disabled = true;
+      fileInput.disabled = true;
+      importAbort = typeof AbortController === 'function' ? new AbortController() : null;
+      const plan = pendingPlan;
+      pendingPlan = null;
+      try {
+        const res = await applyProfileImport(plan, module.FS, {
+          mountPoint: '/swg',
+          conflictPolicy: 'skip-newer',
+          signal: importAbort?.signal,
+          flush: () => module.SWGUSERFS.flush?.(),
+        });
+        view?.refresh();
+        const flushNote = res.flushError ? ` (flush error: ${res.flushError})` : '';
+        note.textContent = `Imported ${res.imported.length} file(s) (${res.writtenBytes} B); ` +
+          `${res.skipped.length} skipped, ${res.rejected.length} rejected, ${res.failed.length} failed.` + flushNote;
+      } catch (error) {
+        if (error?.name !== 'AbortError') note.textContent = 'Profile import failed: ' + safeErrorText(error);
+      } finally {
+        importing = false;
+        importAbort = null;
+        fileInput.value = '';
+        fileInput.disabled = false;
+      }
+    };
+  }
+  panel.returnValue = '';
+  doneBtn.onclick = () => panel.close('done');
+  try {
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        doneBtn.onclick = null;
+        panel.removeEventListener?.('close', onClose);
+        outerSignal?.removeEventListener?.('abort', onAbort);
+      };
+      const onClose = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try { panel.close?.(''); } catch {}
+        reject(outerSignal?.reason ?? Error('Native boot was superseded.'));
+      };
+      if (outerSignal?.aborted) {
+        reject(outerSignal.reason ?? Error('Native boot was superseded.'));
+        return;
+      }
+      try {
+        outerSignal?.addEventListener?.('abort', onAbort, { once: true });
+        panel.addEventListener('close', onClose, { once: true });
+        panel.showModal();
+      } catch (error) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          reject(error);
+        }
+      }
+    });
+  } finally {
+    importAbort?.abort?.();
+    fileInput.onchange = importBtn.onclick = doneBtn.onclick = null;
+    view?.destroy();
+  }
+  return true;
+}
+
 // The boot timings end before the renderer attaches. Read presentation
 // counters only on demand, without keeping the game alive, reading pixels,
 // scheduling a timer or entering the worker debugger.
@@ -1209,6 +1333,10 @@ export async function boot(doc = document) {
   }
   activeProfileDetach = profileDetach.get(userProfile);
   try {
+    if (await openFilesPanel(doc, Module, config, bootSignal)) {
+      assertCurrent();
+      input.focus({ preventScroll: true });
+    }
     if (terrain) {
       // The native command-line parser silently ignores missing @files.
       const staged = FS.readFile('/swg/' + TERRAIN_CFG);

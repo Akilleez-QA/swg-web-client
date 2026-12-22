@@ -232,6 +232,8 @@ const EXPECTED_HELPER_NAMES = Object.freeze(Object.keys(EXPECTED_HELPER_APIS).so
 
 const ALLOWED_BOOT_DYNAMIC_IMPORTS = Object.freeze([
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs'",
+  "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-profile-import.mjs' : './profile-import.mjs'",
+  "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-user-files.mjs' : './user-files.mjs'",
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-perf.mjs' : './perf.mjs'",
   'BASE + config.entry',
   "BASE + 'native-screenshots.mjs'",
