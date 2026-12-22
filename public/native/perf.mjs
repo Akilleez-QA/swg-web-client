@@ -37,6 +37,19 @@ export const PERF_BLOCK = Object.freeze({
   RUN_MPS: 3, // engine act 'running' (src engine) at or above this ground speed; page phase 'running' is src page
 });
 
+// The frame's parts (optional, newer engines): exclusive milliseconds on the game thread, present to present, so
+// they add up to frameMs. The area follows speedMps, 8-byte aligned; layout in the engine's SwgPerfParts.h.
+// The engine measures only while 'request' is 1. Names are by index; both lists only ever grow at the end.
+export const PERF_PARTS = Object.freeze({
+  MAGIC: 0x50505753, VERSION: 1, SLOT_CAP: 32, COUNTER_CAP: 16, HITCH_BYTES: 200,
+  request: 5, seq: 6, hitchCount: 7, // u32 index
+  frames: 32, ms: 40, counters: 296, hitch: 424, // byte offsets
+  names: Object.freeze(['unassigned', 'input', 'housekeeping', 'network', 'objects', 'animation', 'skinning', 'collision',
+    'movement', 'scene', 'terrainUpdate', 'terrainDraw', 'radialPlants', 'staticPlants', 'water', 'culling', 'sceneDraw',
+    'particles', 'uiUpdate', 'uiDraw', 'sound', 'loader', 'textureBake', 'graphicsFrame', 'present', 'waiting']),
+  counts: Object.freeze(['draws', 'objects', 'skinned', 'loads', 'loadBytes', 'links', 'uploads', 'uploadBytes', 'grownBytes', 'timerReads']),
+});
+
 const PLANET = /^[a-z][a-z0-9_]{0,22}$/;
 const PAGE_RING = 1024;
 
@@ -79,6 +92,67 @@ export function perfBlock(module) {
       speed: p + PERF_BLOCK.frames + cap * 12 + 4 <= heap.buffer.byteLength
         ? new Float32Array(heap.buffer, p + PERF_BLOCK.frames + cap * 12, 1) : null,
       cap,
+    };
+  } catch { return null; }
+}
+
+// Turns the engine's part timers on and returns read(), or null when the engine has none. read() gives the totals since
+// the last read, per frame, and every frame over 33 ms since then: [frame number, ms, one number per part, one per count].
+export function perfParts(module) {
+  try {
+    const block = perfBlock(module);
+    if (!block) return null;
+    const { MAGIC, VERSION, SLOT_CAP, COUNTER_CAP, HITCH_BYTES } = PERF_PARTS;
+    const base = Number(module._swg_perf_block()) + PERF_BLOCK.frames + block.cap * 12 + 8;
+    const buffer = (module.wasmMemory ?? module.HEAPU8).buffer;
+    if (base % 8 || base + PERF_PARTS.hitch > buffer.byteLength) return null;
+    const head = new Int32Array(buffer, base, 8);
+    const [magic, version, slots, counters, hitchCap] = head;
+    if (magic !== MAGIC || version !== VERSION || !(slots > 0 && slots <= SLOT_CAP) || !(counters > 0 && counters <= COUNTER_CAP)) return null;
+    if (!(hitchCap > 0 && hitchCap <= 4096) || base + PERF_PARTS.hitch + hitchCap * HITCH_BYTES > buffer.byteLength) return null;
+    const totals = new Float64Array(buffer, base + PERF_PARTS.frames, 1 + SLOT_CAP + COUNTER_CAP);
+    const hitchF = new Float32Array(buffer, base + PERF_PARTS.hitch, hitchCap * HITCH_BYTES / 4);
+    const hitchU = new Uint32Array(buffer, base + PERF_PARTS.hitch, hitchCap * HITCH_BYTES / 4);
+    const nSlots = Math.min(slots, PERF_PARTS.names.length), nCounts = Math.min(counters, PERF_PARTS.counts.length);
+    const r2 = v => Math.round(v * 100) / 100;
+    let last = null, seen = Atomics.load(head, PERF_PARTS.hitchCount) >>> 0;
+    const snapshot = () => {
+      for (let i = 0; i < 8; i++) {
+        const s = Atomics.load(head, PERF_PARTS.seq);
+        if (s & 1) continue;
+        const copy = totals.slice();
+        if (Atomics.load(head, PERF_PARTS.seq) === s) return copy;
+      }
+      return null;
+    };
+    Atomics.store(head, PERF_PARTS.request, 1);
+    last = snapshot();
+    return {
+      stop() { Atomics.store(head, PERF_PARTS.request, 0); },
+      read() {
+        const now = snapshot();
+        if (!now) return null;
+        const before = last ?? new Float64Array(now.length);
+        last = now;
+        const frames = now[0] - before[0];
+        const parts = {}, counts = {};
+        if (frames > 0) {
+          for (let i = 0; i < nSlots; i++) { const v = r2((now[1 + i] - before[1 + i]) / frames); if (v) parts[PERF_PARTS.names[i]] = v; }
+          for (let i = 0; i < nCounts; i++) { const v = Math.round(now[1 + SLOT_CAP + i] - before[1 + SLOT_CAP + i]); if (v) counts[PERF_PARTS.counts[i]] = v; }
+        }
+        const total = Atomics.load(head, PERF_PARTS.hitchCount) >>> 0;
+        const fresh = (total - seen) >>> 0, take = Math.min(fresh, hitchCap - 1);
+        const slow = [];
+        for (let n = total - take; n < total; n++) {
+          const at = (n % hitchCap) * HITCH_BYTES / 4;
+          const row = [hitchU[at], r2(hitchF[at + 1])];
+          for (let i = 0; i < nSlots; i++) row.push(r2(hitchF[at + 2 + i]));
+          for (let i = 0; i < nCounts; i++) row.push(Math.round(hitchF[at + 2 + SLOT_CAP + i]));
+          slow.push(row);
+        }
+        seen = total;
+        return { frames, parts, counts, slow, missed: fresh - take };
+      },
     };
   } catch { return null; }
 }
@@ -144,7 +218,7 @@ export function createFrameRecorder({
   const started = now();
   const page = new Float32Array(PAGE_RING);
   let pageN = 0, lastFrame = 0, rafId = 0, timer = 0, running = false;
-  let block = null, blockSeen = 0;
+  let block = null, blockSeen = 0, parts = null;
   let selfMs = 0, selfFrames = 0, phase = 'loading';
   let hidden = false, wasHidden = false;
   const seconds = [], pending = [];
@@ -178,7 +252,8 @@ export function createFrameRecorder({
 
   const tick = () => {
     const a = now();
-    if (!block && phase !== 'loading') block = perfBlock(module);
+    if (!block && phase !== 'loading') { block = perfBlock(module); if (block) parts = perfParts(module); }
+    const split = parts?.read();
     let stats = null, game = null, present = null, clock = null, src = 'page', flags = 0, planet = null, speed = null;
     if (block) {
       src = 'engine';
@@ -226,6 +301,7 @@ export function createFrameRecorder({
       ...(speed !== null && { speed }),
       ...(planet && { planet }),
       ...(block && { present: flags & PERF_BLOCK.DIRECT ? 'direct' : 'readback' }),
+      ...(split?.frames && { parts: split.parts, counts: split.counts }),
       ...memory(),
     };
     selfMs += now() - a;
@@ -240,6 +316,7 @@ export function createFrameRecorder({
     seconds.push(rec);
     if (seconds.length > 3600) seconds.shift();
     pending.push(rec);
+    if (split?.slow.length) pending.push({ type: 'slow', t: rec.t, ...(split.missed && { missed: split.missed }), rows: split.slow });
     if (pending.length >= flushEvery) flush();
   };
 
@@ -265,6 +342,7 @@ export function createFrameRecorder({
       running = false;
       if (rafId && caf) caf(rafId);
       win.clearInterval(timer);
+      parts?.stop();
       doc?.removeEventListener?.('visibilitychange', onVisibility);
       pending.push({ type: 'end', t: Math.round((now() - started) / 100) / 10 });
       flush(true);

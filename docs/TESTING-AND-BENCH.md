@@ -70,7 +70,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 - `test/native-screenshots.test.js` — `public/native/screenshots.mjs` bounded capture ring and download hook.
 - `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` — `public/native/audio-zones.mjs` and its `/native/` route.
 - `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` — `public/native/pbr-profile.mjs` and its `/native/` route.
-- `test/perf-rec-frame-recorder.test.js` — `public/native/perf.mjs` frame recorder (stats, engine block, delivery, cost) and the gateway's record allow-list.
+- `test/perf-rec-frame-recorder.test.js` — `public/native/perf.mjs` frame recorder (stats, engine block, frame split, delivery, cost) and the gateway's record allow-list.
 - `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` — `public/native/render-graph-slots.mjs` and its `/native/` route.
 - `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` — `public/native/render-graph-v3.mjs` schema `3.0.0` validator and `/native/native-render-graph-v3.mjs` route isolation/parity tests.
 - `test/native-render-graph-v4.test.js`, `test/native-render-graph-v4-route.test.js` — `public/native/render-graph-v4.mjs` schema `4.0.0` validator (`0` warnings) and `/native/native-render-graph-v4.mjs` route isolation/parity tests.

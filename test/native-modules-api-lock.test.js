@@ -216,12 +216,14 @@ const EXPECTED_HELPER_APIS = Object.freeze({
   // PERF-REC: frame recorder, imported only with ?perf=1.
   'perf': Object.freeze({
     PERF_BLOCK: 'object',
+    PERF_PARTS: 'object',
     browserVersion: 'function',
     createFrameRecorder: 'function',
     frameStats: 'function',
     localSink: 'function',
     mountSummary: 'function',
     perfBlock: 'function',
+    perfParts: 'function',
     pictureOptions: 'function',
     rendererString: 'function',
     summaryText: 'function',
