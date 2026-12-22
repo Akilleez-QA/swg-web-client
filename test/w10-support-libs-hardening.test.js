@@ -11,11 +11,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { clientTarget, dockerTarget } from '../lib/deployment.js';
-import { openLibrary, selection, verifyArchive } from '../lib/hd-library.js';
+import { openLibrary, sameRealPath, selection, verifyArchive } from '../lib/hd-library.js';
 import { addRockSheet, selectRockSource } from '../lib/rock-orm.js';
 import { rockArchiveReader } from '../lib/rock-trees.js';
 
@@ -303,4 +303,98 @@ test('W10 rock-trees: realpathSync.native post-read, inflateSync info bytesWritt
   assert.match(treesSrc, /isAbsolute\(root\)/);
   assert.match(treesSrc, /exact\(checked,\['version','root','files'\]\)/);
   assert.match(treesSrc, /exact\(pin,\['stamp','sha'\]\)&&typeof pin\.stamp==='string'/);
+});
+
+test('W10 sameRealPath: POSIX exact match and win32 NTFS case-safe non-symlink verification across deployment and hd-library', async t => {
+  const root = makeTemp(t, 'w10-same-rp-');
+  const realSub = join(root, 'realSub');
+  mkdirSync(realSub);
+  const realFile = join(realSub, 'sample.cfg');
+  writeFileSync(realFile, 'ok=1\n');
+  const symDir = join(root, 'symDir');
+  symlinkSync(realSub, symDir, 'dir');
+  const symFile = join(realSub, 'sym.cfg');
+  symlinkSync(realFile, symFile, 'file');
+
+  // Non-strings, empty strings, and NUL bytes always fail closed.
+  for (const [a, b] of [[null, realFile], [realFile, undefined], ['', ''], ['a\0b', 'a\0b']]) {
+    assert.equal(sameRealPath(a, b), false);
+  }
+  assert.equal(sameRealPath(realFile, realFile), true);
+  if (process.platform !== 'win32') {
+    assert.equal(sameRealPath(realFile, join(realSub, 'SAMPLE.CFG')), false);
+  }
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const origNative = realpathSync.native;
+  const upperBase = p => join(dirname(p), basename(p).toUpperCase());
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    // Real non-symlink path accepts same-length case difference on win32.
+    assert.equal(sameRealPath(realFile, join(realSub, 'SAMPLE.CFG')), true);
+    // Length mismatch, trailing slash, dot-segments, and different names fail closed.
+    assert.equal(sameRealPath(realFile, join(realSub, 'SAMPLE.CF')), false);
+    assert.equal(sameRealPath(realSub + '/', realSub.toUpperCase() + '/'), false);
+    assert.equal(sameRealPath(`${realSub}/../realSub/sample.cfg`, `${realSub}/../REALSUB/SAMPLE.CFG`), false);
+    // Any symlinked intermediate dir or leaf fails closed even with case-only difference.
+    assert.equal(sameRealPath(join(symDir, 'sample.cfg'), join(symDir, 'SAMPLE.CFG')), false);
+    assert.equal(sameRealPath(symFile, join(realSub, 'SYM.CFG')), false);
+
+    // deployment.js: dockerTarget + readRegularText accept NTFS case diff, reject mid-read drift and symlinked dirs.
+    const depDir = join(root, 'depWin');
+    mkdirSync(depDir);
+    writeValidDeployment(depDir);
+    const depLink = join(root, 'depSym');
+    symlinkSync(depDir, depLink, 'dir');
+    const portsPath = join(depDir, 'ports.json');
+    const cfgPath = join(depDir, 'runtime.cfg');
+    let driftPorts = false;
+    let portsCalls = 0;
+    Object.defineProperty(realpathSync, 'native', {
+      value(p) {
+        if (p === depDir || p === depLink || p === cfgPath) return upperBase(p);
+        if (p === portsPath) {
+          portsCalls++;
+          return driftPorts && portsCalls >= 2 ? portsPath : upperBase(p);
+        }
+        return origNative.call(this, p);
+      },
+      configurable: true,
+    });
+    assert.deepEqual(await dockerTarget(depDir), { host: '127.0.0.1', port: 49153, gamePort: 49154 });
+    await assert.rejects(() => dockerTarget(depLink), /Invalid local deployment file/);
+    driftPorts = true;
+    portsCalls = 0;
+    await assert.rejects(() => dockerTarget(depDir), /Invalid local deployment file/);
+
+    // hd-library.js: verifyArchive, openLibrary, read, check accept NTFS case diff and reject symlinked dirs.
+    const hdRoot = join(root, 'hdWin');
+    mkdirSync(hdRoot);
+    const hdSym = join(root, 'hdSym');
+    symlinkSync(hdRoot, hdSym, 'dir');
+    const treData = makeTre([['texture/panel.dds', Buffer.from('pixels')]]);
+    const row = { name: 'akilleez_hd_web_starter.tre', bytes: treData.length, files: 1, sha256: sha(treData) };
+    const trePath = join(hdRoot, row.name);
+    writeFileSync(trePath, treData);
+    const cat = { tag: 'win', starter: [row] };
+    const receipt = join(hdRoot, 'receipt.json');
+    Object.defineProperty(realpathSync, 'native', {
+      value(p) {
+        if (p === hdRoot || p === hdSym || p === trePath || p === receipt ||
+            p === join(hdSym, row.name) || p === join(hdSym, 'receipt.json')) return upperBase(p);
+        return origNative.call(this, p);
+      },
+      configurable: true,
+    });
+    const idStamp = verifyArchive(trePath, row);
+    writeFileSync(receipt, JSON.stringify({ version: 1, root: hdRoot, tier: 'starter', id: selection('starter', cat).id, stamps: [idStamp] }));
+    const lib = openLibrary(receipt, cat);
+    assert.equal(lib.check(), undefined);
+    assert.deepEqual(lib.read('texture/panel.dds').bytes, Buffer.from('pixels'));
+    assert.throws(() => verifyArchive(join(hdSym, row.name), row), /HD library changed or incomplete/);
+    assert.throws(() => openLibrary(join(hdSym, 'receipt.json'), cat), /HD library changed or incomplete/);
+  } finally {
+    Object.defineProperty(realpathSync, 'native', { value: origNative, configurable: true });
+    Object.defineProperty(process, 'platform', origPlatform);
+  }
 });

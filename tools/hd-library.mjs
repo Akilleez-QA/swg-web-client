@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { release } from '../lib/hd-release.js';
-import { libraryFile, openLibrary, riverbank, selection, stamp, verifyArchive } from '../lib/hd-library.js';
+import { libraryFile, openLibrary, riverbank, sameRealPath, selection, stamp, verifyArchive } from '../lib/hd-library.js';
 import { parseUniqueJson } from '../lib/native-artwork.js';
 
 const repository = 'https://github.com/Akilleez-QA/swg-web-client/releases/download/';
@@ -322,7 +322,7 @@ function assertRealParent(file, errorMessage, optional = false) {
       }
       throw Error(errorMessage);
     }
-    if (realDir !== dir) throw Error(errorMessage);
+    if (!sameRealPath(dir, realDir)) throw Error(errorMessage);
     let entry;
     try { entry = lstatSync(dir, { throwIfNoEntry: false }); }
     catch { throw Error(errorMessage); }
@@ -548,7 +548,7 @@ async function menu() {
       }
       const choice = (await prompt.question('Download (Enter) or use existing files offline (U)  ')).trim().toLowerCase();
       if (selected && choice==='a') {
-        if (!(await stat(selected.root))?.isDirectory() || await realpath(selected.root)!==selected.root)
+        if (!(await stat(selected.root))?.isDirectory() || !sameRealPath(selected.root, await realpath(selected.root)))
           throw Error('Library folder moved or disconnected. Choose a download folder instead.');
         args.push('--to',selected.root);
       } else {

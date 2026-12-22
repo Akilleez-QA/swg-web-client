@@ -6,7 +6,7 @@ import {
   realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { stageArtwork } from '../lib/native-artwork-store.js';
@@ -87,7 +87,7 @@ const copyFile = (...a) => globalThis.${hookVar}?.copyFile ? globalThis.${hookVa
 const open = (...a) => globalThis.${hookVar}?.open ? globalThis.${hookVar}.open(_open, ...a) : _open(...a);
 const unlink = (...a) => globalThis.${hookVar}?.unlink ? globalThis.${hookVar}.unlink(_unlink, ...a) : _unlink(...a);`,
     );
-  src += '\nexport { acquire, activate, secure };\n';
+  src += '\nexport { acquire, activate, assertRealParent, secure };\n';
   writeFileSync(out, src);
   return import(pathToFileURL(out).href + `?t=${Date.now()}`);
 }
@@ -357,4 +357,33 @@ test('W10 hd-library: secure rejects bare #, activate re-runs assertRealParent, 
   assert.equal(unlinkedSym, false);
   assert.equal(lstatSync(symDest).isSymbolicLink(), true);
   assert.equal(readFileSync(victim, 'utf8'), 'keep');
+});
+
+test('W10 hd-library: assertRealParent and menu realpath guard accept win32 NTFS case diffs and reject symlinks', async t => {
+  const mod = await loadHdInternals(t, '__w10HdWinHook');
+  const work = makeTemp(t, 'w10-hd-win-');
+  const realDir = join(work, 'realDir');
+  const symDir = join(work, 'symDir');
+  mkdirSync(realDir);
+  symlinkSync(realDir, symDir, 'dir');
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const origNative = realpathSync.native;
+  const upperBase = p => join(dirname(p), basename(p).toUpperCase());
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  Object.defineProperty(realpathSync, 'native', {
+    value(p) { return p === realDir || p === symDir ? upperBase(p) : origNative.call(this, p); },
+    configurable: true,
+  });
+  try {
+    assert.equal(mod.assertRealParent(join(realDir, 'settings.json'), 'Unexpected file at HD settings path.'), true);
+    assert.throws(
+      () => mod.assertRealParent(join(symDir, 'settings.json'), 'Unexpected file at HD settings path.'),
+      /Unexpected file at HD settings path/,
+    );
+  } finally {
+    Object.defineProperty(realpathSync, 'native', { value: origNative, configurable: true });
+    Object.defineProperty(process, 'platform', origPlatform);
+  }
+  assert.match(readFileSync(TOOL('hd-library.mjs'), 'utf8'), /!sameRealPath\(selected\.root, await realpath\(selected\.root\)\)/);
 });

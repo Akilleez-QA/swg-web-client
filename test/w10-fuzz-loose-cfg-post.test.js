@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import {
   DEFAULT_MAX_PATH_DEPTH,
@@ -988,5 +988,52 @@ test('W10 fuzz cfg-includes: Mulberry32 include-graph fuzz with hardlinks & post
     for (const f of result.files) {
       assert.match(f.sha256, /^[0-9a-f]{64}$/);
     }
+  }
+});
+
+test('W10 fuzz cfg-includes: win32 pre-read sameRealPath admits NTFS case diff, rejects symlinks, and post-read realpath_drift_case still rejects', (t) => {
+  const root = makeTempDir(t, 'w10-cfginc-win32-');
+  const seedPath = writeRel(root, 'seed.cfg', '.include "child.inc"\n');
+  const childPath = writeRel(root, 'child.inc', 'ok=1\n');
+  const realSub = join(root, 'realsub');
+  mkdirSync(realSub);
+  writeRel(root, 'realsub/nested.inc', 'x=1\n');
+  const symSub = join(root, 'symsub');
+  symlinkSync(realSub, symSub, 'dir');
+  writeRel(root, 'symseed.cfg', '.include "symsub/nested.inc"\n');
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const upperBase = p => join(dirname(p), basename(p).toUpperCase());
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    // Consistent NTFS case difference pre- and post-read succeeds on real files.
+    Object.defineProperty(realpathSync, 'native', {
+      value(p, opts) {
+        if (p === seedPath || p === childPath) return upperBase(p);
+        return ORIG_REALPATH_NATIVE.call(this, p, opts);
+      },
+      configurable: true,
+      writable: true,
+    });
+    const ok = discoverCfgIncludes(root, { seeds: ['seed.cfg'] });
+    assert.deepEqual(ok.files.map(f => f.relPath), ['seed.cfg', 'child.inc']);
+    assert.equal(ok.rejected.length, 0);
+
+    // Symlinked intermediate dir is still rejected.
+    const symRes = discoverCfgIncludes(root, { seeds: ['symseed.cfg'] });
+    assert.deepEqual(symRes.rejected.map(r => [r.relPath, r.reason]), [['symsub/nested.inc', 'symlink']]);
+    Object.defineProperty(realpathSync, 'native', ORIG_REALPATH_NATIVE_DESC);
+
+    // Post-read realpath_drift_case MUST still fail closed with 'changed' even on win32.
+    const spec = buildFaultSpec('realpath_drift_case', ORIG_LSTAT_SYNC(childPath, { bigint: true }), childPath, root);
+    const { result } = withPostReadHooks(
+      { targetPaths: childPath, ...spec },
+      () => discoverCfgIncludes(root, { seeds: ['seed.cfg'] }),
+    );
+    assert.deepEqual(result.files.map(f => f.relPath), ['seed.cfg']);
+    assert.deepEqual(result.rejected.map(r => [r.relPath, r.reason]), [['child.inc', 'changed']]);
+  } finally {
+    Object.defineProperty(realpathSync, 'native', ORIG_REALPATH_NATIVE_DESC);
+    Object.defineProperty(process, 'platform', origPlatform);
   }
 });

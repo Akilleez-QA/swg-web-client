@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { gateway } from '../server.js';
 import {
+  buildCatalog,
   createNativeApp,
   hasDuplicateHeader,
   hasDuplicateHost,
+  readConfinedFile,
 } from '../lib/native-app.js';
 import { nativeCoverage } from '../lib/native-coverage.js';
 
@@ -570,4 +573,73 @@ test('Commit 11a: selection() throws map to 409, missing req.socket does not thr
     () => appEntityTag(fakeHandle, '1:43:19:1:1', data.length),
     /changed while hashing/,
   );
+});
+
+test('W10/7: sameRealPath accepts win32 NTFS case diffs in loadPins, loadLoosePins, bindLoose, buildCatalog, readConfinedFile and rejects symlinks', async t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'swg-w10-win-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const f = makeFixture(t, { withPins: true });
+  const appDir = join(root, 'app');
+  const gameDir = join(root, 'game');
+  mkdirSync(appDir);
+  mkdirSync(gameDir);
+  writeFileSync(join(appDir, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
+  writeFileSync(join(appDir, 'SwgClient.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+  writeFileSync(join(appDir, 'indices.json'), JSON.stringify(f.pins));
+  const lightBuf = Buffer.alloc(24, 0x42);
+  writeFileSync(join(appDir, 'loose.json'), JSON.stringify([{ name: 'defaultLights.iff', bytes: 24, sha256: sha(lightBuf) }]));
+  writeFileSync(join(gameDir, 'sku0_client.toc'), f.toc);
+  writeFileSync(join(gameDir, 'original.tre'), Buffer.alloc(76));
+  writeFileSync(join(gameDir, 'defaultLights.iff'), lightBuf);
+  writeFileSync(join(gameDir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n');
+  const symDir = join(gameDir, 'symSub');
+  const realSub = join(gameDir, 'realSub');
+  mkdirSync(realSub);
+  writeFileSync(join(realSub, 'sub.cfg'), 'ok=1\n');
+  symlinkSync(realSub, symDir, 'dir');
+
+  const require = createRequire(import.meta.url);
+  const cjsFsp = require('node:fs/promises');
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const origNative = realpathSync.native;
+  const origFspRealpath = cjsFsp.realpath;
+  const upperBase = p => join(dirname(p), basename(p).toUpperCase());
+  const caseTargets = new Set([
+    join(appDir, 'indices.json'),
+    join(appDir, 'loose.json'),
+    join(gameDir, 'sku0_client.toc'),
+    join(gameDir, 'original.tre'),
+    join(gameDir, 'defaultLights.iff'),
+  ]);
+
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  Object.defineProperty(realpathSync, 'native', {
+    value(p) { return caseTargets.has(p) ? upperBase(p) : origNative.call(this, p); },
+    configurable: true,
+  });
+  cjsFsp.realpath = async p => (p === join(gameDir, 'client.cfg') || p === join(symDir, 'sub.cfg') ? upperBase(p) : origFspRealpath(p));
+  syncBuiltinESMExports();
+  try {
+    const route = createNativeApp({ appDir, game: { status: async () => ({ ready: true, folder: gameDir, edition: 'hd' }) } });
+    t.after(() => route?.close?.());
+    const m = makeMockReqRes({ url: '/native/archive/manifest', headers: { 'x-swg-archive': 'range-v1' } });
+    assert.equal(await route(m.req, m.res), true);
+    assert.equal(m.status, 200);
+    const manifest = JSON.parse(m.body.toString('utf8'));
+    assert.deepEqual(manifest.loose.map(x => x.name), ['defaultLights.iff']);
+
+    const cfgBytes = await readConfinedFile(gameDir, 'client.cfg');
+    assert.match(cfgBytes.toString('utf8'), /sku0_client\.toc/);
+    // Symlinked subdir with case-only realpath MUST fail closed even on win32.
+    await assert.rejects(() => readConfinedFile(gameDir, 'symSub/sub.cfg'), /static asset resolves outside allowed root/);
+  } finally {
+    cjsFsp.realpath = origFspRealpath;
+    syncBuiltinESMExports();
+    Object.defineProperty(process, 'platform', origPlatform);
+    // On POSIX, case-only realpath mismatch in buildCatalog must still fail closed.
+    if (process.platform !== 'win32') {
+      assert.throws(() => buildCatalog(gameDir, 'historical', f.pins), /unavailable or changed/);
+    }
+    Object.defineProperty(realpathSync, 'native', { value: origNative, configurable: true });
+  }
 });
