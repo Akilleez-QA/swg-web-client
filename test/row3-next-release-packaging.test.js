@@ -17,6 +17,10 @@ test('Row 3: host/PackageClient.ps1 supports optional -NativeAppDir and bundles 
   assert.match(src, /Assert-NotReparsePoint \$NativeAppDir 'NativeAppDir'/);
   assert.match(src, /'SwgClient\.mjs','SwgClient\.wasm'/);
   assert.match(src, /'indices\.json','loose\.json'/);
+  assert.match(src, /'THIRD-PARTY-NOTICES\.txt'/);
+  assert.match(src, /'COPYING\.LGPLv2\.1'/);
+  assert.ok(existsSync('THIRD-PARTY-NOTICES.txt'), 'THIRD-PARTY-NOTICES.txt must exist');
+  assert.ok(existsSync('COPYING.LGPLv2.1'), 'COPYING.LGPLv2.1 must exist');
   assert.match(src, /native-app\//);
   // Keep OWN route names out of native-app companions (mirrors lib/native-app.js scanApp).
   assert.match(src, /native-\*\.mjs|native-\.\*\\\.mjs|\^native-/);
@@ -31,8 +35,23 @@ test('Row 3: docs/NEXT-RELEASE-DRAFT.md exists and is hygiene-clean', () => {
   assert.match(text, /-NativeAppDir/);
   assert.match(text, /SHA256SUMS\.txt/);
   assert.match(text, /akilleez-hd-web-preview\.2/);
+  assert.match(text, /THIRD-PARTY-NOTICES\.txt/);
+  assert.match(text, /COPYING\.LGPLv2\.1/);
+  assert.doesNotMatch(text, /\bf91cebd4\b/);
+  assert.match(text, /\b81e3e77d\b/);
+  assert.match(text, /^- \[ \][^\n]*Start Web Client Direct\.cmd/m);
   // Hygiene checks: zero host paths, emails, or token prefixes.
   assert.doesNotMatch(text, /\/home\/|\/mnt\/|\/Users\/|\/tmp\//);
   assert.doesNotMatch(text, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   assert.doesNotMatch(text, /ghp_|github_pat_|sk-|AKIA/);
+});
+
+test('Row 3: repo root ships full verbatim FFmpeg COPYING.LGPLv2.1 and stays hygiene-clean', () => {
+  assert.ok(existsSync('COPYING.LGPLv2.1'), 'COPYING.LGPLv2.1 must exist at repo root');
+  const license = readFileSync('COPYING.LGPLv2.1', 'utf8');
+  assert.ok(Buffer.byteLength(license, 'utf8') > 20000, 'COPYING.LGPLv2.1 must contain full license text');
+  assert.match(license, /GNU LESSER GENERAL PUBLIC LICENSE/);
+  assert.match(license, /Version 2\.1, February 1999/);
+  assert.doesNotMatch(license, /\/home\/|\/mnt\/|\/Users\/|\/tmp\//);
+  assert.doesNotMatch(license, /ghp_|github_pat_|sk-|AKIA/);
 });

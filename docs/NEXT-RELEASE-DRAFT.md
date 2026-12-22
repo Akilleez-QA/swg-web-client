@@ -22,7 +22,7 @@ If shipping the native `/native/` client in this archive (omit `-NativeAppDir` f
 - [ ] Build/verify `SwgClient.mjs` and `SwgClient.wasm` (plus any Emscripten companion `.mjs`/`.js`/`.wasm` files) from the intended frozen WASM64 tree.
 - [ ] Generate and review `indices.json` (and optional `loose.json` for HD) with `npm run pins`.
 - [ ] Confirm no proprietary assets, `.tre`/`.toc` files, or `native-archive-id.key` are inside the staging `-NativeAppDir`.
-- [x] `WebClient.ps1` auto-detects confined `native-app\SwgClient.mjs` and `Start Web Client Direct.cmd` launches Node directly without PowerShell scripts (`f91cebd4`, `host/Portable.txt`); confirm behavior on extracted Windows archive.
+- [ ] `WebClient.ps1` auto-detects confined `native-app\SwgClient.mjs` (`81e3e77d`, `host/Portable.txt`) and `Start Web Client Direct.cmd` launches Node directly without PowerShell scripts (`07469e0f`). **Open:** `Start Web Client Direct.cmd` has not yet been run on real Windows — verify on an extracted Windows archive before release sign-off.
 
 ## 3. Build Windows x64 Archive (No Server Preset)
 
@@ -39,7 +39,7 @@ On Windows x64 with Node.js 24+ on `PATH` (or Wine x64 environment matching `aki
 - [ ] Do **not** pass `-Address` / `-LoginPort` for a public release archive.
 - [ ] Verify ZIP contents under `SWG Web Client/`:
   - `runtime/node.exe`, `runtime/LICENSE`, `START HERE.txt`
-  - All root `.js`, `.cmd` (including `Start Web Client Direct.cmd`), `.ps1`, `package.json`, `README.md`, `THIRD-PARTY-NOTICES.txt`
+  - All root `.js`, `.cmd` (including `Start Web Client Direct.cmd`), `.ps1`, `package.json`, `README.md`, `THIRD-PARTY-NOTICES.txt`, `COPYING.LGPLv2.1`
   - `node_modules/three/{LICENSE,build/three.core.js,build/three.module.js}`
   - `lib/*.js`, `lib/parity/*.js`, `lib/terrain/*.js`, `public/*`, `public/native/*` (all 14 `.mjs` + `index.html` + `native.css`)
   - `tools/hd-library.mjs`, `tools/seal-rock-trees.mjs`, `tools/generate-native-pins.mjs`, `tools/check-native-presentation.mjs`
@@ -58,6 +58,7 @@ $h = (Get-FileHash -Algorithm SHA256 .\SWG-Web-Client-Windows-x64.zip).Hash.ToLo
 - [ ] Extract to a fresh writable folder with no prior settings.
 - [ ] Run `Preview Offline.cmd` -> verify local loopback link opens, game folder selection works, Historical Preservation and Akilleez HD Remaster (Starter/Core/Full as available) load.
 - [ ] Run `Start Web Client.cmd` -> verify clean start/stop via `Stop Web Client.cmd` and no `node.exe` left running.
+- [ ] Run `Start Web Client Direct.cmd` on real Windows (not yet tried on real Windows) -> verify direct Node launch without PowerShell scripts and clean browser launch.
 - [ ] If `native-app/` is bundled: launch with `--native-app native-app`, verify `http://127.0.0.1:<port>/native/` serves `index.html`, `native-boot.mjs`, `native.css`, `SwgClient.mjs`, `SwgClient.wasm`, and `config.json`.
 - [ ] Record exact test environment in release notes (physical Windows vs. Wine, browser version, live server tested or unverified).
 

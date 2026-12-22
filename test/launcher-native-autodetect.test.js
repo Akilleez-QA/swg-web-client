@@ -32,6 +32,7 @@ test('Start Web Client Direct.cmd launches Node directly without PowerShell or p
   const pkg = readFileSync('host/PackageClient.ps1', 'utf8');
   assert.match(pkg, /'Start Web Client Direct\.cmd'/);
   assert.match(pkg, /'THIRD-PARTY-NOTICES\.txt'/);
+  assert.match(pkg, /'COPYING\.LGPLv2\.1'/);
   assert.doesNotMatch(cmd, /powershell\.exe/i);
   assert.doesNotMatch(cmd, /ExecutionPolicy|Bypass|Unrestricted/i);
   assert.doesNotMatch(cmd, /\bgoto\b/i);
@@ -53,6 +54,7 @@ test('THIRD-PARTY-NOTICES.txt covers required components and stays hygiene-clean
   for (const name of ['FFmpeg', 'libxml2', 'PCRE', 'STLport', 'Emscripten', 'zlib', 'Three.js']) {
     assert.match(notices, new RegExp(name, 'i'), `missing notice for ${name}`);
   }
+  assert.match(notices, /COPYING\.LGPLv2\.1/);
   assert.doesNotMatch(notices, /\/home\/|\/mnt\/|\/Users\/|\/tmp\//);
   assert.doesNotMatch(notices, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   assert.doesNotMatch(notices, /ghp_|github_pat_|sk-|AKIA/);
