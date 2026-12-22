@@ -177,6 +177,7 @@ read from `SWG_NATIVE_APP` if present, else repo root on `ENOENT`), `/native/cfg
 - **Namespace derivation:** `lib/native-app.js` derives an opaque per-edition namespace as
   `swg-v1-<edition>-<sha256(realpath(folder))[0..12]>`. Local filesystem paths never leave the
   gateway, and `historical` and `hd` installs (or separate game folders) stay isolated.
+  `source` shares the `hd` name, so settings stay when HD packs are added or removed.
 - **`SWGUSERFS` at `/swg`:** When `Module.SWGUSERFS.attach` and `profileNamespace` are present,
   `attachUserProfile()` in `public/native/boot.mjs` attaches `SWGUSERFS`
   (`native/platform/wasm/userfs/library_swg_userfs.js`) at `/swg` with `namespace: profileNamespace`

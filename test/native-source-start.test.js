@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { gateway } from '../server.js';
 import { SERVER_TABLE } from '../lib/player-archives.js';
 import { GameFiles, listFolders } from '../lib/game-files.js';
-import { checkLaunch, launchText } from '../public/native/boot.mjs';
+import { attachUserProfile, checkLaunch, launchText } from '../public/native/boot.mjs';
 
 const { blockedServerText, fatalLine, stopReason, watchBlockedServer } = launchText;
 
@@ -65,7 +65,7 @@ async function start(t, files = usual(), { edition = 'historical', savedEdition,
     const text = await r.text(), notes = r.headers.get('X-SWG-Game-Files');
     return { status: r.status, body: /json/.test(r.headers.get('content-type')) ? JSON.parse(text) : text, notes: notes && JSON.parse(decodeURIComponent(notes)) };
   };
-  return Object.assign(get, { folder, origin, launch: async () => {
+  return Object.assign(get, { folder, origin, state, launch: async () => {
     const { body: config } = await get('/native/config.json');
     checkLaunch(config);
     return { config, ...await get('/native/archive/manifest') };
@@ -163,6 +163,21 @@ test('HD packs from the library folder go with any server\'s archives', async t 
   assert.equal(body.maxSearchPriority, 99);
 });
 
+test('the player\'s settings stay when HD packs are added', async t => {
+  const HD = 'akilleez_hd_core_tex_01.tre';
+  const get = await start(t, usual(), { packs: { [HD]: tre(['texture/a.dds']) } });
+  const { config: plain } = await get.launch();
+  get.state.edition = 'hd';
+  const { config: hd } = await get.launch();
+  assert.deepEqual([plain.edition, hd.edition], ['source', 'hd']);
+  assert.equal(hd.profileNamespace, plain.profileNamespace);
+  for (const config of [plain, hd]) {
+    let options;
+    await attachUserProfile({ SWGUSERFS: { attach: async o => { options = o; } } }, config, {});
+    for (const name of ['nextgen.cfg', 'options.cfg', 'user.cfg']) assert.ok(!options.ignoredRootNames.includes(name), config.edition + ' ' + name);
+  }
+});
+
 test('changed settings files make a new archive list', async t => {
   const get = await start(t);
   await get.launch();
@@ -257,7 +272,7 @@ test('a saved Historical choice does not reach the client, and the page is told'
 });
 
 test('source launches are checked as strictly as the others', () => {
-  const base = { ready: true, bootId: '1'.repeat(32), edition: 'source', profileNamespace: 'swg-v1-source-123456789abc',
+  const base = { ready: true, bootId: '1'.repeat(32), edition: 'source', profileNamespace: 'swg-v1-hd-123456789abc',
     cfgs: ['client.cfg'], args: ['--'], entry: 'client.mjs', present: 'canvas' };
   checkLaunch(base);
   for (const change of [{ profileNamespace: 'swg-v1-historical-123456789abc' }, { cfgs: ['historical.cfg'] }, { cfgs: ['hd_packs.cfg'] }, { cfgs: ['../a.cfg'] },

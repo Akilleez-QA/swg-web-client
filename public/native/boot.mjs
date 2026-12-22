@@ -62,7 +62,6 @@ const PROFILE_NS_HD_RE = /^swg-v1-hd-[0-9a-f]{12}$/;
 const PROFILE_NS_HISTORICAL_RE = /^swg-v1-historical-[0-9a-f]{12}$/;
 const PLAYER_CFG_RE = /^[a-z0-9_][a-z0-9_.-]{0,60}\.(cfg|inc)$/;
 const PAGE_CFGS = new Set(['historical.cfg', 'hd_packs.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'start_page_sign_in.cfg']);
-const PROFILE_NS_SOURCE_RE = /^swg-v1-source-[0-9a-f]{12}$/;
 
 // Same checks as the archive adapter's install.mjs: one sealed, immutable table
 // per module. Returns the mount summary sorted by priority.
@@ -311,9 +310,10 @@ export async function attachUserProfile(Module, config, inputs, { screenshots, s
       const { mapStockRestore } = await (stockPromise ?? loadStockModule());
       options.mapRestoredFile = mapStockRestore;
     }
+    // nextgen.cfg holds the player's graphics options.
     if (config.edition === 'source')
       options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG, DISPLAY_CFG, ACCOUNT_CFG,
-        ...['custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'].filter(name => !config.cfgs?.includes(name))];
+        ...['custom.cfg', 'remaster_gfx.cfg'].filter(name => !config.cfgs?.includes(name))];
     if (config.edition === 'hd') {
       options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG, DISPLAY_CFG, ACCOUNT_CFG];
       // Both @files are in the HD command line even when removed from the
@@ -526,7 +526,7 @@ export function checkLaunch(config) {
   };
   if (!config?.ready || typeof config.bootId !== 'string' || !HEX32_RE.test(config.bootId) ||
       (!hd && edition !== 'historical' && edition !== 'source') || typeof profileNamespace !== 'string' ||
-      !(hd ? PROFILE_NS_HD_RE : edition === 'source' ? PROFILE_NS_SOURCE_RE : PROFILE_NS_HISTORICAL_RE).test(profileNamespace) ||
+      !(edition === 'historical' ? PROFILE_NS_HISTORICAL_RE : PROFILE_NS_HD_RE).test(profileNamespace) ||
       (entry !== undefined && (typeof entry !== 'string' || !SAFE_ENTRY.test(entry) || entry.includes('..'))) ||
       (present !== undefined && !SAFE_PRESENT.has(present)) ||
       !validUdpUrl(udp) ||
