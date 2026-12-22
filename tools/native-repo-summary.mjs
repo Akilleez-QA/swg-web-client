@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPOSITORY_NAME = 'Akilleez-QA/swg-web-client';
@@ -127,14 +127,50 @@ export function parseArgs(argv) {
 }
 
 function listFilesBySuffix(rootDir, relDir, suffix) {
-  const absDir = join(rootDir, relDir);
-  if (!isDirectory(absDir)) {
+  const realRoot = tryRealpath(rootDir);
+  if (realRoot === null) {
     return { present: false, count: 0, files: [] };
   }
-  const files = readdirSync(absDir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(suffix))
-    .map((entry) => entry.name)
-    .sort(compareAscii);
+  const parts = relDir.split('/').filter(Boolean);
+  let absDir = rootDir;
+  for (const part of parts) {
+    absDir = join(absDir, part);
+    let st;
+    try {
+      st = lstatSync(absDir);
+    } catch {
+      return { present: false, count: 0, files: [] };
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return { present: false, count: 0, files: [] };
+    }
+  }
+  const realDir = tryRealpath(absDir);
+  if (realDir === null || escapesBase(realRoot, realDir)) {
+    return { present: false, count: 0, files: [] };
+  }
+  let entries;
+  try {
+    entries = readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return { present: false, count: 0, files: [] };
+  }
+  const files = [];
+  for (const entry of entries) {
+    if (!entry.name.endsWith(suffix)) continue;
+    const entryPath = join(absDir, entry.name);
+    let st;
+    try {
+      st = lstatSync(entryPath);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink() || !st.isFile()) continue;
+    const realEntry = tryRealpath(entryPath);
+    if (realEntry === null || escapesBase(realRoot, realEntry)) continue;
+    files.push(entry.name);
+  }
+  files.sort(compareAscii);
   return { present: true, count: files.length, files };
 }
 
@@ -429,6 +465,7 @@ export function scanDocs(rootDir) {
       const line = lines[i];
       for (const rawTarget of extractInlineLinks(line)) {
         const target = parseLinkTarget(rawTarget);
+        const safeTarget = redactSecrets(target);
         if (IGNORED_SCHEME_RE.test(target) || target.startsWith('#')) {
           continue;
         }
@@ -437,7 +474,7 @@ export function scanDocs(rootDir) {
           brokenLinks.push({
             file: `docs/${name}`,
             line: i + 1,
-            target,
+            target: safeTarget,
             reason: 'empty-target',
           });
           continue;
@@ -447,7 +484,7 @@ export function scanDocs(rootDir) {
           brokenLinks.push({
             file: `docs/${name}`,
             line: i + 1,
-            target,
+            target: safeTarget,
             reason: 'empty-target',
           });
           continue;
@@ -459,7 +496,7 @@ export function scanDocs(rootDir) {
           brokenLinks.push({
             file: `docs/${name}`,
             line: i + 1,
-            target,
+            target: safeTarget,
             reason: 'invalid-uri-encoding',
           });
           continue;
@@ -469,7 +506,7 @@ export function scanDocs(rootDir) {
           brokenLinks.push({
             file: `docs/${name}`,
             line: i + 1,
-            target,
+            target: safeTarget,
             reason: 'escapes-repo-root',
           });
           continue;
@@ -478,7 +515,7 @@ export function scanDocs(rootDir) {
           brokenLinks.push({
             file: `docs/${name}`,
             line: i + 1,
-            target,
+            target: safeTarget,
             reason: 'missing-target',
           });
           continue;
@@ -490,7 +527,7 @@ export function scanDocs(rootDir) {
           brokenLinks.push({
             file: `docs/${name}`,
             line: i + 1,
-            target,
+            target: safeTarget,
             reason: 'missing-target',
           });
           continue;
@@ -499,7 +536,7 @@ export function scanDocs(rootDir) {
           brokenLinks.push({
             file: `docs/${name}`,
             line: i + 1,
-            target,
+            target: safeTarget,
             reason: 'escapes-repo-root',
           });
         }
@@ -565,6 +602,18 @@ function isCommentOnlyDiff(platBuf, replBuf) {
 export function scanMirrorPairs(rootDir) {
   const platDir = join(rootDir, 'native/platform');
   const replDir = join(rootDir, 'native/replacement');
+  const rootSymlinks = [];
+  for (const [abs, rel] of [
+    [join(rootDir, 'native'), 'native'],
+    [platDir, 'native/platform'],
+    [replDir, 'native/replacement'],
+  ]) {
+    try {
+      if (lstatSync(abs).isSymbolicLink()) rootSymlinks.push(rel);
+    } catch {
+      // Missing root directories are handled below.
+    }
+  }
   const platformPresent = isDirectory(platDir);
   const replacementPresent = isDirectory(replDir);
   const emptyMirror = {
@@ -584,28 +633,16 @@ export function scanMirrorPairs(rootDir) {
     symlinks: [],
   };
 
-  if (!platformPresent || !replacementPresent) {
-    return emptyMirror;
-  }
-
-  const rootSymlinks = [];
-  for (const [abs, rel] of [
-    [join(rootDir, 'native'), 'native'],
-    [platDir, 'native/platform'],
-    [replDir, 'native/replacement'],
-  ]) {
-    try {
-      if (lstatSync(abs).isSymbolicLink()) rootSymlinks.push(rel);
-    } catch {
-      // Missing root directories are handled below.
-    }
-  }
   if (rootSymlinks.length > 0) {
     return {
       ...emptyMirror,
       symlinkCount: rootSymlinks.length,
       symlinks: rootSymlinks,
     };
+  }
+
+  if (!platformPresent || !replacementPresent) {
+    return emptyMirror;
   }
 
   const realRoot = tryRealpath(rootDir);
@@ -659,8 +696,32 @@ export function scanMirrorPairs(rootDir) {
   let commentOnlyCount = 0;
 
   for (const item of candidates) {
-    const platBuf = readRegularBuffer(join(rootDir, item.platform));
-    const replBuf = readRegularBuffer(join(rootDir, item.replacement));
+    let platBuf;
+    let replBuf;
+    try {
+      platBuf = readRegularBuffer(join(rootDir, item.platform));
+      replBuf = readRegularBuffer(join(rootDir, item.replacement));
+    } catch {
+      drifted.push({
+        normalized: item.normalized,
+        platform: item.platform,
+        replacement: item.replacement,
+        platformSha256: null,
+        replacementSha256: null,
+        reason: 'unreadable-or-too-large',
+      });
+      pairs.push({
+        normalized: item.normalized,
+        platform: item.platform,
+        replacement: item.replacement,
+        status: 'unreadable',
+        platformBytes: 0,
+        replacementBytes: 0,
+        platformSha256: null,
+        replacementSha256: null,
+      });
+      continue;
+    }
     const platSha = sha256Hex(platBuf);
     const replSha = sha256Hex(replBuf);
     let status;
@@ -723,7 +784,7 @@ export function stripComments(source) {
     if (ch === '/' && next === '/') {
       out += '  ';
       i += 2;
-      while (i < len && source[i] !== '\n') {
+      while (i < len && source[i] !== '\n' && source[i] !== '\r' && source[i] !== '\u2028' && source[i] !== '\u2029') {
         out += ' ';
         i += 1;
       }
@@ -733,7 +794,8 @@ export function stripComments(source) {
       out += '  ';
       i += 2;
       while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
-        out += source[i] === '\n' ? '\n' : ' ';
+        const sc = source[i];
+        out += (sc === '\n' || sc === '\r' || sc === '\u2028' || sc === '\u2029') ? sc : ' ';
         i += 1;
       }
       if (i < len) {
@@ -792,26 +854,47 @@ export function parseOwnRoutes(sourceText) {
 }
 
 export function scanOwnRoutes(rootDir) {
-  const fileAbs = join(rootDir, 'lib/native-app.js');
-  if (!existsSync(fileAbs)) {
-    return {
-      present: false,
-      count: 0,
-      routes: [],
-      missingTargets: [],
-    };
+  const emptyOwn = {
+    present: false,
+    count: 0,
+    routes: [],
+    missingTargets: [],
+  };
+  const libDir = join(rootDir, 'lib');
+  const fileAbs = join(libDir, 'native-app.js');
+  try {
+    const libSt = lstatSync(libDir);
+    if (libSt.isSymbolicLink() || !libSt.isDirectory()) {
+      return emptyOwn;
+    }
+    const fileSt = lstatSync(fileAbs);
+    if (fileSt.isSymbolicLink() || !fileSt.isFile()) {
+      return emptyOwn;
+    }
+  } catch {
+    return emptyOwn;
   }
   const realRoot = tryRealpath(rootDir);
+  const realLibDir = tryRealpath(libDir);
   const realFileAbs = tryRealpath(fileAbs);
-  if (realRoot === null || realFileAbs === null || escapesBase(realRoot, realFileAbs)) {
+  if (
+    realRoot === null ||
+    realLibDir === null ||
+    realFileAbs === null ||
+    escapesBase(realRoot, realLibDir) ||
+    escapesBase(realRoot, realFileAbs)
+  ) {
+    return emptyOwn;
+  }
+  let text;
+  try {
+    text = UTF8_FATAL.decode(readRegularBuffer(fileAbs));
+  } catch {
     return {
-      present: false,
-      count: 0,
-      routes: [],
-      missingTargets: [],
+      ...emptyOwn,
+      error: 'unreadable-or-invalid-utf8',
     };
   }
-  const text = UTF8_FATAL.decode(readRegularBuffer(fileAbs));
   const parsed = parseOwnRoutes(text);
   const publicDir = resolve(rootDir, 'public');
   let realPublicDir = null;
@@ -969,7 +1052,7 @@ export function formatMarkdownSummary(summary) {
   if (summary.docs.brokenLinks.length > 0) {
     lines.push('', '### Broken Doc Links');
     for (const item of summary.docs.brokenLinks) {
-      lines.push(`- \`${item.file}:${item.line}\` \`${item.target}\` (${item.reason})`);
+      lines.push(`- \`${item.file}:${item.line}\` \`${redactSecrets(item.target)}\` (${item.reason})`);
     }
   }
   if (summary.docs.symlinks?.length > 0) {
@@ -1056,6 +1139,13 @@ export function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const isMain = import.meta.main ?? (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   process.exitCode = main();
 }

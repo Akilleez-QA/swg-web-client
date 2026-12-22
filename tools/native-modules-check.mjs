@@ -140,6 +140,24 @@ function readRegularBuffer(filePath, maxBytes = MAX_FILE_BYTES) {
   }
 }
 
+function sanitizeStats(value, seen = new WeakSet()) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') return redactSecrets(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value !== 'object') return redactSecrets(safeText(value));
+  if (seen.has(value)) return '[Circular]';
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.map(item => sanitizeStats(item, seen));
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    out[redactSecrets(k)] = sanitizeStats(v, seen);
+  }
+  return out;
+}
+
 function safeFormatIssue(value) {
   if (typeof value === 'string') return value;
   if (value?.message !== undefined) return safeText(value.message);
@@ -240,7 +258,7 @@ export function stripComments(source) {
 }
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
-  'return', 'throw', 'case', 'in', 'of', 'typeof', 'void', 'delete',
+  'return', 'throw', 'case', 'in', 'typeof', 'void', 'delete',
   'new', 'yield', 'await', 'else', 'do', 'export', 'default', 'instanceof',
 ]);
 
@@ -253,12 +271,14 @@ function stripSource(source) {
   const codeOnly = [];
   const PAREN_REGEX_FLAG = 1;
   const PAREN_BLOCK_FLAG = 2;
-  const BLOCK_PRECEDING_KEYWORDS = new Set(['else', 'do', 'try', 'finally', 'catch']);
+  const PAREN_FOR_FLAG = 4;
+  const BLOCK_PRECEDING_KEYWORDS = new Set(['else', 'do', 'try', 'finally', 'catch', 'static']);
   let lastSig = '';
   let lastWord = '';
   let inWord = false;
   let afterDot = false;
   let wordIsProperty = false;
+  let forPending = false;
   let adjOp = '';
   let adjEq = false;
   let isArrow = false;
@@ -281,10 +301,16 @@ function stripSource(source) {
     const isProp = wordIsProperty;
     labelCandidate = false;
     if (isProp) {
+      forPending = false;
       stmtStart = false;
       stmtPrefix = false;
       lastWasLabelColon = false;
       return;
+    }
+    if (w === 'for') {
+      forPending = true;
+    } else if (w !== 'await') {
+      forPending = false;
     }
     if (inFuncDecl || inClassHeader) {
       return;
@@ -322,7 +348,11 @@ function stripSource(source) {
   const recordCode = (str, trackDelimiters = true) => {
     for (let k = 0; k < str.length; k += 1) {
       const c = str[k];
-      if (c === ' ' || c === '\t' || c === '\r' || c === '\n' || c === '\u2028' || c === '\u2029') {
+      if (
+        c === ' ' || c === '\t' || c === '\f' || c === '\v' ||
+        c === '\u00A0' || c === '\uFEFF' ||
+        c === '\r' || c === '\n' || c === '\u2028' || c === '\u2029'
+      ) {
         finishWord();
         adjOp = '';
         adjEq = false;
@@ -352,12 +382,15 @@ function stripSource(source) {
               flags = PAREN_BLOCK_FLAG;
               inFuncDecl = false;
             } else if (!wordIsProperty) {
-              if (lastWord === 'if' || lastWord === 'while' || lastWord === 'for' || lastWord === 'with') {
+              if (lastWord === 'if' || lastWord === 'while' || lastWord === 'with') {
                 flags = PAREN_REGEX_FLAG | PAREN_BLOCK_FLAG;
+              } else if (lastWord === 'for' || (lastWord === 'await' && forPending)) {
+                flags = PAREN_REGEX_FLAG | PAREN_BLOCK_FLAG | PAREN_FOR_FLAG;
               } else if (lastWord === 'switch' || lastWord === 'catch') {
                 flags = PAREN_BLOCK_FLAG;
               }
             }
+            forPending = false;
             parenStack.push(flags);
             stmtStart = false;
             stmtPrefix = false;
@@ -378,7 +411,7 @@ function stripSource(source) {
               lastSig === ';' ||
               (lastSig === '{' && braceStack[braceStack.length - 1] === 'block') ||
               (lastSig === '}' && lastBraceWasBlock) ||
-              (lastSig === ')' && (lastParenFlags & PAREN_BLOCK_FLAG) !== 0) ||
+              lastSig === ')' ||
               (!wordIsProperty && BLOCK_PRECEDING_KEYWORDS.has(lastWord))
             );
             braceStack.push(isBlock ? 'block' : 'expr');
@@ -409,7 +442,14 @@ function stripSource(source) {
             stmtStart = false;
             stmtPrefix = false;
           }
+        } else if (c === '{') {
+          braceStack.push('expr');
+          lastBraceWasBlock = false;
+          lastWasLabelColon = false;
+          stmtStart = false;
+          stmtPrefix = false;
         } else if (c === '}') {
+          braceStack.pop();
           lastBraceWasBlock = false;
           lastWasLabelColon = false;
           stmtStart = false;
@@ -440,7 +480,11 @@ function stripSource(source) {
     (lastSig === ')' ? (lastParenFlags & PAREN_REGEX_FLAG) !== 0
       : lastSig === '}' ? lastBraceWasBlock
         : !lastIsIncDec && '([{,;:=!&|?+-*%^~<>'.includes(lastSig)) ||
-    (!wordIsProperty && REGEX_PRECEDING_KEYWORDS.has(lastWord))
+    (!wordIsProperty && (
+      lastWord === 'of'
+        ? parenStack.length > 0 && (parenStack[parenStack.length - 1] & PAREN_FOR_FLAG) !== 0
+        : REGEX_PRECEDING_KEYWORDS.has(lastWord)
+    ))
   );
   const push = (str, isCode, trackDelimiters = true) => {
     withoutComments.push(str);
@@ -672,7 +716,7 @@ const GLOBAL_BRACKET_LIVE_RE = /^globalThis\s*(?:\?\.)?\s*\[\s+\]$/;
 
 const NODE_ONLY_RULES = [
   { rule: 'node-specifier', regex: /\bnode:[a-z][a-z0-9_/-]*/gi, scan: 'withoutComments' },
-  { rule: 'require-call', regex: /(?<![\w$.])require\s*\(/g, scan: 'codeOnly' },
+  { rule: 'require-call', regex: /(?<![\w$.])require\s*(?:\?\.\s*)?\(/g, scan: 'codeOnly' },
   { rule: 'process-env', regex: /(?<![\w$.])process\s*\??\.\s*env\b/g, scan: 'codeOnly' },
   { rule: 'process-cwd', regex: /(?<![\w$.])process\s*\??\.\s*cwd\b/g, scan: 'codeOnly' },
   { rule: 'buffer-global', regex: /(?<![\w$.])Buffer\b/g, scan: 'codeOnly' },
@@ -826,18 +870,34 @@ export async function auditNativeModules(options = {}) {
     }
     throw new Error(escapes ? `${OWN_MAP_REL} escapes repository root` : `${OWN_MAP_REL} must not be a symlink`);
   }
-  if (escapesBase(realRoot, realpathSync(ownMapPath))) {
+  let realOwnMapPath;
+  try {
+    realOwnMapPath = realpathSync(ownMapPath);
+  } catch (err) {
+    throw new Error(`Unreadable ${OWN_MAP_REL}: ${sanitizeErr(err)}`);
+  }
+  if (escapesBase(realRoot, realOwnMapPath)) {
     throw new Error(`${OWN_MAP_REL} escapes repository root`);
   }
 
   assertSafeDir(publicDir, 'public/', `Missing ${NATIVE_DIR_REL}/ directory`);
   const realNativeDir = assertSafeDir(nativeDir, `${NATIVE_DIR_REL}/`, `Missing ${NATIVE_DIR_REL}/ directory`);
 
-  const ownSource = UTF8_FATAL.decode(readRegularBuffer(ownMapPath));
+  let ownSource;
+  try {
+    ownSource = UTF8_FATAL.decode(readRegularBuffer(ownMapPath));
+  } catch (err) {
+    throw new Error(`Unreadable ${OWN_MAP_REL}: ${sanitizeErr(err)}`);
+  }
   const ownMap = parseOwnMap(ownSource);
 
-  const dirEntries = readdirSync(realNativeDir, { withFileTypes: true })
-    .filter(entry => entry.name.endsWith('.mjs') && (entry.isFile() || entry.isSymbolicLink()));
+  let dirEntries;
+  try {
+    dirEntries = readdirSync(realNativeDir, { withFileTypes: true })
+      .filter(entry => entry.name.endsWith('.mjs') && (entry.isFile() || entry.isSymbolicLink()));
+  } catch (err) {
+    throw new Error(`Unreadable ${NATIVE_DIR_REL}/: ${sanitizeErr(err)}`);
+  }
   const entryMap = new Map(dirEntries.map(entry => [entry.name, entry]));
   const files = dirEntries
     .map(entry => entry.name)
@@ -850,7 +910,7 @@ export async function auditNativeModules(options = {}) {
       const base = entry.target.slice('native/'.length);
       if (!fileSet.has(base)) {
         orphanOwnRoutes.push(entry);
-        const msg = `OWN route "${entry.route}" points to missing ${entry.target}`;
+        const msg = redactSecrets(`OWN route "${entry.route}" points to missing ${entry.target}`);
         if (strict) topErrors.push(msg);
         else topWarnings.push(msg);
       }
@@ -964,14 +1024,14 @@ export async function auditNativeModules(options = {}) {
     const sha256 = sha256Hex(raw);
 
     if (!registered) {
-      errors.push(`Unregistered in ${OWN_MAP_REL} OWN map (expected target "${ownTarget}")`);
+      errors.push(redactSecrets(`Unregistered in ${OWN_MAP_REL} OWN map (expected target "${ownTarget}")`));
     } else if (primary.mimeType !== 'text/javascript') {
-      const msg = `Unexpected MIME type "${primary.mimeType}" for OWN route "${primary.route}" (expected "text/javascript")`;
+      const msg = redactSecrets(`Unexpected MIME type "${primary.mimeType}" for OWN route "${primary.route}" (expected "text/javascript")`);
       if (strict) errors.push(msg);
       else warnings.push(msg);
     }
     if (matches.length > 1) {
-      const msg = `Multiple OWN map routes (${matches.map(m => m.route).join(', ')}) map to "${ownTarget}"`;
+      const msg = redactSecrets(`Multiple OWN map routes (${matches.map(m => m.route).join(', ')}) map to "${ownTarget}"`);
       if (strict) errors.push(msg);
       else warnings.push(msg);
     }
@@ -979,7 +1039,7 @@ export async function auditNativeModules(options = {}) {
     const nodeOnlyFindings = validUtf8 ? scanNodeOnlyUsage(source) : [];
     if (nodeOnlyFindings.length > 0) {
       for (const finding of nodeOnlyFindings) {
-        errors.push(`Node-only usage (${finding.rule}) at line ${finding.line}: "${finding.match}"`);
+        errors.push(redactSecrets(`Node-only usage (${finding.rule}) at line ${finding.line}: "${finding.match}"`));
       }
     }
 
@@ -1021,7 +1081,7 @@ export async function auditNativeModules(options = {}) {
             errors: gvErrors,
             warnings: gvWarnings,
             topologicalOrderCount: Array.isArray(result?.topologicalOrder) ? result.topologicalOrder.length : null,
-            stats: result?.stats ?? null,
+            stats: sanitizeStats(result?.stats),
           };
           if (graphValidation === null || (!gvOk && graphValidation.ok)) {
             graphValidation = entry;
