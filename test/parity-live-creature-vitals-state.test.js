@@ -413,6 +413,7 @@ test('NGE Health-only incapacitation: Action or Mind at 0 does not incapacitate'
   assert.equal(v.ham.health.max, 1000);
   assert.equal(v.ham.health.clampedCurrent, 900);
   assert.equal(v.ham.action.clampedCurrent, 0);
+  assert.equal(v.ham.action.incapacitated, false);
   assert.equal(v.ham.mind, undefined);
   assert.equal(v.attributes.length, 2);
   assert.equal(v.incapacitated, false);

@@ -29,6 +29,14 @@ function makeSection(doc, name, title) {
   return { section, body };
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 export function mountAvatarCreatePanel(container, runtime, opts = {}) {
   const options = opts && typeof opts === 'object' ? opts : {};
   const doc = options.document ?? globalThis.document;
@@ -245,14 +253,14 @@ export function mountAvatarCreatePanel(container, runtime, opts = {}) {
   });
 
   function renderSpeciesOptions(snapshot) {
-    const list = Array.isArray(snapshot.speciesList) ? snapshot.speciesList : [];
-    const key = list.map((s) => s.id).join(',');
+    const list = safeObjList(snapshot.speciesList);
+    const key = list.map((s) => s.id ?? '').join(',');
     if (key !== renderedSpeciesListKey) {
       renderedSpeciesListKey = key;
       clearNode(speciesSelect);
       for (const sp of list) {
-        const opt = makeEl(doc, 'option', 'pac-option', sp.label);
-        opt.value = sp.id;
+        const opt = makeEl(doc, 'option', 'pac-option', sp.label ?? '');
+        opt.value = sp.id ?? '';
         speciesSelect.appendChild(opt);
       }
     }
@@ -262,21 +270,21 @@ export function mountAvatarCreatePanel(container, runtime, opts = {}) {
   }
 
   function renderProfessionOptions(snapshot) {
-    const list = Array.isArray(snapshot.professionList) ? snapshot.professionList : [];
-    const key = list.map((p) => p.id).join(',');
+    const list = safeObjList(snapshot.professionList);
+    const key = list.map((p) => p.id ?? '').join(',');
     if (key !== renderedProfListKey) {
       renderedProfListKey = key;
       clearNode(profSelect);
       for (const prof of list) {
-        const opt = makeEl(doc, 'option', 'pac-option', prof.label);
-        opt.value = prof.id;
+        const opt = makeEl(doc, 'option', 'pac-option', prof.label ?? '');
+        opt.value = prof.id ?? '';
         profSelect.appendChild(opt);
       }
     }
     if (snapshot.profession) profSelect.value = snapshot.profession;
     const active = list.find((p) => p.id === snapshot.profession);
     profMeta.textContent = active
-      ? `${active.description} (Start: ${active.startingLocation})`
+      ? `${active.description ?? ''} (Start: ${active.startingLocation ?? ''})`
       : `Skill: ${snapshot.skillTemplate ?? '—'}`;
   }
 
@@ -286,9 +294,9 @@ export function mountAvatarCreatePanel(container, runtime, opts = {}) {
     scaleInput.value = String(snapshot.scale ?? 1);
     scaleValue.textContent = Number.isFinite(snapshot.scale) ? String(snapshot.scale) : '1';
 
-    const vars = Array.isArray(snapshot.appearanceVars) ? snapshot.appearanceVars : [];
-    const appearance = snapshot.appearance ?? {};
-    const speciesKey = `${snapshot.species ?? ''}:${vars.map((v) => v.key).join(',')}`;
+    const vars = safeObjList(snapshot.appearanceVars);
+    const appearance = safeObj(snapshot.appearance);
+    const speciesKey = `${snapshot.species ?? ''}:${vars.map((v) => v.key ?? '').join(',')}`;
     if (speciesKey !== renderedAppearanceSpecies) {
       renderedAppearanceSpecies = speciesKey;
       clearScopedListeners('appearance');
@@ -344,16 +352,20 @@ export function mountAvatarCreatePanel(container, runtime, opts = {}) {
     if (nameInput.value !== (snapshot.name ?? '')) {
       nameInput.value = snapshot.name ?? '';
     }
-    const validation = snapshot.validation;
-    const ok = Boolean(validation?.ok);
+    const validation = safeObj(snapshot.validation);
+    const ok = Boolean(validation.ok);
     createBtn.disabled = !ok;
     if (ok) {
-      nameValidationEl.textContent = snapshot.lastNameCheck?.ok === false
-        ? `Server rejected name: ${snapshot.lastNameCheck.errorMessage?.text || 'unavailable'}`
+      const lastCheck = safeObj(snapshot.lastNameCheck);
+      nameValidationEl.textContent = lastCheck.ok === false
+        ? `Server rejected name: ${lastCheck.errorMessage?.text || 'unavailable'}`
         : 'Name and configuration valid.';
       nameValidationEl.className = 'pac-validation pac-valid';
     } else {
-      const msg = validation?.errors?.map((e) => e.message).join(' ') ?? 'Invalid character settings.';
+      const errors = safeObjList(validation.errors);
+      const msg = Array.isArray(validation.errors)
+        ? errors.map((e) => e.message ?? '').join(' ')
+        : 'Invalid character settings.';
       nameValidationEl.textContent = msg;
       nameValidationEl.className = 'pac-validation pac-invalid';
     }
@@ -362,7 +374,7 @@ export function mountAvatarCreatePanel(container, runtime, opts = {}) {
   function renderRoster(snapshot) {
     clearScopedListeners('roster');
     clearNode(rosterSec.body);
-    const roster = Array.isArray(snapshot.roster) ? snapshot.roster : [];
+    const roster = safeObjList(snapshot.roster);
     if (roster.length === 0) {
       rosterSec.body.appendChild(makeEl(doc, 'p', 'pac-empty', 'No existing characters.'));
       return;
@@ -375,12 +387,12 @@ export function mountAvatarCreatePanel(container, runtime, opts = {}) {
           doc,
           'span',
           'pac-roster-label',
-          `${entry.name || 'Unnamed'} (${entry.species ?? 'Unknown'}) — ID ${entry.networkId}`,
+          `${entry.name || 'Unnamed'} (${entry.species ?? 'Unknown'}) — ID ${entry.networkId ?? ''}`,
         ),
       );
       const delBtn = makeEl(doc, 'button', 'pac-delete-btn', 'Delete');
       delBtn.type = 'button';
-      setData(delBtn, 'characterId', String(entry.networkId));
+      setData(delBtn, 'characterId', String(entry.networkId ?? ''));
       trackListener(
         delBtn,
         'click',
@@ -399,21 +411,30 @@ export function mountAvatarCreatePanel(container, runtime, opts = {}) {
   function renderStatus(snapshot) {
     const parts = [`create:${snapshot.createStatus ?? 'idle'}`, `delete:${snapshot.deleteStatus ?? 'idle'}`];
     statusEl.textContent = parts.join(' | ');
-    if (snapshot.lastError) {
-      feedbackEl.textContent = `${snapshot.lastError.errorName}: ${snapshot.lastError.description}`;
-    } else if (snapshot.lastCreateResult) {
-      feedbackEl.textContent = snapshot.lastCreateResult.ok
-        ? `Created character ID ${snapshot.lastCreateResult.networkId}.`
-        : `Create failed: ${snapshot.lastCreateResult.errorMessage?.text || 'rejected'}.`;
-    } else if (snapshot.lastDeleteResult) {
-      feedbackEl.textContent = snapshot.lastDeleteResult.ok
-        ? `Character deleted (${snapshot.lastDeleteResult.resultName}).`
-        : `Delete failed (${snapshot.lastDeleteResult.resultName}).`;
+    const lastError = snapshot.lastError && typeof snapshot.lastError === 'object' && !Array.isArray(snapshot.lastError)
+      ? snapshot.lastError
+      : null;
+    const lastCreateResult = snapshot.lastCreateResult && typeof snapshot.lastCreateResult === 'object' && !Array.isArray(snapshot.lastCreateResult)
+      ? snapshot.lastCreateResult
+      : null;
+    const lastDeleteResult = snapshot.lastDeleteResult && typeof snapshot.lastDeleteResult === 'object' && !Array.isArray(snapshot.lastDeleteResult)
+      ? snapshot.lastDeleteResult
+      : null;
+    if (lastError) {
+      feedbackEl.textContent = `${lastError.errorName ?? ''}: ${lastError.description ?? ''}`;
+    } else if (lastCreateResult) {
+      feedbackEl.textContent = lastCreateResult.ok
+        ? `Created character ID ${lastCreateResult.networkId ?? ''}.`
+        : `Create failed: ${lastCreateResult.errorMessage?.text || 'rejected'}.`;
+    } else if (lastDeleteResult) {
+      feedbackEl.textContent = lastDeleteResult.ok
+        ? `Character deleted (${lastDeleteResult.resultName ?? ''}).`
+        : `Delete failed (${lastDeleteResult.resultName ?? ''}).`;
     }
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot) return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     renderSpeciesOptions(snapshot);
     renderProfessionOptions(snapshot);
     renderCustomization(snapshot);

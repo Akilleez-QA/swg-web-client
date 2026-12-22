@@ -140,9 +140,9 @@ export function mountCombatPanel(container, runtime, opts = {}) {
 
     if (snapshot.targetVitals) {
       const v = snapshot.targetVitals;
-      vitalsEl.textContent = `Target HAM: H ${v.health} / A ${v.action} / M ${v.mind}`;
+      vitalsEl.textContent = `Target Vitals: H ${v.health} / A ${v.action}`;
     } else {
-      vitalsEl.textContent = 'Target HAM: --';
+      vitalsEl.textContent = 'Target Vitals: --';
     }
 
     // DPS & Kill meters
@@ -155,7 +155,9 @@ export function mountCombatPanel(container, runtime, opts = {}) {
 
     // Command Queue
     clearNode(queueList);
-    const entries = snapshot.queue?.entries ?? [];
+    const entries = Array.isArray(snapshot.queue?.entries)
+      ? snapshot.queue.entries.filter((x) => x && typeof x === 'object')
+      : [];
     if (entries.length === 0) {
       queueList.appendChild(makeEl(doc, 'li', 'parity-combat-empty', 'Queue empty'));
     } else {
@@ -185,7 +187,9 @@ export function mountCombatPanel(container, runtime, opts = {}) {
 
     // Cooldowns
     clearNode(cooldownList);
-    const cooldowns = snapshot.cooldowns ?? [];
+    const cooldowns = Array.isArray(snapshot.cooldowns)
+      ? snapshot.cooldowns.filter((x) => x && typeof x === 'object')
+      : [];
     if (cooldowns.length === 0) {
       cooldownList.appendChild(makeEl(doc, 'li', 'parity-combat-empty', 'No active cooldowns'));
     } else {
@@ -203,14 +207,20 @@ export function mountCombatPanel(container, runtime, opts = {}) {
 
     // Effects & Projectiles
     clearNode(effectsList);
-    const projectiles = snapshot.effects?.projectiles ?? [];
-    const effects = snapshot.effects?.effects ?? [];
-    const slowDowns = snapshot.effects?.slowDowns ?? [];
+    const projectiles = Array.isArray(snapshot.effects?.projectiles)
+      ? snapshot.effects.projectiles.filter((x) => x && typeof x === 'object')
+      : [];
+    const effects = Array.isArray(snapshot.effects?.effects)
+      ? snapshot.effects.effects.filter((x) => x && typeof x === 'object')
+      : [];
+    const slowDowns = Array.isArray(snapshot.effects?.slowDowns)
+      ? snapshot.effects.slowDowns.filter((x) => x && typeof x === 'object')
+      : [];
     if (projectiles.length === 0 && effects.length === 0 && slowDowns.length === 0) {
       effectsList.appendChild(makeEl(doc, 'li', 'parity-combat-empty', 'No active effects'));
     } else {
       for (const p of projectiles) {
-        const rem = typeof p.remaining === 'number' ? ` (${p.remaining.toFixed(1)}s)` : '';
+        const rem = Number.isFinite(p.remaining) ? ` (${p.remaining.toFixed(1)}s)` : '';
         const li = makeEl(
           doc,
           'li',
@@ -244,7 +254,10 @@ export function mountCombatPanel(container, runtime, opts = {}) {
 
     // Combat Spam Feed
     clearNode(spamList);
-    const spamEntries = (snapshot.spam ?? []).slice(-maxSpamShown);
+    const spamEntries = (Array.isArray(snapshot.spam)
+      ? snapshot.spam.filter((x) => x && typeof x === 'object')
+      : []
+    ).slice(-maxSpamShown);
     if (spamEntries.length === 0) {
       spamList.appendChild(makeEl(doc, 'li', 'parity-combat-empty', 'No combat log entries'));
     } else {

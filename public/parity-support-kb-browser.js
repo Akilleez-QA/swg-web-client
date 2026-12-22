@@ -45,6 +45,7 @@ function findCategoryNode(categories, categoryId) {
   if (!Array.isArray(categories) || categoryId === null) return null;
   for (let i = 0; i < categories.length; i += 1) {
     const cat = categories[i];
+    if (!cat || typeof cat !== 'object') continue;
     if (cat.categoryId === categoryId) return cat;
     if (Array.isArray(cat.subCategories) && cat.subCategories.length > 0) {
       const nested = findCategoryNode(cat.subCategories, categoryId);
@@ -423,7 +424,9 @@ export function mountSupportKbBrowserPanel(container, runtime, opts = {}) {
     subCategorySelect.appendChild(noneOpt);
 
     const catNode = findCategoryNode(categories, selectedCatId);
-    const subs = catNode && Array.isArray(catNode.subCategories) ? catNode.subCategories : [];
+    const subs = catNode && Array.isArray(catNode.subCategories)
+      ? catNode.subCategories.filter((s) => s && typeof s === 'object')
+      : [];
     for (let i = 0; i < subs.length; i += 1) {
       const sub = subs[i];
       const opt = makeEl(doc, 'option', '', sub.categoryName || `Subcategory ${sub.categoryId}`);
@@ -438,8 +441,12 @@ export function mountSupportKbBrowserPanel(container, runtime, opts = {}) {
   }
 
   function syncCategorySelects(snapshot) {
-    const categories = Array.isArray(snapshot.categories) ? snapshot.categories : [];
-    const flatCategories = Array.isArray(snapshot.flatCategories) ? snapshot.flatCategories : [];
+    const categories = Array.isArray(snapshot.categories)
+      ? snapshot.categories.filter((c) => c && typeof c === 'object')
+      : [];
+    const flatCategories = Array.isArray(snapshot.flatCategories)
+      ? snapshot.flatCategories.filter((c) => c && typeof c === 'object')
+      : [];
     const sig = flatCategories.map((c) => `${c.categoryId}:${c.categoryName}:${c.depth}`).join('|');
     if (sig === lastCategoriesSignature) return;
     lastCategoriesSignature = sig;
@@ -518,7 +525,7 @@ export function mountSupportKbBrowserPanel(container, runtime, opts = {}) {
     syncCategorySelects(snapshot);
 
     // Filter controls reflect snapshot
-    const filter = snapshot.searchFilter;
+    const filter = snapshot.searchFilter && typeof snapshot.searchFilter === 'object' ? snapshot.searchFilter : null;
     if (filter) {
       if (ticketStatusSelect.value !== filter.status) {
         ticketStatusSelect.value = filter.status;
@@ -534,6 +541,7 @@ export function mountSupportKbBrowserPanel(container, runtime, opts = {}) {
     } else {
       for (let i = 0; i < tickets.length; i += 1) {
         const ticket = tickets[i];
+        if (!ticket || typeof ticket !== 'object') continue;
         const li = makeEl(doc, 'li', 'pskb-ticket-item');
         setData(li, 'ticketId', ticket.ticketId);
         setAttr(li, 'data-ticket-id', ticket.ticketId);
@@ -574,7 +582,9 @@ export function mountSupportKbBrowserPanel(container, runtime, opts = {}) {
     }
 
     // Ticket detail & comment thread
-    const selectedTicket = snapshot.selectedTicket;
+    const selectedTicket = snapshot.selectedTicket && typeof snapshot.selectedTicket === 'object'
+      ? snapshot.selectedTicket
+      : null;
     clearChildren(commentList);
     if (!selectedTicket) {
       detailTitle.textContent = 'Select a ticket';
@@ -598,6 +608,7 @@ export function mountSupportKbBrowserPanel(container, runtime, opts = {}) {
       } else {
         for (let i = 0; i < comments.length; i += 1) {
           const c = comments[i];
+          if (!c || typeof c !== 'object') continue;
           const li = makeEl(doc, 'li', c.fromCsr ? 'pskb-comment pskb-comment-csr' : 'pskb-comment pskb-comment-player');
           setData(li, 'commentId', c.commentId);
           setData(li, 'fromCsr', c.fromCsr ? 'true' : 'false');
@@ -619,6 +630,7 @@ export function mountSupportKbBrowserPanel(container, runtime, opts = {}) {
     } else {
       for (let i = 0; i < results.length; i += 1) {
         const entry = results[i];
+        if (!entry || typeof entry !== 'object') continue;
         const li = makeEl(doc, 'li', 'pskb-kb-result-item');
         setData(li, 'articleId', entry.id);
         setAttr(li, 'data-article-id', entry.id);
@@ -653,7 +665,9 @@ export function mountSupportKbBrowserPanel(container, runtime, opts = {}) {
     }
 
     // KB article body
-    const article = snapshot.selectedArticle;
+    const article = snapshot.selectedArticle && typeof snapshot.selectedArticle === 'object'
+      ? snapshot.selectedArticle
+      : null;
     if (article) {
       kbArticleTitle.textContent = article.title || article.id;
       kbArticleId.textContent = `Article ID: ${article.id}`;

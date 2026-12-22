@@ -37,6 +37,10 @@ function setData(node, key, value) {
   node.dataset[key] = String(value);
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function setStyleWidth(node, percent) {
   const clamped = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 50;
   if (node.style) {
@@ -236,19 +240,19 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isRecord(snapshot)) return;
 
-    const guild = snapshot.guild ?? {};
-    const summary = guild.summary ?? {};
-    const gcw = snapshot.gcw ?? {};
-    const gcwSum = gcw.summary ?? {};
+    const guild = isRecord(snapshot.guild) ? snapshot.guild : {};
+    const summary = isRecord(guild.summary) ? guild.summary : {};
+    const gcw = isRecord(snapshot.gcw) ? snapshot.gcw : {};
+    const gcwSum = isRecord(gcw.summary) ? gcw.summary : {};
 
     // Header
     const guildTitle = summary.guildName || 'Unaffiliated';
     const membersLabel = `${summary.memberCount ?? 0} members`;
     const gcwPlanet = gcw.planet || 'galaxy';
     statusEl.textContent = `${guildTitle} | ${membersLabel} | ${gcwPlanet}`;
-    if (guild.city?.name) {
+    if (isRecord(guild.city) && guild.city.name) {
       cityBadge.textContent = `City: ${guild.city.name} (R${guild.city.rank}, ${guild.city.citizens} citizens)`;
     } else {
       cityBadge.textContent = '';
@@ -257,7 +261,7 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
     // 1. Guild Roster
     clearChildren(rosterSec.body);
     const abbrevs = Array.isArray(guild.abbrevs) ? guild.abbrevs : [];
-    const roster = Array.isArray(guild.roster) ? guild.roster : [];
+    const roster = Array.isArray(guild.roster) ? guild.roster.filter(isRecord) : [];
     rosterSec.body.appendChild(
       makeEl(
         doc,
@@ -292,7 +296,7 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
 
     // 2. Ranks & Permissions breakdown
     clearChildren(ranksSec.body);
-    const rankEntries = summary.rankCounts && typeof summary.rankCounts === 'object'
+    const rankEntries = isRecord(summary.rankCounts)
       ? Object.entries(summary.rankCounts).sort((a, b) => Number(a[0]) - Number(b[0]))
       : [];
     const permCounts = new Map();
@@ -315,7 +319,7 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
       }
       if (permCounts.size > 0) {
         const pList = makeEl(doc, 'ul', 'pgcg-perm-list');
-        const sortedPerms = [...permCounts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+        const sortedPerms = [...permCounts.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
         for (let i = 0; i < sortedPerms.length; i += 1) {
           const [perm, count] = sortedPerms[i];
           pList.appendChild(makeEl(doc, 'li', 'pgcg-perm-item', `${perm}: ${count}`));
@@ -326,7 +330,7 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
 
     // 3. Sponsored & Pending list
     clearChildren(sponsoredSec.body);
-    const sponsored = Array.isArray(guild.sponsored) ? guild.sponsored : [];
+    const sponsored = Array.isArray(guild.sponsored) ? guild.sponsored.filter(isRecord) : [];
     sponsoredSec.body.appendChild(
       makeEl(doc, 'p', 'pgcg-sub', `Sponsored: ${summary.sponsoredCount ?? sponsored.length} | Pending: ${summary.pendingCount ?? 0}`),
     );
@@ -362,7 +366,7 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
       makeBalanceBar(doc, rebPct, impPct, `${gcwPlanet} Rebel ${rebPct}% Imperial ${impPct}%`),
     );
 
-    const gAvg = gcw.galaxyAverage;
+    const gAvg = isRecord(gcw.galaxyAverage) ? gcw.galaxyAverage : null;
     if (gAvg && gAvg.regionCount > 0) {
       gcwBalanceSec.body.appendChild(
         makeEl(
@@ -377,7 +381,7 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
       );
     }
 
-    if (gcw.selectedRegion) {
+    if (isRecord(gcw.selectedRegion)) {
       const sel = gcw.selectedRegion;
       gcwBalanceSec.body.appendChild(
         makeEl(
@@ -392,7 +396,7 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
     // 5. Region Standings
     releaseRegionBindings();
     clearChildren(gcwRegionsSec.body);
-    const regions = Array.isArray(gcw.regions) ? gcw.regions : [];
+    const regions = Array.isArray(gcw.regions) ? gcw.regions.filter(isRecord) : [];
     if (regions.length === 0) {
       gcwRegionsSec.body.appendChild(makeEmpty(doc, 'No GCW regions.'));
     } else {
@@ -428,7 +432,7 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
 
     // 6. Group Standings
     clearChildren(gcwGroupsSec.body);
-    const groups = Array.isArray(gcw.groups) ? gcw.groups : [];
+    const groups = Array.isArray(gcw.groups) ? gcw.groups.filter(isRecord) : [];
     if (groups.length === 0) {
       gcwGroupsSec.body.appendChild(makeEmpty(doc, 'No GCW group standings.'));
     } else {
@@ -437,8 +441,9 @@ export function mountGuildCityGcwPanel(container, runtime, opts = {}) {
         const grp = groups[i];
         const li = makeEl(doc, 'li', 'pgcg-group-item');
         setData(li, 'groupKey', grp.key);
-        const scoreSuffix = Array.isArray(grp.scores) && grp.scores.length > 0
-          ? ` [${grp.scores.map((s) => `${s.key}:${s.score}`).join(', ')}]`
+        const safeScores = Array.isArray(grp.scores) ? grp.scores.filter(isRecord) : [];
+        const scoreSuffix = safeScores.length > 0
+          ? ` [${safeScores.map((s) => `${s.key}:${s.score}`).join(', ')}]`
           : '';
         li.appendChild(
           makeEl(

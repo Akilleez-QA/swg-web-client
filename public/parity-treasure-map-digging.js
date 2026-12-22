@@ -212,13 +212,16 @@ export function mountTreasureMapDiggingPanel(container, runtime, opts = {}) {
 
   function renderMaps(maps, selectedId) {
     clearChildren(mapsList);
-    if (!Array.isArray(maps) || maps.length === 0) {
+    const list = (Array.isArray(maps) ? maps : []).filter(
+      (m) => m && typeof m === 'object' && !Array.isArray(m),
+    );
+    if (list.length === 0) {
       mapsList.appendChild(makeEl(doc, 'div', 'ptm-empty', 'No treasure maps loaded.'));
       return;
     }
 
-    for (let i = 0; i < maps.length; i += 1) {
-      const m = maps[i];
+    for (let i = 0; i < list.length; i += 1) {
+      const m = list[i];
       const row = makeEl(doc, 'div', 'ptm-map-row');
       setData(row, 'role', 'map-row');
       setData(row, 'mapId', m.id);
@@ -298,7 +301,9 @@ export function mountTreasureMapDiggingPanel(container, runtime, opts = {}) {
     const coords = selected.coords && typeof selected.coords === 'object' ? selected.coords : {};
     waypLine.textContent = `WAYP [${wp?.wireTag ?? 'PYAW'}]: ${selected.title} @ ${selected.planetName} (${formatNum(coords.x)}, ${formatNum(coords.y)}, ${formatNum(coords.z)}) [${wp?.waypointActive ? 'active' : 'inactive'} / ${wp?.waypointColor ?? 'blue'}]`;
 
-    const r = selected.radar;
+    const r = selected.radar && typeof selected.radar === 'object' && !Array.isArray(selected.radar)
+      ? selected.radar
+      : null;
     if (r) {
       bearingLine.textContent = `Bearing: ${formatNum(r.bearingDeg)} deg (${r.cardinal})`;
       distanceLine.textContent = `Distance: ${formatNum(r.distance2D)}m (3D: ${formatNum(r.distance3D)}m) | ${r.inRange ? 'IN RANGE' : r.samePlanet ? 'OUT OF RANGE' : 'WRONG PLANET'}`;
@@ -325,11 +330,14 @@ export function mountTreasureMapDiggingPanel(container, runtime, opts = {}) {
     }
 
     waveLine.textContent = `Wave: ${selected.currentWave}/${selected.totalWaves} (${selected.livingGuardians} active)`;
-    if (!Array.isArray(selected.guardians) || selected.guardians.length === 0) {
+    const guardians = (Array.isArray(selected.guardians) ? selected.guardians : []).filter(
+      (g) => g && typeof g === 'object' && !Array.isArray(g),
+    );
+    if (guardians.length === 0) {
       guardiansList.appendChild(makeEl(doc, 'div', 'ptm-empty', 'No guardians spawned.'));
     } else {
-      for (let i = 0; i < selected.guardians.length; i += 1) {
-        const g = selected.guardians[i];
+      for (let i = 0; i < guardians.length; i += 1) {
+        const g = guardians[i];
         const row = makeEl(doc, 'div', 'ptm-guardian-row');
         setData(row, 'role', 'guardian-row');
         setData(row, 'guardianId', g.id);
@@ -365,7 +373,9 @@ export function mountTreasureMapDiggingPanel(container, runtime, opts = {}) {
       }
     }
 
-    const items = Array.isArray(selected.loot) ? selected.loot : [];
+    const items = (Array.isArray(selected.loot) ? selected.loot : []).filter(
+      (it) => it && typeof it === 'object' && !Array.isArray(it),
+    );
     lootHeader.textContent = `Chest Loot: ${items.length} items / ${selected.credits ?? 0} cr`;
     if (items.length === 0) {
       lootList.appendChild(makeEl(doc, 'div', 'ptm-empty', 'No loot listed.'));
@@ -387,11 +397,13 @@ export function mountTreasureMapDiggingPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     lastSnapshot = snapshot;
     clearBindings(dynamicBindings);
 
-    const maps = Array.isArray(snapshot.maps) ? snapshot.maps : [];
+    const maps = (Array.isArray(snapshot.maps) ? snapshot.maps : []).filter(
+      (m) => m && typeof m === 'object' && !Array.isArray(m),
+    );
     countBadge.textContent = `${maps.length} ${maps.length === 1 ? 'map' : 'maps'}`;
     stateBadge.textContent = `State: ${snapshot.selectedMap?.state ?? 'none'}`;
     creditsBadge.textContent = `${snapshot.stats?.totalCreditsEarned ?? 0} cr`;

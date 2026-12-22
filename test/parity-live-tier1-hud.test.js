@@ -303,7 +303,6 @@ test('CREO and GRUP binary DeltasMessage packets update HAM, states, posture, bu
 
   let snap = rt.getSnapshot();
   assert.equal(snap.posture.id, POSTURES.Crouched);
-  assert.equal(snap.ham.shockWounds, 125);
   assert.equal(snap.states.activeCount, 41);
   assert.equal(snap.states.badges.every((b) => b.active), true);
   assert.equal(snap.states.hasUnknownBits, false);
@@ -372,7 +371,6 @@ test('HAM wounds, encumbrance, clamping, and incapacitation follow combat-state-
     max: [1000, 100, 800, 100, 600, 100],
     wounds: [300, 0, 200, 0, 600, 0],
     encumbrance: [45, 30, 15],
-    shockWounds: 80,
   });
 
   const { ham } = rt.getSnapshot();
@@ -390,7 +388,6 @@ test('HAM wounds, encumbrance, clamping, and incapacitation follow combat-state-
   assert.equal(ham.mind.clampedCurrent, 0);
   assert.equal(ham.mind.incapacitated, true);
   assert.equal(ham.encumbrance.total, 90);
-  assert.equal(ham.shockWounds, 80);
 });
 
 test('toolbar slot click fires onCommand and respects CM_commandTimer cooldowns', () => {
@@ -502,7 +499,6 @@ test('mountHudPanel mounts, renders all Tier-1 sections, handles toolbar clicks,
     max: [1000, 100, 900, 100, 800, 100],
     wounds: [100, 0, 50, 0, 25, 0],
     encumbrance: [10, 20, 30],
-    shockWounds: 15,
   });
   rt.applyPacket(encodeUpdatePostureMessage({ posture: POSTURES.Prone, target: '1' }));
   rt.applyMessage({ type: 'StateUpdate', states: (1n << 41n) - 1n });
@@ -534,7 +530,6 @@ test('mountHudPanel mounts, renders all Tier-1 sections, handles toolbar clicks,
   assert.equal(panel.el.findOne((n) => n.dataset?.role === 'posture-label').textContent, 'Posture: prone');
   assert.equal(panel.el.findAll((n) => n.dataset?.postureId !== undefined).length, 15);
   assert.match(panel.el.findOne((n) => n.dataset?.role === 'intended-target').textContent, /Krayt Dragon/);
-  assert.match(panel.el.findOne((n) => n.dataset?.role === 'shock-wounds').textContent, /15/);
   assert.equal(panel.el.findAll((n) => n.dataset?.buffId === 'b1').length, 1);
   assert.equal(panel.el.findAll((n) => n.dataset?.memberKey !== undefined).length, 2);
   assert.match(panel.el.findOne((n) => n.dataset?.role === 'group-summary').textContent, /2\/8 \(LO\)/);

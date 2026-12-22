@@ -268,13 +268,14 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
   });
 
   function renderIncubator(snapshot) {
-    const s = snapshot.session ?? {};
+    const s = snapshot.session && typeof snapshot.session === 'object' && !Array.isArray(snapshot.session) ? snapshot.session : {};
     statusEl.textContent = `${s.status ?? 'idle'} (Session ${num(s.sessionNumber, 1)}/${num(s.maxSessions, 3)})`;
     stageEl.textContent = `Session ${num(s.sessionNumber, 1)} of ${num(s.maxSessions, 3)} | Status: ${s.status ?? 'idle'}`;
     gaugesEl.textContent = `Power: ${num(s.powerGauge)}% | Temp: ${num(s.temperatureGauge)} | Nutrient: ${num(s.nutrientGauge)}`;
 
     clearNode(slotsEl);
-    const dna = snapshot.slots?.dna;
+    const slots = snapshot.slots && typeof snapshot.slots === 'object' && !Array.isArray(snapshot.slots) ? snapshot.slots : {};
+    const dna = slots.dna && typeof slots.dna === 'object' ? slots.dna : null;
     const dnaRow = makeEl(
       doc,
       'div',
@@ -288,7 +289,7 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
     slotsEl.appendChild(dnaRow);
 
     for (const meta of ENZYME_META) {
-      const entry = snapshot.slots?.[meta.key];
+      const entry = slots[meta.key] && typeof slots[meta.key] === 'object' ? slots[meta.key] : null;
       const row = makeEl(
         doc,
         'div',
@@ -302,7 +303,7 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
       slotsEl.appendChild(row);
     }
 
-    const m = snapshot.metrics ?? {};
+    const m = snapshot.metrics && typeof snapshot.metrics === 'object' && !Array.isArray(snapshot.metrics) ? snapshot.metrics : {};
     metricsEl.textContent = `Purity: ${num(m.purity)} | Mutagen: ${num(m.mutagen)} | Quality: ${num(m.quality)} | Stability: ${num(m.stability)}`;
     commitBtn.disabled = !s.active;
   }
@@ -310,11 +311,11 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
   function renderAttributes(snapshot) {
     clearDynamic('attributes');
     clearNode(attrListEl);
-    const a = snapshot.attributes ?? {};
-    const initial = a.initial ?? {};
-    const allocated = a.allocated ?? {};
-    const bonus = a.enzymeBonus ?? {};
-    const total = a.total ?? {};
+    const a = snapshot.attributes && typeof snapshot.attributes === 'object' && !Array.isArray(snapshot.attributes) ? snapshot.attributes : {};
+    const initial = a.initial && typeof a.initial === 'object' && !Array.isArray(a.initial) ? a.initial : {};
+    const allocated = a.allocated && typeof a.allocated === 'object' && !Array.isArray(a.allocated) ? a.allocated : {};
+    const bonus = a.enzymeBonus && typeof a.enzymeBonus === 'object' && !Array.isArray(a.enzymeBonus) ? a.enzymeBonus : {};
+    const total = a.total && typeof a.total === 'object' && !Array.isArray(a.total) ? a.total : {};
     const budget = num(a.budget);
     const used = num(a.usedBudget);
     const remaining = num(a.remainingBudget);
@@ -372,8 +373,8 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
   }
 
   function renderMutations(snapshot) {
-    const mut = snapshot.mutation ?? {};
-    const stats = mut.predictedStats ?? {};
+    const mut = snapshot.mutation && typeof snapshot.mutation === 'object' && !Array.isArray(snapshot.mutation) ? snapshot.mutation : {};
+    const stats = mut.predictedStats && typeof mut.predictedStats === 'object' && !Array.isArray(mut.predictedStats) ? mut.predictedStats : {};
     mutTierEl.textContent = `Tier ${num(mut.tier)}: ${mut.label ?? 'None'}`;
     if (!mutTierEl.dataset) mutTierEl.dataset = {};
     mutTierEl.dataset.tier = String(num(mut.tier));
@@ -381,7 +382,7 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
     mutStatsEl.textContent = `Level ${num(stats.level, 1)} | HP ${num(stats.health)} | Action ${num(stats.action)} | Armor ${num(stats.armor)} | DPS ${num(stats.dps)} | Color #${num(stats.colorIndex)}`;
 
     clearNode(mutTraitsEl);
-    const traits = Array.isArray(mut.predictedTraits) ? mut.predictedTraits : [];
+    const traits = (Array.isArray(mut.predictedTraits) ? mut.predictedTraits : []).filter((t) => t !== null && t !== undefined);
     if (traits.length === 0) {
       mutTraitsEl.appendChild(makeEl(doc, 'li', 'pib-empty', 'No predicted mutation traits.'));
     } else {
@@ -391,7 +392,7 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
     }
 
     clearNode(mutHistoryEl);
-    const history = Array.isArray(snapshot.history) ? snapshot.history : [];
+    const history = (Array.isArray(snapshot.history) ? snapshot.history : []).filter((e) => e && typeof e === 'object');
     if (history.length === 0) {
       mutHistoryEl.appendChild(makeEl(doc, 'li', 'pib-empty', 'No committed sessions yet.'));
     } else {
@@ -411,7 +412,7 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
   function renderRoster(snapshot) {
     clearDynamic('roster');
     clearNode(rosterListEl);
-    const roster = Array.isArray(snapshot.roster) ? snapshot.roster : [];
+    const roster = (Array.isArray(snapshot.roster) ? snapshot.roster : []).filter((b) => b && typeof b === 'object');
     rosterCountEl.textContent = `${roster.length} / ${num(snapshot.maxRosterSize, 20)} beasts`;
 
     if (roster.length === 0) {
@@ -441,12 +442,14 @@ export function mountIncubatorBeastPanel(container, runtime, opts = {}) {
       }
     }
 
-    const sel = snapshot.selectedBeast;
+    const sel = snapshot.selectedBeast && typeof snapshot.selectedBeast === 'object' && !Array.isArray(snapshot.selectedBeast)
+      ? snapshot.selectedBeast
+      : null;
     if (!sel) {
       selectedEl.textContent = 'No beast selected.';
       renameBtn.disabled = true;
     } else {
-      const g = sel.gauges ?? {};
+      const g = sel.gauges && typeof sel.gauges === 'object' && !Array.isArray(sel.gauges) ? sel.gauges : {};
       selectedEl.textContent = `${sel.name} | Lv ${num(sel.level, 1)} | HP ${num(sel.health)} | DPS ${num(sel.dps)} | Happiness ${num(g.happiness)}% | Hunger ${num(g.hunger)}% | Loyalty ${num(g.loyalty)}%`;
       renameBtn.disabled = false;
     }

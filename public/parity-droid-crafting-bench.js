@@ -51,6 +51,14 @@ function setAttr(node, name, value) {
   }
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
   const options = opts && typeof opts === 'object' ? opts : {};
   const doc = options.document ?? container?.ownerDocument ?? globalThis.document;
@@ -136,7 +144,12 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
   setAttr(panelBody, 'role', 'tabpanel');
   root.appendChild(panelBody);
 
-  function renderChassisTab(snap) {
+  function renderChassisTab(rawSnap) {
+    const snap = safeObj(rawSnap);
+    const chassis = safeObj(snap.chassis);
+    const derived = safeObj(snap.derived);
+    const slotUsage = safeObj(derived.slotUsage);
+    const warnings = safeObjList(derived.warnings);
     const wrap = makeEl(doc, 'div', 'pdcb-section');
     setData(wrap, 'tabPanel', 'chassis');
 
@@ -149,12 +162,12 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
       const btn = makeEl(
         doc,
         'button',
-        cid === snap.chassis.id ? 'pdcb-chassis-btn is-selected' : 'pdcb-chassis-btn',
+        cid === chassis.id ? 'pdcb-chassis-btn is-selected' : 'pdcb-chassis-btn',
         ch.name,
       );
       setAttr(btn, 'type', 'button');
       setData(btn, 'chassisId', cid);
-      setAttr(btn, 'aria-pressed', cid === snap.chassis.id ? 'true' : 'false');
+      setAttr(btn, 'aria-pressed', cid === chassis.id ? 'true' : 'false');
       trackDynamic(btn, 'click', () => {
         if (destroyed || typeof runtime.selectChassis !== 'function') return;
         const res = runtime.selectChassis(cid);
@@ -175,7 +188,7 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
       doc,
       'p',
       'pdcb-summary',
-      `Slots ${snap.derived.slotUsage.used}/${snap.derived.slotUsage.max} | Mass ${snap.derived.totalMass}/${snap.derived.maxMass} | Power ${snap.derived.powerDraw}/${snap.derived.effectivePowerBudget} | Workload ${snap.derived.workload}`,
+      `Slots ${slotUsage.used ?? 0}/${slotUsage.max ?? 0} | Mass ${derived.totalMass ?? 0}/${derived.maxMass ?? 0} | Power ${derived.powerDraw ?? 0}/${derived.effectivePowerBudget ?? 0} | Workload ${derived.workload ?? 'idle'}`,
     );
     setData(budgetSummary, 'role', 'budget-summary');
     wrap.appendChild(budgetSummary);
@@ -187,7 +200,7 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
       const btn = makeEl(
         doc,
         'button',
-        wl === snap.derived.workload ? 'pdcb-wl-btn is-selected' : 'pdcb-wl-btn',
+        wl === derived.workload ? 'pdcb-wl-btn is-selected' : 'pdcb-wl-btn',
         wl,
       );
       setAttr(btn, 'type', 'button');
@@ -204,12 +217,12 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
     wrap.appendChild(wlBar);
 
     // Warnings preview
-    if (snap.derived.warnings.length > 0) {
+    if (warnings.length > 0) {
       const warnBox = makeEl(doc, 'ul', 'pdcb-warnings');
       setData(warnBox, 'role', 'warnings');
-      for (const w of snap.derived.warnings) {
-        const li = makeEl(doc, 'li', `pdcb-warning is-${w.severity}`, w.message);
-        setData(li, 'warningCode', w.code);
+      for (const w of warnings) {
+        const li = makeEl(doc, 'li', `pdcb-warning is-${w.severity ?? 'info'}`, w.message ?? '');
+        setData(li, 'warningCode', w.code ?? '');
         warnBox.appendChild(li);
       }
       wrap.appendChild(warnBox);
@@ -218,7 +231,7 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
     // Component catalog
     wrap.appendChild(makeEl(doc, 'h3', 'pdcb-subtitle', 'Components'));
     const compList = makeEl(doc, 'ul', 'pdcb-component-list');
-    const installedSet = new Set(snap.installedComponentIds);
+    const installedSet = new Set(Array.isArray(snap.installedComponentIds) ? snap.installedComponentIds : []);
     for (const compId of DROID_COMPONENT_IDS) {
       const comp = DROID_COMPONENT_CATALOG[compId];
       const installed = installedSet.has(compId);
@@ -263,23 +276,28 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
     return wrap;
   }
 
-  function renderStatsTab(snap) {
+  function renderStatsTab(rawSnap) {
+    const snap = safeObj(rawSnap);
+    const chassis = safeObj(snap.chassis);
+    const parity = safeObj(snap.parity);
+    const d = safeObj(snap.derived);
+    const slotUsage = safeObj(d.slotUsage);
+    const warnings = safeObjList(d.warnings);
     const wrap = makeEl(doc, 'div', 'pdcb-section');
     setData(wrap, 'tabPanel', 'stats');
 
-    const d = snap.derived;
     const rows = [
-      ['Chassis', snap.chassis.name],
-      ['Parity Tags', `${snap.parity.creoTag} / ${snap.parity.tanoTag}`],
-      ['Total Mass', `${d.totalMass} / ${d.maxMass}`],
-      ['Power Draw', `${d.powerDraw} / ${d.effectivePowerBudget}`],
-      ['Battery Charge', `${d.batteryCharge} / ${d.batteryCapacity} (${d.batteryChargePct}%)`],
-      ['Battery Drain Rate', `${d.batteryDrainRate} / hr`],
-      ['Estimated Runtime', `${d.runtimeHours} hr`],
-      ['Armor Rating', `${d.armorRating}`],
-      ['Storage Capacity', `${d.storageCapacity}`],
-      ['Complexity', `${d.complexity} (${d.complexityTier})`],
-      ['Installed Slots', `${d.slotUsage.used} / ${d.slotUsage.max}`],
+      ['Chassis', chassis.name ?? ''],
+      ['Parity Tags', `${parity.creoTag ?? ''} / ${parity.tanoTag ?? ''}`],
+      ['Total Mass', `${d.totalMass ?? 0} / ${d.maxMass ?? 0}`],
+      ['Power Draw', `${d.powerDraw ?? 0} / ${d.effectivePowerBudget ?? 0}`],
+      ['Battery Charge', `${d.batteryCharge ?? 0} / ${d.batteryCapacity ?? 0} (${d.batteryChargePct ?? 0}%)`],
+      ['Battery Drain Rate', `${d.batteryDrainRate ?? 0} / hr`],
+      ['Estimated Runtime', `${d.runtimeHours ?? 0} hr`],
+      ['Armor Rating', `${d.armorRating ?? 0}`],
+      ['Storage Capacity', `${d.storageCapacity ?? 0}`],
+      ['Complexity', `${d.complexity ?? 0} (${d.complexityTier ?? ''})`],
+      ['Installed Slots', `${slotUsage.used ?? 0} / ${slotUsage.max ?? 0}`],
     ];
 
     const list = makeEl(doc, 'dl', 'pdcb-stats-grid');
@@ -293,15 +311,15 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
     }
     wrap.appendChild(list);
 
-    const warnHeader = makeEl(doc, 'h3', 'pdcb-subtitle', `Warnings (${d.warnings.length})`);
+    const warnHeader = makeEl(doc, 'h3', 'pdcb-subtitle', `Warnings (${warnings.length})`);
     wrap.appendChild(warnHeader);
-    if (d.warnings.length === 0) {
+    if (warnings.length === 0) {
       wrap.appendChild(makeEl(doc, 'p', 'pdcb-empty', 'No budget overruns or warnings.'));
     } else {
       const ul = makeEl(doc, 'ul', 'pdcb-warnings');
-      for (const w of d.warnings) {
-        const li = makeEl(doc, 'li', `pdcb-warning is-${w.severity}`, w.message);
-        setData(li, 'warningCode', w.code);
+      for (const w of warnings) {
+        const li = makeEl(doc, 'li', `pdcb-warning is-${w.severity ?? 'info'}`, w.message ?? '');
+        setData(li, 'warningCode', w.code ?? '');
         ul.appendChild(li);
       }
       wrap.appendChild(ul);
@@ -310,7 +328,10 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
     return wrap;
   }
 
-  function renderBuildsTab(snap) {
+  function renderBuildsTab(rawSnap) {
+    const snap = safeObj(rawSnap);
+    const savedBuilds = safeObjList(snap.savedBuilds);
+    const limits = safeObj(snap.limits);
     const wrap = makeEl(doc, 'div', 'pdcb-section');
     setData(wrap, 'tabPanel', 'builds');
 
@@ -339,34 +360,36 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
     wrap.appendChild(form);
 
     wrap.appendChild(
-      makeEl(doc, 'h3', 'pdcb-subtitle', `Saved Builds (${snap.savedBuilds.length}/${snap.limits.maxSavedBuilds})`),
+      makeEl(doc, 'h3', 'pdcb-subtitle', `Saved Builds (${savedBuilds.length}/${limits.maxSavedBuilds ?? 0})`),
     );
 
-    if (snap.savedBuilds.length === 0) {
+    if (savedBuilds.length === 0) {
       wrap.appendChild(makeEl(doc, 'p', 'pdcb-empty', 'No saved droid builds yet.'));
     } else {
       const list = makeEl(doc, 'ul', 'pdcb-build-list');
       setData(list, 'role', 'saved-builds-list');
-      for (const build of snap.savedBuilds) {
+      for (const build of savedBuilds) {
+        const compIds = Array.isArray(build.componentIds) ? build.componentIds : [];
+        const summary = safeObj(build.summary);
         const li = makeEl(doc, 'li', 'pdcb-build-item');
-        setData(li, 'buildId', build.id);
+        setData(li, 'buildId', build.id ?? '');
         const label = makeEl(
           doc,
           'span',
           'pdcb-build-label',
-          `${build.name} — ${build.chassisName} (${build.componentIds.length} modules, ${build.summary.runtimeHours}h)`,
+          `${build.name ?? ''} — ${build.chassisName ?? ''} (${compIds.length} modules, ${summary.runtimeHours ?? 0}h)`,
         );
         li.appendChild(label);
 
         const delBtn = makeEl(doc, 'button', 'pdcb-delete-build-btn', 'Delete');
         setAttr(delBtn, 'type', 'button');
         setData(delBtn, 'action', 'delete-build');
-        setData(delBtn, 'buildId', build.id);
+        setData(delBtn, 'buildId', build.id ?? '');
         trackDynamic(delBtn, 'click', () => {
           if (destroyed || typeof runtime.deleteBuild !== 'function') return;
           const res = runtime.deleteBuild(build.id);
           if (!res.ok) setFeedback(res.error, 'error');
-          else setFeedback(`Deleted build: ${build.name}`, 'ok');
+          else setFeedback(`Deleted build: ${build.name ?? ''}`, 'ok');
           render(runtime.getSnapshot());
         });
         li.appendChild(delBtn);
@@ -378,8 +401,9 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
     return wrap;
   }
 
-  function render(snap) {
+  function render(rawSnap) {
     if (destroyed) return;
+    const snap = safeObj(rawSnap);
     clearDynamicListeners();
     clearNode(panelBody);
 
@@ -413,7 +437,9 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const next = snapshot && typeof snapshot === 'object' ? snapshot : runtime.getSnapshot();
+    const next = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+      ? snapshot
+      : runtime.getSnapshot();
     render(next);
   }
 

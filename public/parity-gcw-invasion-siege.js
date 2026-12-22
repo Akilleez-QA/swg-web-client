@@ -53,6 +53,14 @@ function capitalize(str) {
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 export function mountGcwInvasionSiegePanel(container, runtime, opts = {}) {
   const options = opts && typeof opts === 'object' ? opts : {};
   const doc = options.document ?? container?.ownerDocument ?? globalThis.document;
@@ -400,10 +408,10 @@ export function mountGcwInvasionSiegePanel(container, runtime, opts = {}) {
 
   function syncCityOptions(cities, selectedCity) {
     clearChildren(citySelect);
-    const list = Array.isArray(cities) ? cities : [];
+    const list = safeObjList(cities);
     for (const c of list) {
-      const optEl = makeEl('option', '', `${c.name} (${capitalize(c.planet)})`);
-      optEl.value = c.id;
+      const optEl = makeEl('option', '', `${c.name ?? ''} (${capitalize(c.planet)})`);
+      optEl.value = c.id ?? '';
       citySelect.appendChild(optEl);
     }
     if (selectedCity) {
@@ -413,42 +421,44 @@ export function mountGcwInvasionSiegePanel(container, runtime, opts = {}) {
 
   function renderEvents(events) {
     clearChildren(eventList);
-    const list = Array.isArray(events) ? events : [];
+    const list = safeObjList(events);
     if (list.length === 0) {
       eventList.appendChild(makeEl('li', 'pgis-empty', 'No invasion events recorded.'));
       return;
     }
     const recent = list.slice(-8).reverse();
     for (const evt of recent) {
-      eventList.appendChild(makeEl('li', 'pgis-event-item', `[${evt.phase}] ${evt.message}`));
+      eventList.appendChild(makeEl('li', 'pgis-event-item', `[${evt.phase ?? ''}] ${evt.message ?? ''}`));
     }
   }
 
   function renderDefenses(defenses, summary) {
     clearDynamicListeners();
     clearChildren(defenseList);
-    const total = summary?.total ?? 0;
-    const cap = summary?.cap ?? 32;
-    const online = summary?.online ?? 0;
-    const damaged = summary?.damaged ?? 0;
-    const destroyedCount = summary?.destroyed ?? 0;
+    const sum = safeObj(summary);
+    const total = sum.total ?? 0;
+    const cap = sum.cap ?? 32;
+    const online = sum.online ?? 0;
+    const damaged = sum.damaged ?? 0;
+    const destroyedCount = sum.destroyed ?? 0;
     defenseSummary.textContent =
       `${total}/${cap} defenses | ${online} online | ${damaged} damaged | ${destroyedCount} destroyed`;
 
-    const list = Array.isArray(defenses) ? defenses : [];
+    const list = safeObjList(defenses);
     if (list.length === 0) {
       defenseList.appendChild(makeEl('p', 'pgis-empty', 'No siege defenses deployed.'));
       return;
     }
 
     for (const def of list) {
-      const row = makeEl('div', `pgis-defense-row pgis-status-${def.status}`);
-      setDataAttr(row, 'defenseId', 'data-defense-id', def.id);
+      const pos = safeObj(def.pos);
+      const row = makeEl('div', `pgis-defense-row pgis-status-${def.status ?? ''}`);
+      setDataAttr(row, 'defenseId', 'data-defense-id', def.id ?? '');
 
       const title = makeEl(
         'div',
         'pgis-defense-title',
-        `${def.label} (${def.id}) — ${capitalize(def.faction)} [${def.status.toUpperCase()}] @ (${def.pos?.x ?? 0}, ${def.pos?.y ?? 0})`,
+        `${def.label ?? ''} (${def.id ?? ''}) — ${capitalize(def.faction)} [${String(def.status ?? '').toUpperCase()}] @ (${pos.x ?? 0}, ${pos.y ?? 0})`,
       );
       row.appendChild(title);
 
@@ -456,7 +466,7 @@ export function mountGcwInvasionSiegePanel(container, runtime, opts = {}) {
         makeMeter(
           'pgis-hp-meter',
           'HP',
-          `${def.hp}/${def.maxHp}`,
+          `${def.hp ?? 0}/${def.maxHp ?? 0}`,
           def.hpRatio,
         ),
       );
@@ -465,7 +475,7 @@ export function mountGcwInvasionSiegePanel(container, runtime, opts = {}) {
       hitBtn.type = 'button';
       hitBtn.disabled = def.status === 'destroyed';
       setDataAttr(hitBtn, 'role', 'data-role', 'damage-defense');
-      setDataAttr(hitBtn, 'defenseId', 'data-defense-id', def.id);
+      setDataAttr(hitBtn, 'defenseId', 'data-defense-id', def.id ?? '');
       listen(
         hitBtn,
         'click',
@@ -473,7 +483,7 @@ export function mountGcwInvasionSiegePanel(container, runtime, opts = {}) {
           if (destroyed || typeof runtime.damageDefense !== 'function') return;
           const amount = Number(dmgInput.value);
           const res = runtime.damageDefense(def.id, amount);
-          reportResult(res, `Damaged ${def.id} for ${amount}`);
+          reportResult(res, `Damaged ${def.id ?? ''} for ${amount}`);
         },
         true,
       );
@@ -483,10 +493,10 @@ export function mountGcwInvasionSiegePanel(container, runtime, opts = {}) {
   }
 
   function renderScoreboard(scoreboard) {
-    const sb = scoreboard && typeof scoreboard === 'object' ? scoreboard : {};
-    const imp = sb.imperialPoints ?? 0;
-    const reb = sb.rebelPoints ?? 0;
-    const threshold = sb.victoryThreshold ?? 1000;
+    const sb = safeObj(scoreboard);
+    const imp = Number.isFinite(sb.imperialPoints) ? sb.imperialPoints : 0;
+    const reb = Number.isFinite(sb.rebelPoints) ? sb.rebelPoints : 0;
+    const threshold = Number.isFinite(sb.victoryThreshold) ? sb.victoryThreshold : 1000;
     const leader = sb.leader ?? 'tied';
 
     scoreSummary.textContent = `Imperial ${imp}/${threshold} | Rebel ${reb}/${threshold}`;
@@ -517,16 +527,16 @@ export function mountGcwInvasionSiegePanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     lastSnapshot = snapshot;
 
-    const invasion = snapshot.invasion && typeof snapshot.invasion === 'object' ? snapshot.invasion : {};
-    const phase = invasion.phase ?? 'idle';
+    const invasion = safeObj(snapshot.invasion);
+    const phase = typeof invasion.phase === 'string' && invasion.phase ? invasion.phase : 'idle';
     const cityName = invasion.name ?? snapshot.selectedCity ?? 'Bestine';
     const planet = invasion.planet ?? '';
 
-    cityBadge.textContent = planet ? `${cityName} (${capitalize(planet)})` : cityName;
-    phaseBadge.textContent = phase.toUpperCase();
+    cityBadge.textContent = planet ? `${cityName} (${capitalize(planet)})` : String(cityName);
+    phaseBadge.textContent = String(phase).toUpperCase();
     setDataAttr(phaseBadge, 'phase', 'data-phase', phase);
 
     syncCityOptions(snapshot.cities, snapshot.selectedCity);

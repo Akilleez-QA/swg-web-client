@@ -84,6 +84,7 @@ function makeMeterRow(doc, labelText) {
 }
 
 function formatRegionFlags(region) {
+  if (!region || typeof region !== 'object') return '';
   const flags = [];
   if (region.pvp) flags.push('PvP');
   flags.push(region.buildable ? 'Buildable' : 'No-Build');
@@ -95,6 +96,7 @@ function formatRegionFlags(region) {
 }
 
 function formatRegionSummary(region) {
+  if (!region || typeof region !== 'object') return '';
   const coords = region.shape === 'rect'
     ? `rect (${fmtNum(region.bounds?.minX, 1)}, ${fmtNum(region.bounds?.minZ, 1)}) -> (${fmtNum(region.bounds?.maxX, 1)}, ${fmtNum(region.bounds?.maxZ, 1)})`
     : `circle (${fmtNum(region.worldX, 1)}, ${fmtNum(region.worldZ, 1)}) r=${fmtNum(region.radius, 1)}`;
@@ -103,7 +105,8 @@ function formatRegionSummary(region) {
 }
 
 function formatBuildoutSummary(area) {
-  const b = area.bounds ?? {};
+  if (!area || typeof area !== 'object') return '';
+  const b = area.bounds && typeof area.bounds === 'object' ? area.bounds : {};
   const boundsStr = `(${fmtNum(b.minX, 1)}, ${fmtNum(b.minZ, 1)}) -> (${fmtNum(b.maxX, 1)}, ${fmtNum(b.maxZ, 1)})`;
   return `${area.scene}:${area.area} | ${boundsStr} | srv:${area.serverRowCount ?? 0} cli:${area.clientRowCount ?? 0}`;
 }
@@ -314,12 +317,12 @@ export function mountWorldClockRegionsPanel(container, runtime, opts = {}) {
       return;
     }
     const regionNames = Array.isArray(query.regions)
-      ? query.regions.map((r) => r.name).join(', ')
+      ? query.regions.filter((r) => r && typeof r === 'object').map((r) => r.name).join(', ')
       : '';
     const areaNames = Array.isArray(query.buildoutAreas)
-      ? query.buildoutAreas.map((a) => `${a.scene}:${a.area}`).join(', ')
+      ? query.buildoutAreas.filter((a) => a && typeof a === 'object').map((a) => `${a.scene}:${a.area}`).join(', ')
       : '';
-    const exc = query.exclusion ?? {};
+    const exc = query.exclusion && typeof query.exclusion === 'object' ? query.exclusion : {};
     const nodeCount = Array.isArray(query.nearbyBuildoutNodes)
       ? query.nearbyBuildoutNodes.length
       : 0;
@@ -367,9 +370,9 @@ export function mountWorldClockRegionsPanel(container, runtime, opts = {}) {
     planetBadge.textContent = planet;
 
     // Tab 1: Clock & Sky
-    const clock = snapshot.clock ?? {};
-    const sky = snapshot.sky ?? {};
-    const solar = sky.solar ?? {};
+    const clock = snapshot.clock && typeof snapshot.clock === 'object' ? snapshot.clock : {};
+    const sky = snapshot.sky && typeof snapshot.sky === 'object' ? snapshot.sky : {};
+    const solar = sky.solar && typeof sky.solar === 'object' ? sky.solar : {};
     const ratio = typeof clock.timeRatio === 'number' && Number.isFinite(clock.timeRatio)
       ? Math.max(0, Math.min(1, clock.timeRatio))
       : 0;
@@ -399,13 +402,14 @@ export function mountWorldClockRegionsPanel(container, runtime, opts = {}) {
       moonsList.appendChild(makeEl(doc, 'li', 'parity-wcr-empty', 'No moons configured.'));
     } else {
       for (const moon of moons) {
+        if (!moon || typeof moon !== 'object') continue;
         const text = `${moon.name ?? moon.id}: ${moon.phaseLabel ?? 'Unknown'} (${fmtPct(moon.illumination ?? 0)}) | elev ${fmtNum(moon.elevationDeg ?? 0, 1)}° | ${moon.visible ? 'Above horizon' : 'Below horizon'}`;
         moonsList.appendChild(makeEl(doc, 'li', 'parity-wcr-moon-item', text));
       }
     }
 
     // Tab 2: Weather
-    const weather = snapshot.weather ?? {};
+    const weather = snapshot.weather && typeof snapshot.weather === 'object' ? snapshot.weather : {};
     weatherIndexRow.value.textContent = `${weather.label ?? 'Clear'} (#${weather.index ?? 0})`;
     weatherTransitionRow.value.textContent = fmtPct(weather.transitionProgress ?? 1);
     const cloudPct = fmtPct(weather.cloud ?? 0);
@@ -418,8 +422,8 @@ export function mountWorldClockRegionsPanel(container, runtime, opts = {}) {
     if (fogMeter.fill.style) fogMeter.fill.style.width = fogPct;
     fogMeter.value.textContent = fogPct;
 
-    const wind = weather.wind ?? {};
-    const tWind = weather.targetWind ?? {};
+    const wind = weather.wind && typeof weather.wind === 'object' ? weather.wind : {};
+    const tWind = weather.targetWind && typeof weather.targetWind === 'object' ? weather.targetWind : {};
     weatherWindRow.value.textContent = `(${fmtNum(wind.x, 2)}, ${fmtNum(wind.y, 2)}, ${fmtNum(wind.z, 2)})`;
     weatherTargetWindRow.value.textContent = `(${fmtNum(tWind.x, 2)}, ${fmtNum(tWind.y, 2)}, ${fmtNum(tWind.z, 2)})`;
     weatherSpeedRow.value.textContent = `${fmtNum(weather.windSpeed ?? 0, 2)} m/s`;
@@ -433,6 +437,7 @@ export function mountWorldClockRegionsPanel(container, runtime, opts = {}) {
       regionsList.appendChild(makeEl(doc, 'li', 'parity-wcr-empty', 'No regions registered.'));
     } else {
       for (const region of regions) {
+        if (!region || typeof region !== 'object') continue;
         const li = makeEl(doc, 'li', 'parity-wcr-region-item', formatRegionSummary(region));
         setData(li, 'regionKey', region.key ?? '');
         regionsList.appendChild(li);
@@ -446,13 +451,14 @@ export function mountWorldClockRegionsPanel(container, runtime, opts = {}) {
       buildoutsList.appendChild(makeEl(doc, 'li', 'parity-wcr-empty', 'No buildout areas registered.'));
     } else {
       for (const area of areas) {
+        if (!area || typeof area !== 'object') continue;
         const li = makeEl(doc, 'li', 'parity-wcr-buildout-item', formatBuildoutSummary(area));
         setData(li, 'areaKey', area.key ?? '');
         buildoutsList.appendChild(li);
       }
     }
 
-    if (snapshot.lastQuery) {
+    if (snapshot.lastQuery && typeof snapshot.lastQuery === 'object') {
       renderQueryResult(snapshot.lastQuery);
     }
   }

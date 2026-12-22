@@ -114,8 +114,12 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
   root.appendChild(body);
 
   function renderCargoRoutesTab(snap) {
-    const bay = snap.bay ?? { usedWeight: 0, maxWeight: 50, usedSlots: 0, maxSlots: 6, totalUnits: 0 };
-    const econ = snap.economics ?? {
+    const bay = snap.bay && typeof snap.bay === 'object'
+      ? snap.bay
+      : { usedWeight: 0, maxWeight: 50, usedSlots: 0, maxSlots: 6, totalUnits: 0 };
+    const econ = snap.economics && typeof snap.economics === 'object'
+      ? snap.economics
+      : {
       grossPayout: 0,
       cargoCost: 0,
       fuelCost: 0,
@@ -166,6 +170,7 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
     } else {
       for (let i = 0; i < cargoItems.length; i += 1) {
         const item = cargoItems[i];
+        if (!item || typeof item !== 'object') continue;
         const li = makeEl(doc, 'li', 'pscr-cargo-item');
         setData(li, 'role', 'cargo-item');
         setData(li, 'cargoId', item.cargoId);
@@ -197,6 +202,7 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
     const catalog = Array.isArray(snap.catalog) ? snap.catalog : [];
     for (let i = 0; i < catalog.length; i += 1) {
       const entry = catalog[i];
+      if (!entry || typeof entry !== 'object') continue;
       const btn = makeEl(
         doc,
         'button',
@@ -221,6 +227,7 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
     const routes = Array.isArray(snap.routes) ? snap.routes : [];
     for (let i = 0; i < routes.length; i += 1) {
       const route = routes[i];
+      if (!route || typeof route !== 'object') continue;
       const selected = route.id === snap.selectedRouteId;
       const btn = makeEl(
         doc,
@@ -242,15 +249,21 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
   }
 
   function renderCheckpointsHeatTab(snap) {
-    const fHeat = snap.factionHeat ?? { imperial: 0, rebel: 0, neutral: 0 };
-    const bribe = snap.bribe ?? {
+    const fHeat = snap.factionHeat && typeof snap.factionHeat === 'object'
+      ? snap.factionHeat
+      : { imperial: 0, rebel: 0, neutral: 0 };
+    const bribe = snap.bribe && typeof snap.bribe === 'object'
+      ? snap.bribe
+      : {
       active: false,
       activeRemainingMs: 0,
       cooldownRemainingMs: 0,
       ready: true,
       costCredits: 600,
     };
-    const slicer = snap.slicer ?? {
+    const slicer = snap.slicer && typeof snap.slicer === 'object'
+      ? snap.slicer
+      : {
       rank: 0,
       label: 'Novice',
       riskReductionPct: 0,
@@ -339,7 +352,7 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
 
     // Latest scan outcome
     body.appendChild(makeEl(doc, 'h4', 'pscr-section-heading', 'Latest Checkpoint Scan'));
-    if (!snap.lastScan) {
+    if (!snap.lastScan || typeof snap.lastScan !== 'object') {
       body.appendChild(makeEl(doc, 'p', 'pscr-empty', 'No checkpoint scans recorded yet.'));
     } else {
       const s = snap.lastScan;
@@ -347,7 +360,7 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
         doc,
         'p',
         'pscr-last-scan',
-        `${s.checkpointLabel} — ${s.outcome.toUpperCase()} (roll ${s.roll} vs ${s.effectiveRiskPct}% risk, +${s.heatDelta} heat, ${s.fineApplied} cr fine)`,
+        `${s.checkpointLabel} — ${String(s.outcome ?? '').toUpperCase()} (roll ${s.roll} vs ${s.effectiveRiskPct}% risk, +${s.heatDelta} heat, ${s.fineApplied} cr fine)`,
       );
       setData(card, 'role', 'last-scan');
       body.appendChild(card);
@@ -355,7 +368,9 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
   }
 
   function renderLedgerTab(snap) {
-    const st = snap.stats ?? {
+    const st = snap.stats && typeof snap.stats === 'object'
+      ? snap.stats
+      : {
       deliveriesCompleted: 0,
       totalGrossPayout: 0,
       totalNetProfit: 0,
@@ -381,6 +396,7 @@ export function mountSmugglerContrabandRoutesPanel(container, runtime, opts = {}
     } else {
       for (let i = entries.length - 1; i >= 0; i -= 1) {
         const entry = entries[i];
+        if (!entry || typeof entry !== 'object') continue;
         const noteSuffix = entry.note ? ` — ${entry.note}` : '';
         const li = makeEl(
           doc,

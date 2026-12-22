@@ -149,6 +149,7 @@ export function mountExamineTooltipPanel(container, runtime, opts = {}) {
   });
 
   function renderCard(win, compareTargetId) {
+    if (!win || typeof win !== 'object') return null;
     const card = makeEl(doc, 'article', {
       className: 'parity-examine-card',
       dataset: {
@@ -258,8 +259,10 @@ export function mountExamineTooltipPanel(container, runtime, opts = {}) {
       }, win.description));
     }
 
-    const rows = Array.isArray(win.rows) ? win.rows : [];
-    const diffByKey = win.compare && win.compare.byKey ? win.compare.byKey : null;
+    const rows = (Array.isArray(win.rows) ? win.rows : []).filter((r) => r && typeof r === 'object');
+    const diffByKey = win.compare && typeof win.compare === 'object' && win.compare.byKey && typeof win.compare.byKey === 'object'
+      ? win.compare.byKey
+      : null;
     const showDiffCol = Boolean(compareTargetId && !win.isCompareTarget && diffByKey);
 
     if (rows.length === 0) {
@@ -286,7 +289,10 @@ export function mountExamineTooltipPanel(container, runtime, opts = {}) {
 
     const tbody = makeEl(doc, 'tbody');
     for (const row of rows) {
-      const diffEntry = diffByKey && Object.hasOwn(diffByKey, row.key) ? diffByKey[row.key] : null;
+      const rawDiffEntry = diffByKey && typeof row.key === 'string' && Object.hasOwn(diffByKey, row.key)
+        ? diffByKey[row.key]
+        : null;
+      const diffEntry = rawDiffEntry && typeof rawDiffEntry === 'object' ? rawDiffEntry : null;
       const tr = makeEl(doc, 'tr', {
         className: 'parity-examine-attr-row',
         dataset: { role: 'attr-row', attrKey: row.key },
@@ -325,7 +331,7 @@ export function mountExamineTooltipPanel(container, runtime, opts = {}) {
 
   function renderTooltip(tooltip) {
     clearNode(tooltipEl);
-    if (!tooltip || !tooltip.visible) {
+    if (!tooltip || typeof tooltip !== 'object' || !tooltip.visible) {
       tooltipEl.hidden = true;
       tooltipEl.setAttribute('aria-hidden', 'true');
       return;
@@ -333,7 +339,7 @@ export function mountExamineTooltipPanel(container, runtime, opts = {}) {
 
     tooltipEl.hidden = false;
     tooltipEl.setAttribute('aria-hidden', 'false');
-    if (tooltip.anchor && tooltipEl.style && typeof tooltipEl.style === 'object') {
+    if (tooltip.anchor && typeof tooltip.anchor === 'object' && tooltipEl.style && typeof tooltipEl.style === 'object') {
       tooltipEl.style.left = `${tooltip.anchor.x}px`;
       tooltipEl.style.top = `${tooltip.anchor.y}px`;
       tooltipEl.style.maxWidth = `${tooltip.anchor.width}px`;
@@ -353,7 +359,7 @@ export function mountExamineTooltipPanel(container, runtime, opts = {}) {
       }, tooltip.category));
     }
 
-    const lines = Array.isArray(tooltip.lines) ? tooltip.lines : [];
+    const lines = (Array.isArray(tooltip.lines) ? tooltip.lines : []).filter((l) => l && typeof l === 'object');
     if (lines.length > 0) {
       const list = makeEl(doc, 'ul', {
         className: 'parity-examine-tooltip-lines',
@@ -373,7 +379,7 @@ export function mountExamineTooltipPanel(container, runtime, opts = {}) {
       tooltipEl.appendChild(list);
     }
 
-    if (tooltip.compareCounts) {
+    if (tooltip.compareCounts && typeof tooltip.compareCounts === 'object') {
       const c = tooltip.compareCounts;
       tooltipEl.appendChild(makeEl(doc, 'div', {
         className: 'parity-examine-tooltip-compare',
@@ -387,7 +393,7 @@ export function mountExamineTooltipPanel(container, runtime, opts = {}) {
     clearDynamicListeners();
     clearNode(cardsHost);
 
-    const windows = Array.isArray(snapshot.windows) ? snapshot.windows : [];
+    const windows = (Array.isArray(snapshot.windows) ? snapshot.windows : []).filter((w) => w && typeof w === 'object');
     const pinnedCount = Number.isFinite(snapshot.stats?.pinnedCount) ? snapshot.stats.pinnedCount : 0;
     const maxPinned = Number.isFinite(snapshot.maxPinned) ? snapshot.maxPinned : 6;
     const compareTargetId = snapshot.compareTargetId ?? null;

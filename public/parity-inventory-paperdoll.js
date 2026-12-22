@@ -355,14 +355,18 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
   }
 
   function renderMeters(snap) {
-    const inv = snap?.capacity?.inventory ?? { used: 0, max: 80, percent: 0, overfilled: false };
+    const inv = snap?.capacity?.inventory && typeof snap.capacity.inventory === 'object'
+      ? snap.capacity.inventory
+      : { used: 0, max: 80, percent: 0, overfilled: false };
     const invPct = safePercent(inv.percent);
     capLabel.textContent = `Capacity: ${inv.used} / ${inv.max} (${invPct.toFixed(1)}%)${inv.overfilled ? ' OVERFILLED' : ''}`;
     setData(capFill, 'percent', invPct.toFixed(1));
     setData(capFill, 'overfilled', inv.overfilled ? 'true' : 'false');
     if (capFill.style) capFill.style.width = `${invPct.toFixed(1)}%`;
 
-    const enc = snap?.encumbrance ?? { carriedWeight: 0, maxWeight: 100, percent: 0, level: 'none' };
+    const enc = snap?.encumbrance && typeof snap.encumbrance === 'object'
+      ? snap.encumbrance
+      : { carriedWeight: 0, maxWeight: 100, percent: 0, level: 'none' };
     const encPct = safePercent(enc.percent);
     encLabel.textContent = `Encumbrance: ${enc.carriedWeight} / ${enc.maxWeight} (${enc.level})`;
     setData(encFill, 'level', enc.level);
@@ -371,6 +375,7 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
   }
 
   function renderItemRow(item, selectedId) {
+    if (!item || typeof item !== 'object') return null;
     const row = makeEl(doc, 'div', 'pip-item-row');
     setData(row, 'role', 'item-row');
     setData(row, 'itemId', item.id);
@@ -427,19 +432,20 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
       return;
     }
     for (let i = 0; i < items.length; i += 1) {
-      inventoryList.appendChild(renderItemRow(items[i], snap.selectedItemId));
+      const row = renderItemRow(items[i], snap.selectedItemId);
+      if (row) inventoryList.appendChild(row);
     }
   }
 
   function renderPaperdoll(snap) {
     clearNode(paperdollGrid);
-    const equipment = snap?.equipment ?? {};
+    const equipment = snap?.equipment && typeof snap.equipment === 'object' ? snap.equipment : {};
     for (const [slotId, slotLabel] of PAPERDOLL_SLOT_LABELS) {
       const cell = makeEl(doc, 'div', 'pip-paperdoll-slot');
       setData(cell, 'role', 'paperdoll-slot');
       setData(cell, 'slot', slotId);
 
-      const equipped = equipment[slotId] ?? null;
+      const equipped = equipment[slotId] && typeof equipment[slotId] === 'object' ? equipment[slotId] : null;
       const head = makeEl(doc, 'span', 'pip-slot-label', slotLabel);
       const val = makeEl(doc, 'span', 'pip-slot-item', equipped ? equipped.name : 'Empty');
       setData(val, 'role', 'paperdoll-slot-value');
@@ -469,13 +475,14 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
   }
 
   function appendTreeNode(node, parentEl) {
+    if (!node || typeof node !== 'object') return;
     const row = makeEl(doc, 'div', 'pip-tree-node');
     setData(row, 'role', 'tree-node');
     setData(row, 'containerId', node.id);
     setData(row, 'depth', node.depth);
     if (row.style) row.style.paddingLeft = `${Math.min(node.depth, 10) * 16}px`;
 
-    const cap = node.capacity ?? { used: 0, max: 0, percent: 0 };
+    const cap = node.capacity && typeof node.capacity === 'object' ? node.capacity : { used: 0, max: 0, percent: 0 };
     const label = makeEl(
       doc,
       'span',
@@ -523,8 +530,8 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
   }
 
   function renderBankDatapad(snap) {
-    const bankCap = snap?.capacity?.bank ?? { used: 0, max: 100 };
-    const dpCap = snap?.capacity?.datapad ?? { used: 0, max: 100 };
+    const bankCap = snap?.capacity?.bank && typeof snap.capacity.bank === 'object' ? snap.capacity.bank : { used: 0, max: 100 };
+    const dpCap = snap?.capacity?.datapad && typeof snap.capacity.datapad === 'object' ? snap.capacity.datapad : { used: 0, max: 100 };
     bankHeading.textContent = `Bank (${bankCap.used}/${bankCap.max}) — ${snap?.bankBalance ?? 0} cr`;
     datapadHeading.textContent = `Datapad (${dpCap.used}/${dpCap.max})`;
 
@@ -534,7 +541,8 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
       bankList.appendChild(makeEl(doc, 'div', 'pip-empty', 'Bank is empty'));
     } else {
       for (let i = 0; i < bankItems.length; i += 1) {
-        bankList.appendChild(renderItemRow(bankItems[i], snap.selectedItemId));
+        const row = renderItemRow(bankItems[i], snap.selectedItemId);
+        if (row) bankList.appendChild(row);
       }
     }
 
@@ -544,13 +552,14 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
       datapadList.appendChild(makeEl(doc, 'div', 'pip-empty', 'Datapad is empty'));
     } else {
       for (let i = 0; i < dpItems.length; i += 1) {
-        datapadList.appendChild(renderItemRow(dpItems[i], snap.selectedItemId));
+        const row = renderItemRow(dpItems[i], snap.selectedItemId);
+        if (row) datapadList.appendChild(row);
       }
     }
   }
 
   function renderActionBar(snap) {
-    const sel = snap?.selectedItem ?? null;
+    const sel = snap?.selectedItem && typeof snap.selectedItem === 'object' ? snap.selectedItem : null;
     selectedLabel.textContent = sel ? `Selected: ${sel.name} (${sel.id})` : 'No item selected';
     equipBtn.disabled = !sel;
     unequipBtn.disabled = !sel || !sel.slot;
@@ -566,6 +575,7 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
     ];
     const containers = Array.isArray(snap?.containers) ? snap.containers : [];
     for (let i = 0; i < containers.length; i += 1) {
+      if (!containers[i] || typeof containers[i] !== 'object') continue;
       destinations.push([containers[i].id, containers[i].name]);
     }
     for (const [id, name] of destinations) {
@@ -591,7 +601,9 @@ export function mountInventoryPaperdollPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const raw = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    if (!raw || typeof raw !== 'object') return;
+    const snap = raw;
     latestSnap = snap;
     if (snap?.filter && typeof snap.filter.query === 'string' && searchInput.value !== snap.filter.query) {
       searchInput.value = snap.filter.query;

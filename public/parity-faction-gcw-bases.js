@@ -62,6 +62,19 @@ function capitalize(str) {
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
+function safeFixed(v, d = 2) {
+  const fallback = d > 0 ? `0.${'0'.repeat(d)}` : '0';
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : fallback;
+}
+
 function makeMeter(doc, labelText, valueText, ratio, modifierClass = '') {
   const pct = clampPercent(ratio);
   const wrap = makeEl(doc, 'div', `pfgb-meter ${modifierClass}`.trim());
@@ -207,9 +220,9 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
 
   function syncPlanetOptions(snapshot) {
     const known = new Set(['all']);
-    const list = Array.isArray(snapshot?.planets) ? snapshot.planets : [];
+    const list = safeObjList(snapshot?.planets);
     for (const p of list) {
-      if (p?.planet) known.add(p.planet);
+      if (p.planet) known.add(p.planet);
     }
     const desired = [...known];
     const current = [];
@@ -234,7 +247,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
 
   function renderStanding(snapshot) {
     clearChildren(standingPane);
-    const st = snapshot?.standing ?? {};
+    const st = safeObj(snapshot?.standing);
     const statusRow = makeEl(doc, 'div', 'pfgb-status-controls');
     statusRow.appendChild(makeEl(doc, 'span', 'pfgb-control-label', 'PvP Status: '));
     for (const sb of STATUS_BUTTONS) {
@@ -259,15 +272,15 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
     }
     standingPane.appendChild(statusRow);
 
-    const impRank = st.imperialRank ?? { rank: 0, title: 'Civilian', points: 0 };
-    const rebRank = st.rebelRank ?? { rank: 0, title: 'Civilian', points: 0 };
+    const impRank = safeObj(st.imperialRank);
+    const rebRank = safeObj(st.rebelRank);
     const cap = Number.isFinite(st.pointMax) ? st.pointMax : 25_000;
 
     const metersWrap = makeEl(doc, 'div', 'pfgb-meters');
     metersWrap.appendChild(
       makeMeter(
         doc,
-        `Imperial — ${impRank.title} (Rank ${impRank.rank})`,
+        `Imperial — ${impRank.title ?? 'Civilian'} (Rank ${impRank.rank ?? 0})`,
         `${st.imperial ?? 0} / ${cap}`,
         st.imperialRatio ?? 0,
         'is-imperial',
@@ -276,7 +289,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
     metersWrap.appendChild(
       makeMeter(
         doc,
-        `Rebel — ${rebRank.title} (Rank ${rebRank.rank})`,
+        `Rebel — ${rebRank.title ?? 'Civilian'} (Rank ${rebRank.rank ?? 0})`,
         `${st.rebel ?? 0} / ${cap}`,
         st.rebelRatio ?? 0,
         'is-rebel',
@@ -284,7 +297,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
     );
     standingPane.appendChild(metersWrap);
 
-    const flags = st.pvpFlags ?? {};
+    const flags = safeObj(st.pvpFlags);
     const flagSummary = [
       flags.declared ? 'Overt/Declared' : 'Covert/Safe',
       flags.youCanAttack ? 'CanAttack' : null,
@@ -297,7 +310,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
     metaList.appendChild(makeEl(doc, 'p', 'pfgb-pvp-flags', `PvP Flags: ${flagSummary || 'None'}`));
     standingPane.appendChild(metaList);
 
-    const npcList = Array.isArray(st.npcFactions) ? st.npcFactions : [];
+    const npcList = safeObjList(st.npcFactions);
     const npcSection = makeEl(doc, 'div', 'pfgb-npc-section');
     npcSection.appendChild(makeEl(doc, 'h3', 'pfgb-subheading', 'NPC Faction Standings'));
     if (npcList.length === 0) {
@@ -306,8 +319,9 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
       const ul = makeEl(doc, 'ul', 'pfgb-npc-list');
       for (const npc of npcList) {
         const li = makeEl(doc, 'li', 'pfgb-npc-item');
-        li.appendChild(makeEl(doc, 'span', 'pfgb-npc-name', npc.name));
-        li.appendChild(makeEl(doc, 'span', 'pfgb-npc-value', String(Math.round(npc.value * 10) / 10)));
+        li.appendChild(makeEl(doc, 'span', 'pfgb-npc-name', npc.name ?? ''));
+        const npcVal = Number.isFinite(npc.value) ? Math.round(npc.value * 10) / 10 : 0;
+        li.appendChild(makeEl(doc, 'span', 'pfgb-npc-value', String(npcVal)));
         ul.appendChild(li);
       }
       npcSection.appendChild(ul);
@@ -317,7 +331,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
 
   function renderBases(snapshot) {
     clearChildren(basesPane);
-    const planets = Array.isArray(snapshot?.planets) ? snapshot.planets : [];
+    const planets = safeObjList(snapshot?.planets);
     const filter = snapshot?.planetFilter ?? 'all';
     const visiblePlanets = filter === 'all' ? planets : planets.filter((p) => p.planet === filter);
 
@@ -325,27 +339,28 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
     for (const p of visiblePlanets) {
       if (p.regionCount === 0 && p.baseCount === 0) continue;
       const card = makeEl(doc, 'div', 'pfgb-planet-card');
-      setData(card, 'planet', p.planet);
+      setData(card, 'planet', p.planet ?? '');
       const top = makeEl(doc, 'div', 'pfgb-planet-card-head');
       top.appendChild(makeEl(doc, 'strong', 'pfgb-planet-name', capitalize(p.planet)));
-      const bonus = p.bonus ?? { multiplier: 1, controlFaction: 'neutral', contested: true };
+      const bonus = safeObj(p.bonus);
+      const mult = Number.isFinite(bonus.multiplier) ? bonus.multiplier : 1;
       top.appendChild(
         makeEl(
           doc,
           'span',
           'pfgb-planet-bonus',
-          `${capitalize(bonus.controlFaction)} ${bonus.multiplier.toFixed(2)}x${bonus.contested ? ' (Contested)' : ''}`,
+          `${capitalize(bonus.controlFaction ?? 'neutral')} ${safeFixed(mult, 2)}x${bonus.contested ? ' (Contested)' : ''}`,
         ),
       );
       card.appendChild(top);
       card.appendChild(
-        makeBalanceBar(doc, p.imperialPercent, p.rebelPercent, `${p.planet} GCW balance`),
+        makeBalanceBar(doc, p.imperialPercent, p.rebelPercent, `${p.planet ?? ''} GCW balance`),
       );
       summaryWrap.appendChild(card);
     }
     basesPane.appendChild(summaryWrap);
 
-    const bases = Array.isArray(snapshot?.bases) ? snapshot.bases : [];
+    const bases = safeObjList(snapshot?.bases);
     if (bases.length === 0) {
       basesPane.appendChild(makeEl(doc, 'p', 'pfgb-empty', 'No GCW bases match the current filter.'));
       return;
@@ -354,14 +369,14 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
     const listEl = makeEl(doc, 'ul', 'pfgb-base-list');
     for (const base of bases) {
       const li = makeEl(doc, 'li', 'pfgb-base-item');
-      setData(li, 'baseId', base.id);
-      setAttr(li, 'data-base-id', base.id);
+      setData(li, 'baseId', base.id ?? '');
+      setAttr(li, 'data-base-id', base.id ?? '');
       const isSelected = snapshot.selectedBaseId === base.id;
       if (isSelected) li.className = 'pfgb-base-item is-selected';
 
       const btn = makeEl(doc, 'button', 'pfgb-base-select-btn');
       setAttr(btn, 'type', 'button');
-      setData(btn, 'selectBase', base.id);
+      setData(btn, 'selectBase', base.id ?? '');
       setAttr(btn, 'aria-pressed', isSelected ? 'true' : 'false');
       bind(
         btn,
@@ -375,8 +390,8 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
         true,
       );
 
-      btn.appendChild(makeEl(doc, 'span', 'pfgb-base-name', base.name));
-      btn.appendChild(makeEl(doc, 'span', 'pfgb-base-tag', base.objectTag));
+      btn.appendChild(makeEl(doc, 'span', 'pfgb-base-name', base.name ?? ''));
+      btn.appendChild(makeEl(doc, 'span', 'pfgb-base-tag', base.objectTag ?? ''));
       btn.appendChild(makeEl(doc, 'span', 'pfgb-base-faction', capitalize(base.faction)));
       btn.appendChild(makeEl(doc, 'span', 'pfgb-base-planet', capitalize(base.planet)));
       btn.appendChild(
@@ -388,20 +403,23 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
         makeMeter(
           doc,
           'Integrity',
-          `${Math.round(base.hpRemaining ?? 0)} / ${Math.round(base.maxHitPoints ?? 0)}`,
+          `${Math.round(Number.isFinite(base.hpRemaining) ? base.hpRemaining : 0)} / ${Math.round(Number.isFinite(base.maxHitPoints) ? base.maxHitPoints : 0)}`,
           base.healthRatio ?? 0,
           'is-hp',
         ),
       );
 
-      const defs = base.defenses ?? {};
+      const defs = safeObj(base.defenses);
+      const turrets = safeObj(defs.turrets);
+      const minefields = safeObj(defs.minefields);
+      const uplink = safeObj(defs.uplink);
       const defRow = makeEl(doc, 'div', 'pfgb-base-defenses');
       defRow.appendChild(
         makeEl(
           doc,
           'span',
           'pfgb-def-turrets',
-          `Turrets: ${defs.turrets?.online ?? 0}/${defs.turrets?.total ?? 0} (${defs.turrets?.status ?? 'offline'})`,
+          `Turrets: ${turrets.online ?? 0}/${turrets.total ?? 0} (${turrets.status ?? 'offline'})`,
         ),
       );
       defRow.appendChild(
@@ -409,7 +427,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
           doc,
           'span',
           'pfgb-def-mines',
-          `Minefields: ${defs.minefields?.online ?? 0}/${defs.minefields?.total ?? 0} (${defs.minefields?.status ?? 'offline'})`,
+          `Minefields: ${minefields.online ?? 0}/${minefields.total ?? 0} (${minefields.status ?? 'offline'})`,
         ),
       );
       defRow.appendChild(
@@ -417,7 +435,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
           doc,
           'span',
           'pfgb-def-uplink',
-          `Uplink: ${defs.uplink?.status ?? 'offline'}${defs.uplink?.hacked ? ' (Hacked)' : ''}`,
+          `Uplink: ${uplink.status ?? 'offline'}${uplink.hacked ? ' (Hacked)' : ''}`,
         ),
       );
       li.appendChild(defRow);
@@ -425,17 +443,20 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
     }
     basesPane.appendChild(listEl);
 
-    if (snapshot.selectedBase && bases.some((b) => b.id === snapshot.selectedBase.id)) {
-      const sel = snapshot.selectedBase;
+    const sel = snapshot.selectedBase && typeof snapshot.selectedBase === 'object' && !Array.isArray(snapshot.selectedBase)
+      ? snapshot.selectedBase
+      : null;
+    if (sel && bases.some((b) => b.id === sel.id)) {
+      const coords = safeObj(sel.coordinates);
       const detail = makeEl(doc, 'div', 'pfgb-base-detail');
       setData(detail, 'section', 'base-detail');
-      detail.appendChild(makeEl(doc, 'h3', 'pfgb-subheading', `Selected: ${sel.name}`));
+      detail.appendChild(makeEl(doc, 'h3', 'pfgb-subheading', `Selected: ${sel.name ?? ''}`));
       detail.appendChild(
         makeEl(
           doc,
           'p',
           'pfgb-detail-coords',
-          `Planet: ${capitalize(sel.planet)} · Coords: (${sel.coordinates.x}, ${sel.coordinates.y}, ${sel.coordinates.z})`,
+          `Planet: ${capitalize(sel.planet)} · Coords: (${coords.x ?? 0}, ${coords.y ?? 0}, ${coords.z ?? 0})`,
         ),
       );
       if (sel.objectTag === 'INSO') {
@@ -444,7 +465,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
             doc,
             'p',
             'pfgb-detail-power',
-            `Installation Power: ${sel.power} (rate ${sel.powerRate}) · ${sel.activated ? 'Active' : 'Inactive'}`,
+            `Installation Power: ${sel.power ?? 0} (rate ${sel.powerRate ?? 0}) · ${sel.activated ? 'Active' : 'Inactive'}`,
           ),
         );
       }
@@ -454,7 +475,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
 
   function renderTimers(snapshot) {
     clearChildren(timersPane);
-    const timers = Array.isArray(snapshot?.vulnerabilityTimers) ? snapshot.vulnerabilityTimers : [];
+    const timers = safeObjList(snapshot?.vulnerabilityTimers);
     if (timers.length === 0) {
       timersPane.appendChild(makeEl(doc, 'p', 'pfgb-empty', 'No vulnerability windows scheduled.'));
       return;
@@ -462,14 +483,14 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
 
     const listEl = makeEl(doc, 'ul', 'pfgb-timer-list');
     for (const t of timers) {
-      const li = makeEl(doc, 'li', `pfgb-timer-item is-${t.state}`);
-      setData(li, 'baseId', t.baseId);
-      setData(li, 'state', t.state);
-      setAttr(li, 'data-state', t.state);
+      const li = makeEl(doc, 'li', `pfgb-timer-item is-${t.state ?? ''}`);
+      setData(li, 'baseId', t.baseId ?? '');
+      setData(li, 'state', t.state ?? '');
+      setAttr(li, 'data-state', t.state ?? '');
 
       const head = makeEl(doc, 'div', 'pfgb-timer-head');
-      head.appendChild(makeEl(doc, 'span', 'pfgb-timer-name', `${t.name} (${capitalize(t.planet)})`));
-      head.appendChild(makeEl(doc, 'span', 'pfgb-timer-state', String(t.state).toUpperCase()));
+      head.appendChild(makeEl(doc, 'span', 'pfgb-timer-name', `${t.name ?? ''} (${capitalize(t.planet)})`));
+      head.appendChild(makeEl(doc, 'span', 'pfgb-timer-state', String(t.state ?? '').toUpperCase()));
       li.appendChild(head);
 
       let countdownLabel = 'Unscheduled';
@@ -487,7 +508,7 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
           capitalize(t.faction),
           countdownLabel,
           t.progressRatio ?? 0,
-          `is-${t.state}`,
+          `is-${t.state ?? ''}`,
         ),
       );
       listEl.appendChild(li);
@@ -497,14 +518,15 @@ export function mountFactionGcwBasesPanel(container, runtime, opts = {}) {
 
   function renderSnapshot(snapshot) {
     if (destroyed) return;
-    lastSnapshot = snapshot ?? runtime.getSnapshot();
+    lastSnapshot = safeObj(snapshot ?? runtime.getSnapshot());
     clearDynamicBindings();
 
-    const st = lastSnapshot?.standing ?? {};
+    const st = safeObj(lastSnapshot.standing);
     factionBadge.textContent = capitalize(st.faction ?? 'neutral');
     statusBadge.textContent = String(st.status ?? 'on_leave').replace(/_/g, ' ');
-    const bonus = lastSnapshot?.activePlanetBonus ?? { multiplier: 1 };
-    bonusBadge.textContent = `${Number(bonus.multiplier ?? 1).toFixed(2)}x`;
+    const bonus = safeObj(lastSnapshot.activePlanetBonus);
+    const rawMult = Number(bonus.multiplier ?? 1);
+    bonusBadge.textContent = `${safeFixed(rawMult, 2)}x`;
 
     syncPlanetOptions(lastSnapshot);
 

@@ -40,6 +40,10 @@ function setData(node, key, value) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function fmtNum(val, decimals = 0) {
   if (typeof val !== 'number' || !Number.isFinite(val)) return '0';
   return decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
@@ -275,7 +279,7 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
   tabPanels.set('log', logPanel);
 
   function renderHullOptions(snapshot) {
-    const hulls = Array.isArray(snapshot.availableHulls) ? snapshot.availableHulls : [];
+    const hulls = Array.isArray(snapshot.availableHulls) ? snapshot.availableHulls.filter(isRecord) : [];
     const existingCount = hullSelect.children ? hullSelect.children.length : 0;
     if (existingCount !== hulls.length) {
       clearNode(hullSelect);
@@ -286,12 +290,12 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
         hullSelect.appendChild(opt);
       }
     }
-    if (snapshot.hull?.id) hullSelect.value = snapshot.hull.id;
+    if (isRecord(snapshot.hull) && snapshot.hull.id) hullSelect.value = snapshot.hull.id;
   }
 
   function renderStations(snapshot) {
     clearNode(stationsListEl);
-    const list = Array.isArray(snapshot.stations) ? snapshot.stations : [];
+    const list = Array.isArray(snapshot.stations) ? snapshot.stations.filter(isRecord) : [];
     if (list.length === 0) {
       stationsListEl.appendChild(makeEl(doc, 'div', 'parity-turrets-empty', 'No turret stations mounted.'));
       return;
@@ -305,8 +309,8 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
 
       const title = makeEl(doc, 'div', 'parity-turrets-station-title', `${st.label} — ${st.weaponName}`);
       const arcText = makeEl(doc, 'div', 'parity-turrets-station-arc', `${fmtArc(st)} · ${st.inArc ? 'IN ARC' : 'OUT OF ARC'}`);
-      const gunnerText = st.gunner
-        ? `Gunner: ${st.gunner.name} (${Math.round(st.gunner.skill * 100)}%)`
+      const gunnerText = isRecord(st.gunner)
+        ? `Gunner: ${st.gunner.name} (${Math.round((Number.isFinite(st.gunner.skill) ? st.gunner.skill : 0) * 100)}%)`
         : 'Gunner: VACANT';
       const statusText = makeEl(
         doc,
@@ -377,14 +381,12 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
   }
 
   function renderCoverage(snapshot) {
-    const cov = snapshot.arcCoverage;
+    const cov = isRecord(snapshot.arcCoverage) ? snapshot.arcCoverage : null;
     if (cov) {
       coverageSummaryEl.textContent = `Total Arc Coverage: ${fmtNum(cov.totalCoveragePct, 1)}% · Manned Coverage: ${fmtNum(cov.mannedCoveragePct, 1)}% · Blind-Spot Samples: ${cov.blindSpotSamples}/${cov.totalSamples}`;
     }
 
-    const tgt = snapshot.target && typeof snapshot.target === 'object' && !Array.isArray(snapshot.target)
-      ? snapshot.target
-      : null;
+    const tgt = isRecord(snapshot.target) ? snapshot.target : null;
     if (tgt?.isBlindSpot) {
       blindSpotBannerEl.textContent = `BLIND SPOT: ${tgt.blindSpotReason ?? 'No turret covers current bearing.'}`;
       setData(blindSpotBannerEl, 'blindSpot', 'true');
@@ -398,14 +400,16 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
     }
 
     clearNode(sectorListEl);
-    const sectors = Array.isArray(cov?.sectors) ? cov.sectors : [];
+    const sectors = Array.isArray(cov?.sectors) ? cov.sectors.filter(isRecord) : [];
     for (let i = 0; i < sectors.length; i += 1) {
       const s = sectors[i];
+      const coveringStations = Array.isArray(s.coveringStations) ? s.coveringStations : [];
+      const mannedCoveringStations = Array.isArray(s.mannedCoveringStations) ? s.mannedCoveringStations : [];
       const stateLabel = s.isBlindSpot
         ? 'BLIND SPOT'
         : s.isUnmannedGap
-          ? `UNMANNED (${s.coveringStations.join(', ')})`
-          : `COVERED (${s.mannedCoveringStations.join(', ')})`;
+          ? `UNMANNED (${coveringStations.join(', ')})`
+          : `COVERED (${mannedCoveringStations.join(', ')})`;
       const row = makeEl(doc, 'div', 'parity-turrets-sector-row', `${s.label} [${s.azimuthDeg}°/${s.elevationDeg}°]: ${stateLabel}`);
       setData(row, 'sectorId', s.id);
       setData(row, 'blindSpot', s.isBlindSpot ? 'true' : 'false');
@@ -415,7 +419,7 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
 
   function renderLogAndQueue(snapshot) {
     clearNode(reloadQueueEl);
-    const queue = Array.isArray(snapshot.reloadQueue) ? snapshot.reloadQueue : [];
+    const queue = Array.isArray(snapshot.reloadQueue) ? snapshot.reloadQueue.filter(isRecord) : [];
     if (queue.length === 0) {
       reloadQueueEl.appendChild(makeEl(doc, 'div', 'parity-turrets-empty', 'Reload queue is empty.'));
     } else {
@@ -425,7 +429,7 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
           doc,
           'div',
           'parity-turrets-reload-row',
-          `#${i + 1} ${job.stationLabel} · +${job.amount} ordnance · ${job.status.toUpperCase()} · ${fmtSec(job.remainingMs)}`,
+          `#${i + 1} ${job.stationLabel} · +${job.amount} ordnance · ${String(job.status ?? '').toUpperCase()} · ${fmtSec(job.remainingMs)}`,
         );
         setData(row, 'jobId', job.jobId);
         reloadQueueEl.appendChild(row);
@@ -433,7 +437,7 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
     }
 
     clearNode(fireLogEl);
-    const entries = Array.isArray(snapshot.fireLog) ? snapshot.fireLog : [];
+    const entries = Array.isArray(snapshot.fireLog) ? snapshot.fireLog.filter(isRecord) : [];
     if (entries.length === 0) {
       fireLogEl.appendChild(makeEl(doc, 'div', 'parity-turrets-empty', 'No fire or reload events recorded yet.'));
     } else {
@@ -454,7 +458,7 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
   function update(snapshot) {
     if (destroyed) return;
     const snap = snapshot ?? (typeof runtime?.getSnapshot === 'function' ? runtime.getSnapshot() : null);
-    if (!snap) return;
+    if (!isRecord(snap)) return;
     lastSnapshot = snap;
 
     clearBucket(dynamicListeners);

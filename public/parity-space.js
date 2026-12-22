@@ -212,15 +212,15 @@ export function mountSpacePanel(container, runtime, opts = {}) {
   function update(snapshot) {
     if (destroyed) return;
     const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
-    const ship = snap.ship ?? null;
-    const flight = snap.flight ?? {};
-    const scene = snap.scene ?? {};
-    const radar = snap.radar ?? { range: 0, contacts: [] };
-    const missiles = snap.missiles ?? { active: [], resolvedCount: 0 };
-    const weapons = snap.weapons ?? { maxGroups: 4, groups: [], registeredWeapons: [] };
-    const hyper = snap.hyperspace ?? { zones: [], state: 'idle' };
-    const mining = snap.miningSale ?? { open: false, totalUnitsSold: 0, sales: [] };
-    const group = snap.spaceGroup ?? { terminals: [], launchInvites: [] };
+    const ship = snap.ship && typeof snap.ship === 'object' ? snap.ship : null;
+    const flight = snap.flight && typeof snap.flight === 'object' ? snap.flight : {};
+    const scene = snap.scene && typeof snap.scene === 'object' ? snap.scene : {};
+    const radar = snap.radar && typeof snap.radar === 'object' ? snap.radar : { range: 0, contacts: [] };
+    const missiles = snap.missiles && typeof snap.missiles === 'object' ? snap.missiles : { active: [], resolvedCount: 0 };
+    const weapons = snap.weapons && typeof snap.weapons === 'object' ? snap.weapons : { maxGroups: 4, groups: [], registeredWeapons: [] };
+    const hyper = snap.hyperspace && typeof snap.hyperspace === 'object' ? snap.hyperspace : { zones: [], state: 'idle' };
+    const mining = snap.miningSale && typeof snap.miningSale === 'object' ? snap.miningSale : { open: false, totalUnitsSold: 0, sales: [] };
+    const group = snap.spaceGroup && typeof snap.spaceGroup === 'object' ? snap.spaceGroup : { terminals: [], launchInvites: [] };
     const mscoList = Array.isArray(snap.msco) ? snap.msco : [];
 
     // Header
@@ -261,6 +261,7 @@ export function mountSpacePanel(container, runtime, opts = {}) {
       radarList.appendChild(makeEl(doc, 'li', 'parity-space-empty', 'No contacts'));
     } else {
       for (const c of contacts) {
+        if (!c || typeof c !== 'object') continue;
         const rangeTag = c.outOfRange ? ' [OOR]' : '';
         const text = `${c.name ?? c.key} [${c.blipClass ?? 'other'}] ${formatNum(c.distance ?? 0)}m${rangeTag}`;
         const li = makeEl(doc, 'li', 'parity-space-item', text);
@@ -277,6 +278,7 @@ export function mountSpacePanel(container, runtime, opts = {}) {
       missileList.appendChild(makeEl(doc, 'li', 'parity-space-empty', 'No active missiles'));
     } else {
       for (const m of activeMissiles) {
+        if (!m || typeof m !== 'object') continue;
         const li = makeEl(
           doc,
           'li',
@@ -289,7 +291,7 @@ export function mountSpacePanel(container, runtime, opts = {}) {
 
     // Ship components
     const comps = Array.isArray(ship?.components) ? ship.components : [];
-    const bal = ship?.componentBalance;
+    const bal = ship?.componentBalance && typeof ship.componentBalance === 'object' ? ship.componentBalance : null;
     if (bal) {
       const massWarn = bal.massOverload ? ' [OVERLOAD]' : '';
       const reactWarn = bal.reactorOverload ? ' [OVERLOAD]' : '';
@@ -304,6 +306,7 @@ export function mountSpacePanel(container, runtime, opts = {}) {
       componentList.appendChild(makeEl(doc, 'li', 'parity-space-empty', 'No components installed'));
     } else {
       for (const comp of comps) {
+        if (!comp || typeof comp !== 'object') continue;
         const tag = comp.destroyed ? ' [DESTROYED]' : '';
         const li = makeEl(
           doc,
@@ -317,7 +320,9 @@ export function mountSpacePanel(container, runtime, opts = {}) {
     }
 
     // Weapon slot selector & group buttons
-    const regWeapons = Array.isArray(weapons.registeredWeapons) ? weapons.registeredWeapons : [];
+    const regWeapons = Array.isArray(weapons.registeredWeapons)
+      ? weapons.registeredWeapons.filter((w) => w && typeof w === 'object')
+      : [];
     const slotsKey = regWeapons.map((w) => w.slotKey).join(',');
     if (slotsKey !== renderedSlotsKey) {
       const prevSlot = weaponSlotSelect.value;
@@ -380,7 +385,9 @@ export function mountSpacePanel(container, runtime, opts = {}) {
     }
 
     // Hyperspace destination selector
-    const zones = Array.isArray(hyper.zones) ? hyper.zones : [];
+    const zones = Array.isArray(hyper.zones)
+      ? hyper.zones.filter((z) => z !== null && z !== undefined && typeof z !== 'object')
+      : [];
     const zonesKey = zones.join(',');
     if (zonesKey !== renderedZonesKey) {
       const prevZone = hyperSelect.value;

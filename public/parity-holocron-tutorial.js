@@ -36,6 +36,14 @@ function formatNumber(n) {
   return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(2) : '0.00';
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
   if (!container) {
     throw new TypeError('mountHolocronTutorialPanel requires a container element');
@@ -331,16 +339,19 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
   function renderSnapshot(snapshot) {
     if (destroyed) return;
     const snap = snapshot ?? runtime?.getSnapshot?.() ?? null;
-    if (!snap || typeof snap !== 'object') return;
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return;
     lastSnapshot = snap;
     clearBindings(dynamicBindings);
 
-    const holocron = snap.holocron ?? { open: false, page: null, openCount: 0, closeCount: 0, history: [] };
-    const steps = Array.isArray(snap.tutorialSteps) ? snap.tutorialSteps : [];
-    const hudElements = snap.hudElements && typeof snap.hudElements === 'object' ? snap.hudElements : {};
-    const highlights = Array.isArray(snap.highlights) ? snap.highlights : [];
-    const toolbarSlots = snap.toolbarSlots && typeof snap.toolbarSlots === 'object' ? snap.toolbarSlots : {};
-    const cutscenes = snap.cutscenes ?? { active: null, queue: [], history: [], droppedCount: 0, skippedCount: 0, playedCount: 0 };
+    const holocron = safeObj(snap.holocron);
+    const steps = safeObjList(snap.tutorialSteps);
+    const hudElements = safeObj(snap.hudElements);
+    const highlights = safeObjList(snap.highlights);
+    const toolbarSlots = safeObj(snap.toolbarSlots);
+    const cutscenes = safeObj(snap.cutscenes);
+    const activeCutscene = cutscenes.active && typeof cutscenes.active === 'object' && !Array.isArray(cutscenes.active)
+      ? cutscenes.active
+      : null;
 
     // Header badges
     holocronBadge.textContent = holocron.open
@@ -351,10 +362,10 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
     highlightCountBadge.textContent = `${highlights.length} highlight${highlights.length === 1 ? '' : 's'}`;
     setData(highlightCountBadge, 'count', String(highlights.length));
 
-    cutsceneBadge.textContent = cutscenes.active
-      ? `Cutscene: ${cutscenes.active.cutSceneName}`
+    cutsceneBadge.textContent = activeCutscene
+      ? `Cutscene: ${activeCutscene.cutSceneName ?? ''}`
       : 'No cutscene';
-    setData(cutsceneBadge, 'state', cutscenes.active ? 'playing' : 'idle');
+    setData(cutsceneBadge, 'state', activeCutscene ? 'playing' : 'idle');
 
     // Holocron tab
     holocronStateEl.textContent = holocron.open
@@ -366,7 +377,7 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
       holocronHistoryList.appendChild(makeEl(doc, 'li', 'pht-empty', 'No pages opened yet.'));
     } else {
       for (const page of historyPages) {
-        holocronHistoryList.appendChild(makeEl(doc, 'li', 'pht-history-item', page));
+        holocronHistoryList.appendChild(makeEl(doc, 'li', 'pht-history-item', page ?? ''));
       }
     }
 
@@ -381,7 +392,7 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
           doc,
           'li',
           'pht-step-item',
-          `#${step.seq} [${step.direction}/${step.status}] ${step.request}`,
+          `#${step.seq ?? ''} [${step.direction ?? ''}/${step.status ?? ''}] ${step.request ?? ''}`,
         );
         setData(li, 'role', 'tutorial-step-item');
         stepsList.appendChild(li);
@@ -394,11 +405,12 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
       toolbarList.appendChild(makeEl(doc, 'li', 'pht-empty', 'No toolbar assignments.'));
     } else {
       for (const [slotKey, entry] of slotEntries) {
+        const entryObj = safeObj(entry);
         const li = makeEl(
           doc,
           'li',
           'pht-toolbar-item',
-          `Slot ${slotKey}: ${entry.commandName || '(empty)'} [${entry.object}]`,
+          `Slot ${slotKey}: ${entryObj.commandName || '(empty)'} [${entryObj.object ?? ''}]`,
         );
         toolbarList.appendChild(li);
       }
@@ -410,7 +422,7 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
     for (const key of Object.keys(hudElements)) hudNameSet.add(key);
     for (const hudName of hudNameSet) {
       const state = Object.hasOwn(hudElements, hudName)
-        ? hudElements[hudName]
+        ? safeObj(hudElements[hudName])
         : { enabled: true, blinkTime: 0 };
       const li = makeEl(doc, 'li', 'pht-hud-item');
       setData(li, 'hudElement', hudName);
@@ -445,18 +457,18 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
       for (const hl of highlights) {
         const badge = makeEl(doc, 'span', 'pht-highlight-badge');
         setData(badge, 'role', 'highlight-badge');
-        setData(badge, 'element', hl.element);
-        setData(badge, 'source', hl.source);
+        setData(badge, 'element', hl.element ?? '');
+        setData(badge, 'source', hl.source ?? '');
         const textSpan = makeEl(
           doc,
           'span',
           'pht-highlight-text',
-          `${hl.element} (${hl.source}${hl.time > 0 ? ` ${formatNumber(hl.remaining)}s` : ''})`,
+          `${hl.element ?? ''} (${hl.source ?? ''}${hl.time > 0 ? ` ${formatNumber(hl.remaining)}s` : ''})`,
         );
         const clearBtn = makeEl(doc, 'button', 'pht-btn pht-clear-highlight-btn', 'Clear');
         clearBtn.type = 'button';
         setData(clearBtn, 'action', 'clear-highlight');
-        setData(clearBtn, 'element', hl.element);
+        setData(clearBtn, 'element', hl.element ?? '');
         bind(clearBtn, 'click', () => {
           if (destroyed) return;
           runtime?.highlightElement?.(hl.element, false);
@@ -467,17 +479,20 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
       }
     }
 
-    if (snap.debugTransform?.transform) {
-      const pos = snap.debugTransform.transform.position;
-      const ori = snap.debugTransform.transform.orientation;
-      transformEl.textContent = `Cell ${snap.debugTransform.cellId} | pos (${formatNumber(pos.x)}, ${formatNumber(pos.y)}, ${formatNumber(pos.z)}) | rot (${formatNumber(ori.x)}, ${formatNumber(ori.y)}, ${formatNumber(ori.z)}, ${formatNumber(ori.w)})`;
+    const debugTransform = snap.debugTransform && typeof snap.debugTransform === 'object' && !Array.isArray(snap.debugTransform)
+      ? snap.debugTransform
+      : null;
+    if (debugTransform?.transform && typeof debugTransform.transform === 'object' && !Array.isArray(debugTransform.transform)) {
+      const pos = safeObj(debugTransform.transform.position);
+      const ori = safeObj(debugTransform.transform.orientation);
+      transformEl.textContent = `Cell ${debugTransform.cellId ?? ''} | pos (${formatNumber(pos.x)}, ${formatNumber(pos.y)}, ${formatNumber(pos.z)}) | rot (${formatNumber(ori.x)}, ${formatNumber(ori.y)}, ${formatNumber(ori.z)}, ${formatNumber(ori.w)})`;
     } else {
       transformEl.textContent = 'None';
     }
 
     // Cutscenes tab
-    if (cutscenes.active) {
-      activeCutsceneEl.textContent = `Active: ${cutscenes.active.cutSceneName} (${cutscenes.active.state})`;
+    if (activeCutscene) {
+      activeCutsceneEl.textContent = `Active: ${activeCutscene.cutSceneName ?? ''} (${activeCutscene.state ?? ''})`;
       skipCutsceneBtn.disabled = false;
     } else {
       activeCutsceneEl.textContent = 'Active: none';
@@ -486,22 +501,22 @@ export function mountHolocronTutorialPanel(container, runtime, opts = {}) {
     cutsceneStatsEl.textContent = `Played: ${cutscenes.playedCount ?? 0} | Skipped: ${cutscenes.skippedCount ?? 0} | Dropped: ${cutscenes.droppedCount ?? 0}`;
 
     clearChildren(queueList);
-    const queued = Array.isArray(cutscenes.queue) ? cutscenes.queue : [];
+    const queued = safeObjList(cutscenes.queue);
     if (queued.length === 0) {
       queueList.appendChild(makeEl(doc, 'li', 'pht-empty', 'Queue empty.'));
     } else {
       for (const item of queued) {
-        queueList.appendChild(makeEl(doc, 'li', 'pht-cutscene-queue-item', `#${item.seq} ${item.cutSceneName}`));
+        queueList.appendChild(makeEl(doc, 'li', 'pht-cutscene-queue-item', `#${item.seq ?? ''} ${item.cutSceneName ?? ''}`));
       }
     }
 
     clearChildren(historyList);
-    const csHistory = Array.isArray(cutscenes.history) ? cutscenes.history : [];
+    const csHistory = safeObjList(cutscenes.history);
     if (csHistory.length === 0) {
       historyList.appendChild(makeEl(doc, 'li', 'pht-empty', 'No cutscene history.'));
     } else {
       for (const item of csHistory) {
-        historyList.appendChild(makeEl(doc, 'li', 'pht-cutscene-history-item', `#${item.seq} [${item.status}] ${item.cutSceneName}`));
+        historyList.appendChild(makeEl(doc, 'li', 'pht-cutscene-history-item', `#${item.seq ?? ''} [${item.status ?? ''}] ${item.cutSceneName ?? ''}`));
       }
     }
   }

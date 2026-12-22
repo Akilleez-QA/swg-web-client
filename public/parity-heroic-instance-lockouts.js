@@ -323,7 +323,7 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
     clearScoped('active-run');
     clearNode(activeRunPane);
 
-    const run = snap.activeRun;
+    const run = snap.activeRun && typeof snap.activeRun === 'object' && !Array.isArray(snap.activeRun) ? snap.activeRun : null;
     if (!run) {
       activeRunPane.appendChild(makeEl(doc, 'div', 'hil-empty', 'No active heroic run. Start an instance from Instances & Lockouts.'));
       return;
@@ -331,17 +331,18 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
 
     const head = makeEl(doc, 'div', 'hil-run-header');
     head.appendChild(makeEl(doc, 'h3', 'hil-run-name', `${run.name} (${run.status})`));
+    const phaseIdx = typeof run.phaseIndex === 'number' && Number.isFinite(run.phaseIndex) ? run.phaseIndex : 0;
     head.appendChild(makeEl(
       doc,
       'div',
       'hil-run-phase',
-      `Phase ${run.phaseIndex + 1} / ${run.totalPhases}: ${run.phaseName}`,
+      `Phase ${phaseIdx + 1} / ${run.totalPhases}: ${run.phaseName}`,
     ));
     activeRunPane.appendChild(head);
 
-    const readiness = run.readiness;
+    const readiness = run.readiness && typeof run.readiness === 'object' ? run.readiness : null;
     if (readiness) {
-      const issueText = readiness.issues && readiness.issues.length > 0
+      const issueText = Array.isArray(readiness.issues) && readiness.issues.length > 0
         ? ` — Issues: ${readiness.issues.join(', ')}`
         : '';
       const readinessEl = makeEl(
@@ -357,7 +358,9 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
     // Objectives
     const objSection = makeEl(doc, 'div', 'hil-section hil-objectives');
     objSection.appendChild(makeEl(doc, 'h4', 'hil-section-title', 'Phase Objectives'));
-    for (const obj of run.objectives ?? []) {
+    for (const obj of (Array.isArray(run.objectives) ? run.objectives : [])) {
+      if (!obj || typeof obj !== 'object') continue;
+      const objPhase = typeof obj.phase === 'number' && Number.isFinite(obj.phase) ? obj.phase : 0;
       const row = makeEl(doc, 'div', 'hil-objective-row');
       setData(row, 'objectiveId', obj.id);
       setData(row, 'completed', obj.completed ? 'true' : 'false');
@@ -365,7 +368,7 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
         doc,
         'span',
         'hil-objective-label',
-        `[P${obj.phase + 1}] ${obj.label} — ${obj.completed ? 'Complete' : 'Pending'}`,
+        `[P${objPhase + 1}] ${obj.label} — ${obj.completed ? 'Complete' : 'Pending'}`,
       ));
       const completeBtn = makeEl(doc, 'button', 'hil-btn hil-btn-complete', obj.completed ? 'Done' : 'Complete');
       completeBtn.type = 'button';
@@ -387,13 +390,15 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
     // Bosses
     const bossSection = makeEl(doc, 'div', 'hil-section hil-bosses');
     bossSection.appendChild(makeEl(doc, 'h4', 'hil-section-title', 'Boss Encounters'));
-    for (const boss of run.bosses ?? []) {
+    for (const boss of (Array.isArray(run.bosses) ? run.bosses : [])) {
+      if (!boss || typeof boss !== 'object') continue;
+      const bossPhase = typeof boss.phase === 'number' && Number.isFinite(boss.phase) ? boss.phase : 0;
       const row = makeEl(doc, 'div', 'hil-boss-row');
       setData(row, 'bossId', boss.id);
       setData(row, 'state', boss.state);
       const info = makeEl(doc, 'div', 'hil-boss-info');
-      info.appendChild(makeEl(doc, 'div', 'hil-boss-name', `[P${boss.phase + 1}] ${boss.name} — ${boss.state}`));
-      info.appendChild(makeEl(doc, 'div', 'hil-boss-mechanics', `Mechanics: ${(boss.mechanics ?? []).join(', ')}`));
+      info.appendChild(makeEl(doc, 'div', 'hil-boss-name', `[P${bossPhase + 1}] ${boss.name} — ${boss.state}`));
+      info.appendChild(makeEl(doc, 'div', 'hil-boss-mechanics', `Mechanics: ${(Array.isArray(boss.mechanics) ? boss.mechanics : []).join(', ')}`));
       row.appendChild(info);
 
       const defeatBtn = makeEl(doc, 'button', 'hil-btn hil-btn-defeat', boss.state === 'defeated' ? 'Defeated' : 'Record Defeat');
@@ -416,7 +421,7 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
     // Alerts
     const alertSection = makeEl(doc, 'div', 'hil-section hil-alerts');
     alertSection.appendChild(makeEl(doc, 'h4', 'hil-section-title', 'Mechanic Alerts'));
-    const alerts = run.alerts ?? [];
+    const alerts = (Array.isArray(run.alerts) ? run.alerts : []).filter((a) => a && typeof a === 'object');
     if (alerts.length === 0) {
       alertSection.appendChild(makeEl(doc, 'div', 'hil-empty', 'No alerts yet.'));
     } else {
@@ -436,9 +441,9 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
       ? snap.tokenLedger
       : {};
     const ledger = {
-      totals: Array.isArray(rawLedger.totals) ? rawLedger.totals : [],
+      totals: (Array.isArray(rawLedger.totals) ? rawLedger.totals : []).filter((t) => t && typeof t === 'object'),
       totalTokens: Number.isFinite(rawLedger.totalTokens) ? rawLedger.totalTokens : 0,
-      entries: Array.isArray(rawLedger.entries) ? rawLedger.entries : [],
+      entries: (Array.isArray(rawLedger.entries) ? rawLedger.entries : []).filter((e) => e && typeof e === 'object'),
     };
     tokenContent.appendChild(makeEl(doc, 'div', 'hil-token-summary', `Total Heroic Tokens: ${ledger.totalTokens}`));
 

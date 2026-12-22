@@ -49,6 +49,14 @@ function fmtCooldown(ms) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
   const doc = container?.ownerDocument ?? globalThis.document;
   if (!container || !doc || typeof doc.createElement !== 'function') {
@@ -247,21 +255,21 @@ export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
   }
 
   function renderStations(snap) {
-    const counts = snap.stationCounts ?? { occupied: 0, total: 0 };
+    const counts = safeObj(snap.stationCounts);
     stationsSummaryEl.textContent = `Stations: ${fmt(counts.occupied)} / ${fmt(counts.total)} occupied · ${fmt(counts.vacant)} vacant · ${fmt(counts.destroyed)} destroyed`;
     clearChildren(stationsListEl);
 
-    const list = Array.isArray(snap.stations) ? snap.stations : [];
+    const list = safeObjList(snap.stations);
     for (const st of list) {
       const row = makeEl(doc, 'div', 'parity-pob-station-row');
-      row.setAttribute('data-station-id', st.id);
-      row.setAttribute('data-station-type', st.type);
-      row.setAttribute('data-station-status', st.status);
+      row.setAttribute('data-station-id', String(st.id ?? ''));
+      row.setAttribute('data-station-type', String(st.type ?? ''));
+      row.setAttribute('data-station-status', String(st.status ?? ''));
 
       const info = makeEl(doc, 'div', 'parity-pob-station-info');
-      const nameEl = makeEl(doc, 'span', 'parity-pob-station-label', st.label);
-      const deckEl = makeEl(doc, 'span', 'parity-pob-station-deck', `Deck: ${st.deck}`);
-      const badgeEl = makeEl(doc, 'span', 'parity-pob-station-status', st.status.toUpperCase());
+      const nameEl = makeEl(doc, 'span', 'parity-pob-station-label', st.label ?? '');
+      const deckEl = makeEl(doc, 'span', 'parity-pob-station-deck', `Deck: ${st.deck ?? ''}`);
+      const badgeEl = makeEl(doc, 'span', 'parity-pob-station-status', String(st.status ?? '').toUpperCase());
       const occEl = makeEl(doc, 'span', 'parity-pob-station-occupant', st.occupantId ? `Crew: ${st.occupantId}` : 'Crew: Unoccupied');
       info.appendChild(nameEl);
       info.appendChild(deckEl);
@@ -271,14 +279,14 @@ export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
       const actions = makeEl(doc, 'div', 'parity-pob-station-actions');
       const assignBtn = makeEl(doc, 'button', 'parity-pob-btn-assign', 'Assign');
       assignBtn.type = 'button';
-      assignBtn.setAttribute('data-control', `assign-${st.id}`);
+      assignBtn.setAttribute('data-control', `assign-${st.id ?? ''}`);
       assignBtn.disabled = st.status === 'destroyed' || st.status === 'offline';
       on(assignBtn, 'click', () => {
         if (typeof runtime?.assignCrew !== 'function') return;
         const memberId = String(crewInput.value ?? '').trim() || 'pilot_1';
         const res = runtime.assignCrew(st.id, memberId);
         setFeedback(
-          res?.ok ? `${memberId} assigned to ${st.label}.` : (res?.error ?? 'Unable to assign crew.'),
+          res?.ok ? `${memberId} assigned to ${st.label ?? ''}.` : (res?.error ?? 'Unable to assign crew.'),
           Boolean(res?.ok),
         );
         if (typeof runtime?.getSnapshot === 'function') update(runtime.getSnapshot());
@@ -286,13 +294,13 @@ export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
 
       const vacateBtn = makeEl(doc, 'button', 'parity-pob-btn-vacate', 'Vacate');
       vacateBtn.type = 'button';
-      vacateBtn.setAttribute('data-control', `vacate-${st.id}`);
+      vacateBtn.setAttribute('data-control', `vacate-${st.id ?? ''}`);
       vacateBtn.disabled = !st.occupantId;
       on(vacateBtn, 'click', () => {
         if (typeof runtime?.vacateStation !== 'function') return;
         const res = runtime.vacateStation(st.id);
         setFeedback(
-          res?.ok ? `${st.label} vacated.` : (res?.error ?? 'Unable to vacate station.'),
+          res?.ok ? `${st.label ?? ''} vacated.` : (res?.error ?? 'Unable to vacate station.'),
           Boolean(res?.ok),
         );
         if (typeof runtime?.getSnapshot === 'function') update(runtime.getSnapshot());
@@ -307,16 +315,16 @@ export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
   }
 
   function renderEngineering(snap) {
-    const sh = snap.shields ?? {};
+    const sh = safeObj(snap.shields);
     shieldReadout.textContent = `Fore: ${fmt(sh.front)} / ${fmt(sh.frontMax)} (${fmt(sh.actualFrontPct)}%) · Aft: ${fmt(sh.back)} / ${fmt(sh.backMax)}`;
     shieldSlider.value = String(Math.round(Number.isFinite(sh.balanceFrontPct) ? sh.balanceFrontPct : 50));
     shieldDeltaEl.textContent = `Total: ${fmt(sh.total)} / ${fmt(sh.totalMax)} · Conservation Δ: ${fmt(sh.conservationDelta, 3)}`;
 
-    const pw = snap.power ?? {};
+    const pw = safeObj(snap.power);
     const total = Number.isFinite(pw.total) && pw.total > 0 ? pw.total : 100;
     powerMetaEl.textContent = `Allocated: ${fmt(pw.allocated, 1)} / ${fmt(pw.total, 1)} · Δ: ${fmt(pw.conservationDelta, 3)}`;
     clearChildren(powerBarsEl);
-    const systems = pw.systems && typeof pw.systems === 'object' ? pw.systems : {};
+    const systems = safeObj(pw.systems);
     for (const sysName of Object.keys(systems)) {
       const val = systems[sysName];
       const barRow = makeEl(doc, 'div', 'parity-pob-power-row');
@@ -336,13 +344,13 @@ export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
     }
 
     clearChildren(compListEl);
-    const comps = Array.isArray(snap.components) ? snap.components : [];
+    const comps = safeObjList(snap.components);
     for (const comp of comps) {
       const row = makeEl(doc, 'div', 'parity-pob-comp-row');
-      row.setAttribute('data-component-slot', comp.slotKey);
-      row.setAttribute('data-health-state', comp.healthState);
-      const label = makeEl(doc, 'span', 'parity-pob-comp-label', comp.label);
-      const state = makeEl(doc, 'span', 'parity-pob-comp-state', comp.healthState.toUpperCase());
+      row.setAttribute('data-component-slot', String(comp.slotKey ?? ''));
+      row.setAttribute('data-health-state', String(comp.healthState ?? ''));
+      const label = makeEl(doc, 'span', 'parity-pob-comp-label', comp.label ?? '');
+      const state = makeEl(doc, 'span', 'parity-pob-comp-state', String(comp.healthState ?? '').toUpperCase());
       const hp = makeEl(doc, 'span', 'parity-pob-comp-hp', `HP ${fmt(comp.hpCurrent)} / ${fmt(comp.hpMax)}`);
       row.appendChild(label);
       row.appendChild(state);
@@ -352,23 +360,24 @@ export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
   }
 
   function renderDroid(snap) {
-    const boosts = Array.isArray(snap.droid?.activeBoosts) ? snap.droid.activeBoosts : [];
+    const droid = safeObj(snap.droid);
+    const boosts = safeObjList(droid.activeBoosts);
     if (boosts.length === 0) {
       droidBoostsEl.textContent = 'Active boosts: none';
     } else {
-      const summary = boosts.map((b) => `${b.label} (${fmtCooldown(b.remainingMs)})`).join(', ');
+      const summary = boosts.map((b) => `${b.label ?? ''} (${fmtCooldown(b.remainingMs)})`).join(', ');
       droidBoostsEl.textContent = `Active boosts: ${summary}`;
     }
 
     clearChildren(droidListEl);
-    const commands = Array.isArray(snap.droid?.commands) ? snap.droid.commands : [];
+    const commands = safeObjList(droid.commands);
     for (const cmd of commands) {
       const row = makeEl(doc, 'div', 'parity-pob-droid-row');
-      row.setAttribute('data-droid-cmd', cmd.id);
+      row.setAttribute('data-droid-cmd', String(cmd.id ?? ''));
       row.setAttribute('data-ready', cmd.ready ? 'true' : 'false');
 
       const info = makeEl(doc, 'div', 'parity-pob-droid-info');
-      const name = makeEl(doc, 'span', 'parity-pob-droid-label', cmd.label);
+      const name = makeEl(doc, 'span', 'parity-pob-droid-label', cmd.label ?? '');
       const cd = makeEl(doc, 'span', 'parity-pob-droid-cooldown', cmd.ready ? 'READY' : fmtCooldown(cmd.remainingMs));
       const runs = makeEl(doc, 'span', 'parity-pob-droid-runs', `Runs: ${fmt(cmd.runCount)}`);
       const desc = makeEl(doc, 'div', 'parity-pob-droid-desc', cmd.description ?? '');
@@ -379,13 +388,13 @@ export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
 
       const btn = makeEl(doc, 'button', 'parity-pob-droid-btn', cmd.ready ? 'Execute' : 'Cooling');
       btn.type = 'button';
-      btn.setAttribute('data-control', `droid-${cmd.id}`);
+      btn.setAttribute('data-control', `droid-${cmd.id ?? ''}`);
       btn.disabled = !cmd.ready;
       on(btn, 'click', () => {
         if (typeof runtime?.runDroidCommand !== 'function') return;
         const res = runtime.runDroidCommand(cmd.id);
         setFeedback(
-          res?.ok ? `${cmd.label} executed.` : (res?.error ?? 'Command unavailable.'),
+          res?.ok ? `${cmd.label ?? ''} executed.` : (res?.error ?? 'Command unavailable.'),
           Boolean(res?.ok),
         );
         if (typeof runtime?.getSnapshot === 'function') update(runtime.getSnapshot());
@@ -398,18 +407,18 @@ export function mountSpacePobInteriorPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     lastSnapshot = snapshot;
     clearBucket(dynamicListeners);
 
-    const ship = snapshot.ship ?? {};
+    const ship = safeObj(snapshot.ship);
     const flags = [];
     if (ship.destroyed) flags.push('DESTROYED');
     if (ship.inHyperspace) flags.push('HYPERSPACE');
     const flagText = flags.length > 0 ? ` [${flags.join(' · ')}]` : '';
     shipMetaEl.textContent = `${ship.name ?? 'Ship'} (${ship.id ?? '—'}) · Hull ${fmt(ship.chassisHpCurrent)} / ${fmt(ship.chassisHpMax)}${flagText}`;
 
-    const counts = snapshot.stationCounts ?? { occupied: 0, total: 0 };
+    const counts = safeObj(snapshot.stationCounts);
     statusEl.textContent = `Crew: ${fmt(counts.occupied)} / ${fmt(counts.total)}`;
 
     renderStations(snapshot);

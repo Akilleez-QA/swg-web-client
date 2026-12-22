@@ -68,6 +68,19 @@ function formatNum(value, digits = 1) {
   return value.toFixed(digits);
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
+function safeFixed(v, d = 1) {
+  const fallback = d > 0 ? `0.${'0'.repeat(d)}` : '0';
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : fallback;
+}
+
 export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
   const doc = getDoc(container, opts);
   const listeners = [];
@@ -271,7 +284,7 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
   root.appendChild(cmSec);
 
   function update(snapshot) {
-    if (destroyed || !snapshot) return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
 
     const stage = snapshot.stage ?? 'idle';
     stageBadge.textContent = `Stage: ${stage}`;
@@ -284,7 +297,7 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
       setData(btn, 'active', isActive ? 'true' : 'false');
     }
 
-    const probs = snapshot.probabilities ?? {};
+    const probs = safeObj(snapshot.probabilities);
     qualityReadout.textContent = `Quality: ${formatNum(probs.weightedQuality, 1)} / 1000`;
     assemblyReadout.textContent = `Assembly: ${formatPct(probs.assembly)}`;
     experimentReadout.textContent = `Experiment: ${formatPct(probs.experiment)}`;
@@ -292,24 +305,27 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
     failureReadout.textContent = `Failure: ${formatPct(probs.failure)}`;
     complexityReadout.textContent = `Complexity: ${snapshot.complexity ?? 0}`;
     if (activeFill.style) {
-      const activePct = Math.max(0, Math.min(100, (probs.active ?? 0) * 100));
-      activeFill.style.width = `${activePct.toFixed(1)}%`;
+      const activeRaw = Number.isFinite(probs.active) ? probs.active : 0;
+      const activePct = Math.max(0, Math.min(100, activeRaw * 100));
+      activeFill.style.width = `${safeFixed(activePct, 1)}%`;
     }
 
-    const attrs = Array.isArray(snapshot.attributes) ? snapshot.attributes : [];
+    const attrs = safeObjList(snapshot.attributes);
     for (let i = 0; i < attrs.length; i += 1) {
       const item = attrs[i];
       const ref = attrRefs.get(item.code);
       if (!ref) continue;
       if (ref.fill.style) {
-        const pct = Math.max(0, Math.min(100, (item.normalized ?? 0) * 100));
-        ref.fill.style.width = `${pct.toFixed(1)}%`;
+        const normRaw = Number.isFinite(item.normalized) ? item.normalized : 0;
+        const pct = Math.max(0, Math.min(100, normRaw * 100));
+        ref.fill.style.width = `${safeFixed(pct, 1)}%`;
       }
-      ref.valEl.textContent = `${formatNum(item.value, 0)} (w:${((item.weight ?? 0) * 100).toFixed(0)}%)`;
+      const weightRaw = Number.isFinite(item.weight) ? item.weight : 0;
+      ref.valEl.textContent = `${formatNum(item.value, 0)} (w:${safeFixed(weightRaw * 100, 0)}%)`;
     }
 
     clearNode(modsList);
-    const modItems = Array.isArray(snapshot.mods) ? snapshot.mods : [];
+    const modItems = safeObjList(snapshot.mods);
     if (modItems.length === 0) {
       modsList.appendChild(makeEl(doc, 'div', 'parity-csm-empty', 'No active mods'));
     } else {
@@ -318,12 +334,13 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
         const row = makeEl(doc, 'div', 'parity-csm-mod-row');
         setData(row, 'role', 'mod-row');
         const crcTag = m.crc !== null && m.crc !== undefined ? ` [crc:${m.crc}]` : '';
-        row.textContent = `${m.key}: ${formatNum(m.value, 2)} (${m.source})${crcTag}`;
+        row.textContent = `${m.key ?? ''}: ${formatNum(m.value, 2)} (${m.source ?? ''})${crcTag}`;
         modsList.appendChild(row);
       }
     }
 
-    const counts = snapshot.stats?.cmCounts ?? {};
+    const stats = safeObj(snapshot.stats);
+    const counts = safeObj(stats.cmCounts);
     const parts = [];
     for (let i = 0; i < CM_CODES.length; i += 1) {
       const code = CM_CODES[i];
@@ -331,9 +348,14 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
     }
     cmLine.textContent = parts.join(' | ');
 
-    const expLabel = snapshot.lastExperimentResult?.label ?? 'none';
-    const stageRes = snapshot.lastStageResult ? `${snapshot.lastStageResult.response}` : 'none';
-    const resVer = snapshot.commodityVersions?.resourceTypes || '-';
+    const lastExp = safeObj(snapshot.lastExperimentResult);
+    const expLabel = lastExp.label ?? 'none';
+    const lastStage = snapshot.lastStageResult && typeof snapshot.lastStageResult === 'object' && !Array.isArray(snapshot.lastStageResult)
+      ? snapshot.lastStageResult
+      : null;
+    const stageRes = lastStage ? `${lastStage.response ?? ''}` : 'none';
+    const commodityVersions = safeObj(snapshot.commodityVersions);
+    const resVer = commodityVersions.resourceTypes || '-';
     resultLine.textContent = `Last Exp: ${expLabel} | Last Stage Res: ${stageRes} | ResVer: ${resVer}`;
   }
 

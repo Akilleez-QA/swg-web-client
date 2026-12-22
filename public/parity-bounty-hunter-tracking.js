@@ -260,6 +260,7 @@ export function mountBountyHunterTrackingPanel(container, runtime, opts = {}) {
     }
 
     for (const bounty of list) {
+      if (!bounty || typeof bounty !== 'object') continue;
       const li = doc.createElement('li');
       li.className = 'parity-bh-bounty-row';
       setDataAttr(li, 'bountyId', 'data-bounty-id', String(bounty.id));
@@ -317,7 +318,7 @@ export function mountBountyHunterTrackingPanel(container, runtime, opts = {}) {
     const probes = snapshot?.probes;
     for (const key of ['arakyd', 'seeker']) {
       const p = probes?.[key];
-      if (!p) continue;
+      if (!p || typeof p !== 'object') continue;
       const card = doc.createElement('div');
       card.className = 'parity-bh-probe-card';
       setDataAttr(card, 'probeType', 'data-probe-type', key);
@@ -351,6 +352,7 @@ export function mountBountyHunterTrackingPanel(container, runtime, opts = {}) {
       jobsList.appendChild(empty);
     } else {
       for (const job of inFlight) {
+        if (!job || typeof job !== 'object') continue;
         const li = doc.createElement('li');
         li.className = 'parity-bh-inflight-row';
         li.textContent = `${String(job.probeType)} -> ${String(job.targetName ?? job.bountyId)} [${String(job.status)}]`;
@@ -372,6 +374,7 @@ export function mountBountyHunterTrackingPanel(container, runtime, opts = {}) {
     }
 
     for (const ping of list) {
+      if (!ping || typeof ping !== 'object') continue;
       const li = doc.createElement('li');
       li.className = 'parity-bh-ping-row';
       setDataAttr(li, 'pingSeq', 'data-ping-seq', String(ping.seq ?? ''));
@@ -383,7 +386,7 @@ export function mountBountyHunterTrackingPanel(container, runtime, opts = {}) {
       const detail = doc.createElement('span');
       detail.className = 'parity-bh-ping-detail';
       const loc = ping.planet ? `${ping.planet}${ping.region ? ` / ${ping.region}` : ''}` : 'unknown';
-      const coordText = ping.coordinates
+      const coordText = ping.coordinates && typeof ping.coordinates === 'object'
         ? `(${fmtNum(ping.coordinates.x, 0)}, ${fmtNum(ping.coordinates.y, 0)}, ${fmtNum(ping.coordinates.z, 0)})`
         : 'no coordinates';
       detail.textContent = `${loc} | ${coordText} | Bearing: ${formatBearing(ping.bearing)} | Confidence: ${fmtNum(ping.confidence, 0)}%`;

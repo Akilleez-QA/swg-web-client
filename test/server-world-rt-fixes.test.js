@@ -238,6 +238,9 @@ test('RT-17-02 / RT-29-03 / RT-29-04: World routes bridge packets via orchestrat
   // Galaxy runtime should have received ChatRoomMessage even though it's not in BRIDGE_SUPPORTED_OPCODES.
   const galaxySnap = bridgeSnap.tiers.galaxy;
   assert.equal(galaxySnap.chat.messages.length, 1);
+  assert.equal(galaxySnap.chat.messages[0].roomId, 71);
+  assert.equal(galaxySnap.chat.messages[0].sender, 'Nova');
+  assert.equal(galaxySnap.chat.messages[0].text, 'Hello room');
 
   // sendParityPacket updates session and fans out to runtimes without double-counting session.stats.received.
   const beforeReceived = world.paritySnapshot().stats.received;
@@ -267,6 +270,60 @@ test('RT-14-03: World rejects chunks > 16 and accepts valid chunks <= 16 up to b
     () => world.action({ kind: 'world', x: 0, z: 0, chunks: 16 }),
     { code: 'busy' },
   );
+});
+
+test('World records terrainError and fails fast with gameFiles instead of spinning on busy', async (t) => {
+  const err = new Error('corrupt trn');
+  let failAssets = true;
+  const slowAssets = {
+    file(path) {
+      if (path === 'terrain/bad.trn' && failAssets) throw err;
+      if (path === 'terrain/slow.trn') return undefined;
+      return undefined;
+    },
+    template: () => undefined,
+    object: () => undefined,
+    resource: async () => undefined,
+  };
+  let peer;
+  const world = new World(
+    { character: actor, token: Buffer.from('tok') },
+    () => {},
+    () => {},
+    slowAssets,
+  );
+  world.start({}, class {
+    constructor(_target, callbacks) { peer = callbacks; }
+    send() {}
+    close() {}
+  });
+  t.after(() => world.close());
+  peer.open();
+  peer.receive(msg('ClientPermissionsMessage', Buffer.of(1), Buffer.of(1), Buffer.of(0), Buffer.of(1)));
+  peer.receive(msg('CmdStartScene', Buffer.of(0), id(actor.id), str('terrain/bad.trn'), Buffer.alloc(12), le(0)));
+  peer.receive(msg('SceneEndBaselines', id(actor.id)));
+  peer.receive(msg('CmdSceneReady'));
+  world.tick(performance.now() + 2000);
+
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(world.terrain, undefined);
+  assert.equal(world.terrainError, err);
+  assert.throws(
+    () => world.action({ kind: 'world', x: 0, z: 0, chunks: 1 }),
+    { code: 'gameFiles' },
+  );
+
+  // Starting a new scene clears terrainError back to undefined.
+  failAssets = false;
+  peer.receive(msg('CmdStartScene', Buffer.of(0), id(actor.id), str('terrain/slow.trn'), Buffer.alloc(12), le(0)));
+  assert.equal(world.terrainError, undefined);
+  // Let the missing-file load settle (also fails fast with gameFiles).
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(world.terrainError instanceof Error);
+  assert.notEqual(world.terrainError, err);
 });
 
 test('RT-14-11: status.js rejects negative/overflow state masks and non-integer mergePool values', () => {

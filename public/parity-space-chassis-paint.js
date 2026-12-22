@@ -34,6 +34,14 @@ function safeHex(value, fallback = '#000000') {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback;
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
   const doc = container?.ownerDocument ?? globalThis.document;
   if (!container || !doc || typeof doc.createElement !== 'function') {
@@ -258,9 +266,10 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
   schemesPane.appendChild(schemesListWrap);
 
   function renderChassisTab(snap) {
-    const chassisList = Array.isArray(snap.catalog?.chassis) ? snap.catalog.chassis : [];
-    const slotList = Array.isArray(snap.catalog?.slots) ? snap.catalog.slots : [];
-    const colors = snap.colors ?? {};
+    const catalog = safeObj(snap.catalog);
+    const chassisList = safeObjList(catalog.chassis);
+    const slotList = safeObjList(catalog.slots);
+    const colors = safeObj(snap.colors);
 
     clearBucket(chassisListeners);
     clearChildren(chassisListWrap);
@@ -279,7 +288,7 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
       chassisListWrap.appendChild(btn);
     }
 
-    const sel = snap.selectedChassis ?? {};
+    const sel = safeObj(snap.selectedChassis);
     chassisMetaEl.textContent =
       `Chassis: ${safeText(sel.name, '-')} | Class: ${safeText(sel.shipClass, '-')} | ` +
       `Faction: ${safeText(sel.faction, '-')} | Wire: ${safeText(sel.wireTag, 'PIHS')}`;
@@ -288,14 +297,14 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
     clearBucket(slotListeners);
     clearChildren(slotsWrap);
     for (const slot of slotList) {
-      const entry = colors[slot.key] ?? {};
+      const entry = safeObj(colors[slot.key]);
       const hex = safeHex(entry.hex, '#000000');
       const row = makeEl(doc, 'div', 'parity-scp-slot-row');
       row.setAttribute('data-slot-key', safeText(slot.key));
 
       const swatch = makeEl(doc, 'span', 'parity-scp-swatch', '');
       swatch.setAttribute('data-slot-swatch', safeText(slot.key));
-      swatch.style.backgroundColor = hex;
+      if (swatch.style) swatch.style.backgroundColor = hex;
 
       const label = makeEl(doc, 'span', 'parity-scp-slot-label', `${safeText(slot.label)} (${hex})`);
       const input = makeEl(doc, 'input', 'parity-scp-input');
@@ -323,10 +332,11 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
   }
 
   function renderPresetsTab(snap) {
-    const presets = Array.isArray(snap.catalog?.presets) ? snap.catalog.presets : [];
-    const decalSlots = Array.isArray(snap.catalog?.decalSlots) ? snap.catalog.decalSlots : [];
-    const decals = Array.isArray(snap.catalog?.decals) ? snap.catalog.decals : [];
-    const activeDecals = snap.decals ?? {};
+    const catalog = safeObj(snap.catalog);
+    const presets = safeObjList(catalog.presets);
+    const decalSlots = safeObjList(catalog.decalSlots);
+    const decals = safeObjList(catalog.decals);
+    const activeDecals = safeObj(snap.decals);
 
     clearBucket(presetListeners);
     clearChildren(presetsWrap);
@@ -355,7 +365,7 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
     if (prevSlot && decalSlots.some((s) => s.key === prevSlot)) {
       decalSlotSelect.value = prevSlot;
     } else if (decalSlots.length > 0) {
-      decalSlotSelect.value = decalSlots[0].key;
+      decalSlotSelect.value = safeText(decalSlots[0].key);
     }
 
     const prevDecal = decalIdSelect.value;
@@ -368,17 +378,20 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
     if (prevDecal && decals.some((d) => d.id === prevDecal)) {
       decalIdSelect.value = prevDecal;
     } else if (decals.length > 0) {
-      decalIdSelect.value = decals[0].id;
+      decalIdSelect.value = safeText(decals[0].id);
     }
 
     clearChildren(decalStateList);
     for (const slot of decalSlots) {
-      const state = activeDecals[slot.key] ?? { decalId: 'none', opacity: 1 };
+      const rawState = activeDecals[slot.key];
+      const state = rawState && typeof rawState === 'object' && !Array.isArray(rawState)
+        ? rawState
+        : { decalId: 'none', opacity: 1 };
       const li = makeEl(
         doc,
         'li',
         'parity-scp-decal-item',
-        `${safeText(slot.label)}: ${safeText(state.decalId)} (${Math.round((Number(state.opacity) || 0) * 100)}%)`,
+        `${safeText(slot.label)}: ${safeText(state.decalId, 'none')} (${Math.round((Number(state.opacity) || 0) * 100)}%)`,
       );
       li.setAttribute('data-decal-slot', safeText(slot.key));
       decalStateList.appendChild(li);
@@ -386,7 +399,7 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
   }
 
   function renderSchemesTab(snap) {
-    const schemes = Array.isArray(snap.savedSchemes) ? snap.savedSchemes : [];
+    const schemes = safeObjList(snap.savedSchemes);
     const maxSchemes = Number.isFinite(snap.maxCustomSchemes) ? snap.maxCustomSchemes : 16;
     schemeCapEl.textContent = `Saved Schemes: ${schemes.length} / ${maxSchemes}`;
 
@@ -412,12 +425,12 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
         if (typeof runtime.selectChassis === 'function' && scheme.chassisId) {
           runtime.selectChassis(scheme.chassisId);
         }
-        if (typeof runtime.setPaintSlot === 'function' && scheme.colors) {
+        if (typeof runtime.setPaintSlot === 'function' && scheme.colors && typeof scheme.colors === 'object' && !Array.isArray(scheme.colors)) {
           for (const [slotKey, colorObj] of Object.entries(scheme.colors)) {
             runtime.setPaintSlot(slotKey, colorObj?.hex ?? colorObj);
           }
         }
-        if (typeof runtime.setDecal === 'function' && scheme.decals) {
+        if (typeof runtime.setDecal === 'function' && scheme.decals && typeof scheme.decals === 'object' && !Array.isArray(scheme.decals)) {
           for (const [decalSlot, decalObj] of Object.entries(scheme.decals)) {
             runtime.setDecal(decalSlot, decalObj?.decalId ?? 'none', decalObj?.opacity ?? 1);
           }
@@ -444,10 +457,12 @@ export function mountSpaceChassisPaintPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
-    const chassisName = safeText(snapshot.selectedChassis?.name, '-');
-    const schemeCount = Array.isArray(snapshot.savedSchemes) ? snapshot.savedSchemes.length : 0;
-    const wireTag = safeText(snapshot.schema?.shipWireTag, 'PIHS');
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
+    const sel = safeObj(snapshot.selectedChassis);
+    const schema = safeObj(snapshot.schema);
+    const chassisName = safeText(sel.name, '-');
+    const schemeCount = safeObjList(snapshot.savedSchemes).length;
+    const wireTag = safeText(schema.shipWireTag, 'PIHS');
     statusEl.textContent = `Chassis: ${chassisName} | Schemes: ${schemeCount} | Wire: ${wireTag}`;
 
     renderChassisTab(snapshot);

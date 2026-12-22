@@ -198,6 +198,7 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
   }
 
   function buildOptionControl(parent, category, key, spec) {
+    if (!spec || typeof spec !== 'object') return;
     const row = makeEl(doc, 'div', 'parity-okb-field');
     setData(row, 'category', category);
     setData(row, 'key', key);
@@ -246,7 +247,7 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
       select.name = `${category}.${key}`;
       setData(select, 'category', category);
       setData(select, 'key', key);
-      for (const optValue of spec.values ?? []) {
+      for (const optValue of Array.isArray(spec.values) ? spec.values : []) {
         const optionEl = makeEl(doc, 'option', '', optValue);
         optionEl.value = String(optValue);
         select.appendChild(optionEl);
@@ -263,7 +264,7 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
   }
 
   const initialSnap = getSnapshotSafe();
-  const schema = initialSnap?.schema ?? {};
+  const schema = initialSnap?.schema && typeof initialSnap.schema === 'object' ? initialSnap.schema : {};
 
   // --- Graphics Tab ---
   const graphicsPanel = tabPanels.get('graphics');
@@ -290,7 +291,7 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
   graphicsPanel.appendChild(presetBar);
 
   const graphicsFields = makeEl(doc, 'div', 'parity-okb-fields');
-  const graphicsSchema = schema.graphics ?? {};
+  const graphicsSchema = schema.graphics && typeof schema.graphics === 'object' ? schema.graphics : {};
   for (const key of Object.keys(graphicsSchema)) {
     if (key === 'preset') continue;
     buildOptionControl(graphicsFields, 'graphics', key, graphicsSchema[key]);
@@ -304,7 +305,7 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
   // --- Audio Tab ---
   const audioPanel = tabPanels.get('audio');
   const audioFields = makeEl(doc, 'div', 'parity-okb-fields');
-  const audioSchema = schema.audio ?? {};
+  const audioSchema = schema.audio && typeof schema.audio === 'object' ? schema.audio : {};
   for (const key of Object.keys(audioSchema)) {
     buildOptionControl(audioFields, 'audio', key, audioSchema[key]);
   }
@@ -317,7 +318,7 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
   // --- Controls Tab ---
   const controlsPanel = tabPanels.get('controls');
   const controlsFields = makeEl(doc, 'div', 'parity-okb-fields');
-  const controlsSchema = schema.controls ?? {};
+  const controlsSchema = schema.controls && typeof schema.controls === 'object' ? schema.controls : {};
   for (const key of Object.keys(controlsSchema)) {
     buildOptionControl(controlsFields, 'controls', key, controlsSchema[key]);
   }
@@ -330,14 +331,14 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
   // --- HUD Tab (+ Network subsection) ---
   const hudPanel = tabPanels.get('hud');
   const hudFields = makeEl(doc, 'div', 'parity-okb-fields');
-  const hudSchema = schema.hud ?? {};
+  const hudSchema = schema.hud && typeof schema.hud === 'object' ? schema.hud : {};
   for (const key of Object.keys(hudSchema)) {
     buildOptionControl(hudFields, 'hud', key, hudSchema[key]);
   }
   hudPanel.appendChild(hudFields);
   hudPanel.appendChild(makeResetButton('hud'));
 
-  const networkSchema = schema.network ?? {};
+  const networkSchema = schema.network && typeof schema.network === 'object' ? schema.network : {};
   if (Object.keys(networkSchema).length > 0) {
     const netSection = makeEl(doc, 'div', 'parity-okb-subsection');
     setData(netSection, 'section', 'network');
@@ -492,7 +493,7 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
     const snap = snapshot ?? getSnapshotSafe();
     if (!snap || typeof snap !== 'object') return;
 
-    const optsState = snap.options ?? {};
+    const optsState = snap.options && typeof snap.options === 'object' ? snap.options : {};
     const activePreset = optsState.graphics?.preset ?? '';
     for (const [presetName, btn] of presetButtons.entries()) {
       const pressed = presetName === activePreset;
@@ -515,21 +516,23 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
       }
     }
 
-    if (snap.derived?.flora) {
+    if (snap.derived?.flora && typeof snap.derived.flora === 'object') {
       const fl = snap.derived.flora;
       floraNote.textContent = `Flora (${fl.profile}): effective density ${fl.densityMultiplier}x`;
     }
-    if (snap.derived?.audio) {
+    if (snap.derived?.audio && typeof snap.derived.audio === 'object') {
       const au = snap.derived.audio;
       audioSummary.textContent = `Effective — Master ${Math.round(au.master * 100)}% · SFX ${Math.round(au.sfx * 100)}% · Music ${Math.round(au.music * 100)}%`;
     }
-    if (snap.derived?.camera) {
+    if (snap.derived?.camera && typeof snap.derived.camera === 'object') {
       const cam = snap.derived.camera;
       cameraSummary.textContent = `FOV ${cam.fov}° · Chase ${cam.chaseCam ? 'On' : 'Off'} (${cam.distance}m)`;
     }
 
     // Keybinds
-    const actions = Array.isArray(snap.actions) ? snap.actions : [];
+    const actions = Array.isArray(snap.actions)
+      ? snap.actions.filter((a) => a && typeof a === 'object')
+      : [];
     const sig = actions.map((a) => a.id).join('|');
     if (sig !== renderedActionSignature) {
       renderedActionSignature = sig;
@@ -537,23 +540,25 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
     }
 
     const conflictActions = new Set();
-    if (Array.isArray(snap.conflicts)) {
-      for (const c of snap.conflicts) {
-        if (Array.isArray(c.actions)) {
-          for (const aId of c.actions) conflictActions.add(aId);
-        }
+    const conflicts = Array.isArray(snap.conflicts)
+      ? snap.conflicts.filter((c) => c && typeof c === 'object')
+      : [];
+    for (const c of conflicts) {
+      if (Array.isArray(c.actions)) {
+        for (const aId of c.actions) conflictActions.add(aId);
       }
     }
-    const lastConflict = snap.lastConflict ?? null;
+    const lastConflict = snap.lastConflict && typeof snap.lastConflict === 'object' ? snap.lastConflict : null;
     if (lastConflict) {
       conflictActions.add(lastConflict.actionId);
       if (lastConflict.conflictWith) conflictActions.add(lastConflict.conflictWith);
       conflictBadge.textContent = `Conflict: ${lastConflict.combo} is already bound to ${lastConflict.conflictWith}`;
       setHidden(conflictBadge, false);
       setData(conflictBadge, 'reason', 'conflict');
-    } else if (Array.isArray(snap.conflicts) && snap.conflicts.length > 0) {
-      const first = snap.conflicts[0];
-      conflictBadge.textContent = `Conflict: ${first.combo} shared by ${first.actions.join(', ')}`;
+    } else if (conflicts.length > 0) {
+      const first = conflicts[0];
+      const actionNames = Array.isArray(first.actions) ? first.actions.join(', ') : '';
+      conflictBadge.textContent = `Conflict: ${first.combo} shared by ${actionNames}`;
       setHidden(conflictBadge, false);
       setData(conflictBadge, 'reason', 'conflict');
     } else {
@@ -562,7 +567,7 @@ export function mountOptionsKeybindsPanel(container, runtime, opts = {}) {
       setData(conflictBadge, 'reason', '');
     }
 
-    const keybinds = snap.keybinds ?? {};
+    const keybinds = snap.keybinds && typeof snap.keybinds === 'object' ? snap.keybinds : {};
     for (const [actionId, entry] of keybindRows.entries()) {
       const combo = keybinds[actionId] ?? null;
       entry.comboEl.textContent = formatActionBinding(combo);

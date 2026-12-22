@@ -328,7 +328,7 @@ export function mountHarvesterTelemetryPanel(container, runtime, opts = {}) {
 
   function renderSummary(snap) {
     clearNode(summaryEl);
-    const s = snap?.summary ?? {};
+    const s = snap?.summary && typeof snap.summary === 'object' ? snap.summary : {};
     const items = [
       `Harvesters: ${s.harvesterCount ?? 0}`,
       `Active: ${s.activeCount ?? 0}`,
@@ -347,11 +347,12 @@ export function mountHarvesterTelemetryPanel(container, runtime, opts = {}) {
     if (alerts.length === 0) return;
     for (let i = 0; i < alerts.length; i += 1) {
       const a = alerts[i];
+      if (!a || typeof a !== 'object') continue;
       const badge = makeEl(
         doc,
         'div',
         'parity-ht-alert',
-        `[${a.severity.toUpperCase()}] ${a.harvesterName}: ${a.message}`,
+        `[${String(a.severity ?? '').toUpperCase()}] ${a.harvesterName}: ${a.message}`,
       );
       setData(badge, 'severity', a.severity);
       setData(badge, 'code', a.code);
@@ -369,7 +370,8 @@ export function mountHarvesterTelemetryPanel(container, runtime, opts = {}) {
     const selId = snap?.selectedHarvesterId ?? null;
     for (let i = 0; i < list.length; i += 1) {
       const h = list[i];
-      const est = h.estimate ?? {};
+      if (!h || typeof h !== 'object') continue;
+      const est = h.estimate && typeof h.estimate === 'object' ? h.estimate : {};
       const card = makeEl(doc, 'button', 'parity-ht-card');
       card.type = 'button';
       setData(card, 'role', 'telemetry-card');
@@ -418,7 +420,7 @@ export function mountHarvesterTelemetryPanel(container, runtime, opts = {}) {
 
   function renderDetail(snap) {
     clearNode(detailWrap);
-    const h = snap?.selected ?? null;
+    const h = snap?.selected && typeof snap.selected === 'object' ? snap.selected : null;
     const hasSelection = Boolean(h);
     emptyBtn.disabled = !hasSelection || (h.hopperCurrent <= 0);
     discardBtn.disabled = !hasSelection || (h.hopperCurrent <= 0);
@@ -430,7 +432,7 @@ export function mountHarvesterTelemetryPanel(container, runtime, opts = {}) {
       return;
     }
 
-    const est = h.estimate ?? {};
+    const est = h.estimate && typeof h.estimate === 'object' ? h.estimate : {};
     const title = makeEl(doc, 'h3', 'parity-ht-detail-title', `${h.name} — ${h.id}`);
     setData(title, 'role', 'detail-title');
     detailWrap.appendChild(title);
@@ -515,6 +517,7 @@ export function mountHarvesterTelemetryPanel(container, runtime, opts = {}) {
       resWrap.appendChild(makeEl(doc, 'div', 'parity-ht-subtitle', 'Available Resources'));
       for (let i = 0; i < h.resources.length; i += 1) {
         const r = h.resources[i];
+        if (!r || typeof r !== 'object') continue;
         resWrap.appendChild(
           makeEl(doc, 'div', 'parity-ht-resource-row', `${r.name} (${r.parentName || 'resource'}) — ${formatNumber(r.efficiency)}%`),
         );
@@ -531,6 +534,7 @@ export function mountHarvesterTelemetryPanel(container, runtime, opts = {}) {
     const start = Math.max(0, events.length - 6);
     for (let i = events.length - 1; i >= start; i -= 1) {
       const ev = events[i];
+      if (!ev || typeof ev !== 'object') continue;
       eventsWrap.appendChild(
         makeEl(doc, 'div', 'parity-ht-event-row', `[${ev.kind}] ${ev.harvesterId ?? '—'}: ${ev.detail}`),
       );
@@ -539,7 +543,9 @@ export function mountHarvesterTelemetryPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    lastSnapshot = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
+    const raw = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
+    if (!raw || typeof raw !== 'object') return;
+    lastSnapshot = raw;
     clearDynamicCleanups();
     renderSummary(lastSnapshot);
     renderAlerts(lastSnapshot);

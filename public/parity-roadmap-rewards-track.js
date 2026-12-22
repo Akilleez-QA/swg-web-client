@@ -163,7 +163,7 @@ export function mountRoadmapRewardsTrackPanel(container, runtime, opts = {}) {
 
     // Profession selector
     const profBar = makeEl(doc, 'div', 'prrt-professions');
-    const profs = Array.isArray(snap.professions) ? snap.professions : [];
+    const profs = (Array.isArray(snap.professions) ? snap.professions : []).filter((p) => p && typeof p === 'object');
     for (const prof of profs) {
       const btn = makeEl(
         doc,
@@ -185,7 +185,7 @@ export function mountRoadmapRewardsTrackPanel(container, runtime, opts = {}) {
 
     // Milestones list
     const list = makeEl(doc, 'div', 'prrt-milestones');
-    const milestones = Array.isArray(snap.milestones) ? snap.milestones : [];
+    const milestones = (Array.isArray(snap.milestones) ? snap.milestones : []).filter((m) => m && typeof m === 'object');
     for (const ms of milestones) {
       const row = makeEl(doc, 'div', ms.unlocked ? 'prrt-milestone is-unlocked' : 'prrt-milestone');
       setData(row, 'milestoneId', ms.id);
@@ -227,7 +227,7 @@ export function mountRoadmapRewardsTrackPanel(container, runtime, opts = {}) {
     const panel = makeEl(doc, 'div', 'prrt-panel prrt-panel-rewards');
     setData(panel, 'panel', 'rewards');
 
-    const rewards = Array.isArray(snap.rewards) ? snap.rewards : [];
+    const rewards = (Array.isArray(snap.rewards) ? snap.rewards : []).filter((r) => r && typeof r === 'object');
     const list = makeEl(doc, 'div', 'prrt-rewards-list');
     for (const rw of rewards) {
       const row = makeEl(doc, 'div', rw.claimed ? 'prrt-reward is-claimed' : 'prrt-reward');
@@ -277,7 +277,7 @@ export function mountRoadmapRewardsTrackPanel(container, runtime, opts = {}) {
     panel.appendChild(form);
 
     const historyWrap = makeEl(doc, 'div', 'prrt-respec-history');
-    const history = Array.isArray(snap.respecHistory) ? snap.respecHistory : [];
+    const history = (Array.isArray(snap.respecHistory) ? snap.respecHistory : []).filter((e) => e && typeof e === 'object');
     if (history.length === 0) {
       historyWrap.appendChild(makeEl(doc, 'div', 'prrt-respec-empty', 'No respecs recorded yet.'));
     } else {
@@ -296,16 +296,19 @@ export function mountRoadmapRewardsTrackPanel(container, runtime, opts = {}) {
     if (snapshot && typeof snapshot === 'object') {
       lastSnapshot = snapshot;
     }
-    const snap = lastSnapshot ?? {};
+    const snap = lastSnapshot && typeof lastSnapshot === 'object' ? lastSnapshot : {};
 
     const profLabel = snap.professionLabel ?? snap.profession ?? '';
     levelBadge.textContent = `${profLabel} · Level ${formatNumber(snap.level)} / ${formatNumber(snap.maxLevel ?? 90)}`;
-    const msSummary = snap.milestoneSummary ?? {};
+    const msSummary = snap.milestoneSummary && typeof snap.milestoneSummary === 'object' && !Array.isArray(snap.milestoneSummary)
+      ? snap.milestoneSummary
+      : {};
     ratioBadge.textContent = `${formatNumber(msSummary.unlocked)} / ${formatNumber(msSummary.total)} milestones (${formatPercent(msSummary.ratio)})`;
 
     const pct = formatPercent(snap.levelProgressRatio);
     xpLabel.textContent = `${formatNumber(snap.xp)} / ${formatNumber(snap.nextLevelXp)} XP (${pct})`;
-    setAttr(xpTrack, 'aria-valuenow', String(Math.round(Math.max(0, Math.min(1, snap.levelProgressRatio ?? 0)) * 100)));
+    const safeRatio = Number.isFinite(snap.levelProgressRatio) ? snap.levelProgressRatio : 0;
+    setAttr(xpTrack, 'aria-valuenow', String(Math.round(Math.max(0, Math.min(1, safeRatio)) * 100)));
     if (!xpFill.style) xpFill.style = {};
     xpFill.style.width = pct;
 

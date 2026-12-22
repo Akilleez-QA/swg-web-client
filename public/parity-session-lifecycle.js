@@ -176,7 +176,7 @@ export function mountSessionLifecyclePanel(container, runtime, opts = {}) {
   container.appendChild(el);
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
 
     const state = typeof snapshot.state === 'string' ? snapshot.state : 'disconnected';
     stateBadge.textContent = state;
@@ -199,7 +199,9 @@ export function mountSessionLifecyclePanel(container, runtime, opts = {}) {
     cancelBtn.disabled = state !== 'loggingOut';
 
     // Redacted session summary (never displays raw secret bytes/keys).
-    const sess = snapshot.session ?? {};
+    const sess = snapshot.session && typeof snapshot.session === 'object' && !Array.isArray(snapshot.session)
+      ? snapshot.session
+      : {};
     const tokenDisplay = typeof sess.tokenDisplay === 'string' ? sess.tokenDisplay : '[NONE]';
     const keyDisplay = typeof sess.sessionKeyDisplay === 'string' ? sess.sessionKeyDisplay : '[NONE]';
     tokenRow.textContent = `Token: ${tokenDisplay}`;
@@ -208,11 +210,11 @@ export function mountSessionLifecyclePanel(container, runtime, opts = {}) {
     const stationLabel = sess.stationId !== null && sess.stationId !== undefined ? String(sess.stationId) : '--';
     accountRow.textContent = `Account: ${userLabel} (station ${stationLabel})`;
 
-    if (snapshot.clientIdMismatch) {
+    if (snapshot.clientIdMismatch && typeof snapshot.clientIdMismatch === 'object') {
       const m = snapshot.clientIdMismatch;
       errorBanner.hidden = false;
       errorBanner.textContent = `Client ID mismatch: server=${m.serverId || '--'} version=${m.serverApplicationVersion || '--'}`;
-    } else if (snapshot.lastError) {
+    } else if (snapshot.lastError && typeof snapshot.lastError === 'object') {
       errorBanner.hidden = false;
       errorBanner.textContent = `Error: ${snapshot.lastError.reason || snapshot.lastError.code || 'unknown'}`;
     } else {
@@ -221,7 +223,9 @@ export function mountSessionLifecyclePanel(container, runtime, opts = {}) {
     }
 
     // Inactivity countdown bar.
-    const inact = snapshot.inactivity ?? {};
+    const inact = snapshot.inactivity && typeof snapshot.inactivity === 'object' && !Array.isArray(snapshot.inactivity)
+      ? snapshot.inactivity
+      : {};
     const warning = Boolean(inact.warningActive);
     const pctRemaining = clampPct((inact.fractionRemaining ?? 0) * 100);
     setData(inactivityBar, 'warning', warning ? 'true' : 'false');
@@ -235,7 +239,9 @@ export function mountSessionLifecyclePanel(container, runtime, opts = {}) {
     inactivityText.textContent = `Remaining: ${fmtDuration(inact.remainingMs)} / ${fmtDuration(inact.timeoutMs)} (${pctRemaining}%)${warnSuffix}`;
 
     // Galaxy loop-time meter.
-    const loop = snapshot.loopTimes ?? {};
+    const loop = snapshot.loopTimes && typeof snapshot.loopTimes === 'object' && !Array.isArray(snapshot.loopTimes)
+      ? snapshot.loopTimes
+      : {};
     const critMs = typeof loop.criticalThresholdMs === 'number' && Number.isFinite(loop.criticalThresholdMs) && loop.criticalThresholdMs > 0
       ? loop.criticalThresholdMs
       : 250;
@@ -252,7 +258,9 @@ export function mountSessionLifecyclePanel(container, runtime, opts = {}) {
 
     // FSM transition log (strictly textContent).
     clearChildren(logList);
-    const logEntries = Array.isArray(snapshot.transitionLog) ? snapshot.transitionLog : [];
+    const logEntries = (Array.isArray(snapshot.transitionLog) ? snapshot.transitionLog : []).filter(
+      (e) => e && typeof e === 'object' && !Array.isArray(e),
+    );
     if (logEntries.length === 0) {
       logList.appendChild(makeEl(doc, 'li', 'psl-log-empty', 'No transitions yet.'));
     } else {

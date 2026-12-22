@@ -165,7 +165,7 @@ export function mountGroupLootPanel(container, runtime, opts = {}) {
 
   function renderRoster(snap) {
     clearNode(rosterList);
-    const members = Array.isArray(snap?.members) ? snap.members : [];
+    const members = (Array.isArray(snap?.members) ? snap.members : []).filter((m) => m && typeof m === 'object');
     if (members.length === 0) {
       rosterList.appendChild(makeEl(doc, 'div', 'parity-empty', 'No group members'));
       return;
@@ -244,7 +244,7 @@ export function mountGroupLootPanel(container, runtime, opts = {}) {
 
   function renderLotteries(snap) {
     clearNode(lotteryList);
-    const lotteries = Array.isArray(snap?.lotteries) ? snap.lotteries : [];
+    const lotteries = (Array.isArray(snap?.lotteries) ? snap.lotteries : []).filter((l) => l && typeof l === 'object');
     if (lotteries.length === 0) {
       lotteryList.appendChild(makeEl(doc, 'div', 'parity-empty', 'No active loot lotteries'));
       return;
@@ -273,7 +273,7 @@ export function mountGroupLootPanel(container, runtime, opts = {}) {
       card.appendChild(header);
 
       const itemsWrap = makeEl(doc, 'div', 'parity-lottery-items');
-      const items = Array.isArray(lottery.items) ? lottery.items : [];
+      const items = (Array.isArray(lottery.items) ? lottery.items : []).filter((it) => it && typeof it === 'object');
       const disabled = Boolean(lottery.submitted || lottery.closed || lottery.expired);
 
       if (items.length === 0) {
@@ -342,10 +342,11 @@ export function mountGroupLootPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const rawSnap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const snap = rawSnap && typeof rawSnap === 'object' ? rawSnap : {};
     clearDynamicListeners();
 
-    const members = Array.isArray(snap?.members) ? snap.members : [];
+    const members = (Array.isArray(snap.members) ? snap.members : []).filter((m) => m && typeof m === 'object');
     const name = snap?.groupName ? snap.groupName : (snap?.groupId ? `Group ${snap.groupId}` : 'No active group');
     groupTitle.textContent = name;
     const levelPart = Number.isInteger(snap?.groupLevel) && snap.groupLevel > 0 ? ` • Level ${snap.groupLevel}` : '';

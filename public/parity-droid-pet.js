@@ -26,11 +26,25 @@ function makeEl(doc, tag, className, text) {
 }
 
 function formatVitals(companion) {
-  if (companion.health !== null && companion.maxHealth !== null && companion.maxHealth > 0) {
+  if (!companion || typeof companion !== 'object') return '';
+  if (
+    typeof companion.health === 'number'
+    && Number.isFinite(companion.health)
+    && typeof companion.maxHealth === 'number'
+    && Number.isFinite(companion.maxHealth)
+    && companion.maxHealth > 0
+  ) {
     return `HP ${companion.health}/${companion.maxHealth}`;
   }
-  if (companion.condition !== null && companion.maxHitPoints !== null && companion.maxHitPoints > 0) {
-    const remaining = Math.max(0, companion.maxHitPoints - (companion.damageTaken ?? 0));
+  if (
+    typeof companion.condition === 'number'
+    && Number.isFinite(companion.condition)
+    && typeof companion.maxHitPoints === 'number'
+    && Number.isFinite(companion.maxHitPoints)
+    && companion.maxHitPoints > 0
+  ) {
+    const taken = typeof companion.damageTaken === 'number' && Number.isFinite(companion.damageTaken) ? companion.damageTaken : 0;
+    const remaining = Math.max(0, companion.maxHitPoints - taken);
     return `Cond ${remaining}/${companion.maxHitPoints}`;
   }
   return '';
@@ -167,8 +181,11 @@ export function mountDroidPetPanel(container, runtime, opts = {}) {
     lastSnapshot = snapshot;
     clearDynamicHandlers();
 
-    const companions = Array.isArray(snapshot.companions) ? snapshot.companions : [];
-    const selected = snapshot.selected ?? companions.find((c) => c.id === snapshot.selectedId) ?? null;
+    const companions = (Array.isArray(snapshot.companions) ? snapshot.companions : []).filter((c) => c && typeof c === 'object');
+    const rawSelected = snapshot.selected && typeof snapshot.selected === 'object' && !Array.isArray(snapshot.selected)
+      ? snapshot.selected
+      : null;
+    const selected = rawSelected ?? companions.find((c) => c.id === snapshot.selectedId) ?? null;
     const toolbarOpen = Boolean(snapshot.toolbarOpen);
 
     statusEl.textContent = `${companions.length} active | ${snapshot.dismissedCount ?? 0} dismissed`;
@@ -245,9 +262,10 @@ export function mountDroidPetPanel(container, runtime, opts = {}) {
 
     // Pet toolbar buttons
     clearNode(toolbarButtonsEl);
-    const toolbarCommands = selected && Array.isArray(selected.trainedCommands)
+    const rawToolbarCommands = selected && Array.isArray(selected.trainedCommands)
       ? selected.trainedCommands
       : (Array.isArray(snapshot.commands) ? snapshot.commands : []);
+    const toolbarCommands = rawToolbarCommands.filter((cmd) => cmd && typeof cmd === 'object');
     if (toolbarCommands.length === 0) {
       toolbarButtonsEl.appendChild(makeEl(doc, 'span', 'parity-droid-pet-empty', 'No commands'));
     } else {
@@ -270,12 +288,15 @@ export function mountDroidPetPanel(container, runtime, opts = {}) {
 
     // Trained phrases list
     clearNode(trainedListEl);
-    const trained = selected && Array.isArray(selected.trainedCommands) ? selected.trainedCommands : [];
+    const trained = (selected && Array.isArray(selected.trainedCommands) ? selected.trainedCommands : [])
+      .filter((entry) => entry && typeof entry === 'object');
     if (trained.length === 0) {
       trainedListEl.appendChild(makeEl(doc, 'li', 'parity-droid-pet-empty', 'No trained commands'));
     } else {
       for (const entry of trained) {
-        const cdText = entry.remainingMs > 0 ? ` (${(entry.remainingMs / 1000).toFixed(1)}s)` : ' (ready)';
+        const cdText = typeof entry.remainingMs === 'number' && Number.isFinite(entry.remainingMs) && entry.remainingMs > 0
+          ? ` (${(entry.remainingMs / 1000).toFixed(1)}s)`
+          : ' (ready)';
         const li = makeEl(
           doc,
           'li',
@@ -288,7 +309,7 @@ export function mountDroidPetPanel(container, runtime, opts = {}) {
     }
 
     // Error banner
-    if (snapshot.lastError && snapshot.lastError.error) {
+    if (snapshot.lastError && typeof snapshot.lastError === 'object' && snapshot.lastError.error) {
       errorEl.textContent = `[${snapshot.lastError.code}] ${snapshot.lastError.error}`;
       errorEl.dataset.hasError = 'true';
     } else {

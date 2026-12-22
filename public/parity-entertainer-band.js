@@ -289,7 +289,7 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
 
   function renderPerformance(snap) {
     clearNode(perfStatusBody);
-    const perf = snap.performance ?? {};
+    const perf = snap.performance && typeof snap.performance === 'object' ? snap.performance : {};
     if (perf.active) {
       perfStatusBody.appendChild(makeKvRow(doc, 'Status', 'Performing'));
       perfStatusBody.appendChild(makeKvRow(doc, 'Type', perf.type ?? ''));
@@ -309,7 +309,7 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
     for (let i = 0; i < flourishButtons.length; i += 1) {
       const btn = flourishButtons[i];
       const info = slots[i];
-      if (!info) {
+      if (!info || typeof info !== 'object') {
         btn.textContent = `F${i + 1}: Ready`;
         setData(btn, 'ready', 'true');
         continue;
@@ -329,7 +329,7 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
     clearNode(bandSummaryBody);
     clearNode(bandListBody);
 
-    const band = snap.band ?? {};
+    const band = snap.band && typeof snap.band === 'object' ? snap.band : {};
     bandSummaryBody.appendChild(makeKvRow(doc, 'Leader', band.leaderId ?? 'None'));
     bandSummaryBody.appendChild(makeKvRow(doc, 'Members', `${formatNum(band.syncedCount)} / ${formatNum(band.memberCount)} synced`));
     bandSummaryBody.appendChild(makeKvRow(doc, 'Sync Bonus', `${formatNum(band.syncBonusMultiplier)}x`));
@@ -340,6 +340,7 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
       return;
     }
     for (const member of members) {
+      if (!member || typeof member !== 'object') continue;
       const row = makeEl(doc, 'div', 'peb-member-row');
       setData(row, 'memberId', member.id);
       const roleTag = member.isLeader ? ' [Leader]' : '';
@@ -365,8 +366,8 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
     clearNode(listenersBody);
     clearNode(tipsBody);
 
-    const aud = snap.audience ?? {};
-    const tips = snap.tips ?? {};
+    const aud = snap.audience && typeof snap.audience === 'object' ? snap.audience : {};
+    const tips = snap.tips && typeof snap.tips === 'object' ? snap.tips : {};
     audienceSummaryBody.appendChild(makeKvRow(doc, 'Listeners', formatNum(aud.listenerCount)));
     audienceSummaryBody.appendChild(makeKvRow(doc, 'Buff Ticks', formatNum(aud.totalTicks)));
     audienceSummaryBody.appendChild(makeKvRow(doc, 'Inspiration Total', formatNum(aud.totalBuffPointsApplied)));
@@ -378,6 +379,7 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
       listenersBody.appendChild(makeEl(doc, 'div', 'peb-empty', 'No audience listeners'));
     } else {
       for (const listener of listenerList) {
+        if (!listener || typeof listener !== 'object') continue;
         listenersBody.appendChild(
           makeEl(
             doc,
@@ -395,6 +397,7 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
     } else {
       for (let i = ledger.length - 1; i >= 0; i -= 1) {
         const entry = ledger[i];
+        if (!entry || typeof entry !== 'object') continue;
         tipsBody.appendChild(
           makeEl(doc, 'div', 'peb-tip-row', `${entry.from}: ${formatNum(entry.amount)} cr`),
         );
@@ -404,7 +407,11 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot && typeof snapshot === 'object' ? snapshot : runtime.getSnapshot();
+    const raw = snapshot && typeof snapshot === 'object'
+      ? snapshot
+      : (typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
+    if (!raw || typeof raw !== 'object') return;
+    const snap = raw;
     venueEl.textContent = snap.venue ?? '';
     renderPerformance(snap);
     renderBand(snap);

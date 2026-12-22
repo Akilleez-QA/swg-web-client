@@ -306,7 +306,9 @@ export function mountAppearanceTabWardrobePanel(container, runtime, opts = {}) {
 
   function renderSlots(snap) {
     clearNode(slotsSection);
-    const slots = Array.isArray(snap?.slots) ? snap.slots : [];
+    const slots = Array.isArray(snap?.slots)
+      ? snap.slots.filter((s) => s && typeof s === 'object')
+      : [];
     for (let i = 0; i < slots.length; i += 1) {
       const entry = slots[i];
       const row = makeEl(doc, 'div', 'patw-slot-row');
@@ -314,7 +316,7 @@ export function mountAppearanceTabWardrobePanel(container, runtime, opts = {}) {
       setData(row, 'slot', entry.slot);
 
       const labelEl = makeEl(doc, 'span', 'patw-slot-label', `${entry.label} (${entry.category})`);
-      const itemLabel = entry.item ? entry.item.name : 'Empty';
+      const itemLabel = entry.item && typeof entry.item === 'object' ? entry.item.name : 'Empty';
       const itemEl = makeEl(doc, 'span', 'patw-slot-item', itemLabel);
       setData(itemEl, 'role', 'slot-item-name');
 
@@ -374,6 +376,7 @@ export function mountAppearanceTabWardrobePanel(container, runtime, opts = {}) {
     }
     for (let i = 0; i < outfits.length; i += 1) {
       const outfit = outfits[i];
+      if (!outfit || typeof outfit !== 'object') continue;
       const row = makeEl(doc, 'div', 'patw-outfit-row');
       setData(row, 'role', 'outfit-row');
       setData(row, 'outfitName', outfit.name);
@@ -418,7 +421,9 @@ export function mountAppearanceTabWardrobePanel(container, runtime, opts = {}) {
   }
 
   function renderHueInputs(snap) {
-    const slots = Array.isArray(snap?.slots) ? snap.slots : [];
+    const slots = Array.isArray(snap?.slots)
+      ? snap.slots.filter((s) => s && typeof s === 'object')
+      : [];
     const activeEntry = slots.find((s) => s.slot === selectedHueSlot) ?? slots[0] ?? null;
     if (activeEntry) {
       selectedHueSlot = activeEntry.slot;
@@ -429,7 +434,9 @@ export function mountAppearanceTabWardrobePanel(container, runtime, opts = {}) {
   }
 
   function renderHuePalette(snap) {
-    const slots = Array.isArray(snap?.slots) ? snap.slots : [];
+    const slots = Array.isArray(snap?.slots)
+      ? snap.slots.filter((s) => s && typeof s === 'object')
+      : [];
     clearNode(hueSlotSelect);
     for (let i = 0; i < slots.length; i += 1) {
       const s = slots[i];
@@ -464,7 +471,9 @@ export function mountAppearanceTabWardrobePanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const raw = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    if (!raw || typeof raw !== 'object') return;
+    const snap = raw;
     latestSnap = snap;
     renderHeader(snap);
     syncTabState();

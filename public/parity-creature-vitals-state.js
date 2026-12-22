@@ -43,6 +43,19 @@ function makePill(doc, label, value, modifier) {
   return pill;
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
+function safeFixed(v, d = 2) {
+  const fallback = d > 0 ? `0.${'0'.repeat(d)}` : '0';
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : fallback;
+}
+
 function makeAttributeBar(doc, attr) {
   const row = makeEl(doc, 'div', 'parity-cvs-attr-row');
   row.dataset.attribute = attr.name;
@@ -194,9 +207,10 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
   function renderSelector(snapshot) {
     clearSelectorListeners();
     clearNode(creatureListEl);
-    const list = Array.isArray(snapshot.filteredCreatures)
+    const rawList = Array.isArray(snapshot.filteredCreatures)
       ? snapshot.filteredCreatures
       : (Array.isArray(snapshot.creatures) ? snapshot.creatures : []);
+    const list = safeObjList(rawList);
 
     if (list.length === 0) {
       creatureListEl.appendChild(makeEl(doc, 'li', 'parity-cvs-empty', 'No matching creatures'));
@@ -204,17 +218,19 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
     }
 
     for (const c of list) {
+      const posture = safeObj(c.posture);
+      const dirty = safeObj(c.dirty);
       const li = makeEl(doc, 'li', 'parity-cvs-creature-item');
       const isSelected = c.objectId === snapshot.selectedCreatureId;
       const btn = makeEl(
         doc,
         'button',
         isSelected ? 'parity-cvs-creature-btn is-selected' : 'parity-cvs-creature-btn',
-        `${c.name} [${c.objectId}] ${c.posture?.name ?? 'unknown'}${c.dirty?.any ? ' *dirty' : ''}`,
+        `${c.name ?? ''} [${c.objectId ?? ''}] ${posture.name ?? 'unknown'}${dirty.any ? ' *dirty' : ''}`,
       );
       btn.type = 'button';
       btn.dataset.action = 'select-creature';
-      btn.dataset.creatureId = String(c.objectId);
+      btn.dataset.creatureId = String(c.objectId ?? '');
       if (isSelected) btn.dataset.selected = 'true';
 
       const onClick = () => {
@@ -234,7 +250,10 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
     }
   }
 
-  function renderSelectedVitals(selected) {
+  function renderSelectedVitals(rawSelected) {
+    const selected = rawSelected && typeof rawSelected === 'object' && !Array.isArray(rawSelected)
+      ? rawSelected
+      : null;
     clearNode(selectedHeaderEl);
     clearNode(barsEl);
     clearNode(pillsEl);
@@ -254,28 +273,27 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
       doc,
       'h4',
       'parity-cvs-selected-name',
-      `${selected.name} (${selected.objectId})`,
+      `${selected.name ?? ''} (${selected.objectId ?? ''})`,
     );
+    const con = safeObj(selected.con);
     const meta = makeEl(
       doc,
       'div',
       'parity-cvs-selected-meta',
-      `Lv ${selected.level} | con ${selected.con?.tier ?? 'unknown'} | owner ${selected.ownerId ?? 'none'} | maxHP ${selected.maxHitPoints ?? 0}`,
+      `Lv ${selected.level ?? 0} | con ${con.tier ?? 'unknown'} | owner ${selected.ownerId ?? 'none'} | maxHP ${selected.maxHitPoints ?? 0}`,
     );
     selectedHeaderEl.appendChild(headerTitle);
     selectedHeaderEl.appendChild(meta);
 
     // Dirty indicators for selected creature
-    const d = selected.dirty ?? {};
+    const d = safeObj(selected.dirty);
     menuDirtyEl.textContent = `menu: ${d.objectMenu ? 'DIRTY' : 'clean'} (${d.objectMenuCount ?? 0})`;
     menuDirtyEl.dataset.dirty = d.objectMenu ? 'true' : 'false';
     attrDirtyEl.textContent = `attributes: ${d.attributes ? 'DIRTY' : 'clean'} (${d.attributesCount ?? 0})`;
     attrDirtyEl.dataset.dirty = d.attributes ? 'true' : 'false';
 
     // NGE Health & Action vital bars only
-    const attrs = Array.isArray(selected.attributes)
-      ? selected.attributes.filter((a) => a.name === 'health' || a.name === 'action')
-      : [];
+    const attrs = safeObjList(selected.attributes).filter((a) => a.name === 'health' || a.name === 'action');
     for (const attr of attrs) {
       barsEl.appendChild(makeAttributeBar(doc, attr));
     }
@@ -283,24 +301,28 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
     statusEl.textContent = selected.dead ? 'DEAD' : (selected.incapacitated ? 'INCAPACITATED' : 'ACTIVE');
 
     // Posture / locomotion / mood / combat / state pills
-    pillsEl.appendChild(makePill(doc, 'posture', selected.posture?.name ?? 'unknown', 'posture'));
-    pillsEl.appendChild(makePill(doc, 'locomotion', selected.locomotion?.name ?? 'unknown', 'locomotion'));
-    pillsEl.appendChild(makePill(doc, 'mood', String(selected.mood?.id ?? 0), 'mood'));
-    if (selected.mood?.animationMood) {
-      pillsEl.appendChild(makePill(doc, 'animMood', selected.mood.animationMood, 'mood'));
+    const posture = safeObj(selected.posture);
+    const locomotion = safeObj(selected.locomotion);
+    const mood = safeObj(selected.mood);
+    const combat = safeObj(selected.combat);
+    pillsEl.appendChild(makePill(doc, 'posture', posture.name ?? 'unknown', 'posture'));
+    pillsEl.appendChild(makePill(doc, 'locomotion', locomotion.name ?? 'unknown', 'locomotion'));
+    pillsEl.appendChild(makePill(doc, 'mood', String(mood.id ?? 0), 'mood'));
+    if (mood.animationMood) {
+      pillsEl.appendChild(makePill(doc, 'animMood', mood.animationMood, 'mood'));
     }
-    if (selected.mood?.animatingSkillData) {
-      pillsEl.appendChild(makePill(doc, 'skillAnim', selected.mood.animatingSkillData, 'mood'));
+    if (mood.animatingSkillData) {
+      pillsEl.appendChild(makePill(doc, 'skillAnim', mood.animatingSkillData, 'mood'));
     }
-    pillsEl.appendChild(makePill(doc, 'cover', String(selected.combat?.cover ?? 0), 'combat'));
-    pillsEl.appendChild(makePill(doc, 'attitude', selected.combat?.attitudeName ?? 'none', 'combat'));
-    if (selected.combat?.autoAttack) {
+    pillsEl.appendChild(makePill(doc, 'cover', String(combat.cover ?? 0), 'combat'));
+    pillsEl.appendChild(makePill(doc, 'attitude', combat.attitudeName ?? 'none', 'combat'));
+    if (combat.autoAttack) {
       pillsEl.appendChild(makePill(doc, 'autoAttack', 'on', 'active'));
     }
-    if (selected.combat?.invulnerable) {
+    if (combat.invulnerable) {
       pillsEl.appendChild(makePill(doc, 'invulnerable', 'true', 'invuln'));
     }
-    if (selected.pvp) {
+    if (selected.pvp && typeof selected.pvp === 'object' && !Array.isArray(selected.pvp)) {
       pillsEl.appendChild(makePill(doc, 'faction', selected.pvp.factionName ?? 'neutral', selected.pvp.alignedFaction ? 'aligned' : 'neutral'));
       if (selected.pvp.overt) pillsEl.appendChild(makePill(doc, 'pvp', 'overt', 'pvp'));
       if (selected.pvp.attackable) pillsEl.appendChild(makePill(doc, 'pvp', 'attackable', 'pvp'));
@@ -313,9 +335,9 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
     }
 
     // Mental states summary
-    const mStates = Array.isArray(selected.mentalStates) ? selected.mentalStates : [];
+    const mStates = safeObjList(selected.mentalStates);
     const mSummary = mStates
-      .map((m) => `${m.name} ${m.value.toFixed(2)}/${m.max.toFixed(2)} (decay ${m.decay.toFixed(2)})`)
+      .map((m) => `${m.name ?? ''} ${safeFixed(m.value, 2)}/${safeFixed(m.max, 2)} (decay ${safeFixed(m.decay, 2)})`)
       .join(' | ');
     const towardCount = Array.isArray(selected.mentalToward) ? selected.mentalToward.length : 0;
     mentalEl.textContent = `Mental: ${mSummary || 'none'} | toward targets: ${towardCount}`;
@@ -323,26 +345,26 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
 
   function renderSpawnQueue(queue) {
     clearNode(queueListEl);
-    const list = Array.isArray(queue) ? queue : [];
+    const list = safeObjList(queue);
     if (list.length === 0) {
       queueListEl.appendChild(makeEl(doc, 'li', 'parity-cvs-empty', 'Spawn queue empty'));
       return;
     }
     for (const entry of list) {
       queueListEl.appendChild(
-        makeEl(doc, 'li', 'parity-cvs-queue-item', `player ${entry.playerId} @ ${entry.spawnTime}`),
+        makeEl(doc, 'li', 'parity-cvs-queue-item', `player ${entry.playerId ?? ''} @ ${entry.spawnTime ?? ''}`),
       );
     }
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
 
-    const counts = snapshot.counts ?? {};
-    const ds = snapshot.dirtySummary ?? {};
+    const counts = safeObj(snapshot.counts);
+    const ds = safeObj(snapshot.dirtySummary);
     summaryEl.textContent = `creatures ${counts.totalCreatures ?? 0} (shown ${counts.filteredCreatures ?? 0}) | dirty ${counts.dirty ?? 0} (menu:${ds.objectMenuDirtyCount ?? 0} attr:${ds.attributesDirtyCount ?? 0}) | spawnQueue ${counts.spawnQueue ?? 0}`;
 
-    const f = snapshot.filter ?? {};
+    const f = safeObj(snapshot.filter);
     currentFilter = {
       dirtyOnly: Boolean(f.dirtyOnly),
       combatOnly: Boolean(f.combatOnly),

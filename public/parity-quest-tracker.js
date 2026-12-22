@@ -263,6 +263,7 @@ export function mountQuestTrackerPanel(container, runtime, opts = {}) {
   }
 
   function renderQuestRow(quest, allowActions) {
+    if (!quest || typeof quest !== 'object') return null;
     const row = makeEl(doc, 'div', quest.selected ? 'parity-qt-row is-selected' : 'parity-qt-row');
     setData(row, 'role', 'quest-row');
     setData(row, 'questId', quest.id);
@@ -286,7 +287,7 @@ export function mountQuestTrackerPanel(container, runtime, opts = {}) {
     const rewardText = `Rewards: ${formatCredits(quest.rewards?.credits ?? 0)}, ${quest.rewards?.xp ?? 0} XP`;
     row.appendChild(makeEl(doc, 'div', 'parity-qt-rewards', rewardText));
 
-    const tasks = Array.isArray(quest.tasks) ? quest.tasks : [];
+    const tasks = (Array.isArray(quest.tasks) ? quest.tasks : []).filter((t) => t && typeof t === 'object');
     for (const t of tasks) {
       const status = t.completed ? 'Done' : `${t.currentCount}/${t.targetCount}`;
       const timerNote = t.expired ? ' [EXPIRED]' : (t.flashing ? ' [URGENT]' : '');
@@ -317,8 +318,8 @@ export function mountQuestTrackerPanel(container, runtime, opts = {}) {
   }
 
   function renderActiveTab(snap) {
-    const quests = Array.isArray(snap?.activeQuests) ? snap.activeQuests : [];
-    const missions = Array.isArray(snap?.activeMissions) ? snap.activeMissions : [];
+    const quests = (Array.isArray(snap?.activeQuests) ? snap.activeQuests : []).filter((q) => q && typeof q === 'object');
+    const missions = (Array.isArray(snap?.activeMissions) ? snap.activeMissions : []).filter((m) => m && typeof m === 'object');
 
     if (quests.length === 0 && missions.length === 0) {
       body.appendChild(makeEl(doc, 'div', 'parity-qt-empty', 'No active quests or missions'));
@@ -368,7 +369,7 @@ export function mountQuestTrackerPanel(container, runtime, opts = {}) {
   }
 
   function renderCompletedTab(snap) {
-    const quests = Array.isArray(snap?.completedQuests) ? snap.completedQuests : [];
+    const quests = (Array.isArray(snap?.completedQuests) ? snap.completedQuests : []).filter((q) => q && typeof q === 'object');
     if (quests.length === 0) {
       body.appendChild(makeEl(doc, 'div', 'parity-qt-empty', 'No completed quests'));
       return;
@@ -379,9 +380,9 @@ export function mountQuestTrackerPanel(container, runtime, opts = {}) {
   }
 
   function renderBrowserTab(snap) {
-    const listings = Array.isArray(snap?.missionBrowser?.listings)
+    const listings = (Array.isArray(snap?.missionBrowser?.listings)
       ? snap.missionBrowser.listings
-      : [];
+      : []).filter((m) => m && typeof m === 'object');
     if (listings.length === 0) {
       body.appendChild(makeEl(doc, 'div', 'parity-qt-empty', 'No matching missions'));
       return;
@@ -430,7 +431,7 @@ export function mountQuestTrackerPanel(container, runtime, opts = {}) {
   }
 
   function renderPinnedTab(snap) {
-    const pinned = Array.isArray(snap?.pinnedObjectives) ? snap.pinnedObjectives : [];
+    const pinned = (Array.isArray(snap?.pinnedObjectives) ? snap.pinnedObjectives : []).filter((p) => p && typeof p === 'object');
     if (pinned.length === 0) {
       body.appendChild(makeEl(doc, 'div', 'parity-qt-empty', 'No pinned objectives'));
       return;
@@ -447,7 +448,7 @@ export function mountQuestTrackerPanel(container, runtime, opts = {}) {
           `[${item.kind}] ${item.title}${item.planet ? ` (${item.planet})` : ''}`,
         ),
       );
-      const tasks = Array.isArray(item.tasks) ? item.tasks : [];
+      const tasks = (Array.isArray(item.tasks) ? item.tasks : []).filter((t) => t && typeof t === 'object');
       for (const t of tasks) {
         row.appendChild(
           makeEl(
@@ -499,9 +500,10 @@ export function mountQuestTrackerPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const rawSnap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const snap = rawSnap && typeof rawSnap === 'object' ? rawSnap : {};
     lastSnapshot = snap;
-    const r = snap?.rewards ?? {};
+    const r = snap.rewards && typeof snap.rewards === 'object' && !Array.isArray(snap.rewards) ? snap.rewards : {};
     summary.textContent = `Pending: ${formatCredits(r.totalPendingCredits ?? 0)} | Earned: ${formatCredits(r.totalEarnedCredits ?? 0)} | XP: ${r.completedQuestXp ?? 0}`;
     updateTabStyles();
     renderBody(snap);

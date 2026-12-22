@@ -34,9 +34,9 @@ function makeSection(doc, titleText, className, role) {
 }
 
 function formatProjectileLine(proj) {
-  if (!proj || typeof proj !== 'object') return 'unknown projectile';
+  if (!proj || typeof proj !== 'object' || Array.isArray(proj)) return 'unknown projectile';
   const label = proj.weaponObjectTemplateName || proj.type || 'projectile';
-  const pos = proj.position ?? { x: 0, y: 0, z: 0 };
+  const pos = proj.position && typeof proj.position === 'object' ? proj.position : { x: 0, y: 0, z: 0 };
   const route = proj.sourceId && proj.targetId && (proj.sourceId !== '0' || proj.targetId !== '0')
     ? ` ${proj.sourceId}->${proj.targetId}`
     : '';
@@ -47,6 +47,7 @@ function formatProjectileLine(proj) {
 }
 
 function formatWeaponDamage(weapon) {
+  if (!weapon || typeof weapon !== 'object' || Array.isArray(weapon)) return '0-0';
   const hasMin = typeof weapon.minDamage === 'number' && Number.isFinite(weapon.minDamage);
   const hasMax = typeof weapon.maxDamage === 'number' && Number.isFinite(weapon.maxDamage);
   if (hasMin || hasMax) {
@@ -59,7 +60,7 @@ function formatWeaponDamage(weapon) {
 }
 
 function formatEventLine(ev) {
-  if (!ev || typeof ev !== 'object') return 'unknown event';
+  if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return 'unknown event';
   const ts = typeof ev.timestampMs === 'number' && Number.isFinite(ev.timestampMs)
     ? `${Math.round(ev.timestampMs)}ms`
     : '0ms';
@@ -68,7 +69,7 @@ function formatEventLine(ev) {
     return `[${ts}] ${ev.eventName || ev.type} -> ${ev.objectId ?? '0'}${hp}`;
   }
   if (ev.kind === 'event-loc') {
-    const loc = ev.location ?? { x: 0, y: 0, z: 0 };
+    const loc = ev.location && typeof ev.location === 'object' ? ev.location : { x: 0, y: 0, z: 0 };
     const names = [ev.eventSourceName, ev.eventDestName].filter(Boolean).join(' -> ') || ev.type;
     const planet = ev.planet ? ` ${ev.planet}` : '';
     return `[${ts}] ${names}${planet} @ (${fmtNum(loc.x, 1)}, ${fmtNum(loc.y, 1)}, ${fmtNum(loc.z, 1)})`;
@@ -194,11 +195,17 @@ export function mountProjectilesEventsPanel(container, runtime, opts = {}) {
   el.appendChild(eventsSection);
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
 
-    const projectiles = Array.isArray(snapshot.projectiles) ? snapshot.projectiles : [];
-    const weapons = Array.isArray(snapshot.weapons) ? snapshot.weapons : [];
-    const events = Array.isArray(snapshot.events) ? snapshot.events : [];
+    const projectiles = (Array.isArray(snapshot.projectiles) ? snapshot.projectiles : []).filter(
+      (p) => p && typeof p === 'object' && !Array.isArray(p),
+    );
+    const weapons = (Array.isArray(snapshot.weapons) ? snapshot.weapons : []).filter(
+      (w) => w && typeof w === 'object' && !Array.isArray(w),
+    );
+    const events = (Array.isArray(snapshot.events) ? snapshot.events : []).filter(
+      (e) => e && typeof e === 'object' && !Array.isArray(e),
+    );
     const aimTargets = Array.isArray(snapshot.aimTargets) ? snapshot.aimTargets : [];
     const intendedTargets = Array.isArray(snapshot.intendedTargets) ? snapshot.intendedTargets : [];
     const slowDowns = Array.isArray(snapshot.slowDowns) ? snapshot.slowDowns : [];

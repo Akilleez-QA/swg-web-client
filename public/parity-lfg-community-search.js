@@ -12,6 +12,10 @@ function clearChildren(node) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function makeEl(doc, tag, className, text) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -414,12 +418,13 @@ export function mountLfgCommunitySearchPanel(container, runtime, opts = {}) {
 
   function renderFriends(friends) {
     clearChildren(friendsList);
-    if (friends.length === 0) {
+    const safeFriends = Array.isArray(friends) ? friends.filter(isRecord) : [];
+    if (safeFriends.length === 0) {
       friendsList.appendChild(makeEl(doc, 'li', 'plcs-empty', 'No friends added.'));
       return;
     }
-    for (let i = 0; i < friends.length; i += 1) {
-      const f = friends[i];
+    for (let i = 0; i < safeFriends.length; i += 1) {
+      const f = safeFriends[i];
       const row = makeEl(doc, 'li', 'plcs-row');
       setData(row, 'friendName', f.name);
       const badge = makeEl(doc, 'span', f.online ? 'plcs-online' : 'plcs-offline', f.online ? 'Online' : 'Offline');
@@ -456,12 +461,13 @@ export function mountLfgCommunitySearchPanel(container, runtime, opts = {}) {
 
   function renderIgnore(ignored) {
     clearChildren(ignoreList);
-    if (ignored.length === 0) {
+    const safeIgnored = Array.isArray(ignored) ? ignored.filter(isRecord) : [];
+    if (safeIgnored.length === 0) {
       ignoreList.appendChild(makeEl(doc, 'li', 'plcs-empty', 'No ignored players.'));
       return;
     }
-    for (let i = 0; i < ignored.length; i += 1) {
-      const entry = ignored[i];
+    for (let i = 0; i < safeIgnored.length; i += 1) {
+      const entry = safeIgnored[i];
       const row = makeEl(doc, 'li', 'plcs-row');
       setData(row, 'ignoredName', entry.name);
       const nameSpan = makeEl(doc, 'span', 'plcs-name', entry.name);
@@ -481,7 +487,7 @@ export function mountLfgCommunitySearchPanel(container, runtime, opts = {}) {
   }
 
   function renderLfgAndMatches(snapshot) {
-    const flags = snapshot?.lfgFlags ?? {};
+    const flags = isRecord(snapshot?.lfgFlags) ? snapshot.lfgFlags : {};
     lfgActive.input.checked = Boolean(flags.active);
     lfgRoleSelect.value = flags.role || 'any';
     lfgMinLevel.value = String(flags.minLevel ?? 1);
@@ -491,7 +497,7 @@ export function mountLfgCommunitySearchPanel(container, runtime, opts = {}) {
     lfgPvp.input.checked = Boolean(flags.pvp);
     lfgAnon.input.checked = Boolean(flags.anonymous);
 
-    const criteria = snapshot?.searchCriteria ?? {};
+    const criteria = isRecord(snapshot?.searchCriteria) ? snapshot.searchCriteria : {};
     searchQueryInput.value = criteria.query ?? '';
     searchPlanetInput.value = criteria.planet ?? '';
     searchRoleSelect.value = criteria.role || 'any';
@@ -502,7 +508,7 @@ export function mountLfgCommunitySearchPanel(container, runtime, opts = {}) {
     searchPvpOnly.input.checked = Boolean(criteria.pvpOnly);
     searchIncludeAnon.input.checked = Boolean(criteria.includeAnonymous);
 
-    const results = Array.isArray(snapshot?.searchResults) ? snapshot.searchResults : [];
+    const results = Array.isArray(snapshot?.searchResults) ? snapshot.searchResults.filter(isRecord) : [];
     clearChildren(matchesList);
     if (results.length === 0) {
       matchesList.appendChild(makeEl(doc, 'li', 'plcs-empty', 'No matching players.'));
@@ -563,12 +569,13 @@ export function mountLfgCommunitySearchPanel(container, runtime, opts = {}) {
 
   function renderHistory(entries) {
     clearChildren(historyList);
-    if (entries.length === 0) {
+    const safeEntries = Array.isArray(entries) ? entries.filter(isRecord) : [];
+    if (safeEntries.length === 0) {
       historyList.appendChild(makeEl(doc, 'li', 'plcs-empty', 'No recent interactions.'));
       return;
     }
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      const e = entries[i];
+    for (let i = safeEntries.length - 1; i >= 0; i -= 1) {
+      const e = safeEntries[i];
       const row = makeEl(doc, 'li', 'plcs-row plcs-history-row');
       setData(row, 'historySeq', e.seq);
       const parts = [e.action, e.playerName, e.detail, e.planet].filter(Boolean);
@@ -580,13 +587,13 @@ export function mountLfgCommunitySearchPanel(container, runtime, opts = {}) {
   function update(snapshot) {
     if (destroyed) return;
     const snap = snapshot ?? (typeof runtime?.getSnapshot === 'function' ? runtime.getSnapshot() : null);
-    if (!snap) return;
+    if (!isRecord(snap)) return;
 
     clearBindings(listBindings);
 
-    const friends = Array.isArray(snap.friends) ? snap.friends : [];
-    const ignored = Array.isArray(snap.ignored) ? snap.ignored : [];
-    const historyEntries = Array.isArray(snap.history) ? snap.history : [];
+    const friends = Array.isArray(snap.friends) ? snap.friends.filter(isRecord) : [];
+    const ignored = Array.isArray(snap.ignored) ? snap.ignored.filter(isRecord) : [];
+    const historyEntries = Array.isArray(snap.history) ? snap.history.filter(isRecord) : [];
     const onlineCount = Number.isFinite(snap.onlineFriendsCount)
       ? snap.onlineFriendsCount
       : friends.filter((f) => f.online).length;

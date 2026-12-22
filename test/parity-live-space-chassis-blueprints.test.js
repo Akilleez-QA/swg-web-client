@@ -320,10 +320,10 @@ test('part diffing computes +/- deltas, better flags, and ShipComponentModel cha
 
 test('chassis blueprints validate certifications, materials, and switching', () => {
   const rt = createSpaceChassisBlueprintsRuntime({
-    playerCerts: ['cert_shipwright_novice', 'cert_pilot_novice'],
+    playerCerts: ['cert_trader_engineering_1', 'cert_pilot_novice'],
   });
 
-  // Z-95 requires only novice shipwright + novice pilot
+  // Z-95 requires only Trader: Engineering I + novice pilot
   assert.equal(rt.selectChassisBlueprint('bp_z95').ok, true);
   let snap = rt.getSnapshot();
   assert.equal(snap.blueprints.selectedId, 'bp_z95');
@@ -331,7 +331,7 @@ test('chassis blueprints validate certifications, materials, and switching', () 
   assert.equal(snap.blueprints.validation.missingCerts.length, 0);
   assert.ok(snap.blueprints.selected.materials.length >= 3);
 
-  // YT-1300 requires master shipwright + freighter pilot
+  // YT-1300 requires Master Trader: Engineering + freighter pilot
   assert.equal(rt.selectChassisBlueprint('bp_yt1300').ok, true);
   snap = rt.getSnapshot();
   assert.equal(snap.blueprints.validation.hasAllCerts, false);

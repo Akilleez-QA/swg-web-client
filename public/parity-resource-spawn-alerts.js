@@ -247,11 +247,12 @@ export function mountResourceSpawnAlertsPanel(container, runtime, opts = {}) {
   });
 
   function renderSpawnsTab(snapshot) {
-    const rankings = Array.isArray(snapshot?.rankings)
+    const rawRankings = Array.isArray(snapshot?.rankings)
       ? snapshot.rankings
       : Array.isArray(snapshot?.activeSpawns)
         ? snapshot.activeSpawns
         : [];
+    const rankings = rawRankings.filter((sp) => sp && typeof sp === 'object' && !Array.isArray(sp));
     const weightsText = formatWeights(snapshot?.activeWeights);
     const meta = makeEl(
       doc,
@@ -291,7 +292,7 @@ export function mountResourceSpawnAlertsPanel(container, runtime, opts = {}) {
       tr.appendChild(makeEl(doc, 'td', 'parity-rsa-name', sp.name ?? sp.id ?? ''));
       tr.appendChild(makeEl(doc, 'td', 'parity-rsa-class', sp.resourceClass ?? ''));
       tr.appendChild(makeEl(doc, 'td', 'parity-rsa-planets', Array.isArray(sp.planets) ? sp.planets.join(', ') : ''));
-      tr.appendChild(makeEl(doc, 'td', 'parity-rsa-score', typeof sp.score === 'number' ? sp.score.toFixed(2) : '0.00'));
+      tr.appendChild(makeEl(doc, 'td', 'parity-rsa-score', typeof sp.score === 'number' && Number.isFinite(sp.score) ? sp.score.toFixed(2) : '0.00'));
       tr.appendChild(makeEl(doc, 'td', 'parity-rsa-ttl', formatTtl(sp.ttlRemainingMs)));
       tr.appendChild(makeEl(doc, 'td', 'parity-rsa-stats', formatStats(sp.stats)));
 
@@ -385,7 +386,9 @@ export function mountResourceSpawnAlertsPanel(container, runtime, opts = {}) {
     form.appendChild(addBtn);
     body.appendChild(form);
 
-    const rules = Array.isArray(snapshot?.rules) ? snapshot.rules : [];
+    const rules = (Array.isArray(snapshot?.rules) ? snapshot.rules : []).filter(
+      (r) => r && typeof r === 'object' && !Array.isArray(r),
+    );
     if (rules.length === 0) {
       const empty = makeEl(doc, 'p', 'parity-rsa-empty', 'No watch rules configured.');
       setData(empty, 'role', 'empty-rules');
@@ -424,7 +427,9 @@ export function mountResourceSpawnAlertsPanel(container, runtime, opts = {}) {
   }
 
   function renderAlertsTab(snapshot) {
-    const alerts = Array.isArray(snapshot?.alerts) ? snapshot.alerts : [];
+    const alerts = (Array.isArray(snapshot?.alerts) ? snapshot.alerts : []).filter(
+      (a) => a && typeof a === 'object' && !Array.isArray(a),
+    );
     if (alerts.length === 0) {
       const empty = makeEl(doc, 'p', 'parity-rsa-empty', 'No alerts triggered yet.');
       setData(empty, 'role', 'empty-alerts');
@@ -481,8 +486,10 @@ export function mountResourceSpawnAlertsPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    lastSnapshot = snapshot && typeof snapshot === 'object' ? snapshot : {};
-    const counts = lastSnapshot.counts ?? {};
+    lastSnapshot = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : {};
+    const counts = lastSnapshot.counts && typeof lastSnapshot.counts === 'object' && !Array.isArray(lastSnapshot.counts)
+      ? lastSnapshot.counts
+      : {};
     const activeCount = counts.filteredActiveSpawns ?? counts.activeSpawns ?? 0;
     const ruleCount = counts.rules ?? (Array.isArray(lastSnapshot.rules) ? lastSnapshot.rules.length : 0);
     const alertCount = counts.alerts ?? (Array.isArray(lastSnapshot.alerts) ? lastSnapshot.alerts.length : 0);

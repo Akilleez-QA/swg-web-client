@@ -217,10 +217,18 @@ export function mountPilotSquadronAccoladesPanel(container, runtime, opts = {}) 
   // --- Render Tab 1: Squadron & Formation ---
   function renderSquadronPane(snapshot) {
     clearChildren(squadronPane);
-    const sq = snapshot?.squadron ?? {};
-    const form = snapshot?.formation ?? {};
-    const bonuses = form.bonuses ?? {};
-    const wingmen = Array.isArray(snapshot?.wingmen) ? snapshot.wingmen : [];
+    const sq = snapshot?.squadron && typeof snapshot.squadron === 'object' && !Array.isArray(snapshot.squadron)
+      ? snapshot.squadron
+      : {};
+    const form = snapshot?.formation && typeof snapshot.formation === 'object' && !Array.isArray(snapshot.formation)
+      ? snapshot.formation
+      : {};
+    const bonuses = form.bonuses && typeof form.bonuses === 'object' && !Array.isArray(form.bonuses)
+      ? form.bonuses
+      : {};
+    const wingmen = (Array.isArray(snapshot?.wingmen) ? snapshot.wingmen : []).filter(
+      (w) => w && typeof w === 'object' && !Array.isArray(w),
+    );
 
     // Summary card
     const summary = makeEl(doc, 'div', 'ppsa-summary');
@@ -364,7 +372,9 @@ export function mountPilotSquadronAccoladesPanel(container, runtime, opts = {}) 
       head.appendChild(removeBtn);
       li.appendChild(head);
 
-      const off = w.offset ?? { x: 0, y: 0, z: 0 };
+      const off = w.offset && typeof w.offset === 'object' && !Array.isArray(w.offset)
+        ? w.offset
+        : { x: 0, y: 0, z: 0 };
       li.appendChild(
         makeEl(
           doc,
@@ -381,7 +391,9 @@ export function mountPilotSquadronAccoladesPanel(container, runtime, opts = {}) 
   // --- Render Tab 2: Sortie Kills ---
   function renderKillsPane(snapshot) {
     clearChildren(killsPane);
-    const k = snapshot?.kills ?? {};
+    const k = snapshot?.kills && typeof snapshot.kills === 'object' && !Array.isArray(snapshot.kills)
+      ? snapshot.kills
+      : {};
 
     const stats = makeEl(doc, 'div', 'ppsa-kill-stats');
     stats.appendChild(makeEl(doc, 'span', 'ppsa-stat-chip', `Total Kills: ${k.total ?? 0}`));
@@ -430,7 +442,7 @@ export function mountPilotSquadronAccoladesPanel(container, runtime, opts = {}) 
     killsPane.appendChild(killRow);
 
     // Tier breakdown
-    const byTier = k.byTier ?? {};
+    const byTier = k.byTier && typeof k.byTier === 'object' && !Array.isArray(k.byTier) ? k.byTier : {};
     const tierBox = makeEl(doc, 'div', 'ppsa-tier-breakdown');
     const maxTierKills = Math.max(1, ...[1, 2, 3, 4, 5].map((t) => Number(byTier[String(t)] ?? 0)));
     for (let t = 1; t <= 5; t += 1) {
@@ -440,7 +452,9 @@ export function mountPilotSquadronAccoladesPanel(container, runtime, opts = {}) 
     killsPane.appendChild(tierBox);
 
     // Recent kills list
-    const recent = Array.isArray(k.recent) ? k.recent : [];
+    const recent = (Array.isArray(k.recent) ? k.recent : []).filter(
+      (entry) => entry && typeof entry === 'object' && !Array.isArray(entry),
+    );
     if (recent.length === 0) {
       killsPane.appendChild(makeEl(doc, 'p', 'ppsa-empty', 'No sortie kills recorded yet.'));
       return;
@@ -463,9 +477,15 @@ export function mountPilotSquadronAccoladesPanel(container, runtime, opts = {}) 
   // --- Render Tab 3: Ace Medals ---
   function renderMedalsPane(snapshot) {
     clearChildren(medalsPane);
-    const ace = snapshot?.ace ?? {};
-    const rank = ace.rank ?? { label: 'Novice Pilot', id: 'trainee' };
-    const nextRank = ace.nextRank ?? null;
+    const ace = snapshot?.ace && typeof snapshot.ace === 'object' && !Array.isArray(snapshot.ace)
+      ? snapshot.ace
+      : {};
+    const rank = ace.rank && typeof ace.rank === 'object' && !Array.isArray(ace.rank)
+      ? ace.rank
+      : { label: 'Novice Pilot', id: 'trainee' };
+    const nextRank = ace.nextRank && typeof ace.nextRank === 'object' && !Array.isArray(ace.nextRank)
+      ? ace.nextRank
+      : null;
 
     const rankCard = makeEl(doc, 'div', 'ppsa-rank-card');
     rankCard.appendChild(makeEl(doc, 'p', 'ppsa-rank-title', `Rank: ${rank.label}`));
@@ -494,7 +514,9 @@ export function mountPilotSquadronAccoladesPanel(container, runtime, opts = {}) 
     medalsPane.appendChild(msRow);
 
     // Medals catalog
-    const medals = Array.isArray(ace.medals) ? ace.medals : [];
+    const medals = (Array.isArray(ace.medals) ? ace.medals : []).filter(
+      (m) => m && typeof m === 'object' && !Array.isArray(m),
+    );
     const listEl = makeEl(doc, 'ul', 'ppsa-medal-list');
     for (const m of medals) {
       const li = makeEl(doc, 'li', m.unlocked ? 'ppsa-medal-item is-unlocked' : 'ppsa-medal-item is-locked');
@@ -513,13 +535,23 @@ export function mountPilotSquadronAccoladesPanel(container, runtime, opts = {}) 
 
   function renderSnapshot(snapshot) {
     if (destroyed) return;
-    lastSnapshot = snapshot ?? runtime.getSnapshot();
+    const raw = snapshot ?? runtime.getSnapshot();
+    const safeSnap = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    lastSnapshot = safeSnap;
     clearDynamicBindings();
 
-    const sq = lastSnapshot?.squadron ?? {};
-    const form = lastSnapshot?.formation ?? {};
-    const ace = lastSnapshot?.ace ?? {};
-    const kills = lastSnapshot?.kills ?? {};
+    const sq = safeSnap.squadron && typeof safeSnap.squadron === 'object' && !Array.isArray(safeSnap.squadron)
+      ? safeSnap.squadron
+      : {};
+    const form = safeSnap.formation && typeof safeSnap.formation === 'object' && !Array.isArray(safeSnap.formation)
+      ? safeSnap.formation
+      : {};
+    const ace = safeSnap.ace && typeof safeSnap.ace === 'object' && !Array.isArray(safeSnap.ace)
+      ? safeSnap.ace
+      : {};
+    const kills = safeSnap.kills && typeof safeSnap.kills === 'object' && !Array.isArray(safeSnap.kills)
+      ? safeSnap.kills
+      : {};
 
     callsignBadge.textContent = sq.callsign ?? 'PILOT-1';
     factionBadge.textContent = sq.factionLabel ?? sq.faction ?? 'Rebel';

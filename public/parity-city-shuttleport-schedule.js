@@ -59,8 +59,8 @@ function formatClock(nowMs) {
 }
 
 function formatTax(port) {
-  const flat = port.cityTaxCredits || 0;
-  const pct = port.cityTaxPercent || 0;
+  const flat = typeof port?.cityTaxCredits === 'number' && Number.isFinite(port.cityTaxCredits) ? port.cityTaxCredits : 0;
+  const pct = typeof port?.cityTaxPercent === 'number' && Number.isFinite(port.cityTaxPercent) ? port.cityTaxPercent : 0;
   if (flat === 0 && pct === 0) return 'None';
   const parts = [];
   if (flat > 0) parts.push(`${flat} cr`);
@@ -242,7 +242,7 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
   }
 
   function ensureSelectedPorts(snapshot) {
-    const ports = Array.isArray(snapshot.ports) ? snapshot.ports : [];
+    const ports = (Array.isArray(snapshot.ports) ? snapshot.ports : []).filter((p) => p && typeof p === 'object');
     if (ports.length === 0) return;
     if (!fromPortId || !ports.some((p) => p.id === fromPortId)) {
       fromPortId = ports[0].id;
@@ -337,6 +337,7 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
     const planetItems = [{ value: 'all', label: 'All Planets' }];
     const planets = Array.isArray(snapshot.planets) ? snapshot.planets : [];
     for (let i = 0; i < planets.length; i += 1) {
+      if (typeof planets[i] !== 'string' || !planets[i]) continue;
       planetItems.push({ value: planets[i], label: planets[i] });
     }
     fillSelectOptions(doc, planetSelect, planetItems, planetFilter);
@@ -366,11 +367,13 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
       const nameEl = makeEl(doc, 'strong', 'css-port-name', p.name);
       const metaEl = makeEl(doc, 'span', 'css-port-meta', `${p.planet} · ${p.type} · ${p.waypointTag}`);
       const taxEl = makeEl(doc, 'span', 'css-port-tax', `Tax: ${formatTax(p)}`);
+      const sched = p.schedule && typeof p.schedule === 'object' ? p.schedule : {};
+      const schedState = typeof sched.state === 'string' && sched.state ? sched.state : 'unknown';
       const schedEl = makeEl(
         doc,
         'span',
-        `css-port-schedule css-sched-${p.schedule.state}`,
-        `${p.schedule.state.toUpperCase()} (${formatCountdown(p.schedule.nextDepartureInMs)})`,
+        `css-port-schedule css-sched-${schedState}`,
+        `${schedState.toUpperCase()} (${formatCountdown(sched.nextDepartureInMs)})`,
       );
       setData(schedEl, 'role', 'port-countdown');
 
@@ -407,9 +410,10 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
   function renderLegList(titleText, routePart) {
     const wrap = makeEl(doc, 'div', 'css-route-leg-group');
     wrap.appendChild(makeEl(doc, 'h4', 'css-route-subtitle', titleText));
-    const legs = routePart.legs || [];
+    const legs = Array.isArray(routePart?.legs) ? routePart.legs : [];
     for (let i = 0; i < legs.length; i += 1) {
       const leg = legs[i];
+      if (!leg || typeof leg !== 'object') continue;
       const item = makeEl(
         doc,
         'div',
@@ -462,8 +466,8 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
 
   function renderTickets(snapshot) {
     clearChildren(ticketsKpi);
-    const c = snapshot.counts || {};
-    const t = snapshot.totals || {};
+    const c = snapshot.counts && typeof snapshot.counts === 'object' ? snapshot.counts : {};
+    const t = snapshot.totals && typeof snapshot.totals === 'object' ? snapshot.totals : {};
     const kpiText = [
       ['Active', String(c.validTickets ?? 0)],
       ['Boarded', String(c.boardedTickets ?? 0)],
@@ -480,7 +484,7 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
     }
 
     clearChildren(ticketsList);
-    const list = Array.isArray(snapshot.tickets) ? snapshot.tickets : [];
+    const list = (Array.isArray(snapshot.tickets) ? snapshot.tickets : []).filter((tk) => tk && typeof tk === 'object');
     if (list.length === 0) {
       ticketsList.appendChild(makeEl(doc, 'div', 'css-empty', 'No tickets purchased yet.'));
       return;
@@ -488,7 +492,8 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
 
     for (let i = 0; i < list.length; i += 1) {
       const ticket = list[i];
-      const row = makeEl(doc, 'article', `css-ticket-row css-ticket-${ticket.status}`);
+      const ticketStatus = typeof ticket.status === 'string' && ticket.status ? ticket.status : 'unknown';
+      const row = makeEl(doc, 'article', `css-ticket-row css-ticket-${ticketStatus}`);
       setData(row, 'role', 'ticket-row');
       setData(row, 'ticketId', ticket.id);
 
@@ -496,7 +501,7 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
         doc,
         'div',
         'css-ticket-head',
-        `${ticket.id} · ${ticket.passengerName} · ${ticket.status.toUpperCase()}`,
+        `${ticket.id} · ${ticket.passengerName} · ${ticketStatus.toUpperCase()}`,
       );
       setData(headerLine, 'role', 'ticket-header');
       const pathLine = makeEl(
@@ -545,11 +550,11 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
   }
 
   function render(snapshot) {
-    if (destroyed || !snapshot) return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
     lastSnapshot = snapshot;
     clearDynamicListeners();
 
-    const c = snapshot.counts || {};
+    const c = snapshot.counts && typeof snapshot.counts === 'object' ? snapshot.counts : {};
     summaryBadge.textContent = `${c.open ?? 0} Open · ${c.delayed ?? 0} Delayed · ${c.closed ?? 0} Closed · ${c.boardingNow ?? 0} Boarding`;
     clockLabel.textContent = formatClock(snapshot.nowMs);
     statusLine.textContent = lastStatusMessage;

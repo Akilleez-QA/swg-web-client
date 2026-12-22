@@ -29,6 +29,18 @@ function setData(node, key, value) {
   node.dataset[key] = String(value);
 }
 
+function isObj(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function filterObjs(list) {
+  return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
+function filterPresent(list) {
+  return Array.isArray(list) ? list.filter((item) => item !== null && item !== undefined) : [];
+}
+
 export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
   if (!container) {
     throw new TypeError('container element is required');
@@ -255,7 +267,8 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
     clearChildren(speakerListEl);
     clearChildren(ownedListEl);
 
-    const account = voice?.account ?? null;
+    const v = isObj(voice) ? voice : {};
+    const account = isObj(v.account) ? v.account : null;
     if (account) {
       accountSummary.textContent = account.ok
         ? `Account: ${account.loginName || 'ready'} @ ${account.connectionServerAddress || 'unknown'}${account.hasPassword ? ' (token redacted)' : ''}`
@@ -264,7 +277,7 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
       accountSummary.textContent = 'Account: not loaded';
     }
 
-    const channels = Array.isArray(voice?.channels) ? voice.channels : [];
+    const channels = filterObjs(v.channels);
     if (channels.length === 0) {
       channelListEl.appendChild(makeEl(doc, 'li', 'pvcs-empty', 'No active channels'));
     } else {
@@ -291,7 +304,7 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
       }
     }
 
-    const speakers = Array.isArray(voice?.activeSpeakers) ? voice.activeSpeakers : [];
+    const speakers = filterObjs(v.activeSpeakers);
     if (speakers.length === 0) {
       speakerListEl.appendChild(makeEl(doc, 'li', 'pvcs-empty', 'No active speakers'));
     } else {
@@ -302,7 +315,7 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
       }
     }
 
-    const owned = Array.isArray(voice?.ownedChannels) ? voice.ownedChannels : [];
+    const owned = filterObjs(v.ownedChannels);
     if (owned.length === 0) {
       ownedListEl.appendChild(makeEl(doc, 'li', 'pvcs-empty', 'No owned channels'));
     } else {
@@ -320,12 +333,14 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
     clearChildren(kickListEl);
     clearChildren(socialListEl);
 
-    const roleIcon = social?.roleIcon ?? null;
+    const v = isObj(voice) ? voice : {};
+    const s = isObj(social) ? social : {};
+    const roleIcon = isObj(s.roleIcon) ? s.roleIcon : null;
     roleIconEl.textContent = roleIcon
       ? `Role icon: #${roleIcon.roleIconChoice} (seq ${roleIcon.sequenceId})`
       : 'Role icon: default';
 
-    const broadcasts = Array.isArray(voice?.broadcasts) ? voice.broadcasts : [];
+    const broadcasts = filterPresent(v.broadcasts);
     if (broadcasts.length === 0) {
       broadcastListEl.appendChild(makeEl(doc, 'li', 'pvcs-empty', 'No broadcasts'));
     } else {
@@ -334,7 +349,7 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
       }
     }
 
-    const invites = Array.isArray(voice?.invites) ? voice.invites : [];
+    const invites = filterObjs(v.invites);
     if (invites.length === 0) {
       inviteListEl.appendChild(makeEl(doc, 'li', 'pvcs-empty', 'No invites'));
     } else {
@@ -345,7 +360,7 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
       }
     }
 
-    const kicks = Array.isArray(voice?.kicks) ? voice.kicks : [];
+    const kicks = filterObjs(v.kicks);
     if (kicks.length === 0) {
       kickListEl.appendChild(makeEl(doc, 'li', 'pvcs-empty', 'No kicks'));
     } else {
@@ -356,7 +371,7 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
       }
     }
 
-    const socialEvents = Array.isArray(social?.events) ? social.events : [];
+    const socialEvents = filterObjs(s.events);
     if (socialEvents.length === 0) {
       socialListEl.appendChild(makeEl(doc, 'li', 'pvcs-empty', 'No social emotes'));
     } else {
@@ -372,10 +387,11 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
     clearChildren(whoListEl);
     clearChildren(matchListEl);
 
-    const filtered = Array.isArray(who?.filtered) ? who.filtered : [];
-    const filteredMatches = Array.isArray(who?.filteredMatches) ? who.filteredMatches : [];
-    const totalWho = Number(who?.totalWhoCount ?? filtered.length);
-    const totalMatches = Number(who?.totalMatchesCount ?? filteredMatches.length);
+    const w = isObj(who) ? who : {};
+    const filtered = filterObjs(w.filtered);
+    const filteredMatches = filterObjs(w.filteredMatches);
+    const totalWho = Number(w.totalWhoCount ?? filtered.length);
+    const totalMatches = Number(w.totalMatchesCount ?? filteredMatches.length);
     whoCountEl.textContent = `${filtered.length}/${totalWho} who, ${filteredMatches.length}/${totalMatches} matches`;
 
     if (filtered.length === 0) {
@@ -411,9 +427,9 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
   }
 
   function renderBody(snapshot) {
-    const voice = snapshot?.voice ?? {};
-    const social = snapshot?.social ?? {};
-    const who = snapshot?.who ?? {};
+    const voice = isObj(snapshot?.voice) ? snapshot.voice : {};
+    const social = isObj(snapshot?.social) ? snapshot.social : {};
+    const who = isObj(snapshot?.who) ? snapshot.who : {};
     renderChannels(voice);
     renderEvents(voice, social);
     renderWho(who);
@@ -421,10 +437,11 @@ export function mountVoiceChatSocialPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    lastSnapshot = snapshot ?? null;
-    const voice = lastSnapshot?.voice ?? {};
-    const statusName = voice.status?.statusName ?? 'Unknown';
-    statusBadge.textContent = voice.status?.enabled ? 'Voice Enabled' : statusName;
+    lastSnapshot = isObj(snapshot) ? snapshot : null;
+    const voice = isObj(lastSnapshot?.voice) ? lastSnapshot.voice : {};
+    const statusObj = isObj(voice.status) ? voice.status : null;
+    const statusName = statusObj?.statusName ?? 'Unknown';
+    statusBadge.textContent = statusObj?.enabled ? 'Voice Enabled' : statusName;
     const isMuted = Boolean(voice.muted);
     const isDeafened = Boolean(voice.deafened);
     muteBtn.textContent = isMuted ? 'Unmute' : 'Mute';

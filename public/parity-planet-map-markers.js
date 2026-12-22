@@ -496,7 +496,7 @@ export function mountPlanetMapMarkersPanel(container, runtime, opts = {}) {
   });
 
   function render(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
 
     const planet = String(snapshot.planet ?? 'tatooine');
     const displayName = String(snapshot.planetDisplayName ?? planet);
@@ -514,18 +514,23 @@ export function mountPlanetMapMarkersPanel(container, runtime, opts = {}) {
     }
 
     const enabledSet = new Set(Array.isArray(snapshot.enabledCategories) ? snapshot.enabledCategories : []);
+    const catCounts = snapshot.categoryCounts && typeof snapshot.categoryCounts === 'object' && !Array.isArray(snapshot.categoryCounts)
+      ? snapshot.categoryCounts
+      : null;
     for (const [cat, btn] of categoryButtons.entries()) {
       const onState = enabledSet.has(cat);
       btn.setAttribute('aria-pressed', onState ? 'true' : 'false');
       setData(btn, 'enabled', onState ? 'true' : 'false');
-      const count = snapshot.categoryCounts?.[cat] ?? 0;
+      const count = catCounts?.[cat] ?? 0;
       btn.textContent = `${formatCategoryLabel(cat)} (${count})`;
     }
 
     // Filtered markers list
     clearBindings(dynamicBindings);
     clearChildren(markersList);
-    const markers = Array.isArray(snapshot.filteredMarkers) ? snapshot.filteredMarkers : [];
+    const markers = (Array.isArray(snapshot.filteredMarkers) ? snapshot.filteredMarkers : []).filter(
+      (m) => m && typeof m === 'object' && !Array.isArray(m),
+    );
     for (let i = 0; i < markers.length; i += 1) {
       const m = markers[i];
       const li = makeEl(doc, 'li', 'ppmm-marker-item');
@@ -560,12 +565,15 @@ export function mountPlanetMapMarkersPanel(container, runtime, opts = {}) {
 
     // Nearest services list
     clearChildren(nearestList);
-    const nearestItems = typeof runtime?.findNearest === 'function'
+    const rawNearest = typeof runtime?.findNearest === 'function'
       ? runtime.findNearest({
           ...(nearestCategory ? { category: nearestCategory } : {}),
           limit: nearestLimit,
         })
-      : (Array.isArray(snapshot.nearest) ? snapshot.nearest : []);
+      : snapshot.nearest;
+    const nearestItems = (Array.isArray(rawNearest) ? rawNearest : []).filter(
+      (item) => item && typeof item === 'object' && !Array.isArray(item),
+    );
     for (let i = 0; i < nearestItems.length; i += 1) {
       const item = nearestItems[i];
       const li = makeEl(

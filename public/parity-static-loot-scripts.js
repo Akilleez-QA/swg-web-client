@@ -353,6 +353,7 @@ export function mountStaticLootScriptsPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
+      if (!item || typeof item !== 'object') continue;
       const row = makeEl(doc, 'li', 'parity-sls-loot-row');
       setData(row, 'itemId', item.id);
 
@@ -401,6 +402,7 @@ export function mountStaticLootScriptsPanel(container, runtime, opts = {}) {
     } else {
       for (let i = 0; i < objects.length; i += 1) {
         const obj = objects[i];
+        if (!obj || typeof obj !== 'object') continue;
         const chip = makeEl(
           doc,
           'button',
@@ -438,6 +440,7 @@ export function mountStaticLootScriptsPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < scripts.length; i += 1) {
       const scriptName = scripts[i];
+      if (typeof scriptName !== 'string') continue;
       const row = makeEl(doc, 'li', 'parity-sls-script-row');
       setData(row, 'scriptName', scriptName);
       row.appendChild(makeEl(doc, 'span', 'parity-sls-script-name', scriptName));
@@ -475,6 +478,7 @@ export function mountStaticLootScriptsPanel(container, runtime, opts = {}) {
 
     for (let i = entries.length - 1; i >= 0; i -= 1) {
       const entry = entries[i];
+      if (!entry || typeof entry !== 'object') continue;
       const row = makeEl(doc, 'li', 'parity-sls-event-row');
       setData(row, 'eventCode', entry.code);
       setData(row, 'outcome', entry.outcome);
@@ -505,7 +509,7 @@ export function mountStaticLootScriptsPanel(container, runtime, opts = {}) {
       filterInput.value = snap.filter.query;
     }
 
-    const stats = snap.stats ?? {};
+    const stats = snap.stats && typeof snap.stats === 'object' ? snap.stats : {};
     badgeEl.textContent = `${stats.lootItemCount ?? 0} items · ${stats.objectCount ?? 0} objects · ${stats.totalAttachedScripts ?? 0} scripts`;
 
     clearDynamicListeners();

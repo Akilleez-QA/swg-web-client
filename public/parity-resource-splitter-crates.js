@@ -270,7 +270,7 @@ export function mountResourceSplitterCratesPanel(container, runtime, opts = {}) 
   }
 
   function renderConservationBadge(snap) {
-    const c = snap?.conservation;
+    const c = snap?.conservation && typeof snap.conservation === 'object' ? snap.conservation : null;
     if (!c) {
       badge.textContent = 'Conserved: 0 / 0 units';
       setData(badge, 'conserved', 'true');
@@ -301,6 +301,7 @@ export function mountResourceSplitterCratesPanel(container, runtime, opts = {}) 
 
     for (let i = 0; i < shown.length; i += 1) {
       const stack = shown[i];
+      if (!stack || typeof stack !== 'object') continue;
       const row = makeEl(doc, 'div', 'parity-rsc-row');
       setData(row, 'role', 'stack-row');
       setData(row, 'stackId', stack.id);
@@ -348,7 +349,7 @@ export function mountResourceSplitterCratesPanel(container, runtime, opts = {}) 
       controls.appendChild(splitBtn);
 
       const sameTypeTargets = allStacks.filter(
-        (other) => other.id !== stack.id && other.resourceType === stack.resourceType,
+        (other) => other && typeof other === 'object' && other.id !== stack.id && other.resourceType === stack.resourceType,
       );
       if (sameTypeTargets.length > 0) {
         const mergeSelect = makeEl(doc, 'select', 'parity-rsc-select');
@@ -402,6 +403,7 @@ export function mountResourceSplitterCratesPanel(container, runtime, opts = {}) 
     } else {
       for (let i = 0; i < shown.length; i += 1) {
         const crate = shown[i];
+        if (!crate || typeof crate !== 'object') continue;
         const row = makeEl(doc, 'div', 'parity-rsc-row');
         setData(row, 'role', 'crate-row');
         setData(row, 'crateId', crate.id);
@@ -454,6 +456,7 @@ export function mountResourceSplitterCratesPanel(container, runtime, opts = {}) 
     } else {
       for (let i = unpacked.length - 1; i >= 0; i -= 1) {
         const entry = unpacked[i];
+        if (!entry || typeof entry !== 'object') continue;
         const row = makeEl(
           doc,
           'div',
@@ -468,7 +471,9 @@ export function mountResourceSplitterCratesPanel(container, runtime, opts = {}) 
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
+    const raw = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
+    if (!raw || typeof raw !== 'object') return;
+    const snap = raw;
     lastSnapshot = snap;
     if (snap && TAB_KEYS.includes(snap.tab)) {
       activeTab = snap.tab;

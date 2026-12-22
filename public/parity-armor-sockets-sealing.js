@@ -46,8 +46,12 @@ function setAttr(node, name, value) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function formatMods(mods) {
-  if (!mods || typeof mods !== 'object') return 'none';
+  if (!isRecord(mods)) return 'none';
   const keys = Object.keys(mods).sort();
   if (keys.length === 0) return 'none';
   return keys.map((k) => `${k} +${mods[k]}`).join(', ');
@@ -333,14 +337,14 @@ export function mountArmorSocketsSealingPanel(container, runtime, opts = {}) {
   }
 
   function render(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isRecord(snapshot)) return;
     clearDynamicListeners();
 
     badgeEl.textContent = snapshot.objectTag ? String(snapshot.objectTag) : 'TANO';
 
-    const garments = Array.isArray(snapshot.garments) ? snapshot.garments : [];
-    const attachments = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
-    const powerBits = Array.isArray(snapshot.powerBits) ? snapshot.powerBits : [];
+    const garments = Array.isArray(snapshot.garments) ? snapshot.garments.filter(isRecord) : [];
+    const attachments = Array.isArray(snapshot.attachments) ? snapshot.attachments.filter(isRecord) : [];
+    const powerBits = Array.isArray(snapshot.powerBits) ? snapshot.powerBits.filter(isRecord) : [];
     const unsocketed = attachments.filter((a) => !a.socketedInto);
 
     // Tab 1: Garments & Sockets
@@ -374,12 +378,13 @@ export function mountArmorSocketsSealingPanel(container, runtime, opts = {}) {
         );
         card.appendChild(titleRow);
 
+        const socketedIds = Array.isArray(g.socketedAttachmentIds) ? g.socketedAttachmentIds : [];
         const socketedEl = makeEl(
           doc,
           'div',
           'pass-socketed-items',
-          g.socketedAttachmentIds.length > 0
-            ? `Socketed: ${g.socketedAttachmentIds.join(', ')}`
+          socketedIds.length > 0
+            ? `Socketed: ${socketedIds.join(', ')}`
             : 'Socketed: none',
         );
         card.appendChild(socketedEl);
@@ -429,7 +434,7 @@ export function mountArmorSocketsSealingPanel(container, runtime, opts = {}) {
     }
 
     // Tab 3: Total Skill Mods
-    const totals = snapshot.statTotals ?? {
+    const totals = isRecord(snapshot.statTotals) ? snapshot.statTotals : {
       perStatCap: 25,
       totalCap: 150,
       rawTotal: 0,
@@ -441,7 +446,7 @@ export function mountArmorSocketsSealingPanel(container, runtime, opts = {}) {
     totalsSummary.textContent = `Effective Total: ${totals.effectiveTotal} / ${totals.totalCap} (Raw: ${totals.rawTotal})`;
 
     clearNode(warningsBox);
-    const warnings = Array.isArray(totals.warnings) ? totals.warnings : [];
+    const warnings = Array.isArray(totals.warnings) ? totals.warnings.filter(isRecord) : [];
     for (const w of warnings) {
       const badge = makeEl(doc, 'span', 'pass-warning-badge', w.message ?? 'Cap exceeded');
       setData(badge, 'role', 'cap-warning-badge');
@@ -450,7 +455,7 @@ export function mountArmorSocketsSealingPanel(container, runtime, opts = {}) {
     }
 
     clearNode(totalsList);
-    const statKeys = totals.stats && typeof totals.stats === 'object'
+    const statKeys = isRecord(totals.stats)
       ? Object.keys(totals.stats).sort()
       : [];
     if (statKeys.length === 0) {
@@ -458,6 +463,7 @@ export function mountArmorSocketsSealingPanel(container, runtime, opts = {}) {
     } else {
       for (const key of statKeys) {
         const entry = totals.stats[key];
+        if (!isRecord(entry)) continue;
         const row = makeEl(doc, 'div', 'pass-stat-row');
         setData(row, 'role', 'stat-row');
         setData(row, 'modKey', key);

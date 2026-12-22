@@ -191,6 +191,12 @@ function withFakeEnv(fn, opts = {}) {
         if (idx >= 0) arr.splice(idx, 1);
       }, { once: true });
     },
+    removeEventListener(type, fn) {
+      const arr = winListeners.get(type);
+      if (!arr) return;
+      const idx = arr.indexOf(fn);
+      if (idx >= 0) arr.splice(idx, 1);
+    },
     dispatchEvent(type, event = {}) {
       const ev = { preventDefault() {}, stopPropagation() {}, ...event };
       for (const fn of [...(winListeners.get(type) || [])]) fn(ev);
@@ -396,6 +402,100 @@ test('RT-29-01: world.js passes full parity snapshot including .tiers to updateF
   });
   // Sanity: source strictly passes full snapshot, not snap.session
   assert.ok(receivedSnap === undefined || receivedSnap.tiers);
+});
+
+test('public/world.js getParity uses timeout signal and pollParity prevents overlapping/stale polls', async (t) => {
+  const src = await readFile(new URL('../public/world.js', import.meta.url), 'utf8');
+  assert.match(src, /let parityInFlight = false;/);
+  assert.match(src, /let parityPollSeq = 0;/);
+  assert.match(src, /AbortSignal\.any\(\[signal,\s*AbortSignal\.timeout\(10000\)\]\)/);
+  assert.match(src, /if \(parityInFlight \|\| signal\.aborted \|\| phase !== 'ready'/);
+  assert.match(src, /parityOverlay\.shell\.updateFromSession\(snap\)/);
+
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let streamCtrl;
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    start(c) {
+      streamCtrl = c;
+      c.enqueue(enc.encode(JSON.stringify({ type: 'state', phase: 'ready', scene: 'terrain/rori.trn', position: [0, 0, 0] }) + '\n'));
+    },
+  });
+
+  const parityCalls = [];
+  await withFakeEnv(async ({ win }) => {
+    const enterPromise = enterWorld({
+      character: { name: 'Tester', id: '1', galaxyId: 1 },
+      galaxy: { name: 'TestGalaxy' },
+      preview: false,
+      username: 'u',
+      target: {},
+      onReturn: () => {},
+    });
+    await flush();
+    await flush();
+
+    // Open parity overlay
+    win.dispatchEvent('keydown', { key: 'P', altKey: true });
+
+    // First interval fires -> starts call #1 (stays pending)
+    t.mock.timers.tick(2000);
+    assert.equal(parityCalls.length, 1);
+    assert.ok(parityCalls[0].signal instanceof AbortSignal);
+
+    // Second interval while call #1 is still in flight -> must NOT overlap
+    t.mock.timers.tick(2000);
+    assert.equal(parityCalls.length, 1);
+
+    // Resolve call #1 -> next interval starts call #2
+    parityCalls[0].resolve(new Response(JSON.stringify({
+      session: { stats: { received: 1, handled: 1, errors: 0 }, stores: {} },
+      tiers: {},
+      stats: { packetsIngested: 1, totalErrors: 0 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await flush();
+    await flush();
+
+    t.mock.timers.tick(2000);
+    assert.equal(parityCalls.length, 2);
+
+    // Reject call #2 -> finally resets parityInFlight so call #3 can proceed
+    parityCalls[1].reject(new Error('network blip'));
+    await flush();
+    await flush();
+
+    t.mock.timers.tick(2000);
+    assert.equal(parityCalls.length, 3);
+
+    // Finish session while call #3 is still pending
+    streamCtrl.enqueue(enc.encode(JSON.stringify({ type: 'end', reason: 'loggedOut' }) + '\n'));
+    streamCtrl.close();
+    await enterPromise;
+    assert.equal(parityCalls[2].signal.aborted, true);
+
+    // Resolving stale call #3 after finish must not throw
+    parityCalls[2].resolve(new Response(JSON.stringify({
+      session: { stats: { received: 99, handled: 99, errors: 0 }, stores: {} },
+      tiers: {},
+      stats: { packetsIngested: 99, totalErrors: 0 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await flush();
+  }, {
+    fetch: async (url, init) => {
+      if (url === '/api/enter') {
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson', 'X-World-Session': 'sess-parity-guard' },
+        });
+      }
+      if (url === '/api/parity') {
+        return new Promise((resolve, reject) => {
+          parityCalls.push({ signal: init?.signal, resolve, reject });
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
 });
 
 test('RT-14-04: worker catches exceptions and floorQueue does not latch local=true on single room error', async () => {

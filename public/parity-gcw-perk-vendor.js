@@ -196,8 +196,9 @@ export function mountGcwPerkVendorPanel(container, runtime, opts = {}) {
   let renderedCategoriesKey = '';
 
   function renderCategoryOptions(snapshot) {
-    const categories = Array.isArray(snapshot.categories) ? snapshot.categories : ['all'];
-    const labels = snapshot.categoryLabels && typeof snapshot.categoryLabels === 'object'
+    const categories = (Array.isArray(snapshot.categories) ? snapshot.categories : ['all'])
+      .filter((c) => typeof c === 'string' || typeof c === 'number');
+    const labels = snapshot.categoryLabels && typeof snapshot.categoryLabels === 'object' && !Array.isArray(snapshot.categoryLabels)
       ? snapshot.categoryLabels
       : {};
     const key = categories.join('|');
@@ -216,8 +217,8 @@ export function mountGcwPerkVendorPanel(container, runtime, opts = {}) {
 
   function renderCatalog(snapshot) {
     clearChildren(catalogPane);
-    const items = Array.isArray(snapshot.filteredCatalog) ? snapshot.filteredCatalog : [];
-    const labels = snapshot.categoryLabels && typeof snapshot.categoryLabels === 'object'
+    const items = (Array.isArray(snapshot.filteredCatalog) ? snapshot.filteredCatalog : []).filter((item) => item && typeof item === 'object');
+    const labels = snapshot.categoryLabels && typeof snapshot.categoryLabels === 'object' && !Array.isArray(snapshot.categoryLabels)
       ? snapshot.categoryLabels
       : {};
 
@@ -251,7 +252,7 @@ export function mountGcwPerkVendorPanel(container, runtime, opts = {}) {
 
       const tags = makeEl(doc, 'div', 'pgpv-perk-tags');
       tags.appendChild(makeEl(doc, 'span', 'pgpv-tag', capitalize(item.faction)));
-      const catLabel = Object.hasOwn(labels, item.category) ? labels[item.category] : item.category;
+      const catLabel = typeof item.category === 'string' && Object.hasOwn(labels, item.category) ? labels[item.category] : item.category;
       tags.appendChild(makeEl(doc, 'span', 'pgpv-tag', catLabel));
       tags.appendChild(makeEl(doc, 'span', 'pgpv-tag', `Rank ${item.minRank}+`));
       if (item.requiresSpecialForces) {
@@ -270,7 +271,7 @@ export function mountGcwPerkVendorPanel(container, runtime, opts = {}) {
 
       const actions = makeEl(doc, 'div', 'pgpv-perk-actions');
       if (!item.eligible && item.ineligibleReason) {
-        const reasonText = Object.hasOwn(REASON_LABELS, item.ineligibleReason)
+        const reasonText = typeof item.ineligibleReason === 'string' && Object.hasOwn(REASON_LABELS, item.ineligibleReason)
           ? REASON_LABELS[item.ineligibleReason]
           : item.ineligibleReason;
         actions.appendChild(makeEl(doc, 'span', 'pgpv-lock-reason', reasonText));
@@ -304,8 +305,8 @@ export function mountGcwPerkVendorPanel(container, runtime, opts = {}) {
 
   function renderPurchases(snapshot) {
     clearChildren(purchasesPane);
-    const purchases = Array.isArray(snapshot.purchases) ? snapshot.purchases : [];
-    const labels = snapshot.categoryLabels && typeof snapshot.categoryLabels === 'object'
+    const purchases = (Array.isArray(snapshot.purchases) ? snapshot.purchases : []).filter((tx) => tx && typeof tx === 'object');
+    const labels = snapshot.categoryLabels && typeof snapshot.categoryLabels === 'object' && !Array.isArray(snapshot.categoryLabels)
       ? snapshot.categoryLabels
       : {};
 
@@ -333,7 +334,7 @@ export function mountGcwPerkVendorPanel(container, runtime, opts = {}) {
       top.appendChild(makeEl(doc, 'span', 'pgpv-purchase-state', tx.refunded ? 'Refunded' : 'Active'));
       row.appendChild(top);
 
-      const catLabel = Object.hasOwn(labels, tx.category) ? labels[tx.category] : tx.category;
+      const catLabel = typeof tx.category === 'string' && Object.hasOwn(labels, tx.category) ? labels[tx.category] : tx.category;
       const details = makeEl(
         doc,
         'div',
@@ -383,14 +384,14 @@ export function mountGcwPerkVendorPanel(container, runtime, opts = {}) {
     if (destroyed || !snapshot || typeof snapshot !== 'object') return;
     clearDynamicBindings();
 
-    const p = snapshot.profile ?? {};
+    const p = snapshot.profile && typeof snapshot.profile === 'object' && !Array.isArray(snapshot.profile) ? snapshot.profile : {};
     charBadge.textContent = String(p.characterName ?? 'Operative');
     factionBadge.textContent = capitalize(p.faction ?? 'neutral');
     rankBadge.textContent = `Rank ${p.rank ?? 0} ${p.rankTitle ?? 'Civilian'}`;
     dutyBadge.textContent = formatDutyStatus(p.dutyStatus ?? 'on_leave');
     standingBadge.textContent = `Standing: ${p.standing ?? 0} (Reserve: ${p.minStandingReserve ?? 0})`;
 
-    const action = snapshot.lastAction;
+    const action = snapshot.lastAction && typeof snapshot.lastAction === 'object' ? snapshot.lastAction : null;
     statusMsg.textContent = action && action.message ? String(action.message) : '';
     setData(statusMsg, 'state', action?.ok === false ? 'error' : 'ok');
 

@@ -382,20 +382,26 @@ export function mountTicketTravelMapPanel(container, runtime, opts = {}) {
     modeBadge.textContent = `Mode: ${currentMode}`;
     modeSelect.value = currentMode;
 
-    if (snapshot.terminal && snapshot.terminal.active) {
+    if (snapshot.terminal && typeof snapshot.terminal === 'object' && snapshot.terminal.active) {
       const kind = snapshot.terminal.instantTravel ? 'Instant' : 'Standard';
       terminalBanner.textContent = `Terminal (${kind}): ${snapshot.terminal.planet ?? '—'} — ${snapshot.terminal.pointName ?? '—'}`;
     } else {
       terminalBanner.textContent = 'Terminal: Offline';
     }
 
-    const points = Array.isArray(snapshot.travelPoints) ? snapshot.travelPoints : [];
+    const points = Array.isArray(snapshot.travelPoints)
+      ? snapshot.travelPoints.filter((p) => p && typeof p === 'object')
+      : [];
     const pointOptions = points.map((p) => ({
       value: encodePointValue(p.planet, p.name),
       label: `${p.planet} — ${p.name} (${p.interplanetary ? 'Starport' : 'Shuttle'}, ${formatNum(p.cost)} cr)`,
     }));
-    const originVal = snapshot.origin ? encodePointValue(snapshot.origin.planet, snapshot.origin.name) : '';
-    const destVal = snapshot.destination ? encodePointValue(snapshot.destination.planet, snapshot.destination.name) : '';
+    const originVal = snapshot.origin && typeof snapshot.origin === 'object'
+      ? encodePointValue(snapshot.origin.planet, snapshot.origin.name)
+      : '';
+    const destVal = snapshot.destination && typeof snapshot.destination === 'object'
+      ? encodePointValue(snapshot.destination.planet, snapshot.destination.name)
+      : '';
     syncSelectOptions(doc, originSelect, pointOptions, originVal, 'Select origin…');
     syncSelectOptions(doc, destSelect, pointOptions, destVal, 'Select destination…');
 
@@ -431,7 +437,7 @@ export function mountTicketTravelMapPanel(container, runtime, opts = {}) {
     const hist = Array.isArray(snapshot.purchaseHistory) ? snapshot.purchaseHistory : [];
     for (let i = hist.length - 1; i >= 0; i -= 1) {
       const entry = hist[i];
-      if (!entry) continue;
+      if (!entry || typeof entry !== 'object' || !entry.origin || typeof entry.origin !== 'object' || !entry.destination || typeof entry.destination !== 'object') continue;
       const li = makeEl(
         doc,
         'li',
@@ -441,7 +447,9 @@ export function mountTicketTravelMapPanel(container, runtime, opts = {}) {
       historyList.appendChild(li);
     }
 
-    const sectors = Array.isArray(snapshot.sectors) ? snapshot.sectors : [];
+    const sectors = Array.isArray(snapshot.sectors)
+      ? snapshot.sectors.filter((s) => s && typeof s === 'object')
+      : [];
     const sectorOptions = sectors.map((s) => ({
       value: s.id,
       label: `${s.label} (${formatNum(s.fuelCost)} fuel, ${s.factionControl})`,
@@ -453,7 +461,7 @@ export function mountTicketTravelMapPanel(container, runtime, opts = {}) {
     const cdText = snapshot.cooldownReady ? 'Ready' : `${formatNum(snapshot.cooldownRemainingMs)} ms`;
     fuelCooldownEl.textContent = `Fuel: ${formatNum(snapshot.fuel)} / ${formatNum(snapshot.maxFuel)} | Cooldown: ${cdText}`;
 
-    if (snapshot.selectedSector) {
+    if (snapshot.selectedSector && typeof snapshot.selectedSector === 'object') {
       const s = snapshot.selectedSector;
       sectorCoordsEl.textContent = `Coords: (${formatNum(s.x)}, ${formatNum(s.y)}, ${formatNum(s.z)}) | Fuel Cost: ${formatNum(s.fuelCost)} | Control: ${s.factionControl}`;
     } else {
@@ -462,7 +470,7 @@ export function mountTicketTravelMapPanel(container, runtime, opts = {}) {
 
     jumpBtn.disabled = !snapshot.selectedSectorId || !snapshot.cooldownReady || snapshot.selectedSectorId === snapshot.currentSectorId;
 
-    if (snapshot.lastJump) {
+    if (snapshot.lastJump && typeof snapshot.lastJump === 'object') {
       const lj = snapshot.lastJump;
       lastJumpEl.textContent = `Last Jump: ${lj.jumpId} (${lj.fromSectorId} → ${lj.toSectorId}, fuel -${formatNum(lj.fuelCost)})`;
     } else {

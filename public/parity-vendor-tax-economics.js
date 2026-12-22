@@ -223,7 +223,7 @@ export function mountVendorTaxEconomicsPanel(container, runtime, opts = {}) {
 
   function renderFleet(snapshot) {
     clearChildren(fleetKpis);
-    const t = snapshot.totals ?? {};
+    const t = snapshot.totals && typeof snapshot.totals === 'object' ? snapshot.totals : {};
     for (const [label, value, role] of [
       ['Vendors', String(t.vendorCount ?? 0), 'kpi-vendors'],
       ['Daily Maint', formatCredits(t.totalDailyMaintenance ?? 0), 'kpi-daily-maint'],
@@ -245,6 +245,7 @@ export function mountVendorTaxEconomicsPanel(container, runtime, opts = {}) {
     }
 
     for (const v of list) {
+      if (!v || typeof v !== 'object') continue;
       const card = makeEl(doc, 'article', 'vte-vendor-card');
       setData(card, 'vendorId', v.id);
       setData(card, 'tier', v.tier);
@@ -317,6 +318,7 @@ export function mountVendorTaxEconomicsPanel(container, runtime, opts = {}) {
       skuList.appendChild(makeEl(doc, 'p', 'vte-empty', 'No SKU margin profiles configured.'));
     } else {
       for (const s of list) {
+        if (!s || typeof s !== 'object') continue;
         const row = makeEl(doc, 'article', 'vte-sku-card');
         setData(row, 'skuId', s.id);
         setData(row, 'stockStatus', s.stockStatus);
@@ -369,6 +371,7 @@ export function mountVendorTaxEconomicsPanel(container, runtime, opts = {}) {
       ledgerWrap.appendChild(makeEl(doc, 'p', 'vte-empty', 'No sales recorded yet.'));
     } else {
       for (const e of entries) {
+        if (!e || typeof e !== 'object') continue;
         const line = makeEl(
           doc,
           'div',
@@ -383,7 +386,7 @@ export function mountVendorTaxEconomicsPanel(container, runtime, opts = {}) {
 
   function renderCompare(snapshot) {
     clearChildren(compareResults);
-    const cmp = lastComparison ?? snapshot?.comparison ?? null;
+    const cmp = lastComparison ?? (snapshot?.comparison && typeof snapshot.comparison === 'object' ? snapshot.comparison : null);
     if (!cmp) {
       compareResults.appendChild(makeEl(doc, 'p', 'vte-empty', 'Enter price and cost to compare cities and vendors.'));
       return;
@@ -405,6 +408,7 @@ export function mountVendorTaxEconomicsPanel(container, runtime, opts = {}) {
       compareResults.appendChild(makeEl(doc, 'p', 'vte-empty', 'No cities registered.'));
     } else {
       for (const c of cityRows) {
+        if (!c || typeof c !== 'object') continue;
         const be = c.breakEvenUnitsPerDay === null ? 'N/A' : `${c.breakEvenUnitsPerDay}/d`;
         const row = makeEl(
           doc,
@@ -425,6 +429,7 @@ export function mountVendorTaxEconomicsPanel(container, runtime, opts = {}) {
       compareResults.appendChild(makeEl(doc, 'p', 'vte-empty', 'No vendors registered.'));
     } else {
       for (const v of vendorRows) {
+        if (!v || typeof v !== 'object') continue;
         const be = v.breakEvenUnitsPerDay === null ? 'N/A' : `${v.breakEvenUnitsPerDay}/d`;
         const row = makeEl(
           doc,
@@ -444,7 +449,7 @@ export function mountVendorTaxEconomicsPanel(container, runtime, opts = {}) {
     lastSnapshot = snapshot;
     clearDynamicListeners();
 
-    const t = snapshot.totals ?? {};
+    const t = snapshot.totals && typeof snapshot.totals === 'object' ? snapshot.totals : {};
     const totalAlerts = (t.slotAlertCount ?? 0) + (t.restockAlertCount ?? 0);
     alertBadge.textContent =
       totalAlerts > 0

@@ -58,6 +58,19 @@ function makeSection(doc, name, headingText) {
   return { section, body };
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
+function safeFixed(v, d = 1) {
+  const fallback = d > 0 ? `0.${'0'.repeat(d)}` : '0';
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : fallback;
+}
+
 export function mountEconomyPanel(container, runtime, opts = {}) {
   const doc = getDoc(container, opts);
   const onSendPacket = typeof opts.onSendPacket === 'function' ? opts.onSendPacket : null;
@@ -155,13 +168,17 @@ export function mountEconomyPanel(container, runtime, opts = {}) {
     clearDynamicListeners();
     clearNode(bazaarList);
 
-    const bazaar = snap?.bazaar ?? {};
-    const lastBid = bazaar.lastResponses?.bid;
+    const bazaar = safeObj(snap?.bazaar);
+    const lastResponses = safeObj(bazaar.lastResponses);
+    const lastBid = lastResponses.bid && typeof lastResponses.bid === 'object' && !Array.isArray(lastResponses.bid)
+      ? lastResponses.bid
+      : null;
     bazaarStatus.textContent = lastBid
-      ? `Last bid: ${lastBid.resultName} (${lastBid.itemId})`
+      ? `Last bid: ${lastBid.resultName ?? ''} (${lastBid.itemId ?? ''})`
       : `Pane: ${bazaar.activePane ?? 'all'}`;
 
-    const items = bazaar.pageView?.items ?? [];
+    const pageView = safeObj(bazaar.pageView);
+    const items = safeObjList(pageView.items);
     if (items.length === 0) {
       bazaarList.appendChild(makeEl(doc, 'div', 'parity-empty', 'No listings'));
       return;
@@ -169,23 +186,23 @@ export function mountEconomyPanel(container, runtime, opts = {}) {
 
     for (const item of items) {
       const row = makeEl(doc, 'div', 'parity-bazaar-row');
-      setData(row, 'itemId', item.key);
+      setData(row, 'itemId', item.key ?? '');
 
       const label = makeEl(
         doc,
         'span',
         'parity-bazaar-item-label',
-        `${item.name} — ${item.seller} (Bid: ${formatCredits(item.highBid)}${item.buyoutPrice ? `, Buy: ${formatCredits(item.buyoutPrice)}` : ''})`,
+        `${item.name ?? ''} — ${item.seller ?? ''} (Bid: ${formatCredits(item.highBid)}${item.buyoutPrice ? `, Buy: ${formatCredits(item.buyoutPrice)}` : ''})`,
       );
       row.appendChild(label);
 
-      const defaultBid = Math.max(item.price || 0, (item.highBid || 0) + 1, 1);
+      const defaultBid = Math.max(Number(item.price) || 0, (Number(item.highBid) || 0) + 1, 1);
       const bidInput = makeEl(doc, 'input', 'parity-bazaar-bid-input');
       bidInput.value = String(defaultBid);
       if (typeof bidInput.setAttribute === 'function') {
         bidInput.setAttribute('type', 'number');
         bidInput.setAttribute('min', '1');
-        bidInput.setAttribute('aria-label', `Bid for ${item.name}`);
+        bidInput.setAttribute('aria-label', `Bid for ${item.name ?? ''}`);
       }
       setData(bidInput, 'role', 'bid-input');
 
@@ -194,7 +211,7 @@ export function mountEconomyPanel(container, runtime, opts = {}) {
         bidBtn.setAttribute('type', 'button');
       }
       setData(bidBtn, 'role', 'bid-button');
-      setData(bidBtn, 'itemId', item.key);
+      setData(bidBtn, 'itemId', item.key ?? '');
 
       const onClick = () => {
         const raw = Number.parseInt(String(bidInput.value ?? ''), 10);
@@ -221,31 +238,34 @@ export function mountEconomyPanel(container, runtime, opts = {}) {
   }
 
   function renderVendor(snap) {
-    const vendor = snap?.vendor ?? {};
-    const ownership = vendor.ownership;
+    const vendor = safeObj(snap?.vendor);
+    const ownership = vendor.ownership && typeof vendor.ownership === 'object' && !Array.isArray(vendor.ownership)
+      ? vendor.ownership
+      : null;
     if (!ownership) {
       vendorSummary.textContent = `No vendor data (Stock: ${vendor.stockCount ?? 0})`;
       return;
     }
     const roleLabel = vendor.isOwner ? 'Owner' : ownership.ownerResultName || 'Not owner';
-    vendorSummary.textContent = `${ownership.marketName || ownership.containerId} — ${roleLabel} (Max page: ${ownership.maxPageSize}, Stock: ${vendor.stockCount ?? 0})`;
+    vendorSummary.textContent = `${ownership.marketName || ownership.containerId || ''} — ${roleLabel} (Max page: ${ownership.maxPageSize ?? 0}, Stock: ${vendor.stockCount ?? 0})`;
   }
 
   function renderSurvey(snap) {
     clearNode(surveyResources);
     clearNode(heatmapGrid);
 
-    const survey = snap?.survey ?? {};
-    const resList = Array.isArray(survey.resources) ? survey.resources : [];
+    const survey = safeObj(snap?.survey);
+    const resList = safeObjList(survey.resources);
+    const samples = Array.isArray(survey.samples) ? survey.samples : [];
     const maxPct = Number.isFinite(survey.maxEfficiency)
       ? `${(survey.maxEfficiency * 100).toFixed(1)}%`
       : '—';
     surveyMeta.textContent = survey.hasSurvey
-      ? `Tool: ${survey.surveyType || survey.toolId || '—'} | Samples: ${survey.samples?.length ?? 0} | Peak: ${maxPct}`
+      ? `Tool: ${survey.surveyType || survey.toolId || '—'} | Samples: ${samples.length} | Peak: ${maxPct}`
       : `Tool: ${survey.surveyType || survey.toolId || '—'} | No survey samples`;
 
     if (resList.length > 0) {
-      const names = resList.map((r) => `${r.resourceName} (${r.parentClassName})`).join(', ');
+      const names = resList.map((r) => `${r.resourceName ?? ''} (${r.parentClassName ?? ''})`).join(', ');
       surveyResources.textContent = `Resources: ${names}`;
     } else {
       surveyResources.textContent = 'Resources: none';
@@ -253,8 +273,10 @@ export function mountEconomyPanel(container, runtime, opts = {}) {
 
     const totalCells = heatmapSize * heatmapSize;
     const gridValues = new Array(totalCells).fill(0);
-    const points = survey.lastToolSurvey?.points ?? [];
+    const lastToolSurvey = safeObj(survey.lastToolSurvey);
+    const points = safeObjList(lastToolSurvey.points);
     for (const p of points) {
+      if (!Number.isFinite(p.nx) || !Number.isFinite(p.ny) || !Number.isFinite(p.efficiency)) continue;
       const col = Math.max(0, Math.min(heatmapSize - 1, Math.floor(((p.nx + 1) / 2) * heatmapSize)));
       const row = Math.max(0, Math.min(heatmapSize - 1, Math.floor(((p.ny + 1) / 2) * heatmapSize)));
       const idx = row * heatmapSize + col;
@@ -270,7 +292,7 @@ export function mountEconomyPanel(container, runtime, opts = {}) {
         eff > 0 ? `${Math.round(eff * 100)}%` : '·',
       );
       setData(cell, 'role', 'heatmap-cell');
-      setData(cell, 'efficiency', eff.toFixed(3));
+      setData(cell, 'efficiency', safeFixed(eff, 3));
       if (cell.style) {
         cell.style.backgroundColor = efficiencyColor(eff);
       }
@@ -280,20 +302,23 @@ export function mountEconomyPanel(container, runtime, opts = {}) {
 
   function renderHarvester(snap) {
     clearNode(harvesterResources);
-    const harvester = snap?.harvester ?? {};
+    const harvester = safeObj(snap?.harvester);
     const stateLabel = harvester.active ? 'Active' : (harvester.pageActive ? 'Page Open' : 'Inactive');
-    const hopper = harvester.status
-      ? ` | Hopper: ${harvester.status.hopperCurrent ?? 0}/${harvester.status.hopperMax ?? 0}`
+    const status = harvester.status && typeof harvester.status === 'object' && !Array.isArray(harvester.status)
+      ? harvester.status
+      : null;
+    const hopper = status
+      ? ` | Hopper: ${status.hopperCurrent ?? 0}/${status.hopperMax ?? 0}`
       : '';
     harvesterSummary.textContent = `Harvester ${harvester.id ?? '—'}: ${stateLabel}${hopper}`;
 
-    const resources = Array.isArray(harvester.resources) ? harvester.resources : [];
+    const resources = safeObjList(harvester.resources);
     for (const r of resources) {
       const item = makeEl(
         doc,
         'div',
         'parity-harvester-resource',
-        `${r.name} (${r.parentName}): ${r.efficiency}%`,
+        `${r.name ?? ''} (${r.parentName ?? ''}): ${r.efficiency ?? 0}%`,
       );
       harvesterResources.appendChild(item);
     }
@@ -301,38 +326,38 @@ export function mountEconomyPanel(container, runtime, opts = {}) {
 
   function renderCrafting(snap) {
     clearNode(craftingSlots);
-    const crafting = snap?.crafting ?? {};
+    const crafting = safeObj(snap?.crafting);
     const stage = crafting.stage ?? 'idle';
     const schem = crafting.schematicName ? ` | ${crafting.schematicName}` : '';
     const exp = crafting.experimentBudget
-      ? ` | Exp: ${crafting.experimentSpent}/${crafting.experimentBudget} (Risk ${crafting.riskPercent}%)`
+      ? ` | Exp: ${crafting.experimentSpent ?? 0}/${crafting.experimentBudget} (Risk ${crafting.riskPercent ?? 0}%)`
       : '';
     craftingSummary.textContent = `Stage: ${stage}${schem}${exp}`;
 
-    const slots = Array.isArray(crafting.slots) ? crafting.slots : [];
+    const slots = safeObjList(crafting.slots);
     if (slots.length === 0) {
       craftingSlots.appendChild(makeEl(doc, 'div', 'parity-empty', 'No slots'));
       return;
     }
     for (const slot of slots) {
       const fill = slot.filledKey
-        ? `filled (${slot.filledQuantity}/${slot.maxQuantity})`
-        : `empty (0/${slot.maxQuantity})`;
+        ? `filled (${slot.filledQuantity ?? 0}/${slot.maxQuantity ?? 0})`
+        : `empty (0/${slot.maxQuantity ?? 0})`;
       const row = makeEl(
         doc,
         'div',
         'parity-crafting-slot',
-        `${slot.name} [${slot.required ? 'req' : 'opt'}]: ${fill}`,
+        `${slot.name ?? ''} [${slot.required ? 'req' : 'opt'}]: ${fill}`,
       );
-      setData(row, 'slotKey', slot.key);
+      setData(row, 'slotKey', slot.key ?? '');
       craftingSlots.appendChild(row);
     }
   }
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
-    const money = snap?.money ?? {};
+    const snap = safeObj(snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {}));
+    const money = safeObj(snap.money);
     cashVal.textContent = formatCredits(money.cash);
     bankVal.textContent = formatCredits(money.bank);
     totalVal.textContent = formatCredits(money.total);

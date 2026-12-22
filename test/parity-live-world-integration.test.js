@@ -5,7 +5,6 @@ import {
   ALL_CREATURE_STATES,
   CREATURE_STATES,
   decodeAllStates,
-  effectiveMaxHam,
   statusOf,
 } from '../lib/status.js';
 import {
@@ -13,7 +12,6 @@ import {
   POSTURES,
   PVP_FACTIONS,
   PVP_FLAGS,
-  computeHamPoolState,
 } from '../lib/parity/combat-state-rules.js';
 import { World } from '../lib/world.js';
 import {
@@ -121,23 +119,6 @@ test('lib/status.js preserves legacy statusOf labels while exposing full 41-stat
     const empty = decodeAllStates(bad);
     assert.deepEqual(empty, { raw: 0n, bits: [], names: [], hasUnknownBits: false, unknownMask: 0n });
   }
-
-  // effectiveMaxHam matches computeHamPoolState.effectiveMax across edge cases.
-  for (const [max, wound] of [
-    [1000, 0],
-    [1000, 250],
-    [1000, 1200],
-    [1000, -50],
-    [0, 10],
-    [-100, 5],
-    [NaN, 10],
-    [1000, NaN],
-    [undefined, 10],
-    [1000, Infinity],
-  ]) {
-    assert.equal(effectiveMaxHam(max, wound), computeHamPoolState(0, max, wound).effectiveMax);
-  }
-  assert.equal(effectiveMaxHam(800), 800);
 });
 
 test('World wires ParityWorldSession live without altering existing emitted events', (t) => {

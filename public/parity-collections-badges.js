@@ -33,6 +33,10 @@ function clearNode(node) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function clampPercent(ratio) {
   if (!Number.isFinite(ratio) || ratio <= 0) return 0;
   if (ratio >= 1) return 100;
@@ -283,7 +287,7 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
     clearNode(bookBar);
     clearNode(colListBox);
 
-    const summary = snapshot?.collectionsSummary ?? {
+    const summary = isRecord(snapshot?.collectionsSummary) ? snapshot.collectionsSummary : {
       totalCollections: 0,
       completedCollections: 0,
       totalSlots: 0,
@@ -300,7 +304,7 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
       ),
     );
 
-    const books = Array.isArray(snapshot?.books) ? snapshot.books : [];
+    const books = Array.isArray(snapshot?.books) ? snapshot.books.filter(isRecord) : [];
     const selectedBook = snapshot?.selectedBook ?? null;
 
     const allBtn = makeEl(
@@ -331,7 +335,7 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
       bookBar.appendChild(btn);
     }
 
-    const cols = Array.isArray(snapshot?.collections) ? snapshot.collections : [];
+    const cols = Array.isArray(snapshot?.collections) ? snapshot.collections.filter(isRecord) : [];
     if (cols.length === 0) {
       colListBox.appendChild(makeEl(doc, 'p', 'pcb-empty', 'No collections match the current filter.'));
       return;
@@ -346,22 +350,25 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
       card.appendChild(titleRow);
       card.appendChild(makeProgressBar(doc, col.isComplete ? 'Complete' : 'In Progress', col.completed, col.total, col.ratio));
 
-      if (col.serverFirst) {
+      if (isRecord(col.serverFirst)) {
         card.appendChild(makeEl(doc, 'div', 'pcb-collection-sf', `Server First: ${col.serverFirst.claimantName}`));
       }
 
       if (Array.isArray(col.slots) && col.slots.length > 0) {
-        const slotList = makeEl(doc, 'ul', 'pcb-slot-list');
-        for (const slot of col.slots) {
-          const li = makeEl(
-            doc,
-            'li',
-            slot.completed ? 'pcb-slot-item is-complete' : 'pcb-slot-item',
-            `${slot.completed ? '[x]' : '[ ]'} ${slot.label} (${slot.current}/${slot.target})`,
-          );
-          slotList.appendChild(li);
+        const safeSlots = col.slots.filter(isRecord);
+        if (safeSlots.length > 0) {
+          const slotList = makeEl(doc, 'ul', 'pcb-slot-list');
+          for (const slot of safeSlots) {
+            const li = makeEl(
+              doc,
+              'li',
+              slot.completed ? 'pcb-slot-item is-complete' : 'pcb-slot-item',
+              `${slot.completed ? '[x]' : '[ ]'} ${slot.label} (${slot.current}/${slot.target})`,
+            );
+            slotList.appendChild(li);
+          }
+          card.appendChild(slotList);
         }
-        card.appendChild(slotList);
       }
 
       colListBox.appendChild(card);
@@ -372,12 +379,12 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
     clearNode(sfHeader);
     clearNode(sfListBox);
 
-    const sf = snapshot?.serverFirsts ?? { version: null, entries: [], count: 0 };
+    const sf = isRecord(snapshot?.serverFirsts) ? snapshot.serverFirsts : { version: null, entries: [], count: 0 };
     sfHeader.appendChild(makeEl(doc, 'span', 'pcb-sf-version', `Version: ${sf.version ?? '—'}`));
     sfHeader.appendChild(makeEl(doc, 'span', 'pcb-sf-count', `Entries: ${sf.count ?? 0}`));
 
     const queryLower = String(lastQuery || snapshot?.filter?.query || '').toLowerCase();
-    const entries = (Array.isArray(sf.entries) ? sf.entries : []).filter((entry) =>
+    const entries = (Array.isArray(sf.entries) ? sf.entries.filter(isRecord) : []).filter((entry) =>
       matchesSearch(queryLower, entry.collectionName, entry.claimantName, entry.claimantId ?? ''),
     );
 
@@ -400,7 +407,7 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
     clearNode(badgeSummaryBox);
     clearNode(badgeListBox);
 
-    const summary = snapshot?.badgesSummary ?? { total: 0, earned: 0, activeBadgeId: null, activeTitle: null };
+    const summary = isRecord(snapshot?.badgesSummary) ? snapshot.badgesSummary : { total: 0, earned: 0, activeBadgeId: null, activeTitle: null };
     badgeSummaryBox.appendChild(
       makeEl(doc, 'span', 'pcb-badges-count', `Earned: ${summary.earned}/${summary.total}`),
     );
@@ -420,7 +427,7 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
     }
 
     const queryLower = String(lastQuery || snapshot?.filter?.query || '').toLowerCase();
-    const badges = (Array.isArray(snapshot?.badges) ? snapshot.badges : []).filter((b) =>
+    const badges = (Array.isArray(snapshot?.badges) ? snapshot.badges.filter(isRecord) : []).filter((b) =>
       (snapshot?.showCompleted !== false || !b.earned) &&
       matchesSearch(queryLower, b.id, b.name, b.category, b.description, b.titleLabel),
     );
@@ -469,7 +476,7 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
   }
 
   function renderBiography(snapshot) {
-    const bio = snapshot?.biography ?? { text: '', status: 'idle', length: 0, maxLength: 2048, lastError: null };
+    const bio = isRecord(snapshot?.biography) ? snapshot.biography : { text: '', status: 'idle', length: 0, maxLength: 2048, lastError: null };
     bioStatusEl.textContent = bio.status ?? 'idle';
     bioCountEl.textContent = `${bio.length ?? 0} / ${bio.maxLength ?? 2048}`;
     bioErrorEl.textContent = bio.lastError ?? '';
@@ -480,11 +487,11 @@ export function mountCollectionsBadgesPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isRecord(snapshot)) return;
     lastSnapshot = snapshot;
 
-    const cs = snapshot.collectionsSummary ?? { completedCollections: 0, totalCollections: 0 };
-    const bs = snapshot.badgesSummary ?? { earned: 0, total: 0, activeTitle: null };
+    const cs = isRecord(snapshot.collectionsSummary) ? snapshot.collectionsSummary : { completedCollections: 0, totalCollections: 0 };
+    const bs = isRecord(snapshot.badgesSummary) ? snapshot.badgesSummary : { earned: 0, total: 0, activeTitle: null };
     summaryBadge.textContent = `${cs.completedCollections}/${cs.totalCollections} collections · ${bs.earned}/${bs.total} badges`;
     activeTitleEl.textContent = bs.activeTitle ? `Title: ${bs.activeTitle}` : 'No active title';
 

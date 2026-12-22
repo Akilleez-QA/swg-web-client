@@ -42,6 +42,10 @@ function setData(el, key, value) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function clampRatio(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   if (value < 0) return 0;
@@ -279,6 +283,7 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
     }
     for (let i = 0; i < points.length; i += 1) {
       const p = points[i];
+      if (!isRecord(p)) continue;
       const nx = typeof p.nx === 'number' && Number.isFinite(p.nx) ? p.nx : 0;
       const ny = typeof p.ny === 'number' && Number.isFinite(p.ny) ? p.ny : 0;
       const px = ((nx + 1) / 2) * w;
@@ -293,7 +298,7 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
         ctx.fillRect(Math.max(0, px - radius / 2), Math.max(0, py - radius / 2), radius, radius);
       }
     }
-    if (peak && typeof ctx.strokeRect === 'function') {
+    if (isRecord(peak) && typeof ctx.strokeRect === 'function') {
       const nx = typeof peak.nx === 'number' && Number.isFinite(peak.nx) ? peak.nx : 0;
       const ny = typeof peak.ny === 'number' && Number.isFinite(peak.ny) ? peak.ny : 0;
       const px = ((nx + 1) / 2) * w;
@@ -308,15 +313,15 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
     clearNode(heatmapFallback);
     clearNode(surveyPointsEl);
 
-    const survey = snap?.survey ?? {};
-    const stats = survey.stats ?? {};
-    const points = Array.isArray(survey.points) ? survey.points : [];
-    const resources = Array.isArray(survey.resources) ? survey.resources : [];
+    const survey = isRecord(snap?.survey) ? snap.survey : {};
+    const stats = isRecord(survey.stats) ? survey.stats : {};
+    const points = Array.isArray(survey.points) ? survey.points.filter(isRecord) : [];
+    const resources = Array.isArray(survey.resources) ? survey.resources.filter(isRecord) : [];
 
     if (!survey.hasSurvey) {
       surveyStatsEl.textContent = `Tool: ${survey.surveyType || survey.surveyToolId || '—'} | No survey data`;
     } else {
-      const peakStr = stats.peak
+      const peakStr = isRecord(stats.peak)
         ? `${formatPct(stats.peak.efficiency)} at (${formatNum(stats.peak.x)}, ${formatNum(stats.peak.z)})`
         : '—';
       const avgStr = typeof stats.avgEfficiency === 'number' ? formatPct(stats.avgEfficiency) : '—';
@@ -377,7 +382,7 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
     if (points.length === 0) {
       surveyPointsEl.appendChild(makeEl(doc, 'div', 'parity-hf-empty', 'No survey points'));
     } else {
-      const sorted = [...points].sort((a, b) => b.efficiency - a.efficiency);
+      const sorted = [...points].sort((a, b) => (Number.isFinite(b.efficiency) ? b.efficiency : 0) - (Number.isFinite(a.efficiency) ? a.efficiency : 0));
       const shown = Math.min(sorted.length, 16);
       for (let i = 0; i < shown; i += 1) {
         const p = sorted[i];
@@ -396,9 +401,9 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
     clearNode(harvesterListEl);
     clearNode(harvesterDetailEl);
 
-    const harvState = snap?.harvesters ?? {};
-    const list = Array.isArray(harvState.list) ? harvState.list : [];
-    const selected = harvState.selected ?? null;
+    const harvState = isRecord(snap?.harvesters) ? snap.harvesters : {};
+    const list = Array.isArray(harvState.list) ? harvState.list.filter(isRecord) : [];
+    const selected = isRecord(harvState.selected) ? harvState.selected : null;
 
     if (list.length === 0) {
       harvesterListEl.appendChild(makeEl(doc, 'div', 'parity-hf-empty', 'No harvesters'));
@@ -477,10 +482,11 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
     });
     harvesterDetailEl.appendChild(toggleBtn);
 
-    if (Array.isArray(selected.resources) && selected.resources.length > 0) {
+    const hResources = Array.isArray(selected.resources) ? selected.resources.filter(isRecord) : [];
+    if (hResources.length > 0) {
       const resWrap = makeEl(doc, 'div', 'parity-hf-harvester-resources');
-      for (let i = 0; i < selected.resources.length; i += 1) {
-        const r = selected.resources[i];
+      for (let i = 0; i < hResources.length; i += 1) {
+        const r = hResources[i];
         resWrap.appendChild(
           makeEl(doc, 'div', 'parity-hf-harvester-resource', `${r.name} (${r.parentName}): ${r.efficiency}%`),
         );
@@ -494,9 +500,9 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
     clearNode(factoryDetailEl);
     factoryFeedbackEl.textContent = lastFeedback;
 
-    const facState = snap?.factories ?? {};
-    const list = Array.isArray(facState.list) ? facState.list : [];
-    const selected = facState.selected ?? null;
+    const facState = isRecord(snap?.factories) ? snap.factories : {};
+    const list = Array.isArray(facState.list) ? facState.list.filter(isRecord) : [];
+    const selected = isRecord(facState.selected) ? facState.selected : null;
 
     if (list.length === 0) {
       factoryListEl.appendChild(makeEl(doc, 'div', 'parity-hf-empty', 'No factories'));
@@ -546,7 +552,7 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
 
     const schemWrap = makeEl(doc, 'div', 'parity-hf-schematics');
     setData(schemWrap, 'role', 'factory-schematics');
-    const schematics = Array.isArray(selected.schematics) ? selected.schematics : [];
+    const schematics = Array.isArray(selected.schematics) ? selected.schematics.filter(isRecord) : [];
     if (schematics.length === 0) {
       schemWrap.appendChild(makeEl(doc, 'div', 'parity-hf-empty', 'No schematics loaded'));
     } else {
@@ -574,7 +580,7 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
 
     const ingWrap = makeEl(doc, 'div', 'parity-hf-ingredients');
     setData(ingWrap, 'role', 'factory-ingredients');
-    const ingStatus = Array.isArray(selected.ingredientStatus) ? selected.ingredientStatus : [];
+    const ingStatus = Array.isArray(selected.ingredientStatus) ? selected.ingredientStatus.filter(isRecord) : [];
     if (ingStatus.length === 0) {
       ingWrap.appendChild(makeEl(doc, 'div', 'parity-hf-empty', 'No schematic ingredients'));
     } else {
@@ -624,6 +630,7 @@ export function mountHarvesterFactoryPanel(container, runtime, opts = {}) {
   function update(snapshot) {
     if (destroyed) return;
     const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    if (!isRecord(snap)) return;
     lastSnapshot = snap;
     clearDynamicListeners();
     syncTabVisibility();

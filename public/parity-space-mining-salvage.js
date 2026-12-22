@@ -169,7 +169,9 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
   function renderAsteroidsTab(snap) {
     const wrap = makeEl(doc, 'div', 'parity-mining-tab-content');
     setData(wrap, 'tabPanel', 'asteroids');
-    const asteroids = Array.isArray(snap.asteroids) ? snap.asteroids : [];
+    const asteroids = (Array.isArray(snap?.asteroids) ? snap.asteroids : []).filter(
+      (a) => a && typeof a === 'object' && !Array.isArray(a),
+    );
 
     if (asteroids.length === 0) {
       wrap.appendChild(makeEl(doc, 'div', 'parity-mining-empty', 'No asteroids in sector.'));
@@ -229,7 +231,9 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
     const wrap = makeEl(doc, 'div', 'parity-mining-tab-content');
     setData(wrap, 'tabPanel', 'chunks');
 
-    const tractor = snap.tractor ?? {};
+    const tractor = snap?.tractor && typeof snap.tractor === 'object' && !Array.isArray(snap.tractor)
+      ? snap.tractor
+      : {};
     const statusLine = tractor.activeChunkId
       ? `Tractor active on ${tractor.activeChunkId} (${formatPct(tractor.activeProgress)}, ${formatNum(tractor.activeRemainingMs)}ms left)`
       : `Tractor range: ${formatNum(tractor.range ?? 0)}m · Duration: ${formatNum(tractor.durationMs ?? 0)}ms`;
@@ -237,7 +241,9 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
     statusEl.setAttribute('data-mining-tractor', 'status');
     wrap.appendChild(statusEl);
 
-    const chunks = Array.isArray(snap.chunks) ? snap.chunks : [];
+    const chunks = (Array.isArray(snap?.chunks) ? snap.chunks : []).filter(
+      (c) => c && typeof c === 'object' && !Array.isArray(c),
+    );
     if (chunks.length === 0) {
       wrap.appendChild(makeEl(doc, 'div', 'parity-mining-empty', 'No salvage chunks detected.'));
       bodyEl.appendChild(wrap);
@@ -306,7 +312,9 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
     const wrap = makeEl(doc, 'div', 'parity-mining-tab-content');
     setData(wrap, 'tabPanel', 'cargo');
 
-    const stations = Array.isArray(snap.stations) ? snap.stations : [];
+    const stations = (Array.isArray(snap?.stations) ? snap.stations : []).filter(
+      (s) => s && typeof s === 'object' && !Array.isArray(s),
+    );
     if (!selectedStationId || !stations.some((s) => s.id === selectedStationId)) {
       selectedStationId = snap.miningSale?.stationId && stations.some((s) => s.id === snap.miningSale.stationId)
         ? snap.miningSale.stationId
@@ -336,7 +344,9 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
     wrap.appendChild(stationRow);
 
     // Cargo table
-    const items = Array.isArray(snap.cargo?.items) ? snap.cargo.items : [];
+    const items = (Array.isArray(snap?.cargo?.items) ? snap.cargo.items : []).filter(
+      (it) => it && typeof it === 'object' && !Array.isArray(it),
+    );
     if (items.length === 0) {
       wrap.appendChild(makeEl(doc, 'div', 'parity-mining-empty', 'Cargo hold is empty.'));
     } else {
@@ -389,7 +399,9 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
     }
 
     // Credit ledger summary
-    const miningSale = snap.miningSale ?? {};
+    const miningSale = snap?.miningSale && typeof snap.miningSale === 'object' && !Array.isArray(snap.miningSale)
+      ? snap.miningSale
+      : {};
     const ledgerSummary = makeEl(
       doc,
       'div',
@@ -399,7 +411,9 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
     ledgerSummary.setAttribute('data-mining-ledger', 'summary');
     wrap.appendChild(ledgerSummary);
 
-    const sales = Array.isArray(miningSale.sales) ? miningSale.sales : [];
+    const sales = (Array.isArray(miningSale.sales) ? miningSale.sales : []).filter(
+      (s) => s && typeof s === 'object' && !Array.isArray(s),
+    );
     const salesList = makeEl(doc, 'ul', 'parity-mining-sales');
     salesList.setAttribute('data-mining-list', 'sales');
     for (let i = sales.length - 1; i >= 0 && i >= sales.length - 10; i -= 1) {
@@ -420,7 +434,7 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
   function renderBody(snapshot) {
     clearBucket(dynamicListeners);
     clearNode(bodyEl);
-    const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const snap = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : {};
     if (activeTab === 'asteroids') {
       renderAsteroidsTab(snap);
     } else if (activeTab === 'chunks') {
@@ -432,10 +446,10 @@ export function mountSpaceMiningSalvagePanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const snap = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : {};
     lastSnapshot = snap;
 
-    const cargo = snap.cargo ?? {};
+    const cargo = snap.cargo && typeof snap.cargo === 'object' && !Array.isArray(snap.cargo) ? snap.cargo : {};
     const used = cargo.used ?? 0;
     const cap = cargo.capacity ?? 0;
     const ratio = clampRatio(cargo.ratio ?? (cap > 0 ? used / cap : 0));

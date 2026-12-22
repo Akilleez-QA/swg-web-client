@@ -373,7 +373,9 @@ export function mountHouseDecoEditorPanel(container, runtime, opts = {}) {
 
   function renderItems(snap) {
     clearNode(itemsListEl);
-    const items = Array.isArray(snap?.items) ? snap.items : [];
+    const items = (Array.isArray(snap?.items) ? snap.items : []).filter(
+      (it) => it && typeof it === 'object' && !Array.isArray(it),
+    );
     if (items.length === 0) {
       itemsListEl.appendChild(makeEl(doc, 'div', 'parity-house-deco-empty', 'Room is empty'));
       return;
@@ -423,14 +425,18 @@ export function mountHouseDecoEditorPanel(container, runtime, opts = {}) {
   }
 
   function renderTransform(snap) {
-    const sel = snap?.selectedItem ?? null;
+    const sel = snap?.selectedItem && typeof snap.selectedItem === 'object' && !Array.isArray(snap.selectedItem)
+      ? snap.selectedItem
+      : null;
     if (sel) {
       selectedReadout.textContent = `${sel.name} [${sel.id}] | pos (${fmtNum(sel.x)}, ${fmtNum(sel.y)}, ${fmtNum(sel.z)}) | rot (${fmtDeg(sel.yaw)}, ${fmtDeg(sel.pitch)}, ${fmtDeg(sel.roll)})`;
     } else {
       selectedReadout.textContent = 'No item selected';
     }
 
-    const b = snap?.bounds;
+    const b = snap?.bounds && typeof snap.bounds === 'object' && !Array.isArray(snap.bounds)
+      ? snap.bounds
+      : null;
     boundsReadout.textContent = b
       ? `Bounds: X[${fmtNum(b.minX)}..${fmtNum(b.maxX)}] Y[${fmtNum(b.minY)}..${fmtNum(b.maxY)}] Z[${fmtNum(b.minZ)}..${fmtNum(b.maxZ)}]`
       : 'Bounds: —';
@@ -452,8 +458,9 @@ export function mountHouseDecoEditorPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap =
+    const raw =
       snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const snap = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     lastSnapshot = snap;
     clearDynamicListeners();
     roomSummaryEl.textContent = `Room: ${snap.roomId ?? '—'} | ${snap.itemCount ?? 0} / ${snap.maxItems ?? 0} | Tag: ${snap.buildingTag ?? '—'}`;

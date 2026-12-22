@@ -232,8 +232,8 @@ excluded proprietary SDKs and held files).
   `engine/` (`8,588`: `engine/shared` 3,999, `engine/client/library` 2,775, `engine/client/application` 1,814),
   `game/` (`1,548`), `nextgen/` (`264`, HD Remaster source), and `external/` (`1,523`: `external/ours`
   and open-source `external/3rd` libraries).
-- **`native/platform/` (`388` files):** Win32 emulation (`wasm/win32`: 35), WebSocket-backed
-  Winsock (`wasm/winsock`: 17), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
+- **`native/platform/` (`390` files):** Win32 emulation (`wasm/win32`: 35), WebSocket-backed
+  Winsock (`wasm/winsock`: 19), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
   (`wasm/wchar`: 2), IndexedDB-backed user filesystem (`wasm/userfs`: 1), plus engine/external/game/SDK
   platform counterparts (`engine/client`: 132, `engine/shared`: 79, `external/3rd`: 97,
   `external/ours`: 2, `sdk-replacements`: 10, `game/client`: 1, `tools`: 1).
@@ -244,7 +244,7 @@ excluded proprietary SDKs and held files).
   and build/diff files 3), `clientGraphics` Bink movie path (FFmpeg: 11 files), top-level movie
   `tests/` (4), `overlay.sh` (1), and diff files (3).
 - **Held & excluded (`native/HELD.md`):** `41` proprietary third-party SDK directories omitted and
-  `739` files held (assets/binaries, files over `5 MB`, and lab-only QA controls awaiting owner ruling).
+  `738` files held (assets/binaries, files over `5 MB`, and lab-only QA controls awaiting owner ruling).
 
 ### Mirror normalization and parity contract
 

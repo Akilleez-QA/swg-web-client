@@ -65,7 +65,8 @@ function formatDistance(value) {
 }
 
 function formatCoords(loc) {
-  const c = loc?.coordinates ?? loc;
+  if (!loc || typeof loc !== 'object' || Array.isArray(loc)) return '-';
+  const c = loc.coordinates && typeof loc.coordinates === 'object' ? loc.coordinates : loc;
   if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.z)) return '-';
   const x = Math.round(c.x);
   const y = Number.isFinite(c.y) ? Math.round(c.y) : 0;
@@ -279,14 +280,17 @@ export function mountMissionTerminalPanel(container, runtime, opts = {}) {
 
   function renderMissionList(listEl, items, selectedId, emptyText, isActiveList) {
     clearChildren(listEl);
-    if (!Array.isArray(items) || items.length === 0) {
+    const list = (Array.isArray(items) ? items : []).filter(
+      (m) => m && typeof m === 'object' && !Array.isArray(m),
+    );
+    if (list.length === 0) {
       const empty = makeEl(doc, 'li', 'pmt-empty', emptyText);
       listEl.appendChild(empty);
       return;
     }
 
-    for (let i = 0; i < items.length; i += 1) {
-      const mission = items[i];
+    for (let i = 0; i < list.length; i += 1) {
+      const mission = list[i];
       const li = makeEl(doc, 'li', 'pmt-item');
       const rowBtn = makeEl(doc, 'button', 'pmt-item-btn');
       rowBtn.type = 'button';
@@ -330,7 +334,7 @@ export function mountMissionTerminalPanel(container, runtime, opts = {}) {
 
   function renderDetails(selected) {
     clearChildren(detailsBody);
-    if (!selected) {
+    if (!selected || typeof selected !== 'object' || Array.isArray(selected)) {
       detailsBody.appendChild(makeEl(doc, 'p', 'pmt-empty', 'Select a mission to inspect details.'));
       return;
     }
@@ -359,7 +363,7 @@ export function mountMissionTerminalPanel(container, runtime, opts = {}) {
     if (selected.waypoint?.name) rows.push(['Waypoint', selected.waypoint.name]);
     if (selected.description) rows.push(['Description', selected.description]);
 
-    if (selected.details) {
+    if (selected.details && typeof selected.details === 'object') {
       if (selected.details.profession) rows.push(['Profession', selected.details.profession]);
       if (selected.details.factionName) rows.push(['Faction', selected.details.factionName]);
       if (selected.details.timeLimit > 0) rows.push(['Time Limit', `${selected.details.timeLimit}s`]);
@@ -451,13 +455,15 @@ export function mountMissionTerminalPanel(container, runtime, opts = {}) {
   });
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     lastSnapshot = snapshot;
     unbindAll(dynamicBindings);
 
     const available = Array.isArray(snapshot.available) ? snapshot.available : [];
     const active = Array.isArray(snapshot.active) ? snapshot.active : [];
-    const selected = snapshot.selected ?? null;
+    const selected = snapshot.selected && typeof snapshot.selected === 'object' && !Array.isArray(snapshot.selected)
+      ? snapshot.selected
+      : null;
 
     if (snapshot.open) {
       const typeText = snapshot.terminalType && snapshot.terminalType !== 'all'
@@ -472,7 +478,7 @@ export function mountMissionTerminalPanel(container, runtime, opts = {}) {
     tabActiveBtn.textContent = `Active Missions (${active.length})`;
     tabDetailsBtn.textContent = selected ? 'Details *' : 'Details';
 
-    if (snapshot.filter) {
+    if (snapshot.filter && typeof snapshot.filter === 'object') {
       if (snapshot.filter.type) typeSelect.value = snapshot.filter.type;
       const sortVal = `${snapshot.filter.sortBy || 'payment'}:${snapshot.filter.sortDir === 'asc' ? 'asc' : 'desc'}`;
       sortSelect.value = sortVal;

@@ -31,6 +31,10 @@ function setDataAttr(el, key, attrName, value) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function formatNum(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '0';
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
@@ -294,7 +298,8 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
     clearChildren(comparePicker);
     compareDeedCheckboxes = [];
 
-    for (const deed of catalog) {
+    const safeCatalog = catalog.filter(isRecord);
+    for (const deed of safeCatalog) {
       const opt = makeEl('option', '', `${deed.name} (${deed.lots} lot)`);
       opt.value = deed.id;
       deedSelect.appendChild(opt);
@@ -323,7 +328,7 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
     taxInput.value = String(snap.cityTaxRate ?? 0);
 
     clearChildren(summaryBox);
-    const t = snap.totals ?? {};
+    const t = isRecord(snap.totals) ? snap.totals : {};
     const stats = [
       `Lots: ${snap.lotBudget?.usedLots ?? 0}/${snap.lotBudget?.maxLots ?? 10} (rem ${snap.lotBudget?.remainingLots ?? 0})`,
       `Maint/hr: ${formatCredits(t.effectiveMaintPerHour ?? 0)}`,
@@ -338,13 +343,14 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
 
     clearDynamicPlanListeners();
     clearChildren(planList);
-    const plans = Array.isArray(snap.plans) ? snap.plans : [];
+    const plans = Array.isArray(snap.plans) ? snap.plans.filter(isRecord) : [];
     if (plans.length === 0) {
       planList.appendChild(makeEl('p', 'pahd-empty', 'No deed plans added yet.'));
       return;
     }
 
     for (const plan of plans) {
+      const m = isRecord(plan.metrics) ? plan.metrics : {};
       const row = makeEl('div', 'pahd-plan-row');
       setDataAttr(row, 'planId', 'data-plan-id', plan.id);
       setDataAttr(row, 'role', 'data-role', 'plan-row');
@@ -352,14 +358,14 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
       const nameSpan = makeEl(
         'span',
         'pahd-plan-name',
-        `${plan.label} (${plan.quantity}x ${plan.name}, ${plan.metrics.lotsUsed} lots)`,
+        `${plan.label} (${plan.quantity}x ${plan.name}, ${m.lotsUsed ?? 0} lots)`,
       );
       setDataAttr(nameSpan, 'role', 'data-role', 'plan-label');
 
       const metaSpan = makeEl(
         'span',
         'pahd-plan-meta',
-        `${plan.objectTag} | ${formatCredits(plan.metrics.effectiveMaintPerHour)}/hr | ${formatCredits(plan.metrics.maintPerDay)}/d | pwr ${formatNum(plan.metrics.powerPerHour)}/hr | ext ${formatNum(plan.metrics.extractionPerHour)}/hr`,
+        `${plan.objectTag} | ${formatCredits(m.effectiveMaintPerHour)}/hr | ${formatCredits(m.maintPerDay)}/d | pwr ${formatNum(m.powerPerHour)}/hr | ext ${formatNum(m.extractionPerHour)}/hr`,
       );
       setDataAttr(metaSpan, 'role', 'data-role', 'plan-meta');
 
@@ -391,12 +397,12 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
   function renderComparison(comparison) {
     clearChildren(compareLeaders);
     clearChildren(compareTable);
-    if (!comparison || comparison.ok === false || !Array.isArray(comparison.entries)) {
+    if (!isRecord(comparison) || comparison.ok === false || !Array.isArray(comparison.entries)) {
       compareTable.appendChild(makeEl('p', 'pahd-empty', 'No comparison data.'));
       return;
     }
 
-    const best = comparison.bestBy ?? {};
+    const best = isRecord(comparison.bestBy) ? comparison.bestBy : {};
     const leaderText = [
       `Tax Mult: x${formatNum(comparison.taxMultiplier ?? 1)}`,
       `Lowest Maint/hr: ${best.lowestMaintPerHour ?? 'n/a'}`,
@@ -408,7 +414,7 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
       compareLeaders.appendChild(makeEl('span', 'pahd-stat', item));
     }
 
-    for (const e of comparison.entries) {
+    for (const e of comparison.entries.filter(isRecord)) {
       const row = makeEl('div', 'pahd-compare-row');
       setDataAttr(row, 'role', 'data-role', 'compare-row');
       setDataAttr(row, 'deedId', 'data-deed-id', e.id);
@@ -426,7 +432,7 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
   function renderForecast(forecast) {
     clearChildren(escrowSummary);
     clearChildren(escrowSchedule);
-    if (!forecast || forecast.ok === false) {
+    if (!isRecord(forecast) || forecast.ok === false) {
       escrowSchedule.appendChild(makeEl('p', 'pahd-empty', 'No forecast data.'));
       return;
     }
@@ -448,7 +454,7 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
       escrowSummary.appendChild(makeEl('span', 'pahd-stat', k));
     }
 
-    const sched = Array.isArray(forecast.schedule) ? forecast.schedule : [];
+    const sched = Array.isArray(forecast.schedule) ? forecast.schedule.filter(isRecord) : [];
     const maxVisible = 60;
     for (let i = 0; i < sched.length && i < maxVisible; i += 1) {
       const d = sched[i];
@@ -475,7 +481,7 @@ export function mountArchitectHarvesterDeedsPanel(container, runtime, opts = {})
   function render(snapshot) {
     if (destroyed) return;
     const snap = snapshot ?? runtime.getSnapshot();
-    if (!snap || typeof snap !== 'object') return;
+    if (!isRecord(snap)) return;
     lastSnapshot = snap;
 
     populateCatalog(snap.catalog);

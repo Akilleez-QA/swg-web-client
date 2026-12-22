@@ -37,14 +37,27 @@ function setData(el, key, value) {
   }
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
+function safeFixed(v, d = 1) {
+  const fallback = d > 0 ? `0.${'0'.repeat(d)}` : '0';
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : fallback;
+}
+
 function formatRunway(runway) {
-  if (!runway) return '—';
+  if (!runway || typeof runway !== 'object' || Array.isArray(runway)) return '—';
   if (runway.ratePerHour === 0) return '∞ (no drain)';
   if (runway.depleted) return '0.0h (DEPLETED)';
-  if (runway.hours >= 48) {
-    return `${runway.days.toFixed(1)}d (${runway.hours.toFixed(0)}h)${runway.low ? ' LOW' : ''}`;
+  if (Number.isFinite(runway.hours) && runway.hours >= 48) {
+    return `${safeFixed(runway.days, 1)}d (${safeFixed(runway.hours, 0)}h)${runway.low ? ' LOW' : ''}`;
   }
-  return `${runway.hours.toFixed(1)}h${runway.low ? ' LOW' : ''}`;
+  return `${safeFixed(runway.hours, 1)}h${runway.low ? ' LOW' : ''}`;
 }
 
 function makeSection(doc, name, headingText) {
@@ -179,12 +192,12 @@ export function mountHousingPanel(container, runtime, opts = {}) {
   }
 
   function findStructure(snap, id) {
-    const list = Array.isArray(snap?.structures) ? snap.structures : [];
+    const list = safeObjList(snap?.structures);
     return list.find((s) => s.id === id) ?? null;
   }
 
   function findCrate(snap, id) {
-    const list = Array.isArray(snap?.crates) ? snap.crates : [];
+    const list = safeObjList(snap?.crates);
     return list.find((c) => c.id === id) ?? null;
   }
 
@@ -236,30 +249,31 @@ export function mountHousingPanel(container, runtime, opts = {}) {
   });
 
   function renderLots(snap) {
-    const lots = snap?.lotUsage ?? { used: 0, max: 0, remaining: 0, overLimit: false, ratio: 0 };
-    const status = lots.overLimit ? ' OVER LIMIT' : ` (${lots.remaining} free)`;
-    lotLabel.textContent = `${lots.used} / ${lots.max} lots${status}`;
-    const pct = Math.max(0, Math.min(100, Math.round((lots.ratio ?? 0) * 100)));
+    const lots = safeObj(snap?.lotUsage);
+    const status = lots.overLimit ? ' OVER LIMIT' : ` (${lots.remaining ?? 0} free)`;
+    lotLabel.textContent = `${lots.used ?? 0} / ${lots.max ?? 0} lots${status}`;
+    const ratio = Number.isFinite(lots.ratio) ? lots.ratio : 0;
+    const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
     if (lotFill.style) {
       lotFill.style.width = `${pct}%`;
     }
     setData(lotFill, 'overLimit', lots.overLimit ? 'true' : 'false');
     if (typeof lotTrack.setAttribute === 'function') {
-      lotTrack.setAttribute('aria-valuemax', String(lots.max));
-      lotTrack.setAttribute('aria-valuenow', String(lots.used));
+      lotTrack.setAttribute('aria-valuemax', String(lots.max ?? 0));
+      lotTrack.setAttribute('aria-valuenow', String(lots.used ?? 0));
     }
   }
 
   function renderStructures(snap) {
     clearNode(structuresList);
-    const list = Array.isArray(snap?.structures) ? snap.structures : [];
+    const list = safeObjList(snap?.structures);
     if (list.length === 0) {
       structuresList.appendChild(makeEl(doc, 'div', 'parity-empty', 'No structures'));
       return;
     }
     for (const s of list) {
       const row = makeEl(doc, 'div', 'parity-structure-row');
-      setData(row, 'structureId', s.id);
+      setData(row, 'structureId', s.id ?? '');
       setData(row, 'role', 'structure-row');
       setData(row, 'selected', s.id === selectedStructureId ? 'true' : 'false');
 
@@ -267,7 +281,7 @@ export function mountHousingPanel(container, runtime, opts = {}) {
         doc,
         'div',
         'parity-structure-title',
-        `${s.name} [${s.tagName || s.kind}] — ${s.lots} lots`,
+        `${s.name ?? ''} [${s.tagName || s.kind || ''}] — ${s.lots ?? 0} lots`,
       );
       const maint = makeEl(
         doc,
@@ -315,7 +329,9 @@ export function mountHousingPanel(container, runtime, opts = {}) {
       ? `Target: ${s.name} (${s.id}) — ${selectedListName}`
       : 'No structure selected';
 
-    const listNames = Array.isArray(snap?.permissionLists) ? snap.permissionLists : LIST_NAMES;
+    const listNames = Array.isArray(snap?.permissionLists)
+      ? snap.permissionLists.filter((x) => typeof x === 'string')
+      : LIST_NAMES;
     for (const listName of listNames) {
       const tab = makeEl(doc, 'button', 'parity-perm-tab', listName);
       if (typeof tab.setAttribute === 'function') {
@@ -376,19 +392,19 @@ export function mountHousingPanel(container, runtime, opts = {}) {
 
   function renderCrates(snap) {
     clearNode(crateList);
-    const list = Array.isArray(snap?.crates) ? snap.crates : [];
+    const list = safeObjList(snap?.crates);
     if (list.length === 0) {
       crateDetail.textContent = 'No factory crates';
       return;
     }
 
     for (const c of list) {
-      const btn = makeEl(doc, 'button', 'parity-crate-item', `${c.name} (${c.count}/${c.maxCount})`);
+      const btn = makeEl(doc, 'button', 'parity-crate-item', `${c.name ?? ''} (${c.count ?? 0}/${c.maxCount ?? 0})`);
       if (typeof btn.setAttribute === 'function') {
         btn.setAttribute('type', 'button');
       }
       setData(btn, 'role', 'crate-item');
-      setData(btn, 'crateId', c.id);
+      setData(btn, 'crateId', c.id ?? '');
       setData(btn, 'selected', c.id === selectedCrateId ? 'true' : 'false');
       listen(btn, 'click', () => {
         selectedCrateId = c.id;
@@ -402,28 +418,29 @@ export function mountHousingPanel(container, runtime, opts = {}) {
       crateDetail.textContent = 'No crate selected';
       return;
     }
-    const attrText = Array.isArray(active.attributes) && active.attributes.length > 0
-      ? ` | ${active.attributes.map((a) => `${a.name}: ${a.value}`).join(', ')}`
+    const activeAttrs = safeObjList(active.attributes);
+    const attrText = activeAttrs.length > 0
+      ? ` | ${activeAttrs.map((a) => `${a.name ?? ''}: ${a.value ?? ''}`).join(', ')}`
       : '';
     const schem = active.schematicName ? ` | Schematic: ${active.schematicName}` : '';
-    crateDetail.textContent = `${active.name} [${active.id}] — Count: ${active.count}/${active.maxCount} | Vol: ${active.volume}${schem}${attrText}`;
+    crateDetail.textContent = `${active.name ?? ''} [${active.id ?? ''}] — Count: ${active.count ?? 0}/${active.maxCount ?? 0} | Vol: ${active.volume ?? 0}${schem}${attrText}`;
     if (typeof crateSplitInput.setAttribute === 'function') {
-      crateSplitInput.setAttribute('max', String(Math.max(1, active.count - 1)));
+      crateSplitInput.setAttribute('max', String(Math.max(1, (Number(active.count) || 0) - 1)));
     }
   }
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const snap = safeObj(snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {}));
     lastSnapshot = snap;
 
-    const structs = Array.isArray(snap?.structures) ? snap.structures : [];
+    const structs = safeObjList(snap.structures);
     if (!selectedStructureId || !structs.some((s) => s.id === selectedStructureId)) {
-      selectedStructureId = snap?.activeStructureId && structs.some((s) => s.id === snap.activeStructureId)
+      selectedStructureId = snap.activeStructureId && structs.some((s) => s.id === snap.activeStructureId)
         ? snap.activeStructureId
         : (structs[0]?.id ?? null);
     }
-    const cratesList = Array.isArray(snap?.crates) ? snap.crates : [];
+    const cratesList = safeObjList(snap.crates);
     if (!selectedCrateId || !cratesList.some((c) => c.id === selectedCrateId)) {
       selectedCrateId = cratesList[0]?.id ?? null;
     }

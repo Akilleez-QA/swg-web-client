@@ -30,6 +30,10 @@ function setStyleProp(node, prop, value) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function fmtNum(value, decimals = 1) {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(decimals) : '0.0';
 }
@@ -316,7 +320,7 @@ export function mountDroidModuleProgrammingPanel(container, runtime, opts = {}) 
   });
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isRecord(snapshot)) return;
     lastSnapshot = snapshot;
     clearDynamicHandlers();
 
@@ -332,7 +336,7 @@ export function mountDroidModuleProgrammingPanel(container, runtime, opts = {}) 
     powerLabel.textContent = `${fmtNum(snapshot.battery, 1)} / ${fmtNum(snapshot.maxBattery, 1)} (${fmtNum(pct, 1)}%)`;
 
     // Tab 1: Chassis & Modules
-    const catalog = Array.isArray(snapshot.chassisCatalog) ? snapshot.chassisCatalog : [];
+    const catalog = Array.isArray(snapshot.chassisCatalog) ? snapshot.chassisCatalog.filter(isRecord) : [];
     renderSelectOptions(
       chassisSelect,
       catalog.map((c) => ({ value: c.id, label: `${c.name} (${c.moduleSlots} slots)` })),
@@ -347,7 +351,7 @@ export function mountDroidModuleProgrammingPanel(container, runtime, opts = {}) 
     const prevSlot = installSlotSelect.value || '0';
     renderSelectOptions(installSlotSelect, slotItems, prevSlot);
 
-    const types = Array.isArray(snapshot.moduleTypes) ? snapshot.moduleTypes : [];
+    const types = Array.isArray(snapshot.moduleTypes) ? snapshot.moduleTypes.filter(isRecord) : [];
     const prevType = installTypeSelect.value || (types[0]?.type ?? '');
     renderSelectOptions(
       installTypeSelect,
@@ -358,14 +362,14 @@ export function mountDroidModuleProgrammingPanel(container, runtime, opts = {}) 
     chassisSummaryEl.textContent = `Category: ${snapshot.chassis?.category ?? 'unknown'} | Command Slots: ${snapshot.commandSlots ?? 0} | Storage: ${snapshot.storageCapacity ?? 0}`;
 
     clearNode(moduleListEl);
-    const slots = Array.isArray(snapshot.modules) ? snapshot.modules : [];
+    const slots = Array.isArray(snapshot.modules) ? snapshot.modules.filter(isRecord) : [];
     if (slots.length === 0) {
       moduleListEl.appendChild(makeEl(doc, 'li', 'parity-dmp-empty', 'No module slots available'));
     } else {
       for (const entry of slots) {
         const li = makeEl(doc, 'li', 'parity-dmp-module-item');
         li.dataset.slot = String(entry.slot);
-        if (entry.installed && entry.module) {
+        if (entry.installed && isRecord(entry.module)) {
           const m = entry.module;
           const desc = makeEl(
             doc,
@@ -393,7 +397,7 @@ export function mountDroidModuleProgrammingPanel(container, runtime, opts = {}) 
     // Tab 2: Command Memory
     commandSummaryEl.textContent = `Command Memory: ${snapshot.commandCount ?? 0} / ${snapshot.commandSlots ?? 0} slots`;
     clearNode(commandListEl);
-    const commands = Array.isArray(snapshot.commands) ? snapshot.commands : [];
+    const commands = Array.isArray(snapshot.commands) ? snapshot.commands.filter(isRecord) : [];
     if (commands.length === 0) {
       commandListEl.appendChild(makeEl(doc, 'li', 'parity-dmp-empty', 'No commands programmed'));
     } else {
@@ -421,7 +425,7 @@ export function mountDroidModuleProgrammingPanel(container, runtime, opts = {}) 
     powerToggleBtn.dataset.powered = snapshot.poweredOn ? 'true' : 'false';
 
     // Error banner
-    if (snapshot.lastError && snapshot.lastError.error) {
+    if (isRecord(snapshot.lastError) && snapshot.lastError.error) {
       errorEl.textContent = `[${snapshot.lastError.code}] ${snapshot.lastError.error}`;
       errorEl.dataset.hasError = 'true';
     } else {

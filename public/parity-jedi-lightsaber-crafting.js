@@ -255,7 +255,7 @@ export function mountJediLightsaberCraftingPanel(container, runtime, opts = {}) 
     clearDynamic('slots');
     clearNode(slotsContainer);
 
-    const hilt = snapshot?.hilt ?? {};
+    const hilt = snapshot?.hilt && typeof snapshot.hilt === 'object' && !Array.isArray(snapshot.hilt) ? snapshot.hilt : {};
     for (const [kind, btn] of kindButtons.entries()) {
       const active = hilt.kind === kind;
       ensureDataset(btn).active = active ? 'true' : 'false';
@@ -268,7 +268,9 @@ export function mountJediLightsaberCraftingPanel(container, runtime, opts = {}) 
     }
 
     // Color slot row
-    const colorCrystal = snapshot?.slots?.color?.crystal ?? null;
+    const colorCrystal = snapshot?.slots?.color?.crystal && typeof snapshot.slots.color.crystal === 'object'
+      ? snapshot.slots.color.crystal
+      : null;
     const colorRow = makeEl(doc, 'div', 'pjlc-slot-row pjlc-slot-color');
     ensureDataset(colorRow).slot = 'color';
     const colorTitle = makeEl(doc, 'span', 'pjlc-slot-label', 'Color Slot:');
@@ -296,34 +298,37 @@ export function mountJediLightsaberCraftingPanel(container, runtime, opts = {}) 
     slotsContainer.appendChild(colorRow);
 
     // Power slots 0..4
-    const powerSlots = snapshot?.slots?.power ?? [];
+    const powerSlots = Array.isArray(snapshot?.slots?.power) ? snapshot.slots.power : [];
     for (let i = 0; i < powerSlots.length; i += 1) {
       const slot = powerSlots[i];
+      if (!slot || typeof slot !== 'object') continue;
+      const slotIndex = typeof slot.index === 'number' && Number.isFinite(slot.index) ? slot.index : i;
       const row = makeEl(doc, 'div', 'pjlc-slot-row pjlc-slot-power');
-      ensureDataset(row).slot = String(slot.index);
+      ensureDataset(row).slot = String(slotIndex);
       ensureDataset(row).unlocked = slot.unlocked ? 'true' : 'false';
 
-      const label = makeEl(doc, 'span', 'pjlc-slot-label', `Power Slot ${slot.index + 1}:`);
+      const label = makeEl(doc, 'span', 'pjlc-slot-label', `Power Slot ${slotIndex + 1}:`);
       let text = 'Locked';
+      const powerCrystal = slot.crystal && typeof slot.crystal === 'object' ? slot.crystal : null;
       if (slot.unlocked) {
-        text = slot.crystal
-          ? `${slot.crystal.name} (${formatMod(slot.crystal.minDamage)}/${formatMod(slot.crystal.maxDamage)} dmg)`
+        text = powerCrystal
+          ? `${powerCrystal.name} (${formatMod(powerCrystal.minDamage)}/${formatMod(powerCrystal.maxDamage)} dmg)`
           : 'Empty';
       }
       const val = makeEl(doc, 'span', 'pjlc-slot-value', text);
       row.appendChild(label);
       row.appendChild(val);
 
-      if (slot.unlocked && slot.crystal) {
+      if (slot.unlocked && powerCrystal) {
         const unslotBtn = makeEl(doc, 'button', 'pjlc-btn-unslot', 'Unslot');
         unslotBtn.type = 'button';
         ensureDataset(unslotBtn).action = 'unslot';
-        ensureDataset(unslotBtn).slot = String(slot.index);
+        ensureDataset(unslotBtn).slot = String(slotIndex);
         trackDynamic('slots', unslotBtn, 'click', () => {
           if (destroyed || typeof runtime.unslotCrystal !== 'function') return;
-          const res = runtime.unslotCrystal(slot.index);
+          const res = runtime.unslotCrystal(slotIndex);
           if (!res?.ok) setFeedback(res?.error ?? 'Unslot failed.', true);
-          else setFeedback(`Unslotted power slot ${slot.index + 1}.`);
+          else setFeedback(`Unslotted power slot ${slotIndex + 1}.`);
         });
         row.appendChild(unslotBtn);
       }
@@ -336,7 +341,7 @@ export function mountJediLightsaberCraftingPanel(container, runtime, opts = {}) 
     clearDynamic('inventory');
     clearNode(invListEl);
 
-    const list = snapshot?.inventory ?? [];
+    const list = (Array.isArray(snapshot?.inventory) ? snapshot.inventory : []).filter((c) => c && typeof c === 'object');
     const maxInv = snapshot?.maxInventory ?? 32;
     invSummaryEl.textContent = `${list.length} / ${maxInv} crystals`;
 
@@ -423,7 +428,7 @@ export function mountJediLightsaberCraftingPanel(container, runtime, opts = {}) 
 
   function renderStats(snapshot) {
     clearNode(statsGridEl);
-    const stats = snapshot?.stats ?? {};
+    const stats = snapshot?.stats && typeof snapshot.stats === 'object' && !Array.isArray(snapshot.stats) ? snapshot.stats : {};
     const rows = [
       ['minDamage', 'Min Damage', stats.minDamage ?? 0],
       ['maxDamage', 'Max Damage', stats.maxDamage ?? 0],
@@ -446,16 +451,18 @@ export function mountJediLightsaberCraftingPanel(container, runtime, opts = {}) 
       statsGridEl.appendChild(cell);
     }
 
-    const weao = stats.weao ?? {};
+    const weao = stats.weao && typeof stats.weao === 'object' && !Array.isArray(stats.weao) ? stats.weao : {};
     weaoInfoEl.textContent = `WEAO (${weao.wireTag ?? 'OAEW'}) weaponType=${weao.package6?.weaponType ?? 0} damageType=${weao.package3?.damageType ?? 2}`;
   }
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? runtime.getSnapshot();
+    const rawSnap = snapshot ?? runtime.getSnapshot();
+    if (!rawSnap || typeof rawSnap !== 'object') return;
+    const snap = rawSnap;
     latestSnapshot = snap;
 
-    const stats = snap?.stats ?? {};
+    const stats = snap.stats && typeof snap.stats === 'object' && !Array.isArray(snap.stats) ? snap.stats : {};
     badgeEl.textContent = String(stats.bladeColor ?? 'unlit');
     dpsEl.textContent = `${stats.dps ?? 0} DPS`;
 

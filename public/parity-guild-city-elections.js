@@ -276,9 +276,9 @@ export function mountGuildCityElectionsPanel(container, runtime, opts = {}) {
 
   function renderBallotBox(snapshot) {
     clearChildren(summaryCard);
-    const cycle = snapshot.cycle ?? {};
-    const quorum = snapshot.quorum ?? {};
-    const upkeep = snapshot.upkeep ?? {};
+    const cycle = snapshot.cycle && typeof snapshot.cycle === 'object' ? snapshot.cycle : {};
+    const quorum = snapshot.quorum && typeof snapshot.quorum === 'object' ? snapshot.quorum : {};
+    const upkeep = snapshot.upkeep && typeof snapshot.upkeep === 'object' ? snapshot.upkeep : {};
 
     summaryCard.appendChild(
       makeEl(
@@ -315,7 +315,7 @@ export function mountGuildCityElectionsPanel(container, runtime, opts = {}) {
       );
     }
 
-    if (snapshot.electionResult) {
+    if (snapshot.electionResult && typeof snapshot.electionResult === 'object') {
       const r = snapshot.electionResult;
       summaryCard.appendChild(
         makeEl(
@@ -335,6 +335,7 @@ export function mountGuildCityElectionsPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < candidates.length; i += 1) {
       const cand = candidates[i];
+      if (!cand || typeof cand !== 'object') continue;
       const row = makeEl('article', 'pgce-row');
       setDataAttr(row, 'candidateId', 'data-candidate-id', cand.candidateId);
 
@@ -384,6 +385,7 @@ export function mountGuildCityElectionsPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < citizens.length; i += 1) {
       const c = citizens[i];
+      if (!c || typeof c !== 'object') continue;
       const row = makeEl('article', 'pgce-row');
       setDataAttr(row, 'citizenId', 'data-citizen-id', c.citizenId);
 
@@ -466,6 +468,7 @@ export function mountGuildCityElectionsPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < history.length; i += 1) {
       const term = history[i];
+      if (!term || typeof term !== 'object') continue;
       const row = makeEl('article', 'pgce-row');
       setDataAttr(row, 'termNumber', 'data-term-number', term.termNumber);
 
@@ -491,9 +494,9 @@ export function mountGuildCityElectionsPanel(container, runtime, opts = {}) {
     if (destroyed || !snapshot || typeof snapshot !== 'object') return;
     releaseListeners(rowListeners);
 
-    const cycle = snapshot.cycle ?? {};
-    const quorum = snapshot.quorum ?? {};
-    const upkeep = snapshot.upkeep ?? {};
+    const cycle = snapshot.cycle && typeof snapshot.cycle === 'object' ? snapshot.cycle : {};
+    const quorum = snapshot.quorum && typeof snapshot.quorum === 'object' ? snapshot.quorum : {};
+    const upkeep = snapshot.upkeep && typeof snapshot.upkeep === 'object' ? snapshot.upkeep : {};
 
     phaseBadge.textContent = String(snapshot.phase ?? 'open');
     countdownBadge.textContent = formatDuration(cycle.remainingMs);

@@ -8,6 +8,18 @@ function clearNode(node) {
   }
 }
 
+function isObj(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function filterObjs(list) {
+  return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
+function filterPresent(list) {
+  return Array.isArray(list) ? list.filter((item) => item !== null && item !== undefined) : [];
+}
+
 function makeEl(doc, tag, attrs = null, text = null) {
   const el = doc.createElement(tag);
   if (attrs) {
@@ -233,7 +245,7 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
   root.appendChild(suiSec.section);
 
   function renderTrade(trade) {
-    const t = trade && typeof trade === 'object' ? trade : {};
+    const t = isObj(trade) ? trade : {};
     const stateName = t.state ?? 'idle';
     const partner = t.otherId ?? 'none';
     const flags = `selfAccepted=${Boolean(t.selfAccepted)} otherAccepted=${Boolean(t.otherAccepted)} selfVerified=${Boolean(t.selfVerified)} otherVerified=${Boolean(t.otherVerified)}`;
@@ -242,7 +254,7 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
     tradeOtherMoney.textContent = `Partner credits: ${t.otherMoney ?? 0}`;
 
     clearNode(tradeSelfList);
-    const selfItems = Array.isArray(t.selfItems) ? t.selfItems : [];
+    const selfItems = filterPresent(t.selfItems);
     for (const itemId of selfItems) {
       const li = makeEl(doc, 'li', null, `Item ${itemId}`);
       const removeBtn = makeEl(doc, 'button', {
@@ -256,7 +268,7 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
     }
 
     clearNode(tradeOtherList);
-    const otherItems = Array.isArray(t.otherItems) ? t.otherItems : [];
+    const otherItems = filterPresent(t.otherItems);
     for (const itemId of otherItems) {
       tradeOtherList.appendChild(makeEl(doc, 'li', null, `Item ${itemId}`));
     }
@@ -272,7 +284,7 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
 
   function renderContainers(containers, lootLottery) {
     clearNode(containerList);
-    const list = Array.isArray(containers) ? containers : [];
+    const list = filterObjs(containers);
     if (list.length === 0) {
       containerList.appendChild(makeEl(doc, 'li', null, 'No open containers'));
     } else {
@@ -284,15 +296,16 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
     }
 
     clearNode(lootList);
-    const loot = lootLottery && typeof lootLottery === 'object' ? lootLottery : { items: [] };
-    const items = Array.isArray(loot.items) ? loot.items : [];
+    const loot = isObj(lootLottery) ? lootLottery : { items: [] };
+    const items = filterObjs(loot.items);
     if (items.length === 0) {
       lootSummary.textContent = 'No active loot lottery';
     } else {
       const mode = loot.resolved ? 'resolved' : loot.expired ? 'expired' : 'open';
       lootSummary.textContent = `Loot Lottery: ${mode} (${loot.remainingMs ?? 0}ms remaining)`;
       for (const item of items) {
-        const winner = item.winnerKey ? `winner: ${item.winnerKey}` : `entrants: ${(item.entrants ?? []).length}`;
+        const entrantsCount = Array.isArray(item.entrants) ? item.entrants.length : 0;
+        const winner = item.winnerKey ? `winner: ${item.winnerKey}` : `entrants: ${entrantsCount}`;
         lootList.appendChild(makeEl(doc, 'li', null, `${item.name} (${winner})`));
       }
     }
@@ -300,7 +313,8 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
 
   function renderConsent(consent, permissions) {
     clearNode(consentList);
-    const pending = Array.isArray(consent?.pending) ? consent.pending : [];
+    const consentObj = isObj(consent) ? consent : null;
+    const pending = filterObjs(consentObj?.pending);
     if (pending.length === 0) {
       consentList.appendChild(makeEl(doc, 'li', null, 'No pending consent requests'));
     } else {
@@ -324,14 +338,16 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
     }
 
     clearNode(permList);
-    const lists = Array.isArray(permissions?.lists) ? permissions.lists : [];
+    const permObj = isObj(permissions) ? permissions : null;
+    const lists = filterObjs(permObj?.lists);
     if (lists.length === 0) {
       permList.appendChild(makeEl(doc, 'li', null, 'No permission lists loaded'));
     } else {
       for (const pl of lists) {
         const members = Array.isArray(pl.current) ? pl.current.join(', ') : '';
-        const added = pl.diff?.added?.length ?? 0;
-        const removed = pl.diff?.removed?.length ?? 0;
+        const diffObj = isObj(pl.diff) ? pl.diff : null;
+        const added = Array.isArray(diffObj?.added) ? diffObj.added.length : 0;
+        const removed = Array.isArray(diffObj?.removed) ? diffObj.removed.length : 0;
         const text = `${pl.listName}: [${members}] (+${added}/-${removed})`;
         permList.appendChild(makeEl(doc, 'li', null, text));
       }
@@ -339,19 +355,19 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
   }
 
   function renderRadialAndDroid(radial, droid) {
-    const d = droid && typeof droid === 'object' ? droid : { stored: true, commands: [] };
+    const d = isObj(droid) ? droid : { stored: true, commands: [] };
     droidMeta.textContent = `Droid: ${d.stored ? 'stored' : 'active'} | Target: ${d.activeTargetKey ?? 'none'}`;
     clearNode(droidList);
-    const commands = Array.isArray(d.commands) ? d.commands : [];
+    const commands = filterObjs(d.commands);
     for (const cmd of commands) {
       const state = cmd.ready ? 'ready' : `${cmd.remainingMs}ms`;
       droidList.appendChild(makeEl(doc, 'li', null, `${cmd.name} (${state})`));
     }
 
-    const r = radial && typeof radial === 'object' ? radial : { entries: [], catalogCount: 0 };
+    const r = isObj(radial) ? radial : { entries: [], catalogCount: 0 };
     radialMeta.textContent = `Target: ${r.objectId ?? 'none'} | Category: ${r.targetCategory || 'unknown'} | Range: ${r.range ?? 0}m | Catalog: ${r.catalogCount ?? 0} actions`;
     clearNode(radialButtons);
-    const entries = Array.isArray(r.entries) ? r.entries : [];
+    const entries = filterObjs(r.entries);
     for (const entry of entries) {
       const label = entry.label || entry.typeName || `Menu ${entry.id}`;
       const disabled = Boolean(entry.reason);
@@ -376,14 +392,15 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
   }
 
   function renderExamine(examine) {
-    const ex = examine && typeof examine === 'object' ? examine : {};
+    const ex = isObj(examine) ? examine : {};
     clearNode(examineRows);
     if (!ex.objectId) {
       examineMeta.textContent = 'No object examined';
       return;
     }
     examineMeta.textContent = `${ex.staticItemName || ex.objectId} (${ex.objectId})`;
-    const rows = Array.isArray(ex.data?.rows) ? ex.data.rows : [];
+    const exData = isObj(ex.data) ? ex.data : null;
+    const rows = filterObjs(exData?.rows);
     for (const row of rows) {
       examineRows.appendChild(makeEl(doc, 'dt', null, row.key));
       examineRows.appendChild(makeEl(doc, 'dd', null, row.value));
@@ -392,7 +409,8 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
 
   function renderSui(sui) {
     clearNode(suiList);
-    const pages = Array.isArray(sui?.pages) ? sui.pages : [];
+    const suiObj = isObj(sui) ? sui : null;
+    const pages = filterObjs(suiObj?.pages);
     if (pages.length === 0) {
       suiList.appendChild(makeEl(doc, 'li', null, 'No active SUI pages'));
       return;

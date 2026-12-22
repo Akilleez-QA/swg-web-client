@@ -217,8 +217,8 @@ export function mountGuildWarDiplomacyPanel(container, runtime, opts = {}) {
 
   function renderWarsTab(snapshot) {
     clearChildren(warsList);
-    const entries = Array.isArray(snapshot.diplomacy) ? snapshot.diplomacy : [];
-    const visible = entries.filter((e) => e.state !== 'allied');
+    const entries = Array.isArray(snapshot?.diplomacy) ? snapshot.diplomacy : [];
+    const visible = entries.filter((e) => e && typeof e === 'object' && !Array.isArray(e) && e.state !== 'allied');
     if (visible.length === 0) {
       warsList.appendChild(makeEl(doc, 'p', 'pgwd-empty', 'No guild wars or pending treaties.'));
       return;
@@ -309,8 +309,12 @@ export function mountGuildWarDiplomacyPanel(container, runtime, opts = {}) {
 
   function renderAlliancesTab(snapshot) {
     clearChildren(alliancesList);
-    const alliances = Array.isArray(snapshot.alliances) ? snapshot.alliances : [];
-    const neutrals = Array.isArray(snapshot.neutralGuilds) ? snapshot.neutralGuilds : [];
+    const alliances = (Array.isArray(snapshot?.alliances) ? snapshot.alliances : []).filter(
+      (a) => a && typeof a === 'object' && !Array.isArray(a),
+    );
+    const neutrals = (Array.isArray(snapshot?.neutralGuilds) ? snapshot.neutralGuilds : []).filter(
+      (g) => g && typeof g === 'object' && !Array.isArray(g),
+    );
 
     const activeHeading = makeEl(doc, 'h3', 'pgwd-subheading', 'Active Alliances');
     alliancesList.appendChild(activeHeading);
@@ -367,9 +371,15 @@ export function mountGuildWarDiplomacyPanel(container, runtime, opts = {}) {
 
   function renderKillboardTab(snapshot) {
     clearChildren(killboardBody);
-    const kb = snapshot.killboard ?? { entries: [], combatants: [], totalKills: 0 };
-    const combatants = Array.isArray(kb.combatants) ? kb.combatants : [];
-    const entries = Array.isArray(kb.entries) ? kb.entries : [];
+    const kb = snapshot?.killboard && typeof snapshot.killboard === 'object' && !Array.isArray(snapshot.killboard)
+      ? snapshot.killboard
+      : { entries: [], combatants: [], totalKills: 0 };
+    const combatants = (Array.isArray(kb.combatants) ? kb.combatants : []).filter(
+      (c) => c && typeof c === 'object' && !Array.isArray(c),
+    );
+    const entries = (Array.isArray(kb.entries) ? kb.entries : []).filter(
+      (ev) => ev && typeof ev === 'object' && !Array.isArray(ev),
+    );
 
     const statsBar = makeEl(
       doc,
@@ -432,7 +442,7 @@ export function mountGuildWarDiplomacyPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     lastSnapshot = snapshot;
 
     const guildText = snapshot.ownGuildName
@@ -442,7 +452,9 @@ export function mountGuildWarDiplomacyPanel(container, runtime, opts = {}) {
         : '';
     guildBadge.textContent = guildText;
 
-    const s = snapshot.summary ?? {};
+    const s = snapshot.summary && typeof snapshot.summary === 'object' && !Array.isArray(snapshot.summary)
+      ? snapshot.summary
+      : {};
     summaryEl.textContent = `Wars: ${s.atWarCount ?? 0} | Pending: ${s.warPendingCount ?? 0} | Allies: ${s.alliedCount ?? 0} | Kills: ${s.totalKills ?? 0}`;
 
     syncTabState();

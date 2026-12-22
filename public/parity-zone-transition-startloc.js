@@ -170,7 +170,9 @@ export function mountZoneTransitionStartlocPanel(container, runtime, opts = {}) 
   function renderCards(snapshot) {
     clearCardBindings();
     clearChildren(cardsList);
-    const list = Array.isArray(snapshot?.startLocations) ? snapshot.startLocations : [];
+    const list = (Array.isArray(snapshot?.startLocations) ? snapshot.startLocations : []).filter(
+      (loc) => loc && typeof loc === 'object' && !Array.isArray(loc),
+    );
     if (list.length === 0) {
       const empty = makeEl(doc, 'div', 'pzts-empty', 'No start locations loaded.');
       setData(empty, 'role', 'startloc-empty');
@@ -226,17 +228,21 @@ export function mountZoneTransitionStartlocPanel(container, runtime, opts = {}) 
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     const state = String(snapshot.state ?? 'idle');
     stateBadge.textContent = state;
     setData(stateBadge, 'state', state);
 
     sceneEl.textContent = `Scene: ${snapshot.currentScene ?? 'none'}`;
-    const pos = snapshot.currentPosition ?? {};
+    const pos = snapshot.currentPosition && typeof snapshot.currentPosition === 'object' && !Array.isArray(snapshot.currentPosition)
+      ? snapshot.currentPosition
+      : {};
     coordsEl.textContent = `Coords: (${formatCoord(pos.x)}, ${formatCoord(pos.y)}, ${formatCoord(pos.z)})`;
 
-    if (snapshot.pendingTransfer) {
-      const pt = snapshot.pendingTransfer;
+    const pt = snapshot.pendingTransfer && typeof snapshot.pendingTransfer === 'object' && !Array.isArray(snapshot.pendingTransfer)
+      ? snapshot.pendingTransfer
+      : null;
+    if (pt) {
       pendingEl.textContent = `Pending: ${pt.label ?? pt.planet ?? 'target'} (${pt.kind ?? 'transfer'})`;
     } else {
       pendingEl.textContent = 'Pending: none';

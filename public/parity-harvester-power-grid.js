@@ -213,7 +213,9 @@ export function mountHarvesterPowerGridPanel(container, runtime, opts = {}) {
 
   function renderSummary(snapshot) {
     clearNode(summaryBar);
-    const s = snapshot?.summary ?? {};
+    const s = snapshot?.summary && typeof snapshot.summary === 'object' && !Array.isArray(snapshot.summary)
+      ? snapshot.summary
+      : {};
     const stats = [
       ['units', 'Units', `${s.activeUnits ?? 0}/${s.unitCount ?? 0}`],
       ['credits', 'Credits', formatNumber(s.totalCredits ?? 0, 0)],
@@ -233,7 +235,9 @@ export function mountHarvesterPowerGridPanel(container, runtime, opts = {}) {
 
   function renderGridTab(snapshot) {
     const threshold = snapshot?.alertThresholdHours ?? 24;
-    const units = Array.isArray(snapshot?.units) ? snapshot.units : [];
+    const units = (Array.isArray(snapshot?.units) ? snapshot.units : []).filter(
+      (u) => u && typeof u === 'object' && !Array.isArray(u),
+    );
 
     const section = makeEl(doc, 'div', 'parity-hpg-grid-view');
     setData(section, 'view', 'grid');
@@ -457,7 +461,9 @@ export function mountHarvesterPowerGridPanel(container, runtime, opts = {}) {
     controls.appendChild(powerBtn);
     section.appendChild(controls);
 
-    const last = snapshot?.lastAllocation;
+    const last = snapshot?.lastAllocation && typeof snapshot.lastAllocation === 'object' && !Array.isArray(snapshot.lastAllocation)
+      ? snapshot.lastAllocation
+      : null;
     if (last && Array.isArray(last.allocations)) {
       const box = makeEl(doc, 'div', 'parity-hpg-allocation-result');
       setData(box, 'role', 'last-allocation');
@@ -472,6 +478,7 @@ export function mountHarvesterPowerGridPanel(container, runtime, opts = {}) {
       const list = makeEl(doc, 'ul', 'parity-hpg-alloc-list');
       for (let i = 0; i < last.allocations.length; i += 1) {
         const row = last.allocations[i];
+        if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
         const li = makeEl(
           doc,
           'li',
@@ -525,7 +532,9 @@ export function mountHarvesterPowerGridPanel(container, runtime, opts = {}) {
     cfg.appendChild(threshBtn);
     section.appendChild(cfg);
 
-    const alerts = Array.isArray(snapshot?.alerts) ? snapshot.alerts : [];
+    const alerts = (Array.isArray(snapshot?.alerts) ? snapshot.alerts : []).filter(
+      (a) => a && typeof a === 'object' && !Array.isArray(a),
+    );
     const listWrap = makeEl(doc, 'div', 'parity-hpg-alert-list');
     setData(listWrap, 'role', 'alert-list');
     if (alerts.length === 0) {
@@ -537,7 +546,7 @@ export function mountHarvesterPowerGridPanel(container, runtime, opts = {}) {
         setData(row, 'role', 'alert-item');
         setData(row, 'severity', a.severity);
         setData(row, 'kind', a.kind);
-        row.appendChild(makeEl(doc, 'span', 'parity-hpg-alert-sev', a.severity.toUpperCase()));
+        row.appendChild(makeEl(doc, 'span', 'parity-hpg-alert-sev', String(a.severity ?? '').toUpperCase()));
         row.appendChild(makeEl(doc, 'span', 'parity-hpg-alert-msg', a.message));
         listWrap.appendChild(row);
       }
@@ -548,10 +557,13 @@ export function mountHarvesterPowerGridPanel(container, runtime, opts = {}) {
 
   function render(snapshot) {
     if (destroyed) return;
-    lastSnapshot = snapshot ?? null;
+    const safeSnap = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+      ? snapshot
+      : {};
+    lastSnapshot = safeSnap;
 
-    if (snapshot?.schema?.wireTag) {
-      schemaBadge.textContent = `${snapshot.schema.wireTag} (${snapshot.schema.sharedFieldCount ?? 0}+${snapshot.schema.uiFieldCount ?? 0})`;
+    if (safeSnap.schema && typeof safeSnap.schema === 'object' && safeSnap.schema.wireTag) {
+      schemaBadge.textContent = `${safeSnap.schema.wireTag} (${safeSnap.schema.sharedFieldCount ?? 0}+${safeSnap.schema.uiFieldCount ?? 0})`;
     }
 
     for (const [key, btn] of tabButtons.entries()) {
@@ -559,16 +571,16 @@ export function mountHarvesterPowerGridPanel(container, runtime, opts = {}) {
       setData(btn, 'active', key === activeTab ? 'true' : 'false');
     }
 
-    renderSummary(snapshot);
+    renderSummary(safeSnap);
     clearDynamicListeners();
     clearNode(bodyEl);
 
     if (activeTab === 'grid') {
-      renderGridTab(snapshot);
+      renderGridTab(safeSnap);
     } else if (activeTab === 'refill') {
-      renderRefillTab(snapshot);
+      renderRefillTab(safeSnap);
     } else {
-      renderAlertsTab(snapshot);
+      renderAlertsTab(safeSnap);
     }
   }
 

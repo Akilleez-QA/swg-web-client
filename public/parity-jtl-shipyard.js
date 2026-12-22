@@ -72,9 +72,9 @@ function updateHeadroomBar(bar, used, max, headroom, ratio, overload, unit = '')
 
 function findMatchingPreset(catalog, slotKind) {
   if (!Array.isArray(catalog) || catalog.length === 0) return null;
-  const exact = catalog.find((c) => c && c.kind === slotKind);
+  const exact = catalog.find((c) => c && typeof c === 'object' && c.kind === slotKind);
   if (exact) return exact;
-  return catalog[0];
+  return catalog.find((c) => c && typeof c === 'object') ?? null;
 }
 
 export function mountShipyardPanel(container, runtime, opts = {}) {
@@ -255,12 +255,20 @@ export function mountShipyardPanel(container, runtime, opts = {}) {
     const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
     lastSnapshot = snap;
 
-    const chassis = snap.chassis ?? null;
-    const chassisList = Array.isArray(snap.chassisList) ? snap.chassisList : [];
-    const slots = Array.isArray(snap.slots) ? snap.slots : [];
+    const chassis = snap.chassis && typeof snap.chassis === 'object' ? snap.chassis : null;
+    const chassisList = Array.isArray(snap.chassisList)
+      ? snap.chassisList.filter((c) => c && typeof c === 'object')
+      : [];
+    const slots = Array.isArray(snap.slots)
+      ? snap.slots.filter((s) => s && typeof s === 'object')
+      : [];
     const catalog = Array.isArray(snap.catalog) ? snap.catalog : [];
-    const loadout = snap.loadout ?? snap.validation ?? {};
-    const weapons = snap.weapons ?? { maxGroups: 4, groups: [] };
+    const loadout = snap.loadout && typeof snap.loadout === 'object'
+      ? snap.loadout
+      : (snap.validation && typeof snap.validation === 'object' ? snap.validation : {});
+    const weapons = snap.weapons && typeof snap.weapons === 'object'
+      ? snap.weapons
+      : { maxGroups: 4, groups: [] };
 
     // Header
     if (chassis) {
@@ -289,7 +297,7 @@ export function mountShipyardPanel(container, runtime, opts = {}) {
     }
 
     // Headroom bars
-    const mass = loadout.mass ?? {};
+    const mass = loadout.mass && typeof loadout.mass === 'object' ? loadout.mass : {};
     updateHeadroomBar(
       massBar,
       mass.total ?? 0,
@@ -299,7 +307,7 @@ export function mountShipyardPanel(container, runtime, opts = {}) {
       Boolean(mass.overload),
       'kg',
     );
-    const reactor = loadout.reactor ?? {};
+    const reactor = loadout.reactor && typeof loadout.reactor === 'object' ? loadout.reactor : {};
     updateHeadroomBar(
       reactorBar,
       reactor.drain ?? 0,
@@ -311,8 +319,8 @@ export function mountShipyardPanel(container, runtime, opts = {}) {
     );
 
     // Performance deltas
-    const totals = loadout.totals ?? {};
-    const deltas = loadout.deltas ?? {};
+    const totals = loadout.totals && typeof loadout.totals === 'object' ? loadout.totals : {};
+    const deltas = loadout.deltas && typeof loadout.deltas === 'object' ? loadout.deltas : {};
     deltaCells.shields.textContent =
       `Shields F/B: ${formatNum(totals.shieldFront ?? 0)} (${formatSigned(deltas.shieldFront ?? 0)}) / ` +
       `${formatNum(totals.shieldBack ?? 0)} (${formatSigned(deltas.shieldBack ?? 0)})`;
@@ -406,7 +414,9 @@ export function mountShipyardPanel(container, runtime, opts = {}) {
     }
 
     // Weapon group buttons
-    const groups = Array.isArray(weapons.groups) ? weapons.groups : [];
+    const groups = Array.isArray(weapons.groups)
+      ? weapons.groups.filter((g) => g && typeof g === 'object')
+      : [];
     if (weaponButtons.length !== groups.length) {
       clearBucket(weaponBtnListeners);
       clearChildren(weaponButtonsWrap);

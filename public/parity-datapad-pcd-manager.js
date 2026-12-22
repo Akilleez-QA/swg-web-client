@@ -197,7 +197,7 @@ export function mountDatapadPcdManagerPanel(container, runtime, opts = {}) {
       searchInput.value = snapshot.search;
     }
 
-    if (snapshot.lastError && snapshot.lastError.error) {
+    if (snapshot.lastError && typeof snapshot.lastError === 'object' && snapshot.lastError.error) {
       errorEl.textContent = `[${snapshot.lastError.code ?? 'error'}] ${snapshot.lastError.error}`;
       setData(errorEl, 'hasError', 'true');
     } else {
@@ -206,7 +206,7 @@ export function mountDatapadPcdManagerPanel(container, runtime, opts = {}) {
     }
 
     clearNode(listEl);
-    const items = Array.isArray(snapshot.items) ? snapshot.items : [];
+    const items = (Array.isArray(snapshot.items) ? snapshot.items : []).filter((item) => item && typeof item === 'object');
     if (items.length === 0) {
       const empty = makeEl(doc, 'li', 'pdpm-empty', 'No datapad entries match the current filter.');
       setData(empty, 'role', 'empty');

@@ -143,12 +143,15 @@ export function mountSuiFormsEnginePanel(container, runtime, opts = {}) {
 
   function renderSwitcher(pages, selectedPageId) {
     clearChildren(switcherNav);
-    if (pages.length === 0) {
+    const list = (Array.isArray(pages) ? pages : []).filter(
+      (p) => p && typeof p === 'object' && !Array.isArray(p),
+    );
+    if (list.length === 0) {
       switcherNav.appendChild(makeEl(doc, 'span', 'psfe-empty-tabs', 'No open dialogs'));
       return;
     }
-    for (let i = 0; i < pages.length; i += 1) {
-      const page = pages[i];
+    for (let i = 0; i < list.length; i += 1) {
+      const page = list[i];
       const active = page.pageId === selectedPageId;
       const cls = active ? 'psfe-tab psfe-tab-active' : 'psfe-tab';
       const rangeFlag = page.rangeStatus?.outOfRange ? ' [!]' : '';
@@ -170,13 +173,15 @@ export function mountSuiFormsEnginePanel(container, runtime, opts = {}) {
 
   function renderWidgets(page) {
     clearChildren(widgetArea);
-    if (!page) {
+    if (!page || typeof page !== 'object' || Array.isArray(page)) {
       widgetArea.appendChild(makeEl(doc, 'p', 'psfe-empty', 'Waiting for SUI page...'));
       return;
     }
 
     // Listbox items
-    const listItems = Array.isArray(page.listItems) ? page.listItems : [];
+    const listItems = (Array.isArray(page.listItems) ? page.listItems : []).filter(
+      (it) => it && typeof it === 'object' && !Array.isArray(it),
+    );
     if (listItems.length > 0) {
       const listEl = makeEl(doc, 'ul', 'psfe-list');
       setData(listEl, 'role', 'listbox');
@@ -213,7 +218,9 @@ export function mountSuiFormsEnginePanel(container, runtime, opts = {}) {
     }
 
     // Text / form input fields
-    const inputFields = Array.isArray(page.inputFields) ? page.inputFields : [];
+    const inputFields = (Array.isArray(page.inputFields) ? page.inputFields : []).filter(
+      (f) => f && typeof f === 'object' && !Array.isArray(f),
+    );
     for (let i = 0; i < inputFields.length; i += 1) {
       const field = inputFields[i];
       const group = makeEl(doc, 'div', 'psfe-field');
@@ -246,7 +253,9 @@ export function mountSuiFormsEnginePanel(container, runtime, opts = {}) {
     }
 
     // Transfer / slider controls
-    const transferControls = Array.isArray(page.transferControls) ? page.transferControls : [];
+    const transferControls = (Array.isArray(page.transferControls) ? page.transferControls : []).filter(
+      (c) => c && typeof c === 'object' && !Array.isArray(c),
+    );
     for (let i = 0; i < transferControls.length; i += 1) {
       const ctrl = transferControls[i];
       const group = makeEl(doc, 'div', 'psfe-transfer');
@@ -286,8 +295,10 @@ export function mountSuiFormsEnginePanel(container, runtime, opts = {}) {
     }
 
     // Color picker control
-    if (page.colorPicker) {
-      const cp = page.colorPicker;
+    const cp = page.colorPicker && typeof page.colorPicker === 'object' && !Array.isArray(page.colorPicker)
+      ? page.colorPicker
+      : null;
+    if (cp) {
       const group = makeEl(doc, 'div', 'psfe-colorpicker');
       const label = makeEl(doc, 'label', 'psfe-field-label', cp.label || 'Color');
       const input = makeEl(doc, 'input', 'psfe-color-input');
@@ -336,9 +347,11 @@ export function mountSuiFormsEnginePanel(container, runtime, opts = {}) {
 
   function renderActions(page) {
     clearChildren(actionBar);
-    if (!page) return;
+    if (!page || typeof page !== 'object' || Array.isArray(page)) return;
 
-    const buttons = Array.isArray(page.buttons) ? page.buttons : [];
+    const buttons = (Array.isArray(page.buttons) ? page.buttons : []).filter(
+      (b) => b && typeof b === 'object' && !Array.isArray(b),
+    );
     for (let i = 0; i < buttons.length; i += 1) {
       const b = buttons[i];
       const cls = b.kind === 'ok'
@@ -391,11 +404,15 @@ export function mountSuiFormsEnginePanel(container, runtime, opts = {}) {
 
   function render(snapshot) {
     if (destroyed) return;
-    currentSnapshot = snapshot && typeof snapshot === 'object' ? snapshot : null;
+    currentSnapshot = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : null;
     clearDynamicBindings();
 
-    const pages = Array.isArray(currentSnapshot?.pages) ? currentSnapshot.pages : [];
-    const selectedPage = currentSnapshot?.selectedPage ?? null;
+    const pages = (Array.isArray(currentSnapshot?.pages) ? currentSnapshot.pages : []).filter(
+      (p) => p && typeof p === 'object' && !Array.isArray(p),
+    );
+    const selectedPage = currentSnapshot?.selectedPage && typeof currentSnapshot.selectedPage === 'object' && !Array.isArray(currentSnapshot.selectedPage)
+      ? currentSnapshot.selectedPage
+      : null;
 
     countBadge.textContent = `${pages.length} open`;
     kindBadge.textContent = selectedPage ? selectedPage.kind : 'none';

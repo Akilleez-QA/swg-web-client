@@ -36,7 +36,7 @@ function formatCredits(value) {
 }
 
 function formatRemaining(remainingMs, status) {
-  if (status !== 'open') return status.replace('_', ' ');
+  if (status !== 'open') return typeof status === 'string' ? status.replace('_', ' ') : 'unknown';
   if (typeof remainingMs !== 'number' || !Number.isFinite(remainingMs) || remainingMs <= 0) {
     return 'expiring';
   }
@@ -176,7 +176,9 @@ export function mountGuildRaffleLedgerPanel(container, runtime, opts = {}) {
   function renderHeaderAndKpis(snapshot) {
     const guildName = snapshot?.guildName || 'Guild Treasury';
     titleEl.textContent = options.title || `${guildName} — Raffles & Ledger`;
-    const treasury = snapshot?.treasury || {};
+    const treasury = snapshot?.treasury && typeof snapshot.treasury === 'object' && !Array.isArray(snapshot.treasury)
+      ? snapshot.treasury
+      : {};
     kpiGross.textContent = `Gross: ${formatCredits(treasury.grossCollected)}`;
     kpiEscrow.textContent = `Escrow: ${formatCredits(treasury.escrowedPot)}`;
     kpiPaid.textContent = `Paid: ${formatCredits(treasury.prizesPaidOut)}`;
@@ -272,7 +274,7 @@ export function mountGuildRaffleLedgerPanel(container, runtime, opts = {}) {
     // Raffle list
     const list = makeEl(doc, 'div', 'grl-raffle-list');
     setData(list, 'role', 'raffle-list');
-    const raffles = Array.isArray(snapshot?.raffles) ? snapshot.raffles : [];
+    const raffles = (Array.isArray(snapshot?.raffles) ? snapshot.raffles : []).filter((r) => r && typeof r === 'object');
     if (raffles.length === 0) {
       list.appendChild(makeEl(doc, 'p', 'grl-empty', 'No raffles created yet.'));
     } else {
@@ -396,7 +398,7 @@ export function mountGuildRaffleLedgerPanel(container, runtime, opts = {}) {
 
   function renderTicketsTab(snapshot) {
     const wrap = makeEl(doc, 'div', 'grl-tickets-tab');
-    const raffles = Array.isArray(snapshot?.raffles) ? snapshot.raffles : [];
+    const raffles = (Array.isArray(snapshot?.raffles) ? snapshot.raffles : []).filter((r) => r && typeof r === 'object');
     const openRaffles = raffles.filter((r) => r.status === 'open');
 
     if (openRaffles.length === 0) {
@@ -479,7 +481,7 @@ export function mountGuildRaffleLedgerPanel(container, runtime, opts = {}) {
         `${current.title}: ${current.ticketsSold}/${current.ticketCap} sold (limit ${current.perPlayerLimit}/player)`,
       ),
     );
-    const buyers = Array.isArray(current.buyers) ? current.buyers : [];
+    const buyers = (Array.isArray(current.buyers) ? current.buyers : []).filter((b) => b && typeof b === 'object');
     if (buyers.length === 0) {
       summary.appendChild(makeEl(doc, 'p', 'grl-empty', 'No tickets sold for this raffle yet.'));
     } else {
@@ -502,7 +504,7 @@ export function mountGuildRaffleLedgerPanel(container, runtime, opts = {}) {
 
   function renderLedgerTab(snapshot) {
     const wrap = makeEl(doc, 'div', 'grl-ledger-tab');
-    const entries = Array.isArray(snapshot?.ledger) ? snapshot.ledger : [];
+    const entries = (Array.isArray(snapshot?.ledger) ? snapshot.ledger : []).filter((e) => e && typeof e === 'object');
     if (entries.length === 0) {
       wrap.appendChild(makeEl(doc, 'p', 'grl-empty', 'Ledger is empty.'));
       body.appendChild(wrap);

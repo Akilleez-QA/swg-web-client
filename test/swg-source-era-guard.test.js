@@ -85,18 +85,9 @@ const WIRE_SHOCK_WOUNDS_ALLOWLIST = new Set([
 const PENDING_NON_L6_SLUG_ALLOWLIST = new Set([
 ]);
 
-const PENDING_NON_L6_CONTENT_ALLOWLIST = new Set([
-  'lib/parity/live-smuggler-slicing.js',
-  'lib/parity/live-space-chassis-blueprints.js',
-  'lib/parity/protocol-simulator.js',
-  'lib/status.js',
-  'public/parity-combat.js',
-]);
+const PENDING_NON_L6_CONTENT_ALLOWLIST = new Set([]);
 
-const PENDING_NON_L6_SHOCK_WOUNDS_ALLOWLIST = new Set([
-  'lib/parity/live-hud.js',
-  'public/parity-hud.js',
-]);
+const PENDING_NON_L6_SHOCK_WOUNDS_ALLOWLIST = new Set([]);
 
 const UNSAFE_DOM_SINK_RE = /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|new\s+Function\b/;
 const PUBLIC_LIB_IMPORT_RE = /from\s+['"]\.\.\/lib\//;

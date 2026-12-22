@@ -219,8 +219,12 @@ export function mountMuseumCuratorDisplaysPanel(container, runtime, opts = {}) {
   function renderHallsTab(snap) {
     const wrap = makeEl(doc, 'div', 'parity-mcd-halls');
     const wings = Array.isArray(snap?.wings) && snap.wings.length > 0 ? snap.wings : WING_OPTIONS;
-    const wingCounts = snap?.wingCounts ?? {};
-    const exhibits = Array.isArray(snap?.exhibits) ? snap.exhibits : [];
+    const wingCounts = snap?.wingCounts && typeof snap.wingCounts === 'object' && !Array.isArray(snap.wingCounts)
+      ? snap.wingCounts
+      : {};
+    const exhibits = (Array.isArray(snap?.exhibits) ? snap.exhibits : []).filter(
+      (item) => item && typeof item === 'object' && !Array.isArray(item),
+    );
 
     // Wing filter bar
     const filterBar = makeEl(doc, 'div', 'parity-mcd-wing-filters');
@@ -330,7 +334,9 @@ export function mountMuseumCuratorDisplaysPanel(container, runtime, opts = {}) {
           'parity-mcd-exhibit-title',
           `#${item.tourPosition} ${item.title} [${item.wing}]`,
         );
-        const prov = item.provenance ?? {};
+        const prov = item.provenance && typeof item.provenance === 'object' && !Array.isArray(item.provenance)
+          ? item.provenance
+          : {};
         const meta = makeEl(
           doc,
           'div',
@@ -406,8 +412,12 @@ export function mountMuseumCuratorDisplaysPanel(container, runtime, opts = {}) {
 
   function renderTourTab(snap) {
     const wrap = makeEl(doc, 'div', 'parity-mcd-tour');
-    const exhibits = Array.isArray(snap?.exhibits) ? snap.exhibits : [];
-    const guestbook = Array.isArray(snap?.guestbook) ? snap.guestbook : [];
+    const exhibits = (Array.isArray(snap?.exhibits) ? snap.exhibits : []).filter(
+      (item) => item && typeof item === 'object' && !Array.isArray(item),
+    );
+    const guestbook = (Array.isArray(snap?.guestbook) ? snap.guestbook : []).filter(
+      (entry) => entry && typeof entry === 'object' && !Array.isArray(entry),
+    );
 
     // Tour sequence
     wrap.appendChild(makeEl(doc, 'h3', 'parity-mcd-subtitle', 'Ordered Tour Sequence'));
@@ -524,8 +534,12 @@ export function mountMuseumCuratorDisplaysPanel(container, runtime, opts = {}) {
 
   function renderLedgerTab(snap) {
     const wrap = makeEl(doc, 'div', 'parity-mcd-ledger');
-    const finance = snap?.finance ?? {};
-    const ledger = Array.isArray(snap?.ledger) ? snap.ledger : [];
+    const finance = snap?.finance && typeof snap.finance === 'object' && !Array.isArray(snap.finance)
+      ? snap.finance
+      : {};
+    const ledger = (Array.isArray(snap?.ledger) ? snap.ledger : []).filter(
+      (entry) => entry && typeof entry === 'object' && !Array.isArray(entry),
+    );
 
     // Summary
     const summary = makeEl(doc, 'div', 'parity-mcd-summary');
@@ -689,7 +703,7 @@ export function mountMuseumCuratorDisplaysPanel(container, runtime, opts = {}) {
   function update(snapshot) {
     if (destroyed) return;
     const snap = snapshot ?? getSnap();
-    if (!snap || typeof snap !== 'object') return;
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return;
     lastSnapshot = snap;
 
     if (snap.museumName) {

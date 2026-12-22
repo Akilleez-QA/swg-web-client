@@ -60,8 +60,16 @@ function makeSection(doc, name, headingText) {
 }
 
 function formatScore(value) {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  if (value === null || value === undefined || typeof value !== 'number' || !Number.isFinite(value)) return '—';
   return value.toFixed(1);
+}
+
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
 }
 
 export function mountCraftingBenchPanel(container, runtime, opts = {}) {
@@ -166,7 +174,7 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
 
   function renderSchematics(snap) {
     clearNode(schemList);
-    const list = Array.isArray(snap?.schematics) ? snap.schematics : [];
+    const list = safeObjList(snap?.schematics);
     if (list.length === 0) {
       schemList.appendChild(makeEl(doc, 'div', 'parity-bench-empty', 'No schematics'));
       return;
@@ -176,11 +184,11 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
         doc,
         'button',
         'parity-bench-schematic-btn',
-        `${schem.name} (${schem.slotCount} slots)`,
+        `${schem.name ?? ''} (${schem.slotCount ?? 0} slots)`,
       );
       if (typeof btn.setAttribute === 'function') btn.setAttribute('type', 'button');
       setData(btn, 'role', 'schematic-button');
-      setData(btn, 'schematicId', schem.id);
+      setData(btn, 'schematicId', schem.id ?? '');
       if (snap.selectedSchematicId === schem.id) {
         setData(btn, 'selected', 'true');
       }
@@ -195,7 +203,7 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
 
   function renderSlots(snap) {
     clearNode(slotsList);
-    const slots = Array.isArray(snap?.slots) ? snap.slots : [];
+    const slots = safeObjList(snap?.slots);
     if (slots.length === 0) {
       slotsList.appendChild(makeEl(doc, 'div', 'parity-bench-empty', 'No slots'));
       return;
@@ -203,16 +211,16 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
     for (const slot of slots) {
       const row = makeEl(doc, 'div', 'parity-bench-slot-row');
       setData(row, 'role', 'slot-row');
-      setData(row, 'slotIdx', slot.slotIdx);
+      setData(row, 'slotIdx', slot.slotIdx ?? 0);
 
       const statusText = slot.filled
-        ? `${slot.resourceName || slot.resourceId} (${slot.filledQuantity}/${slot.maxQuantity})`
-        : `empty (0/${slot.maxQuantity})`;
+        ? `${slot.resourceName || slot.resourceId || ''} (${slot.filledQuantity ?? 0}/${slot.maxQuantity ?? 0})`
+        : `empty (0/${slot.maxQuantity ?? 0})`;
       const label = makeEl(
         doc,
         'span',
         'parity-bench-slot-label',
-        `${slot.name} [${slot.required ? 'req' : 'opt'}]: ${statusText}`,
+        `${slot.name ?? ''} [${slot.required ? 'req' : 'opt'}]: ${statusText}`,
       );
 
       const resInput = makeEl(doc, 'input', 'parity-bench-slot-resource-input');
@@ -267,12 +275,13 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
   }
 
   function renderPreview(snap) {
-    const preview = snap?.preview ?? {};
+    const preview = safeObj(snap?.preview);
     const maxStat = Number.isFinite(preview.maxStat) && preview.maxStat > 0 ? preview.maxStat : 1000;
     const score = Number.isFinite(preview.overallScore) ? preview.overallScore : 0;
-    const pct = Number.isFinite(preview.percent)
-      ? Math.max(0, Math.min(100, preview.percent))
-      : Math.max(0, Math.min(100, (score / maxStat) * 100));
+    const rawPct = Number.isFinite(preview.percent)
+      ? preview.percent
+      : (maxStat > 0 ? (score / maxStat) * 100 : 0);
+    const pct = Math.max(0, Math.min(100, rawPct));
 
     overallLabel.textContent = `Overall Score: ${formatScore(score)} / ${maxStat} (${pct.toFixed(1)}%)`;
     setData(overallFill, 'percent', pct.toFixed(1));
@@ -280,16 +289,16 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
       overallFill.style.width = `${pct.toFixed(1)}%`;
     }
 
-    const attrs = preview.attributes ?? {};
-    const weights = snap?.activeWeights ?? preview.weights ?? {};
+    const attrs = safeObj(preview.attributes);
+    const weights = safeObj(snap?.activeWeights ?? preview.weights);
     for (const attr of ATTR_ORDER) {
       const refs = attrBars.get(attr);
-      const entry = attrs[attr];
-      const val = entry?.value ?? null;
-      const weight = Number.isFinite(entry?.weight)
+      const entry = safeObj(attrs[attr]);
+      const val = entry.value ?? null;
+      const weight = Number.isFinite(entry.weight)
         ? entry.weight
         : (Number.isFinite(weights[attr]) ? weights[attr] : 0);
-      const barPct = Number.isFinite(entry?.percent)
+      const barPct = Number.isFinite(entry.percent)
         ? Math.max(0, Math.min(100, entry.percent))
         : 0;
       refs.valueEl.textContent = `${formatScore(val)} (w:${weight})`;
@@ -302,10 +311,10 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
 
   function renderExperimentation(snap) {
     clearNode(expList);
-    const exp = snap?.experimentation ?? { budget: 0, spent: 0, remaining: 0, riskPercent: 0, properties: [] };
+    const exp = safeObj(snap?.experimentation);
     expSummary.textContent = `Points: ${exp.spent ?? 0}/${exp.budget ?? 0} (Remaining: ${exp.remaining ?? 0}, Risk: ${exp.riskPercent ?? 0}%)`;
 
-    const props = Array.isArray(exp.properties) ? exp.properties : [];
+    const props = safeObjList(exp.properties);
     if (props.length === 0) {
       expList.appendChild(makeEl(doc, 'div', 'parity-bench-empty', 'No experimentable properties'));
       return;
@@ -314,18 +323,18 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
     for (const prop of props) {
       const row = makeEl(doc, 'div', 'parity-bench-exp-row');
       setData(row, 'role', 'experiment-row');
-      setData(row, 'propIdx', prop.propIdx);
+      setData(row, 'propIdx', prop.propIdx ?? 0);
 
-      const label = makeEl(doc, 'span', 'parity-bench-exp-label', `${prop.label}: ${prop.points}`);
+      const label = makeEl(doc, 'span', 'parity-bench-exp-label', `${prop.label ?? ''}: ${prop.points ?? 0}`);
 
       const decBtn = makeEl(doc, 'button', 'parity-bench-exp-dec', '-');
       if (typeof decBtn.setAttribute === 'function') decBtn.setAttribute('type', 'button');
-      decBtn.disabled = prop.points <= 0;
+      decBtn.disabled = (prop.points ?? 0) <= 0;
       setData(decBtn, 'role', 'experiment-dec');
-      setData(decBtn, 'propIdx', prop.propIdx);
+      setData(decBtn, 'propIdx', prop.propIdx ?? 0);
       bindClick(decBtn, () => {
         if (runtime && typeof runtime.setExperimentation === 'function') {
-          runtime.setExperimentation(prop.propIdx, Math.max(0, prop.points - 1));
+          runtime.setExperimentation(prop.propIdx, Math.max(0, (prop.points ?? 0) - 1));
         }
       });
 
@@ -333,10 +342,10 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
       if (typeof incBtn.setAttribute === 'function') incBtn.setAttribute('type', 'button');
       incBtn.disabled = (exp.remaining ?? 0) <= 0;
       setData(incBtn, 'role', 'experiment-inc');
-      setData(incBtn, 'propIdx', prop.propIdx);
+      setData(incBtn, 'propIdx', prop.propIdx ?? 0);
       bindClick(incBtn, () => {
         if (runtime && typeof runtime.setExperimentation === 'function') {
-          runtime.setExperimentation(prop.propIdx, prop.points + 1);
+          runtime.setExperimentation(prop.propIdx, (prop.points ?? 0) + 1);
         }
       });
 
@@ -348,7 +357,9 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
   }
 
   function renderResult(snap) {
-    const res = snap?.result;
+    const res = snap?.result && typeof snap.result === 'object' && !Array.isArray(snap.result)
+      ? snap.result
+      : null;
     if (!res) {
       resultSummary.textContent = `Stage: ${snap?.stage ?? 'idle'} — No crafting result yet`;
       return;
@@ -357,12 +368,12 @@ export function mountCraftingBenchPanel(container, runtime, opts = {}) {
       resultSummary.textContent = `Result: response=${res.response} (req=${res.requestId}, seq=${res.sequenceId})`;
       return;
     }
-    resultSummary.textContent = `Result: ${res.type} (seq=${res.sequenceId})`;
+    resultSummary.textContent = `Result: ${res.type ?? ''} (seq=${res.sequenceId ?? ''})`;
   }
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const snap = safeObj(snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {}));
     const schemPart = snap?.schematicName ? ` | ${snap.schematicName}` : '';
     stageHeader.textContent = `Stage: ${snap?.stage ?? 'idle'}${schemPart}`;
 

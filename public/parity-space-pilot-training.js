@@ -31,6 +31,10 @@ function makeEl(doc, tag, className, text) {
   return node;
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function fmtInt(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '0';
   return String(Math.round(value));
@@ -277,7 +281,7 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
   el.appendChild(xpPanel);
 
   function renderSelects(snapshot) {
-    const factions = Array.isArray(snapshot.factions) ? snapshot.factions : [];
+    const factions = Array.isArray(snapshot.factions) ? snapshot.factions.filter(isRecord) : [];
     const activeFactionId = snapshot.faction?.id ?? '';
     const activeSquadronId = snapshot.squadron?.id ?? '';
 
@@ -293,7 +297,7 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
     factionSelect.value = activeFactionId;
 
     const currentTrack = factions.find((f) => f.id === activeFactionId);
-    const squadrons = Array.isArray(currentTrack?.squadrons) ? currentTrack.squadrons : [];
+    const squadrons = Array.isArray(currentTrack?.squadrons) ? currentTrack.squadrons.filter(isRecord) : [];
     clearChildren(squadronSelect);
     for (let i = 0; i < squadrons.length; i += 1) {
       const sq = squadrons[i];
@@ -307,6 +311,7 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
   }
 
   function renderNodeCard(node, isMaster = false) {
+    if (!isRecord(node)) return null;
     const card = makeEl(
       doc,
       'article',
@@ -378,7 +383,7 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
     clearChildren(treeBranchesEl);
     clearChildren(masterSlotEl);
 
-    const branches = Array.isArray(snapshot.branches) ? snapshot.branches : [];
+    const branches = Array.isArray(snapshot.branches) ? snapshot.branches.filter(isRecord) : [];
     for (let i = 0; i < branches.length; i += 1) {
       const branch = branches[i];
       const col = makeEl(doc, 'section', 'parity-spt-branch');
@@ -408,21 +413,23 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
       bHead.appendChild(resetBtn);
       col.appendChild(bHead);
 
-      const nodes = Array.isArray(branch.nodes) ? branch.nodes : [];
+      const nodes = Array.isArray(branch.nodes) ? branch.nodes.filter(isRecord) : [];
       for (let j = 0; j < nodes.length; j += 1) {
-        col.appendChild(renderNodeCard(nodes[j], false));
+        const card = renderNodeCard(nodes[j], false);
+        if (card) col.appendChild(card);
       }
       treeBranchesEl.appendChild(col);
     }
 
-    if (snapshot.masterNode) {
-      masterSlotEl.appendChild(renderNodeCard(snapshot.masterNode, true));
+    if (isRecord(snapshot.masterNode)) {
+      const masterCard = renderNodeCard(snapshot.masterNode, true);
+      if (masterCard) masterSlotEl.appendChild(masterCard);
     }
   }
 
   function renderShips(snapshot) {
-    const access = snapshot.chassisAccess ?? {};
-    const wire = snapshot.wire ?? {};
+    const access = isRecord(snapshot.chassisAccess) ? snapshot.chassisAccess : {};
+    const wire = isRecord(snapshot.wire) ? snapshot.wire : {};
     shipSummaryEl.textContent =
       `Unlocked: ${fmtInt(access.unlockedCount)}/${fmtInt(access.totalCount)}`
       + ` | Highest Fighter: T${fmtInt(access.highestFighterTier)}`
@@ -430,13 +437,13 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
       + ` | Wire: ${wire.objectType ?? 'SHIP'}/${wire.wireTag ?? 'PIHS'}`;
 
     clearChildren(shipListEl);
-    const entries = Array.isArray(access.entries) ? access.entries : [];
+    const entries = Array.isArray(access.entries) ? access.entries.filter(isRecord) : [];
     for (let i = 0; i < entries.length; i += 1) {
       const entry = entries[i];
       if (shipFilter === 'unlocked' && !entry.accessible) continue;
       if (shipFilter === 'pob' && !entry.isPob) continue;
 
-      const c = entry.chassis ?? {};
+      const c = isRecord(entry.chassis) ? entry.chassis : {};
       const row = makeEl(doc, 'article', 'parity-spt-ship-card');
       row.setAttribute('data-chassis-id', c.id ?? '');
       row.setAttribute('data-accessible', entry.accessible ? 'true' : 'false');
@@ -455,6 +462,7 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
       if (Array.isArray(entry.missingBranches)) {
         for (let j = 0; j < entry.missingBranches.length; j += 1) {
           const mb = entry.missingBranches[j];
+          if (!isRecord(mb)) continue;
           reqs.push(`${mb.branch} T${fmtInt(mb.required)}`);
         }
       }
@@ -471,7 +479,7 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
   }
 
   function renderXpSummary(snapshot) {
-    const xp = snapshot.xp ?? {};
+    const xp = isRecord(snapshot.xp) ? snapshot.xp : {};
     clearChildren(xpStatsEl);
     const statItems = [
       ['Earned XP', fmtInt(xp.earned)],
@@ -503,7 +511,7 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
 
     clearChildren(ledgerListEl);
     ledgerListEl.appendChild(makeEl(doc, 'h3', 'parity-spt-subhead', 'XP Ledger'));
-    const ledger = Array.isArray(snapshot.xpLedger) ? snapshot.xpLedger : [];
+    const ledger = Array.isArray(snapshot.xpLedger) ? snapshot.xpLedger.filter(isRecord) : [];
     if (ledger.length === 0) {
       ledgerListEl.appendChild(makeEl(doc, 'div', 'parity-spt-empty', 'No XP transactions recorded.'));
     } else {
@@ -521,7 +529,7 @@ export function mountSpacePilotTrainingPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isRecord(snapshot)) return;
     latestSnapshot = snapshot;
     clearBucket(dynamicBindings);
 

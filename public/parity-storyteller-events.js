@@ -365,7 +365,9 @@ export function mountStorytellerEventsPanel(container, runtime, opts = {}) {
   function renderEvents(snapshot) {
     clearScoped('events');
     clearNode(eventsList);
-    const list = Array.isArray(snapshot?.events) ? snapshot.events : [];
+    const list = Array.isArray(snapshot?.events)
+      ? snapshot.events.filter((ev) => ev && typeof ev === 'object')
+      : [];
 
     if (selectedEventId && !list.some((ev) => ev.id === selectedEventId)) {
       selectedEventId = list[0]?.id ?? null;
@@ -476,7 +478,9 @@ export function mountStorytellerEventsPanel(container, runtime, opts = {}) {
   function renderEntities(snapshot) {
     clearScoped('entities');
     clearNode(entitiesList);
-    const list = Array.isArray(snapshot?.events) ? snapshot.events : [];
+    const list = Array.isArray(snapshot?.events)
+      ? snapshot.events.filter((ev) => ev && typeof ev === 'object')
+      : [];
     const ev = list.find((item) => item.id === selectedEventId) ?? null;
 
     if (!ev) {
@@ -498,6 +502,7 @@ export function mountStorytellerEventsPanel(container, runtime, opts = {}) {
     }
 
     for (const item of combined) {
+      if (!item || typeof item !== 'object') continue;
       const row = makeEl(doc, 'div', `pse-entity-row pse-entity-${item.kind}`);
       setData(row, 'entityId', item.id);
       setData(row, 'kind', item.kind);
@@ -505,7 +510,7 @@ export function mountStorytellerEventsPanel(container, runtime, opts = {}) {
       const info = makeEl(doc, 'div', 'pse-entity-info');
       info.appendChild(makeEl(doc, 'span', 'pse-entity-kind', item.kind));
       info.appendChild(makeEl(doc, 'strong', 'pse-entity-label', item.label));
-      const pos = item.position ?? { x: 0, y: 0, z: 0 };
+      const pos = item.position && typeof item.position === 'object' ? item.position : { x: 0, y: 0, z: 0 };
       info.appendChild(
         makeEl(
           doc,
@@ -536,7 +541,9 @@ export function mountStorytellerEventsPanel(container, runtime, opts = {}) {
   function renderBudget(snapshot) {
     clearNode(ledgerList);
     clearNode(logList);
-    const budget = snapshot?.budget ?? { total: 0, spent: 0, remaining: 0, ledger: [] };
+    const budget = snapshot?.budget && typeof snapshot.budget === 'object'
+      ? snapshot.budget
+      : { total: 0, spent: 0, remaining: 0, ledger: [] };
     const pct = clampPercent(budget.spent, budget.total);
     budgetText.textContent = `Spent ${budget.spent} / ${budget.total} tokens (${budget.remaining} remaining)`;
     setAttr(budgetTrack, 'aria-valuenow', String(pct));
@@ -548,6 +555,7 @@ export function mountStorytellerEventsPanel(container, runtime, opts = {}) {
       ledgerList.appendChild(makeEl(doc, 'li', 'pse-empty', 'No token transactions yet.'));
     } else {
       for (const entry of ledger) {
+        if (!entry || typeof entry !== 'object') continue;
         const sign = entry.direction === 'refund' ? '+' : '-';
         ledgerList.appendChild(
           makeEl(
@@ -565,6 +573,7 @@ export function mountStorytellerEventsPanel(container, runtime, opts = {}) {
       logList.appendChild(makeEl(doc, 'li', 'pse-empty', 'No choreography events yet.'));
     } else {
       for (const entry of log) {
+        if (!entry || typeof entry !== 'object') continue;
         logList.appendChild(
           makeEl(
             doc,
@@ -582,7 +591,9 @@ export function mountStorytellerEventsPanel(container, runtime, opts = {}) {
     lastSnapshot = snapshot;
 
     const eventCount = Array.isArray(snapshot.events) ? snapshot.events.length : 0;
-    const budget = snapshot.budget ?? { spent: 0, total: 0, remaining: 0 };
+    const budget = snapshot.budget && typeof snapshot.budget === 'object'
+      ? snapshot.budget
+      : { spent: 0, total: 0, remaining: 0 };
     eventsCountBadge.textContent = `${eventCount} event${eventCount === 1 ? '' : 's'}`;
     budgetBadge.textContent = `${budget.remaining}/${budget.total} tokens`;
     clockBadge.textContent = `t=${snapshot.nowMs ?? 0}ms`;

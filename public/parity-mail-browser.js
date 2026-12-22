@@ -241,12 +241,15 @@ export function mountMailBrowserPanel(container, runtime, opts = {}) {
   function renderInbox(messages, selectedId) {
     clearDynamicBindings();
     clearChildren(inboxList);
-    if (messages.length === 0) {
+    const list = (Array.isArray(messages) ? messages : []).filter(
+      (m) => m && typeof m === 'object' && !Array.isArray(m),
+    );
+    if (list.length === 0) {
       inboxList.appendChild(makeEl(doc, 'li', 'pmb-empty', 'No messages.'));
       return;
     }
-    for (let i = 0; i < messages.length; i += 1) {
-      const msg = messages[i];
+    for (let i = 0; i < list.length; i += 1) {
+      const msg = list[i];
       const item = makeEl(doc, 'li', 'pmb-inbox-item');
       setData(item, 'messageId', String(msg.id));
       item.setAttribute('data-message-id', String(msg.id));
@@ -292,7 +295,9 @@ export function mountMailBrowserPanel(container, runtime, opts = {}) {
       attachList.appendChild(makeEl(doc, 'li', 'pmb-empty', 'No attachments.'));
       return;
     }
-    const oob = selected.oobSummary;
+    const oob = selected.oobSummary && typeof selected.oobSummary === 'object' && !Array.isArray(selected.oobSummary)
+      ? selected.oobSummary
+      : null;
     const waypoints = Array.isArray(oob?.waypoints) ? oob.waypoints : [];
     const prose = Array.isArray(oob?.prose) ? oob.prose : [];
     const attrs = Array.isArray(oob?.attributes) ? oob.attributes : [];
@@ -300,6 +305,7 @@ export function mountMailBrowserPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < waypoints.length; i += 1) {
       const wp = waypoints[i];
+      if (!wp || typeof wp !== 'object' || Array.isArray(wp)) continue;
       const li = makeEl(doc, 'li', 'pmb-attachment pmb-waypoint', `Waypoint: ${wp.summary}`);
       setData(li, 'attachmentKind', 'waypoint');
       attachList.appendChild(li);
@@ -307,6 +313,7 @@ export function mountMailBrowserPanel(container, runtime, opts = {}) {
     }
     for (let i = 0; i < prose.length; i += 1) {
       const p = prose[i];
+      if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
       const li = makeEl(doc, 'li', 'pmb-attachment pmb-prose', `Prose: ${p.summary}`);
       setData(li, 'attachmentKind', 'prose');
       attachList.appendChild(li);
@@ -314,6 +321,7 @@ export function mountMailBrowserPanel(container, runtime, opts = {}) {
     }
     for (let i = 0; i < attrs.length; i += 1) {
       const a = attrs[i];
+      if (!a || typeof a !== 'object' || Array.isArray(a)) continue;
       const li = makeEl(doc, 'li', 'pmb-attachment pmb-attr', `${a.name}: ${a.value}`);
       setData(li, 'attachmentKind', 'attribute');
       attachList.appendChild(li);
@@ -327,7 +335,7 @@ export function mountMailBrowserPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     currentSnapshot = snapshot;
 
     const unreadCount = Number.isInteger(snapshot.unreadCount) ? snapshot.unreadCount : 0;
@@ -345,7 +353,9 @@ export function mountMailBrowserPanel(container, runtime, opts = {}) {
     const messages = Array.isArray(snapshot.messages) ? snapshot.messages : [];
     renderInbox(messages, snapshot.selectedId ?? null);
 
-    const selected = snapshot.selectedMessage ?? null;
+    const selected = snapshot.selectedMessage && typeof snapshot.selectedMessage === 'object' && !Array.isArray(snapshot.selectedMessage)
+      ? snapshot.selectedMessage
+      : null;
     if (!selected) {
       viewerFrom.textContent = '';
       viewerSubject.textContent = '';

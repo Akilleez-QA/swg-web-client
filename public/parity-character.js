@@ -15,8 +15,16 @@ function clearNode(node) {
   }
 }
 
+function isObj(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function filterObjs(list) {
+  return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
 function formatVec(vec) {
-  if (!vec) return '—';
+  if (!isObj(vec)) return '—';
   const fmt = (n) => (Number.isFinite(n) ? String(Math.round(n * 100) / 100) : '0');
   return `${fmt(vec.x)}, ${fmt(vec.y)}, ${fmt(vec.z)}`;
 }
@@ -147,14 +155,13 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
 
   function renderSheet(snapshot) {
     clearNode(sheetSec.body);
-    const primaryChar = Array.isArray(snapshot.characters) && snapshot.characters.length > 0
-      ? snapshot.characters[0]
-      : null;
+    const chars = filterObjs(snapshot.characters);
+    const primaryChar = chars.length > 0 ? chars[0] : null;
     identityEl.textContent = primaryChar
       ? `${primaryChar.name ?? 'Unnamed'} (${primaryChar.characterType ?? 'Unknown'})`
       : 'No character loaded';
 
-    const s = snapshot.sheet;
+    const s = isObj(snapshot.sheet) ? snapshot.sheet : null;
     if (s) {
       sheetSec.body.appendChild(makeKvRow(doc, 'Born', formatNumber(s.bornDate)));
       sheetSec.body.appendChild(makeKvRow(doc, 'Played', formatNumber(s.played)));
@@ -168,14 +175,14 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
       sheetSec.body.appendChild(makeEl(doc, 'p', 'pc-empty', 'No character sheet data.'));
     }
 
-    const m = snapshot.money;
+    const m = isObj(snapshot.money) ? snapshot.money : null;
     sheetSec.body.appendChild(makeKvRow(doc, 'Cash', m ? formatNumber(m.cash) : '—'));
     sheetSec.body.appendChild(makeKvRow(doc, 'Bank Credits', m ? formatNumber(m.bank) : '—'));
   }
 
   function renderFactions(snapshot) {
     clearNode(factionsSec.body);
-    const f = snapshot.factions;
+    const f = isObj(snapshot.factions) ? snapshot.factions : null;
     if (!f) {
       factionsSec.body.appendChild(makeEl(doc, 'p', 'pc-empty', 'No faction data.'));
       return;
@@ -184,8 +191,9 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
     factionsSec.body.appendChild(makeKvRow(doc, 'Imperial', formatNumber(f.imperial)));
     factionsSec.body.appendChild(makeKvRow(doc, 'Criminal', formatNumber(f.criminal)));
     const npcList = makeEl(doc, 'ul', 'pc-list pc-npc-factions');
-    if (Array.isArray(f.npc) && f.npc.length > 0) {
-      for (const entry of f.npc) {
+    const npcEntries = filterObjs(f.npc);
+    if (npcEntries.length > 0) {
+      for (const entry of npcEntries) {
         const li = makeEl(doc, 'li', 'pc-list-item', `${entry.name}: ${entry.value}`);
         npcList.appendChild(li);
       }
@@ -197,15 +205,15 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
 
   function renderCollections(snapshot) {
     clearNode(collectionsSec.body);
-    const col = snapshot.collections;
+    const col = isObj(snapshot.collections) ? snapshot.collections : null;
     collectionsSec.body.appendChild(makeKvRow(doc, 'Version', col?.version ?? '—'));
     const list = makeEl(doc, 'ul', 'pc-list pc-collections-list');
-    const items = Array.isArray(col?.items) ? col.items : [];
+    const items = filterObjs(col?.items);
     if (items.length === 0) {
       list.appendChild(makeEl(doc, 'li', 'pc-empty', 'No collections recorded.'));
     } else {
       for (const entry of items) {
-        const sf = entry.serverFirst ? ` | First: ${entry.serverFirst.holderName}` : '';
+        const sf = isObj(entry.serverFirst) ? ` | First: ${entry.serverFirst.holderName}` : '';
         const text = `${entry.title} (${entry.completed}/${entry.total})${entry.isComplete ? ' [Complete]' : ''}${sf}`;
         list.appendChild(makeEl(doc, 'li', 'pc-list-item', text));
       }
@@ -215,8 +223,8 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
 
   function renderExpertise(snapshot) {
     clearNode(expertiseSec.body);
-    const exp = snapshot.expertise;
-    const rm = snapshot.roadmap;
+    const exp = isObj(snapshot.expertise) ? snapshot.expertise : null;
+    const rm = isObj(snapshot.roadmap) ? snapshot.roadmap : null;
     expertiseSec.body.appendChild(makeKvRow(doc, 'Spent Points', formatNumber(exp?.spentPoints)));
     expertiseSec.body.appendChild(makeKvRow(doc, 'Remaining Points', formatNumber(exp?.remainingPoints)));
     expertiseSec.body.appendChild(makeKvRow(doc, 'Reset Cost', formatNumber(exp?.resetCost)));
@@ -230,7 +238,7 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
   }
 
   function renderBiography(snapshot) {
-    const bio = snapshot.biography;
+    const bio = isObj(snapshot.biography) ? snapshot.biography : null;
     const text = bio?.text ?? '';
     if (lastRenderedBio !== text) {
       bioInput.value = text;
@@ -246,7 +254,8 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
     clearNode(inventorySec.body);
     clearNode(dataStorageSec.body);
 
-    const equipped = Array.isArray(snapshot.equipment?.equipped) ? snapshot.equipment.equipped : [];
+    const equipmentObj = isObj(snapshot.equipment) ? snapshot.equipment : null;
+    const equipped = filterObjs(equipmentObj?.equipped).filter((entry) => isObj(entry.item));
     if (equipped.length === 0) {
       equipmentSec.body.appendChild(makeEl(doc, 'p', 'pc-empty', 'No items equipped.'));
     } else {
@@ -268,7 +277,8 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
       equipmentSec.body.appendChild(eqList);
     }
 
-    const invItems = Array.isArray(snapshot.inventory?.items) ? snapshot.inventory.items : [];
+    const invObj = isObj(snapshot.inventory) ? snapshot.inventory : null;
+    const invItems = filterObjs(invObj?.items);
     if (invItems.length === 0) {
       inventorySec.body.appendChild(makeEl(doc, 'p', 'pc-empty', 'Inventory empty.'));
     } else {
@@ -276,18 +286,19 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
       for (const item of invItems) {
         const li = makeEl(doc, 'li', 'pc-list-item');
         if (li.dataset) li.dataset.itemId = item.key;
-        const qtySuffix = item.quantity !== null ? ` x${item.quantity}` : '';
+        const qtySuffix = item.quantity !== null && item.quantity !== undefined ? ` x${item.quantity}` : '';
         li.appendChild(
           makeEl(doc, 'span', 'pc-item-label', `${item.name}${qtySuffix} [${item.parent}]`),
         );
 
         const actions = makeEl(doc, 'span', 'pc-item-actions');
-        if (item.slots.length > 0 && item.parent !== 'worn') {
+        const slots = Array.isArray(item.slots) ? item.slots : [];
+        if (slots.length > 0 && item.parent !== 'worn') {
           const equipBtn = makeEl(doc, 'button', 'pc-btn pc-btn-equip', 'Equip');
           equipBtn.type = 'button';
           trackScoped('inv', equipBtn, 'click', () => {
             if (destroyed || typeof runtime.equipItem !== 'function') return;
-            setActionFeedback('Equip', runtime.equipItem(item.key, item.slots[0]));
+            setActionFeedback('Equip', runtime.equipItem(item.key, slots[0]));
           });
           actions.appendChild(equipBtn);
         }
@@ -320,7 +331,8 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
       inventorySec.body.appendChild(list);
     }
 
-    const dsItems = Array.isArray(snapshot.dataStorage?.items) ? snapshot.dataStorage.items : [];
+    const dsObj = isObj(snapshot.dataStorage) ? snapshot.dataStorage : null;
+    const dsItems = filterObjs(dsObj?.items);
     if (dsItems.length === 0) {
       dataStorageSec.body.appendChild(makeEl(doc, 'p', 'pc-empty', 'No DataStorage entries.'));
     } else {
@@ -334,16 +346,16 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
 
   function renderCybernetics(snapshot) {
     clearNode(cyberneticsSec.body);
-    const cy = snapshot.cybernetics;
+    const cy = isObj(snapshot.cybernetics) ? snapshot.cybernetics : null;
     cyberneticsSec.body.appendChild(makeKvRow(doc, 'Terminal', cy?.open ? 'Open' : 'Closed'));
-    const installed = Array.isArray(cy?.installed) ? cy.installed : [];
+    const installed = filterObjs(cy?.installed);
     if (installed.length === 0) {
       cyberneticsSec.body.appendChild(makeEl(doc, 'p', 'pc-empty', 'No implants installed.'));
       return;
     }
     const list = makeEl(doc, 'ul', 'pc-list pc-cybernetics-list');
     for (const implant of installed) {
-      const cond = implant.condition?.valid
+      const cond = isObj(implant.condition) && implant.condition.valid
         ? `${implant.condition.current}/${implant.condition.maximum}`
         : '—';
       list.appendChild(makeEl(doc, 'li', 'pc-list-item', `${implant.slot}: ${implant.name} (${cond})`));
@@ -353,7 +365,7 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
 
   function renderImageDesigner(snapshot) {
     clearNode(imageDesignerSec.body);
-    const id = snapshot.imageDesigner;
+    const id = isObj(snapshot.imageDesigner) ? snapshot.imageDesigner : null;
     imageDesignerSec.body.appendChild(makeKvRow(doc, 'Session', id?.active ? 'Active' : 'Inactive'));
     imageDesignerSec.body.appendChild(makeKvRow(doc, 'Holo-Emote', id?.holoEmote || '—'));
     imageDesignerSec.body.appendChild(makeKvRow(doc, 'Fee / Offered', `${id?.fee ?? 0} / ${id?.offeredCredits ?? 0}`));
@@ -363,11 +375,11 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
 
   function renderBuffBuilder(snapshot) {
     clearNode(buffBuilderSec.body);
-    const bb = snapshot.buffBuilder;
+    const bb = isObj(snapshot.buffBuilder) ? snapshot.buffBuilder : null;
     buffBuilderSec.body.appendChild(makeKvRow(doc, 'Session', bb?.active ? 'Active' : 'Inactive'));
     buffBuilderSec.body.appendChild(makeKvRow(doc, 'Accepted', bb?.accepted ? 'Yes' : 'No'));
     buffBuilderSec.body.appendChild(makeKvRow(doc, 'Required Credits', formatNumber(bb?.requiredCredits)));
-    const comps = Array.isArray(bb?.components) ? bb.components : [];
+    const comps = filterObjs(bb?.components);
     if (comps.length === 0) {
       buffBuilderSec.body.appendChild(makeEl(doc, 'p', 'pc-empty', 'No buff components staged.'));
     } else {
@@ -379,12 +391,13 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
       }
       buffBuilderSec.body.appendChild(list);
     }
-    const activeBuffs = Array.isArray(bb?.display?.buffs) ? bb.display.buffs : [];
+    const displayObj = isObj(bb?.display) ? bb.display : null;
+    const activeBuffs = Array.isArray(displayObj?.buffs) ? displayObj.buffs : [];
     buffBuilderSec.body.appendChild(makeKvRow(doc, 'Active Buffs', formatNumber(activeBuffs.length)));
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot) return;
+    if (destroyed || !isObj(snapshot)) return;
     renderSheet(snapshot);
     renderFactions(snapshot);
     renderCollections(snapshot);

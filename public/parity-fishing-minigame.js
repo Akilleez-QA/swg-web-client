@@ -39,6 +39,10 @@ function setAttr(node, name, value) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function num(value, fallback = 0) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
@@ -332,7 +336,7 @@ export function mountFishingMinigamePanel(container, runtime, opts = {}) {
   root.appendChild(tacklePanel);
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isRecord(snapshot)) return;
     latestSnapshot = snapshot;
 
     const state = String(snapshot.state ?? 'idle');
@@ -369,7 +373,7 @@ export function mountFishingMinigamePanel(container, runtime, opts = {}) {
       }
     }
 
-    if (snapshot.lastCatch) {
+    if (isRecord(snapshot.lastCatch)) {
       const c = snapshot.lastCatch;
       lastCatchEl.textContent = `Last Catch: ${c.name} (${num(c.lengthCm)} cm, ${num(c.weightKg)} kg, ${num(c.score)} pts)`;
     } else {
@@ -378,38 +382,38 @@ export function mountFishingMinigamePanel(container, runtime, opts = {}) {
 
     // History list
     clearNode(historyList);
-    const items = Array.isArray(snapshot.history) ? snapshot.history.slice(-8).reverse() : [];
+    const items = Array.isArray(snapshot.history) ? snapshot.history.filter(isRecord).slice(-8).reverse() : [];
     for (const entry of items) {
       const li = makeEl(doc, 'li', 'pfm-history-item', `[${entry.state}] ${entry.message}`);
       historyList.appendChild(li);
     }
 
     // Trophies panel
-    const stats = snapshot.stats ?? {};
+    const stats = isRecord(snapshot.stats) ? snapshot.stats : {};
     statsSummary.textContent =
       `Caught: ${num(stats.totalCaught)} | Lost: ${num(stats.totalLost)} | Line Breaks: ${num(stats.lineBreaks)} | ` +
       `Collection: ${num(stats.uniqueSpeciesCount)}/${num(stats.totalSpeciesCount)} (${num(stats.completionPct)}%)`;
 
     clearNode(highlightsEl);
-    const records = snapshot.trophyRecords ?? {};
-    if (records.longest) {
+    const records = isRecord(snapshot.trophyRecords) ? snapshot.trophyRecords : {};
+    if (isRecord(records.longest)) {
       highlightsEl.appendChild(
         makeEl(doc, 'div', 'pfm-highlight', `Longest: ${records.longest.name} (${num(records.longest.lengthCm)} cm)`),
       );
     }
-    if (records.heaviest) {
+    if (isRecord(records.heaviest)) {
       highlightsEl.appendChild(
         makeEl(doc, 'div', 'pfm-highlight', `Heaviest: ${records.heaviest.name} (${num(records.heaviest.weightKg)} kg)`),
       );
     }
-    if (records.highestScore) {
+    if (isRecord(records.highestScore)) {
       highlightsEl.appendChild(
         makeEl(doc, 'div', 'pfm-highlight', `Best Score: ${records.highestScore.name} (${num(records.highestScore.score)} pts)`),
       );
     }
 
     clearNode(trophyList);
-    const speciesList = Array.isArray(records.bySpecies) ? records.bySpecies : [];
+    const speciesList = Array.isArray(records.bySpecies) ? records.bySpecies.filter(isRecord) : [];
     if (speciesList.length === 0) {
       trophyList.appendChild(makeEl(doc, 'li', 'pfm-trophy-empty', 'No trophy records yet.'));
     } else {
@@ -427,14 +431,14 @@ export function mountFishingMinigamePanel(container, runtime, opts = {}) {
     }
 
     // Tackle panel
-    const rod = snapshot.rod ?? {};
-    const bait = snapshot.bait ?? {};
+    const rod = isRecord(snapshot.rod) ? snapshot.rod : {};
+    const bait = isRecord(snapshot.bait) ? snapshot.bait : {};
     equippedRodEl.textContent = `Equipped Rod: ${String(rod.label ?? 'none')} (Q${num(rod.quality)})`;
     equippedBaitEl.textContent = `Equipped Bait: ${String(bait.label ?? 'none')} (Q${num(bait.quality)})`;
 
     clearDynamic('rod-presets');
     clearNode(rodPresetList);
-    const rods = Array.isArray(snapshot.availableRods) ? snapshot.availableRods : [];
+    const rods = Array.isArray(snapshot.availableRods) ? snapshot.availableRods.filter(isRecord) : [];
     for (const r of rods) {
       const btn = makeEl(doc, 'button', 'pfm-preset-btn', r.label);
       btn.type = 'button';
@@ -447,7 +451,7 @@ export function mountFishingMinigamePanel(container, runtime, opts = {}) {
 
     clearDynamic('bait-presets');
     clearNode(baitPresetList);
-    const baits = Array.isArray(snapshot.availableBaits) ? snapshot.availableBaits : [];
+    const baits = Array.isArray(snapshot.availableBaits) ? snapshot.availableBaits.filter(isRecord) : [];
     for (const b of baits) {
       const btn = makeEl(doc, 'button', 'pfm-preset-btn', b.label);
       btn.type = 'button';

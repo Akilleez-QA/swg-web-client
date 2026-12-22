@@ -464,8 +464,10 @@ export function mountBazaarVendorPanel(container, runtime, opts = {}) {
   }
 
   function renderVendorStatus(snap) {
-    const vendor = snap?.vendor ?? {};
-    const ownership = vendor.ownership;
+    const vendor = snap?.vendor && typeof snap.vendor === 'object' && !Array.isArray(snap.vendor) ? snap.vendor : {};
+    const ownership = vendor.ownership && typeof vendor.ownership === 'object' && !Array.isArray(vendor.ownership)
+      ? vendor.ownership
+      : null;
     if (!ownership) {
       vendorStatus.textContent = `No vendor connected (Stock: ${vendor.stockCount ?? 0})`;
       return;
@@ -479,8 +481,8 @@ export function mountBazaarVendorPanel(container, runtime, opts = {}) {
     clearDynamicListeners();
     clearNode(listEl);
 
-    const pv = snap?.pageView ?? {};
-    const items = Array.isArray(pv.items) ? pv.items : [];
+    const pv = snap?.pageView && typeof snap.pageView === 'object' && !Array.isArray(snap.pageView) ? snap.pageView : {};
+    const items = (Array.isArray(pv.items) ? pv.items : []).filter((item) => item && typeof item === 'object');
     const selectedId = snap?.selectedListingId ?? null;
 
     pageLabel.textContent = `Page ${pv.page ?? 1} / ${pv.totalPages ?? 1} (${pv.totalItems ?? items.length} items)`;
@@ -526,7 +528,9 @@ export function mountBazaarVendorPanel(container, runtime, opts = {}) {
 
   function renderDetails(snap) {
     clearNode(detailProps);
-    const sel = snap?.selectedListing ?? null;
+    const sel = snap?.selectedListing && typeof snap.selectedListing === 'object' && !Array.isArray(snap.selectedListing)
+      ? snap.selectedListing
+      : null;
     if (!sel) {
       detailTitle.textContent = 'Select a listing';
       detailMeta.textContent = '';
@@ -542,7 +546,7 @@ export function mountBazaarVendorPanel(container, runtime, opts = {}) {
     detailMeta.textContent = `Seller: ${sel.seller} | Location: ${sel.location || sel.planet || '—'} | Status: ${sel.status} | Bid: ${formatCredits(sel.highBid)} cr${sel.buyoutPrice ? ` | Buy: ${formatCredits(sel.buyoutPrice)} cr` : ''}`;
     detailDesc.textContent = sel.details?.userDescription || 'No description available.';
 
-    const props = Array.isArray(sel.details?.propertyList) ? sel.details.propertyList : [];
+    const props = (Array.isArray(sel.details?.propertyList) ? sel.details.propertyList : []).filter((p) => p && typeof p === 'object');
     for (const prop of props) {
       const li = makeEl(doc, 'li', 'bv-prop-item', `${prop.name}: ${prop.value}`);
       detailProps.appendChild(li);
@@ -559,7 +563,8 @@ export function mountBazaarVendorPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const rawSnap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const snap = rawSnap && typeof rawSnap === 'object' ? rawSnap : {};
     lastSnapshot = snap;
     renderTabs(snap);
     renderVendorStatus(snap);

@@ -35,6 +35,14 @@ function safeText(value, fallback = '') {
   return fallback;
 }
 
+function isObj(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function filterObjs(list) {
+  return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
 const TABS = Object.freeze([
   Object.freeze({ id: 're', label: 'RE Workbench' }),
   Object.freeze({ id: 'compare', label: 'Part Compare' }),
@@ -318,9 +326,9 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
   }
 
   function renderReTab(snap) {
-    const re = snap.re ?? {};
-    const req = re.requirement ?? { level: 1, requiredBits: 2, bonusMultiplier: 1.03 };
-    const preview = re.preview ?? {};
+    const re = isObj(snap.re) ? snap.re : {};
+    const req = isObj(re.requirement) ? re.requirement : { level: 1, requiredBits: 2, bonusMultiplier: 1.03 };
+    const preview = isObj(re.preview) ? re.preview : {};
     const inputIds = Array.isArray(re.inputIds) ? re.inputIds : [];
     const inputSet = new Set(inputIds);
 
@@ -338,7 +346,7 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
     combineBtn.setAttribute('aria-disabled', canCommit ? 'false' : 'true');
 
     clearChildren(previewBody);
-    if (preview.output) {
+    if (isObj(preview.output)) {
       const out = preview.output;
       const line1 = makeEl(
         doc,
@@ -366,7 +374,7 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
     // Parts inventory rows
     clearBucket(reRowListeners);
     clearChildren(partsList);
-    const parts = Array.isArray(snap.parts) ? snap.parts : [];
+    const parts = filterObjs(snap.parts);
     for (const part of parts) {
       const selected = inputSet.has(part.id);
       const row = makeEl(doc, 'div', 'parity-scb-part-row');
@@ -416,7 +424,7 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
 
     // History list
     clearChildren(historyList);
-    const hist = Array.isArray(re.history) ? re.history : [];
+    const hist = filterObjs(re.history);
     if (hist.length === 0) {
       historyList.appendChild(makeEl(doc, 'li', 'parity-scb-history-empty', 'No combines completed yet.'));
     } else {
@@ -433,8 +441,8 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
   }
 
   function renderCompareTab(snap) {
-    const parts = Array.isArray(snap.parts) ? snap.parts : [];
-    const sel = snap.selectedCompareIds ?? {};
+    const parts = filterObjs(snap.parts);
+    const sel = isObj(snap.selectedCompareIds) ? snap.selectedCompareIds : {};
     const nextKey = parts.map((p) => `${p.id}:${p.name}`).join('|');
 
     if (nextKey !== renderedCompareKey) {
@@ -454,7 +462,7 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
     if (sel.a) selectA.value = sel.a;
     if (sel.b) selectB.value = sel.b;
 
-    const cmp = snap.compare ?? {};
+    const cmp = isObj(snap.compare) ? snap.compare : {};
     if (!cmp.ok) {
       compareSummary.textContent = 'Select two parts to compare.';
       clearChildren(compareTbody);
@@ -462,13 +470,13 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
       return;
     }
 
-    const sum = cmp.summary ?? { aWins: 0, bWins: 0, ties: 0 };
+    const sum = isObj(cmp.summary) ? cmp.summary : { aWins: 0, bWins: 0, ties: 0 };
     compareSummary.textContent =
       `${safeText(cmp.nameA)} vs ${safeText(cmp.nameB)} — A wins: ${sum.aWins}, B wins: ${sum.bWins}, Ties: ${sum.ties}` +
       (cmp.sameKind ? '' : ' (cross-kind)');
 
     clearChildren(compareTbody);
-    for (const diff of (Array.isArray(cmp.diffs) ? cmp.diffs : [])) {
+    for (const diff of filterObjs(cmp.diffs)) {
       const tr = makeEl(doc, 'tr');
       tr.setAttribute('data-compare-stat', safeText(diff.key));
       tr.appendChild(makeEl(doc, 'td', null, `${safeText(diff.label)}${diff.unit ? ` (${safeText(diff.unit)})` : ''}`));
@@ -491,7 +499,7 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
     }
 
     clearChildren(fitSummary);
-    if (cmp.fitA && cmp.fitB) {
+    if (isObj(cmp.fitA) && isObj(cmp.fitB)) {
       const fitLineA = makeEl(
         doc,
         'div',
@@ -510,10 +518,10 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
   }
 
   function renderBlueprintsTab(snap) {
-    const bpState = snap.blueprints ?? {};
-    const list = Array.isArray(bpState.list) ? bpState.list : [];
-    const selected = bpState.selected ?? null;
-    const validation = bpState.validation ?? {};
+    const bpState = isObj(snap.blueprints) ? snap.blueprints : {};
+    const list = filterObjs(bpState.list);
+    const selected = isObj(bpState.selected) ? bpState.selected : null;
+    const validation = isObj(bpState.validation) ? bpState.validation : {};
 
     const bpKey = `${list.map((b) => b.id).join(',')}|${bpState.selectedId ?? ''}`;
     if (bpKey !== renderedBpKey) {
@@ -549,8 +557,8 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
       `Slots: ${Array.isArray(selected.allowedSlots) ? selected.allowedSlots.length : 0}`;
 
     clearChildren(bpCertsList);
-    const metIds = new Set((Array.isArray(validation.metCerts) ? validation.metCerts : []).map((c) => c.id));
-    for (const cert of (Array.isArray(selected.requiredCerts) ? selected.requiredCerts : [])) {
+    const metIds = new Set(filterObjs(validation.metCerts).map((c) => c.id));
+    for (const cert of filterObjs(selected.requiredCerts)) {
       const met = metIds.has(cert.id);
       const li = makeEl(doc, 'li', 'parity-scb-cert-item', `${met ? '[MET]' : '[MISSING]'} ${safeText(cert.label)}`);
       li.setAttribute('data-cert-id', safeText(cert.id));
@@ -559,8 +567,8 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
     }
 
     clearChildren(bpMatsList);
-    for (const mat of (Array.isArray(selected.materials) ? selected.materials : [])) {
-      const weights = mat.statWeights
+    for (const mat of filterObjs(selected.materials)) {
+      const weights = isObj(mat.statWeights)
         ? Object.entries(mat.statWeights).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', ')
         : '';
       const li = makeEl(
@@ -574,10 +582,13 @@ export function mountSpaceChassisBlueprintsPanel(container, runtime, opts = {}) 
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
-    const bpName = safeText(snapshot.blueprints?.selected?.name, '—');
+    if (destroyed || !isObj(snapshot)) return;
+    const bpObj = isObj(snapshot.blueprints) ? snapshot.blueprints : null;
+    const bpSel = isObj(bpObj?.selected) ? bpObj.selected : null;
+    const bpName = safeText(bpSel?.name, '—');
     const partCount = Number.isFinite(snapshot.partCount) ? snapshot.partCount : 0;
-    const shipTag = safeText(snapshot.schema?.shipWireTag, 'PIHS');
+    const schemaObj = isObj(snapshot.schema) ? snapshot.schema : null;
+    const shipTag = safeText(schemaObj?.shipWireTag, 'PIHS');
     statusEl.textContent = `Parts: ${partCount} | Blueprint: ${bpName} | Wire: ${shipTag}`;
 
     renderReTab(snapshot);

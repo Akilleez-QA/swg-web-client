@@ -373,6 +373,7 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
     const slots = Array.isArray(snapshot.slots) ? snapshot.slots : [];
     for (let i = 0; i < slots.length; i += 1) {
       const slot = slots[i];
+      if (!slot || typeof slot !== 'object') continue;
       const row = makeEl(
         doc,
         'div',
@@ -397,7 +398,7 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
       }, dynamicListeners);
       row.appendChild(selectBtn);
 
-      if (slot.implant) {
+      if (slot.implant && typeof slot.implant === 'object') {
         const imp = slot.implant;
         const info = makeEl(doc, 'span', 'pci-implant-name', `${imp.name} [${imp.key}]`);
         setData(info, 'role', 'implant-name');
@@ -405,7 +406,7 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
 
         row.appendChild(makeDurabilityGauge(doc, imp.condition, imp.maxCondition, imp.destroyed));
 
-        if (imp.ability) {
+        if (imp.ability && typeof imp.ability === 'object') {
           const cdText = imp.destroyed
             ? `${imp.ability.name} (Destroyed)`
             : imp.ability.ready
@@ -435,7 +436,7 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
 
   function renderInstallCatalog(snapshot) {
     const slots = Array.isArray(snapshot.slots) ? snapshot.slots : [];
-    const sel = slots.find((s) => s.id === snapshot.selectedSlot);
+    const sel = slots.find((s) => s && typeof s === 'object' && s.id === snapshot.selectedSlot);
     selectedSlotLabel.textContent = `Selected Slot: ${sel ? sel.label : snapshot.selectedSlot}`;
 
     clearNode(catalogListEl);
@@ -446,6 +447,7 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
     }
     for (let i = 0; i < catalog.length; i += 1) {
       const item = catalog[i];
+      if (!item || typeof item !== 'object') continue;
       const card = makeEl(doc, 'div', 'pci-catalog-item');
       setData(card, 'implantKey', item.key);
       const label = makeEl(doc, 'span', 'pci-catalog-label', `${item.name} (${item.key})`);
@@ -469,8 +471,8 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
     clearNode(historyListEl);
 
     const slots = Array.isArray(snapshot.slots) ? snapshot.slots : [];
-    const sel = slots.find((s) => s.id === snapshot.selectedSlot);
-    const imp = sel?.implant ?? null;
+    const sel = slots.find((s) => s && typeof s === 'object' && s.id === snapshot.selectedSlot);
+    const imp = sel?.implant && typeof sel.implant === 'object' ? sel.implant : null;
 
     repairSummaryEl.appendChild(
       makeEl(doc, 'p', 'pci-kv', `Fee Quote: ${formatCredits(snapshot.feeQuote)}`),
@@ -509,6 +511,7 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
       const recent = hist.slice(-10).reverse();
       for (let i = 0; i < recent.length; i += 1) {
         const entry = recent[i];
+        if (!entry || typeof entry !== 'object') continue;
         historyListEl.appendChild(makeEl(doc, 'li', 'pci-history-item', entry.detail ?? entry.action));
       }
     }
@@ -516,7 +519,11 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot && typeof snapshot === 'object' ? snapshot : runtime.getSnapshot();
+    const raw = snapshot && typeof snapshot === 'object'
+      ? snapshot
+      : (typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
+    if (!raw || typeof raw !== 'object') return;
+    const snap = raw;
     lastSnapshot = snap;
     clearListeners(dynamicListeners);
 
@@ -528,7 +535,7 @@ export function mountCyberneticsImplantsPanel(container, runtime, opts = {}) {
     renderInstallCatalog(snap);
     renderRepairAndFees(snap);
 
-    if (snap.lastAction && !feedbackEl.textContent) {
+    if (snap.lastAction && typeof snap.lastAction === 'object' && !feedbackEl.textContent) {
       feedbackEl.textContent = snap.lastAction.message ?? '';
     }
     applyTabVisibility();

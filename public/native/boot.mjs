@@ -252,7 +252,7 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
       await new Promise((ok, bad) => FS.syncfs(true, e => e ? bad(e) : ok()));
     } catch (error) {
       if (typeof detachScreenshots === 'function') {
-        try { detachScreenshots(); } catch {}
+        try { detachScreenshots(); } catch (error) { console.warn('native client: screenshot detach failed:', safeErrorText(error)); }
       }
       throw error;
     }
@@ -850,8 +850,8 @@ export async function boot(doc = document) {
     frameDetach?.();
     if (activeFrameDetach === frameDetach) activeFrameDetach = undefined;
   };
-  const save = () => { try { userProfile?.flush(); } catch {} };
-  const stopHaptics = () => { try { haptics?.stopAll(); } catch {} };
+  const save = () => { try { userProfile?.flush(); } catch (error) { console.warn('native client: profile flush failed:', safeErrorText(error)); } };
+  const stopHaptics = () => { try { haptics?.stopAll(); } catch (error) { console.warn('native client: haptics stop failed:', safeErrorText(error)); } };
   const safeText = safeErrorText;
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
@@ -915,9 +915,12 @@ export async function boot(doc = document) {
   await confirmSelection();
   let screenshots = null;
   if (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace) {
-    const mod = await import(BASE + 'native-screenshots.mjs').catch(() => null);
+    const mod = await import(BASE + 'native-screenshots.mjs').catch(error => {
+      if (isCurrent()) console.warn('native client: screenshot exporter unavailable:', safeErrorText(error));
+      return null;
+    });
     assertCurrent();
-    if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter();
+    if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter({ revokeDelayMs: 60_000 });
   }
   userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots }));
   let onPagehide;
@@ -926,7 +929,7 @@ export async function boot(doc = document) {
     if (!detach) return;
     profileDetach.delete(userProfile);
     if (activeProfileDetach === detach) activeProfileDetach = undefined;
-    try { detach(); } catch {}
+    try { detach(); } catch (error) { console.warn('native client: profile detach failed:', safeErrorText(error)); }
   };
   if (!isCurrent()) {
     detachProfile();
@@ -977,8 +980,9 @@ export async function boot(doc = document) {
               `${phase === 'copy' ? 'Copying' : 'Checking'} archive ${number} of ${total} · ${Math.floor(at * 100 / size)}%`
             ),
           });
-        } catch {
+        } catch (error) {
           assertCurrent();
+          console.warn('native client: browser archive cache unavailable:', safeErrorText(error));
           notice += ' Browser archive cache unavailable. Using installed files.';
         }
       }

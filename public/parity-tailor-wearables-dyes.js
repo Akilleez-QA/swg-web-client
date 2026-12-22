@@ -37,8 +37,16 @@ function makeEl(doc, tag, className, text) {
 }
 
 function titleCaseSlot(slot) {
-  if (!slot) return '';
+  if (typeof slot !== 'string' || !slot) return '';
   return slot.charAt(0).toUpperCase() + slot.slice(1);
+}
+
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
 }
 
 function formatPct(value) {
@@ -148,22 +156,24 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
   }
 
   function renderDyeSelector(slot, channel, currentDye, palette) {
+    const dye = safeObj(currentDye);
+    const pal = safeObjList(palette);
     const wrap = makeEl(doc, 'div', 'ptwd-dye-control');
-    const label = makeEl(doc, 'span', 'ptwd-dye-label', `${channel === 'primary' ? 'Primary' : 'Secondary'}: ${currentDye.label}`);
+    const label = makeEl(doc, 'span', 'ptwd-dye-label', `${channel === 'primary' ? 'Primary' : 'Secondary'}: ${dye.label ?? ''}`);
     const swatch = makeEl(doc, 'span', 'ptwd-dye-swatch');
     setData(swatch, 'role', `swatch-${channel}`);
-    setData(swatch, 'hex', currentDye.hex);
-    if (swatch.style) swatch.style.backgroundColor = currentDye.hex;
+    setData(swatch, 'hex', dye.hex ?? '');
+    if (swatch.style) swatch.style.backgroundColor = dye.hex ?? '';
 
     const select = makeEl(doc, 'select', 'ptwd-dye-select');
     setData(select, 'role', `select-dye-${channel}`);
     setData(select, 'slot', slot);
     setData(select, 'channel', channel);
-    for (let i = 0; i < palette.length; i += 1) {
-      const entry = palette[i];
-      const opt = makeEl(doc, 'option', '', `${entry.label} (${entry.hex})`);
-      opt.value = entry.id;
-      if (entry.id === currentDye.id) opt.selected = true;
+    for (let i = 0; i < pal.length; i += 1) {
+      const entry = pal[i];
+      const opt = makeEl(doc, 'option', '', `${entry.label ?? ''} (${entry.hex ?? ''})`);
+      opt.value = entry.id ?? '';
+      if (entry.id === dye.id) opt.selected = true;
       select.appendChild(opt);
     }
 
@@ -189,12 +199,14 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
   function renderWardrobeTab(snap) {
     const list = makeEl(doc, 'div', 'ptwd-slot-list');
     setData(list, 'role', 'wardrobe-list');
-    const slotOrder = Array.isArray(snap.slotOrder) ? snap.slotOrder : [];
-    const palette = Array.isArray(snap.palette) ? snap.palette : [];
+    const slotOrder = Array.isArray(snap.slotOrder) ? snap.slotOrder.filter((s) => typeof s === 'string') : [];
+    const palette = safeObjList(snap.palette);
+    const slots = safeObj(snap.slots);
 
     for (let i = 0; i < slotOrder.length; i += 1) {
       const slot = slotOrder[i];
-      const garment = snap.slots ? snap.slots[slot] : null;
+      const rawGarment = slots[slot];
+      const garment = rawGarment && typeof rawGarment === 'object' && !Array.isArray(rawGarment) ? rawGarment : null;
       const card = makeEl(doc, 'article', 'ptwd-slot-card');
       setData(card, 'role', 'slot-card');
       setData(card, 'slot', slot);
@@ -211,16 +223,17 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
         continue;
       }
 
-      const nameEl = makeEl(doc, 'span', 'ptwd-garment-name', garment.name);
+      const nameEl = makeEl(doc, 'span', 'ptwd-garment-name', garment.name ?? '');
       setData(nameEl, 'role', 'garment-name');
       cardHead.appendChild(nameEl);
       card.appendChild(cardHead);
 
+      const tapes = Array.isArray(garment.tapes) ? garment.tapes : [];
       const meta = makeEl(
         doc,
         'div',
         'ptwd-garment-meta',
-        `Sockets: ${garment.tapes.filter(Boolean).length}/${garment.sockets} | Condition: ${garment.condition}/${garment.maxCondition} (${garment.durabilityPct}%)`,
+        `Sockets: ${tapes.filter(Boolean).length}/${garment.sockets ?? 0} | Condition: ${garment.condition ?? 0}/${garment.maxCondition ?? 0} (${garment.durabilityPct ?? 0}%)`,
       );
       card.appendChild(meta);
 
@@ -260,35 +273,30 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
   }
 
   function renderSeaTab(snap) {
-    const sea = snap.sea ?? {
-      perStatCap: 25,
-      rawStats: {},
-      effectiveStats: {},
-      cappedStats: [],
-      totalSockets: 0,
-      usedSockets: 0,
-      availableSockets: 0,
-    };
+    const sea = safeObj(snap.sea);
+    const perStatCap = Number.isFinite(sea.perStatCap) && sea.perStatCap > 0 ? sea.perStatCap : 25;
+    const rawStats = safeObj(sea.rawStats);
+    const effectiveStats = safeObj(sea.effectiveStats);
 
     const statsSection = makeEl(doc, 'section', 'ptwd-sea-stats');
     setData(statsSection, 'role', 'sea-stats-section');
-    const heading = makeEl(doc, 'h3', 'ptwd-subheading', `Aggregated SEA Stats (+${sea.perStatCap} Cap)`);
+    const heading = makeEl(doc, 'h3', 'ptwd-subheading', `Aggregated SEA Stats (+${perStatCap} Cap)`);
     statsSection.appendChild(heading);
 
-    const statKeys = Object.keys(sea.rawStats ?? {}).sort();
+    const statKeys = Object.keys(rawStats).sort();
     if (statKeys.length === 0) {
       statsSection.appendChild(makeEl(doc, 'p', 'ptwd-empty', 'No skill tapes socketed yet.'));
     } else {
       const cappedMap = new Map();
-      const cappedArr = Array.isArray(sea.cappedStats) ? sea.cappedStats : [];
+      const cappedArr = safeObjList(sea.cappedStats);
       for (let i = 0; i < cappedArr.length; i += 1) {
         cappedMap.set(cappedArr[i].stat, cappedArr[i]);
       }
 
       for (let i = 0; i < statKeys.length; i += 1) {
         const key = statKeys[i];
-        const raw = sea.rawStats[key];
-        const eff = sea.effectiveStats[key];
+        const raw = rawStats[key];
+        const eff = effectiveStats[key];
         const capped = cappedMap.get(key);
 
         const row = makeEl(doc, 'div', 'ptwd-stat-row');
@@ -299,16 +307,16 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
           'span',
           'ptwd-stat-label',
           capped
-            ? `${key}: +${eff} / +${sea.perStatCap} (raw +${raw}, CAPPED +${capped.cappedBy} over)`
-            : `${key}: +${eff} / +${sea.perStatCap}`,
+            ? `${key}: +${eff} / +${perStatCap} (raw +${raw}, CAPPED +${capped.cappedBy} over)`
+            : `${key}: +${eff} / +${perStatCap}`,
         );
         row.appendChild(label);
 
-        const pct = formatPct((eff / sea.perStatCap) * 100);
+        const pct = formatPct((eff / perStatCap) * 100);
         const bar = makeEl(doc, 'div', 'ptwd-bar');
         bar.setAttribute('role', 'progressbar');
         bar.setAttribute('aria-valuemin', '0');
-        bar.setAttribute('aria-valuemax', String(sea.perStatCap));
+        bar.setAttribute('aria-valuemax', String(perStatCap));
         bar.setAttribute('aria-valuenow', String(eff));
         const fill = makeEl(doc, 'div', 'ptwd-bar-fill');
         if (fill.style) fill.style.width = `${pct}%`;
@@ -323,19 +331,23 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
     setData(socketsSection, 'role', 'sockets-section');
     socketsSection.appendChild(makeEl(doc, 'h3', 'ptwd-subheading', 'Garment Sockets'));
 
-    const slotOrder = Array.isArray(snap.slotOrder) ? snap.slotOrder : [];
+    const slotOrder = Array.isArray(snap.slotOrder) ? snap.slotOrder.filter((s) => typeof s === 'string') : [];
+    const slots = safeObj(snap.slots);
     let anySocketedGarment = false;
     for (let i = 0; i < slotOrder.length; i += 1) {
       const slot = slotOrder[i];
-      const garment = snap.slots ? snap.slots[slot] : null;
-      if (!garment || garment.sockets <= 0) continue;
+      const rawGarment = slots[slot];
+      const garment = rawGarment && typeof rawGarment === 'object' && !Array.isArray(rawGarment) ? rawGarment : null;
+      if (!garment || !(garment.sockets > 0)) continue;
       anySocketedGarment = true;
 
       const card = makeEl(doc, 'div', 'ptwd-socket-card');
-      card.appendChild(makeEl(doc, 'h4', 'ptwd-socket-title', `${titleCaseSlot(slot)} — ${garment.name} (${garment.sockets} sockets)`));
+      card.appendChild(makeEl(doc, 'h4', 'ptwd-socket-title', `${titleCaseSlot(slot)} — ${garment.name ?? ''} (${garment.sockets} sockets)`));
 
-      for (let idx = 0; idx < garment.tapes.length; idx += 1) {
-        const tape = garment.tapes[idx];
+      const tapes = Array.isArray(garment.tapes) ? garment.tapes : [];
+      for (let idx = 0; idx < tapes.length; idx += 1) {
+        const rawTape = tapes[idx];
+        const tape = rawTape && typeof rawTape === 'object' && !Array.isArray(rawTape) ? rawTape : null;
         const row = makeEl(doc, 'div', 'ptwd-tape-row');
         setData(row, 'role', 'tape-row');
         setData(row, 'slot', slot);
@@ -344,18 +356,19 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
         if (!tape) {
           row.appendChild(makeEl(doc, 'span', 'ptwd-empty', `Socket #${idx + 1}: Open`));
         } else {
-          const modSummary = Object.keys(tape.mods)
+          const mods = safeObj(tape.mods);
+          const modSummary = Object.keys(mods)
             .sort()
-            .map((k) => `${k} +${tape.mods[k]}`)
+            .map((k) => `${k} +${mods[k]}`)
             .join(', ');
-          row.appendChild(makeEl(doc, 'span', 'ptwd-tape-label', `Socket #${idx + 1}: ${tape.name} (${modSummary})`));
+          row.appendChild(makeEl(doc, 'span', 'ptwd-tape-label', `Socket #${idx + 1}: ${tape.name ?? ''} (${modSummary})`));
 
           const removeBtn = makeEl(doc, 'button', 'ptwd-btn ptwd-btn-remove-tape', 'Remove');
           removeBtn.type = 'button';
           setData(removeBtn, 'role', 'btn-remove-tape');
           setData(removeBtn, 'slot', slot);
           setData(removeBtn, 'socketIndex', idx);
-          setData(removeBtn, 'tapeId', tape.id);
+          setData(removeBtn, 'tapeId', tape.id ?? '');
           onDynamic(removeBtn, 'click', () => {
             if (destroyed || !runtime || typeof runtime.removeSkillTape !== 'function') return;
             const res = runtime.removeSkillTape(slot, idx);
@@ -414,7 +427,7 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
 
     const list = makeEl(doc, 'div', 'ptwd-outfit-list');
     setData(list, 'role', 'outfit-list');
-    const outfits = Array.isArray(snap.outfits) ? snap.outfits : [];
+    const outfits = safeObjList(snap.outfits);
     if (outfits.length === 0) {
       list.appendChild(makeEl(doc, 'p', 'ptwd-empty', 'No saved outfits yet.'));
     } else {
@@ -422,14 +435,14 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
         const outfit = outfits[i];
         const card = makeEl(doc, 'article', 'ptwd-outfit-card');
         setData(card, 'role', 'outfit-card');
-        setData(card, 'outfitId', outfit.id);
+        setData(card, 'outfitId', outfit.id ?? '');
 
-        const title = makeEl(doc, 'h4', 'ptwd-outfit-title', outfit.name);
+        const title = makeEl(doc, 'h4', 'ptwd-outfit-title', outfit.name ?? '');
         const meta = makeEl(
           doc,
           'p',
           'ptwd-outfit-meta',
-          `ID: ${outfit.id} | Pieces: ${outfit.equippedCount} | Sockets: ${outfit.usedSockets}/${outfit.totalSockets} | Saved: ${formatMs(outfit.savedAtMs)}`,
+          `ID: ${outfit.id ?? ''} | Pieces: ${outfit.equippedCount ?? 0} | Sockets: ${outfit.usedSockets ?? 0}/${outfit.totalSockets ?? 0} | Saved: ${formatMs(outfit.savedAtMs)}`,
         );
 
         const delBtn = makeEl(doc, 'button', 'ptwd-btn ptwd-btn-delete-outfit', 'Delete');
@@ -453,14 +466,14 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
   }
 
   function render(snapshot) {
-    if (destroyed || !snapshot) return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     lastSnapshot = snapshot;
     syncTabs();
 
-    const sea = snapshot.sea ?? { usedSockets: 0, totalSockets: 0 };
-    const dur = snapshot.durability ?? { averagePct: 0 };
-    socketsBadge.textContent = `Sockets: ${sea.usedSockets}/${sea.totalSockets}`;
-    durabilityBadge.textContent = `Durability: ${dur.averagePct}%`;
+    const sea = safeObj(snapshot.sea);
+    const dur = safeObj(snapshot.durability);
+    socketsBadge.textContent = `Sockets: ${sea.usedSockets ?? 0}/${sea.totalSockets ?? 0}`;
+    durabilityBadge.textContent = `Durability: ${dur.averagePct ?? 0}%`;
 
     clearDynamicBindings();
     clearChildren(panelBody);

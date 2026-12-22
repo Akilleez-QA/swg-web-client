@@ -172,7 +172,7 @@ export function mountFactionPerkRequisitionsPanel(container, runtime, opts = {})
     rankBadge.textContent = `Rank ${snapshot.rank ?? 0}: ${snapshot.rankTitle ?? 'Freelancer'}`;
     kpiPoints.textContent = `${formatPoints(snapshot.points)} / ${formatPoints(snapshot.maxPoints)}`;
     kpiDiscount.textContent = `Discount: ${formatPercentFromBps(snapshot.discountBps)} (${snapshot.standingTierLabel ?? 'Unproven'})`;
-    const quota = snapshot.quota ?? {};
+    const quota = snapshot.quota && typeof snapshot.quota === 'object' && !Array.isArray(snapshot.quota) ? snapshot.quota : {};
     kpiPets.textContent = `Pets: ${quota.petUsed ?? 0}/${quota.petMax ?? 0}`;
     kpiBases.textContent = `Bases: ${quota.baseUsed ?? 0}/${quota.baseMax ?? 0}`;
   }
@@ -199,7 +199,7 @@ export function mountFactionPerkRequisitionsPanel(container, runtime, opts = {})
     wrap.appendChild(factionBar);
 
     const list = makeEl(doc, 'div', 'fpr-catalog-list');
-    const items = Array.isArray(snapshot.catalog) ? snapshot.catalog : [];
+    const items = (Array.isArray(snapshot.catalog) ? snapshot.catalog : []).filter((item) => item && typeof item === 'object');
     const filtered = snapshot.aligned
       ? items.filter((item) => item.faction === snapshot.faction)
       : items;
@@ -255,7 +255,7 @@ export function mountFactionPerkRequisitionsPanel(container, runtime, opts = {})
 
   function renderQuotasTab(snapshot) {
     const wrap = makeEl(doc, 'div', 'fpr-quotas-tab');
-    const quota = snapshot.quota ?? {};
+    const quota = snapshot.quota && typeof snapshot.quota === 'object' && !Array.isArray(snapshot.quota) ? snapshot.quota : {};
 
     const summary = makeEl(
       doc,
@@ -289,7 +289,7 @@ export function mountFactionPerkRequisitionsPanel(container, runtime, opts = {})
     wrap.appendChild(actions);
 
     const list = makeEl(doc, 'div', 'fpr-quota-list');
-    const entries = Array.isArray(quota.entries) ? quota.entries : [];
+    const entries = (Array.isArray(quota.entries) ? quota.entries : []).filter((e) => e && typeof e === 'object');
     if (entries.length === 0) {
       list.appendChild(makeEl(doc, 'div', 'fpr-empty', 'No active pet or base quotas.'));
     } else {
@@ -341,7 +341,9 @@ export function mountFactionPerkRequisitionsPanel(container, runtime, opts = {})
 
   function renderLedgerTab(snapshot) {
     const wrap = makeEl(doc, 'div', 'fpr-ledger-tab');
-    const totals = snapshot.ledgerTotals ?? {};
+    const totals = snapshot.ledgerTotals && typeof snapshot.ledgerTotals === 'object' && !Array.isArray(snapshot.ledgerTotals)
+      ? snapshot.ledgerTotals
+      : {};
 
     const balanceRow = makeEl(doc, 'div', 'fpr-ledger-summary');
     const badge = makeEl(doc, 'span', 'fpr-conservation-badge', totals.balanced ? 'Balanced' : 'Imbalanced');
@@ -397,7 +399,7 @@ export function mountFactionPerkRequisitionsPanel(container, runtime, opts = {})
     wrap.appendChild(controls);
 
     const list = makeEl(doc, 'div', 'fpr-ledger-list');
-    const entries = Array.isArray(snapshot.ledger) ? snapshot.ledger : [];
+    const entries = (Array.isArray(snapshot.ledger) ? snapshot.ledger : []).filter((e) => e && typeof e === 'object');
     if (entries.length === 0) {
       list.appendChild(makeEl(doc, 'div', 'fpr-empty', 'No FP ledger entries yet.'));
     } else {

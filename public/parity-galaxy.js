@@ -37,6 +37,18 @@ function makeEmpty(doc, label) {
   return makeEl(doc, 'p', 'pg-empty', label);
 }
 
+function isObj(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function filterObjs(list) {
+  return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
+function filterPresent(list) {
+  return Array.isArray(list) ? list.filter((item) => item !== null && item !== undefined) : [];
+}
+
 export function mountGalaxyPanel(container, runtime, opts = {}) {
   if (!container) {
     throw new TypeError('container element is required');
@@ -252,16 +264,18 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
     if (destroyed || !snapshot || typeof snapshot !== 'object') return;
 
     const planet = snapshot.planet || 'unknown';
-    const loop = snapshot.loopTimes
+    const loop = isObj(snapshot.loopTimes)
       ? ` | loop ${snapshot.loopTimes.currentFrameMilliseconds}ms`
       : '';
-    const chatState = snapshot.chat?.connected ? 'chat online' : 'chat idle';
+    const chat = isObj(snapshot.chat) ? snapshot.chat : null;
+    const chatState = chat?.connected ? 'chat online' : 'chat idle';
     statusEl.textContent = `${planet} | ${chatState}${loop}`;
 
     // 1. PlanetMap locations
-    const mapLocs = Array.isArray(snapshot.mapLocations) && snapshot.mapLocations.length > 0
-      ? snapshot.mapLocations
-      : (Array.isArray(snapshot.planetMapLocations) ? snapshot.planetMapLocations : []);
+    const primaryMapLocs = filterObjs(snapshot.mapLocations);
+    const mapLocs = primaryMapLocs.length > 0
+      ? primaryMapLocs
+      : filterObjs(snapshot.planetMapLocations);
     renderList(
       mapSec.body,
       mapLocs,
@@ -276,14 +290,14 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
 
     // 2. Travel points
     clearChildren(travelSec.body);
-    if (snapshot.ticketPurchaseMode) {
+    if (isObj(snapshot.ticketPurchaseMode)) {
       const m = snapshot.ticketPurchaseMode;
       const modeLabel = m.instantTravel ? 'Instant travel' : 'Starport ticket';
       travelSec.body.appendChild(
         makeEl(doc, 'p', 'pg-banner', `${modeLabel}: ${m.planetName} / ${m.travelPointName}`),
       );
     }
-    const tps = Array.isArray(snapshot.travelPoints) ? snapshot.travelPoints : [];
+    const tps = filterObjs(snapshot.travelPoints);
     const tpContainer = makeEl(doc, 'div', 'pg-travel-points');
     renderList(
       tpContainer,
@@ -295,10 +309,12 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
 
     // 3. Missions & Quests
     clearChildren(missionSec.body);
-    const missionBrowser = Array.isArray(snapshot.missions?.browser) ? snapshot.missions.browser : [];
-    const missionIds = Array.isArray(snapshot.missions?.rawIds) ? snapshot.missions.rawIds : [];
-    const activeQuests = Array.isArray(snapshot.quests?.active) ? snapshot.quests.active : [];
-    const completedQuests = Array.isArray(snapshot.quests?.completed) ? snapshot.quests.completed : [];
+    const missionsObj = isObj(snapshot.missions) ? snapshot.missions : null;
+    const questsObj = isObj(snapshot.quests) ? snapshot.quests : null;
+    const missionBrowser = filterObjs(missionsObj?.browser);
+    const missionIds = filterPresent(missionsObj?.rawIds);
+    const activeQuests = filterObjs(questsObj?.active);
+    const completedQuests = filterPresent(questsObj?.completed);
     missionSec.body.appendChild(
       makeEl(doc, 'p', 'pg-sub', `Missions: ${missionBrowser.length || missionIds.length} | Active quests: ${activeQuests.length} | Completed: ${completedQuests.length}`),
     );
@@ -314,8 +330,9 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
         questBox,
         activeQuests,
         (q) => {
-          const done = Array.isArray(q.tasks) ? q.tasks.filter((t) => t.completed).length : 0;
-          const total = Array.isArray(q.tasks) ? q.tasks.length : 0;
+          const tasks = filterObjs(q.tasks);
+          const done = tasks.filter((t) => t.completed).length;
+          const total = tasks.length;
           return `${q.title} [${done}/${total}]`;
         },
         'No active quests.',
@@ -325,8 +342,9 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
 
     // 4. Group & Guild
     clearChildren(groupSec.body);
-    const groupMembers = Array.isArray(snapshot.group?.members) ? snapshot.group.members : [];
-    const lootRule = snapshot.group?.lootRule || 'freeForAll';
+    const groupObj = isObj(snapshot.group) ? snapshot.group : null;
+    const groupMembers = filterObjs(groupObj?.members);
+    const lootRule = groupObj?.lootRule || 'freeForAll';
     groupSec.body.appendChild(
       makeEl(doc, 'p', 'pg-sub', `Group: ${groupMembers.length} (${lootRule})`),
     );
@@ -338,8 +356,8 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
       'Not in a group.',
     );
     groupSec.body.appendChild(groupListBox);
-    const guilds = Array.isArray(snapshot.guilds) ? snapshot.guilds : [];
-    const guildRoster = Array.isArray(snapshot.guildRoster) ? snapshot.guildRoster : [];
+    const guilds = filterObjs(snapshot.guilds);
+    const guildRoster = filterObjs(snapshot.guildRoster);
     const guildListBox = makeEl(doc, 'div', 'pg-guild-list');
     const guildLines = guilds.length > 0
       ? guilds.map((g) => `${g.guildName || 'Unaffiliated'} — ${g.memberTitle || g.targetId}`)
@@ -348,7 +366,7 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
     groupSec.body.appendChild(guildListBox);
 
     // 5. Chat rooms & messages (keep persistent form intact)
-    const rooms = Array.isArray(snapshot.chat?.rooms) ? snapshot.chat.rooms : [];
+    const rooms = filterObjs(chat?.rooms);
     renderList(
       chatRoomsBox,
       rooms,
@@ -359,7 +377,7 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
       roomInput.value = String(rooms[0].id);
     }
     clearChildren(chatLogBox);
-    const messages = Array.isArray(snapshot.chat?.messages) ? snapshot.chat.messages : [];
+    const messages = filterObjs(chat?.messages);
     const tail = messages.slice(-25);
     for (let i = 0; i < tail.length; i += 1) {
       const m = tail[i];
@@ -369,7 +387,8 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
     }
 
     // 6. Friends / Ignore / Who (keep persistent whoForm intact)
-    const friends = Array.isArray(snapshot.social?.friends) ? snapshot.social.friends : [];
+    const socialObj = isObj(snapshot.social) ? snapshot.social : null;
+    const friends = filterObjs(socialObj?.friends);
     clearChildren(friendsBox);
     friendsBox.appendChild(makeEl(doc, 'p', 'pg-sub', `Friends (${friends.length})`));
     const fList = makeEl(doc, 'div', 'pg-friends-list');
@@ -381,14 +400,14 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
     );
     friendsBox.appendChild(fList);
 
-    const ignored = Array.isArray(snapshot.social?.ignored) ? snapshot.social.ignored : [];
+    const ignored = filterPresent(socialObj?.ignored);
     clearChildren(ignoreBox);
     ignoreBox.appendChild(makeEl(doc, 'p', 'pg-sub', `Ignored (${ignored.length})`));
     const igList = makeEl(doc, 'div', 'pg-ignored-list');
     renderList(igList, ignored, (name) => name, 'No ignored players.');
     ignoreBox.appendChild(igList);
 
-    const who = Array.isArray(snapshot.social?.who) ? snapshot.social.who : [];
+    const who = filterPresent(socialObj?.who);
     clearChildren(whoBox);
     whoBox.appendChild(makeEl(doc, 'p', 'pg-sub', `Who (${who.length})`));
     const wList = makeEl(doc, 'div', 'pg-who-list');
@@ -397,13 +416,14 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
 
     // 7. GCW summary
     clearChildren(gcwSec.body);
-    const gcwSummary = snapshot.gcw?.summary;
+    const gcwObj = isObj(snapshot.gcw) ? snapshot.gcw : null;
+    const gcwSummary = isObj(gcwObj?.summary) ? gcwObj.summary : null;
     const summaryText = gcwSummary
       ? `${gcwSummary.planet}: Rebel ${gcwSummary.rebelPercent}% / Imperial ${gcwSummary.imperialPercent}% (${gcwSummary.controller})`
       : 'No GCW summary.';
     gcwSec.body.appendChild(makeEl(doc, 'p', 'pg-sub', summaryText));
-    const gcwRegions = Array.isArray(snapshot.gcw?.regions) ? snapshot.gcw.regions : [];
-    const gcwGroups = Array.isArray(snapshot.gcw?.groups) ? snapshot.gcw.groups : [];
+    const gcwRegions = filterObjs(gcwObj?.regions);
+    const gcwGroups = filterObjs(gcwObj?.groups);
     const gcwLines = [
       ...gcwRegions.map((r) => `${r.planet}/${r.name}: (${Math.round(r.x)}, ${Math.round(r.z)}) r=${Math.round(r.size)}`),
       ...gcwGroups.map((g) => `${g.group}/${g.key}: ${g.score}`),
@@ -414,8 +434,9 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
 
     // 8. Support tickets
     clearChildren(ticketSec.body);
-    const tickets = Array.isArray(snapshot.support?.tickets) ? snapshot.support.tickets : [];
-    const activity = snapshot.support?.activity;
+    const supportObj = isObj(snapshot.support) ? snapshot.support : null;
+    const tickets = filterObjs(supportObj?.tickets);
+    const activity = isObj(supportObj?.activity) ? supportObj.activity : null;
     const activityLabel = activity?.newActivity
       ? `New activity (${activity.ticketCount})`
       : `Tickets: ${tickets.length}`;
@@ -428,13 +449,13 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
       'No support tickets.',
     );
     ticketSec.body.appendChild(ticketListBox);
-    if (snapshot.support?.article) {
-      ticketSec.body.appendChild(makeEl(doc, 'p', 'pg-kb-article', snapshot.support.article));
+    if (supportObj?.article) {
+      ticketSec.body.appendChild(makeEl(doc, 'p', 'pg-kb-article', supportObj.article));
     }
 
     // 9. Holocron page
     clearChildren(holoSec.body);
-    const holo = snapshot.holocron || { open: false, page: null, highlightCount: 0 };
+    const holo = isObj(snapshot.holocron) ? snapshot.holocron : { open: false, page: null, highlightCount: 0 };
     const holoState = holo.open
       ? `Open: ${holo.page || 'index'}`
       : 'Closed';

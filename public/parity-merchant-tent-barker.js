@@ -202,13 +202,16 @@ export function mountMerchantTentBarkerPanel(container, runtime, opts = {}) {
     body.appendChild(configRow);
 
     // Waypoint row
+    const wp = snapshot.waypoint && typeof snapshot.waypoint === 'object' && !Array.isArray(snapshot.waypoint)
+      ? snapshot.waypoint
+      : null;
     const wpRow = makeEl(doc, 'div', 'parity-mtb-waypoint');
     const wpInfo = makeEl(
       doc,
       'span',
       'parity-mtb-wp-info',
-      snapshot.waypoint
-        ? `WP: ${snapshot.waypoint.label} (${snapshot.waypoint.planet} ${snapshot.waypoint.x}, ${snapshot.waypoint.z})`
+      wp
+        ? `WP: ${wp.label} (${wp.planet} ${wp.x}, ${wp.z})`
         : 'WP: None attached',
     );
     setData(wpInfo, 'role', 'waypoint-display');
@@ -221,24 +224,24 @@ export function mountMerchantTentBarkerPanel(container, runtime, opts = {}) {
       opt.value = p;
       wpPlanet.appendChild(opt);
     }
-    wpPlanet.value = snapshot.waypoint?.planet ?? 'tatooine';
+    wpPlanet.value = wp?.planet ?? 'tatooine';
 
     const wpX = makeEl(doc, 'input', 'parity-mtb-input');
     wpX.type = 'number';
     wpX.placeholder = 'X';
-    wpX.value = snapshot.waypoint ? String(snapshot.waypoint.x) : '0';
+    wpX.value = wp ? String(wp.x) : '0';
     setData(wpX, 'role', 'waypoint-x');
 
     const wpZ = makeEl(doc, 'input', 'parity-mtb-input');
     wpZ.type = 'number';
     wpZ.placeholder = 'Z';
-    wpZ.value = snapshot.waypoint ? String(snapshot.waypoint.z) : '0';
+    wpZ.value = wp ? String(wp.z) : '0';
     setData(wpZ, 'role', 'waypoint-z');
 
     const wpLabel = makeEl(doc, 'input', 'parity-mtb-input');
     wpLabel.type = 'text';
     wpLabel.placeholder = 'Store Waypoint Label';
-    wpLabel.value = snapshot.waypoint?.label ?? '';
+    wpLabel.value = wp?.label ?? '';
     setData(wpLabel, 'role', 'waypoint-label');
 
     const wpSetBtn = makeEl(doc, 'button', 'parity-mtb-btn', 'Attach WP');
@@ -321,7 +324,9 @@ export function mountMerchantTentBarkerPanel(container, runtime, opts = {}) {
     body.appendChild(form);
 
     // Message rotation queue
-    const messages = Array.isArray(snapshot.messages) ? snapshot.messages : [];
+    const messages = (Array.isArray(snapshot?.messages) ? snapshot.messages : []).filter(
+      (m) => m && typeof m === 'object' && !Array.isArray(m),
+    );
     if (messages.length === 0) {
       const empty = makeEl(doc, 'p', 'parity-mtb-empty', 'No barker messages queued.');
       setData(empty, 'role', 'empty-messages');
@@ -418,7 +423,9 @@ export function mountMerchantTentBarkerPanel(container, runtime, opts = {}) {
   }
 
   function renderFunnelTab(snapshot) {
-    const funnel = snapshot.funnel ?? {};
+    const funnel = snapshot?.funnel && typeof snapshot.funnel === 'object' && !Array.isArray(snapshot.funnel)
+      ? snapshot.funnel
+      : {};
     const summary = makeEl(doc, 'div', 'parity-mtb-funnel-summary');
     setData(summary, 'role', 'funnel-summary');
 
@@ -441,7 +448,9 @@ export function mountMerchantTentBarkerPanel(container, runtime, opts = {}) {
     }
     body.appendChild(summary);
 
-    const rankings = Array.isArray(snapshot.rankings) ? snapshot.rankings : [];
+    const rankings = (Array.isArray(snapshot?.rankings) ? snapshot.rankings : []).filter(
+      (r) => r && typeof r === 'object' && !Array.isArray(r),
+    );
     if (rankings.length === 0) {
       const empty = makeEl(doc, 'p', 'parity-mtb-empty', 'No ad metrics recorded yet.');
       setData(empty, 'role', 'empty-funnel');
@@ -483,7 +492,9 @@ export function mountMerchantTentBarkerPanel(container, runtime, opts = {}) {
   }
 
   function renderLogTab(snapshot) {
-    const entries = Array.isArray(snapshot.broadcastLog) ? snapshot.broadcastLog : [];
+    const entries = (Array.isArray(snapshot?.broadcastLog) ? snapshot.broadcastLog : []).filter(
+      (e) => e && typeof e === 'object' && !Array.isArray(e),
+    );
     if (entries.length === 0) {
       const empty = makeEl(doc, 'p', 'parity-mtb-empty', 'No broadcasts emitted yet.');
       setData(empty, 'role', 'empty-log');
@@ -548,9 +559,13 @@ export function mountMerchantTentBarkerPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    lastSnapshot = snapshot && typeof snapshot === 'object' ? snapshot : {};
-    const counts = lastSnapshot.counts ?? {};
-    const funnel = lastSnapshot.funnel ?? {};
+    lastSnapshot = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : {};
+    const counts = lastSnapshot.counts && typeof lastSnapshot.counts === 'object' && !Array.isArray(lastSnapshot.counts)
+      ? lastSnapshot.counts
+      : {};
+    const funnel = lastSnapshot.funnel && typeof lastSnapshot.funnel === 'object' && !Array.isArray(lastSnapshot.funnel)
+      ? lastSnapshot.funnel
+      : {};
     const isEnabled = Boolean(lastSnapshot.enabled);
     const adCount = counts.messages ?? 0;
     const bcastCount = funnel.totalBroadcasts ?? 0;

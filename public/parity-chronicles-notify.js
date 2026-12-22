@@ -50,6 +50,14 @@ function clearChildren(node) {
   }
 }
 
+function isObj(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function filterObjs(list) {
+  return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
 export function mountChroniclesNotifyPanel(container, runtime, opts = {}) {
   if (!container || typeof container.appendChild !== 'function') {
     throw new TypeError('mountChroniclesNotifyPanel requires a valid container element');
@@ -319,18 +327,17 @@ export function mountChroniclesNotifyPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isObj(snapshot)) return;
     clearRowListeners();
 
-    const notes = Array.isArray(snapshot.notifications) ? snapshot.notifications : [];
-    const highlights = Array.isArray(snapshot.highlights) ? snapshot.highlights : [];
-    const sagas = Array.isArray(snapshot.sagas) ? snapshot.sagas : [];
-    const newsItems = Array.isArray(snapshot.news) ? snapshot.news : [];
-    const creditsItems = Array.isArray(snapshot.credits) ? snapshot.credits : [];
-    const historyItems = Array.isArray(snapshot.ratingHistory) ? snapshot.ratingHistory : [];
-    const draft = snapshot.sagaDraft && typeof snapshot.sagaDraft === 'object' ? snapshot.sagaDraft : null;
-    const ratingWindow =
-      snapshot.ratingWindow && typeof snapshot.ratingWindow === 'object' ? snapshot.ratingWindow : null;
+    const notes = filterObjs(snapshot.notifications);
+    const highlights = filterObjs(snapshot.highlights);
+    const sagas = filterObjs(snapshot.sagas);
+    const newsItems = filterObjs(snapshot.news);
+    const creditsItems = filterObjs(snapshot.credits);
+    const historyItems = filterObjs(snapshot.ratingHistory);
+    const draft = isObj(snapshot.sagaDraft) ? snapshot.sagaDraft : null;
+    const ratingWindow = isObj(snapshot.ratingWindow) ? snapshot.ratingWindow : null;
 
     countBadge.textContent = `${notes.length} active`;
     clearBtn.disabled = notes.length === 0;
@@ -414,7 +421,7 @@ export function mountChroniclesNotifyPanel(container, runtime, opts = {}) {
       ratingTitle.textContent = ratingWindow.title || 'Chronicle Rating';
       ratingDesc.textContent = ratingWindow.open
         ? ratingWindow.description || 'Please rate this chronicle.'
-        : ratingWindow.lastRating !== null
+        : ratingWindow.lastRating !== null && ratingWindow.lastRating !== undefined
           ? `Last submitted rating: ${ratingWindow.lastRating}/5`
           : 'No active rating prompt.';
     }
@@ -448,7 +455,7 @@ export function mountChroniclesNotifyPanel(container, runtime, opts = {}) {
     } else {
       for (const item of creditsItems) {
         const li = makeEl(doc, 'li', 'swg-cn-credits-item');
-        const amountLabel = item.amount !== null ? ` (${item.amount})` : '';
+        const amountLabel = item.amount !== null && item.amount !== undefined ? ` (${item.amount})` : '';
         li.textContent = `${item.text}${amountLabel}`;
         creditsList.appendChild(li);
       }

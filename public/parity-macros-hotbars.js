@@ -158,9 +158,16 @@ export function mountMacrosHotbarsPanel(container, runtime, opts = {}) {
   }
 
   function createSlotButton(slotEntry, currentPane) {
-    const slot = slotEntry?.slot ?? 0;
-    const binding = slotEntry?.binding ?? null;
-    const cooldown = slotEntry?.cooldown ?? null;
+    const entry = slotEntry && typeof slotEntry === 'object' && !Array.isArray(slotEntry)
+      ? slotEntry
+      : {};
+    const slot = entry.slot ?? 0;
+    const binding = entry.binding && typeof entry.binding === 'object' && !Array.isArray(entry.binding)
+      ? entry.binding
+      : null;
+    const cooldown = entry.cooldown && typeof entry.cooldown === 'object' && !Array.isArray(entry.cooldown)
+      ? entry.cooldown
+      : null;
     const labelText = binding
       ? `${slot + 1}: ${binding.label || binding.actionId || binding.itemKey || 'Macro'}`
       : `${slot + 1}: --`;
@@ -182,11 +189,13 @@ export function mountMacrosHotbarsPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     clearDynamicHandlers();
 
     const currentPane = Number.isInteger(snapshot.currentPane) ? snapshot.currentPane : 0;
-    const macros = Array.isArray(snapshot.macros) ? snapshot.macros : [];
+    const macros = (Array.isArray(snapshot.macros) ? snapshot.macros : []).filter(
+      (m) => m && typeof m === 'object' && !Array.isArray(m),
+    );
     const slotCount = Number.isInteger(snapshot.slotCount) ? snapshot.slotCount : 24;
     summaryEl.textContent = `Pane ${currentPane + 1} | ${slotCount} slots | ${macros.length} macros`;
 
@@ -206,8 +215,13 @@ export function mountMacrosHotbarsPanel(container, runtime, opts = {}) {
     const petSlots = Array.isArray(snapshot.petSlots) ? snapshot.petSlots : [];
     const petCount = Number.isInteger(snapshot.petSlotCount) ? snapshot.petSlotCount : (petSlots.length || 9);
     for (let i = 0; i < petCount; i += 1) {
-      const entry = petSlots[i] ?? { slot: i, binding: null };
-      const binding = entry.binding ?? null;
+      const rawEntry = petSlots[i];
+      const entry = rawEntry && typeof rawEntry === 'object' && !Array.isArray(rawEntry)
+        ? rawEntry
+        : { slot: i, binding: null };
+      const binding = entry.binding && typeof entry.binding === 'object' && !Array.isArray(entry.binding)
+        ? entry.binding
+        : null;
       const label = binding ? `P${i + 1}: ${binding.label || binding.actionId || 'Pet'}` : `P${i + 1}: --`;
       const btn = makeEl(doc, 'button', 'parity-macros-pet-slot-btn', label);
       btn.type = 'button';
@@ -259,7 +273,9 @@ export function mountMacrosHotbarsPanel(container, runtime, opts = {}) {
 
     // Execution plan
     clearNode(planList);
-    const lastRun = snapshot.lastRun ?? null;
+    const lastRun = snapshot.lastRun && typeof snapshot.lastRun === 'object' && !Array.isArray(snapshot.lastRun)
+      ? snapshot.lastRun
+      : null;
     if (!lastRun) {
       planSummary.textContent = 'No macro run yet';
       planList.appendChild(makeEl(doc, 'li', 'parity-macros-empty', 'No execution plan'));
@@ -271,6 +287,7 @@ export function mountMacrosHotbarsPanel(container, runtime, opts = {}) {
         planList.appendChild(makeEl(doc, 'li', 'parity-macros-empty', '0 steps executed'));
       } else {
         for (const step of steps) {
+          if (!step || typeof step !== 'object' || Array.isArray(step)) continue;
           const desc = step.type === 'pause'
             ? `/pause ${step.seconds}s`
             : step.type === 'uiAction'

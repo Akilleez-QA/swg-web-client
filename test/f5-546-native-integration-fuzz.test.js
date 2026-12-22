@@ -117,6 +117,7 @@ function makeDom({ hash = '', modalChoice = 'installed', modalThrow = null } = {
 function installRuntimeEnv(t, { pads = [] } = {}) {
   const listeners = new Map();
   const timers = new Map();
+  const timerEntries = new Map();
   const rejections = [];
   const origAddDesc = Object.getOwnPropertyDescriptor(globalThis, 'addEventListener');
   const origRemDesc = Object.getOwnPropertyDescriptor(globalThis, 'removeEventListener');
@@ -136,13 +137,16 @@ function installRuntimeEnv(t, { pads = [] } = {}) {
   const trackedSetTimeout = (fn, ms, ...args) => {
     const id = origSetT((...a) => {
       timers.delete(id);
+      timerEntries.delete(id);
       fn(...a);
     }, ms, ...args);
     timers.set(id, ms);
+    timerEntries.set(id, { fn, ms, args });
     return id;
   };
   const trackedClearTimeout = id => {
     timers.delete(id);
+    timerEntries.delete(id);
     return origClrT(id);
   };
 
@@ -193,6 +197,16 @@ function installRuntimeEnv(t, { pads = [] } = {}) {
     listeners,
     timers,
     rejections,
+    flushTimers() {
+      const pending = [...timerEntries.entries()];
+      for (const [id, entry] of pending) {
+        origClrT(id);
+        timers.delete(id);
+        timerEntries.delete(id);
+        entry.fn(...entry.args);
+      }
+      return pending.map(([, entry]) => entry.ms);
+    },
     listenerCount: type => listeners.get(type)?.size ?? 0,
     emit(type) {
       for (const fn of [...(listeners.get(type) ?? [])]) fn();
@@ -567,8 +581,11 @@ test('combined lifecycle: Historical -> HD (draw/mem64/loose/materials) -> fetch
   hdRebootState.opts.onExit(0);
   assert.equal(hdRebootState.events.includes('userfs.flush'), true);
 
-  // Flush next-tick revokeObjectURL timers and assert clean teardown
-  await new Promise(resolve => setTimeout(resolve, 10));
+  // Verify 60s revokeObjectURL timers are scheduled, flush them, and assert clean teardown
+  assert.ok(env.timers.size >= 1);
+  assert.ok([...env.timers.values()].every(ms => ms === 60_000));
+  assert.equal(revoked.length, 0);
+  env.flushTimers();
   assert.ok(revoked.length >= 1);
   assert.equal(env.timers.size, 0);
   assert.equal(env.rejections.length, 0);
@@ -657,8 +674,11 @@ test('REGRESSION DEFECT-2: attachUserProfile and boot detach screenshot wrapper 
   reusableUserFs.onFileWritten('/swg/screenshots/single_shot.tga', new Uint8Array([1, 2, 3]));
   assert.equal(doc.downloads.length, 1, 'reboot must detach prior screenshot wrapper to avoid double capture');
 
-  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual([...env.timers.values()], [60_000]);
+  assert.equal(revoked.length, 0);
+  env.flushTimers();
   assert.equal(revoked.length, 1);
+  assert.equal(env.timers.size, 0);
   assert.equal(env.rejections.length, 0);
   globalThis.fetch.mock.restore();
 });

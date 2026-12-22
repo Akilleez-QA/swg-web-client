@@ -294,13 +294,21 @@ export function mountWeaponExperimentationCalcPanel(container, runtime, opts = {
       schematicBar.appendChild(btn);
     }
 
-    const weighted = snap?.weighted ?? {};
+    const weighted = snap?.weighted && typeof snap.weighted === 'object' && !Array.isArray(snap.weighted)
+      ? snap.weighted
+      : {};
     qualitySummaryEl.textContent = `Weighted Quality: ${weighted.qualityPct ?? 0}% | Max Exp Cap: ${weighted.maxExpCap ?? 0}% | Cap/Bar: ${weighted.maxExpPointsPerBar ?? 0}`;
 
+    const contributions = weighted.contributions && typeof weighted.contributions === 'object' && !Array.isArray(weighted.contributions)
+      ? weighted.contributions
+      : {};
     clearNode(resourceGridEl);
     for (let i = 0; i < WEAPON_RESOURCE_ATTRS.length; i += 1) {
       const attr = WEAPON_RESOURCE_ATTRS[i];
-      const contrib = weighted.contributions?.[attr] ?? { weight: 0, value: 0, weightedPct: 0 };
+      const rawContrib = contributions[attr];
+      const contrib = rawContrib && typeof rawContrib === 'object' && !Array.isArray(rawContrib)
+        ? rawContrib
+        : { weight: 0, value: 0, weightedPct: 0 };
       const row = makeEl(doc, 'div', 'pwec-res-row');
       ensureDataset(row).attr = attr;
       row.appendChild(makeEl(doc, 'span', 'pwec-res-code', `${attr} (${WEAPON_RESOURCE_ATTR_LABELS[attr]})`));
@@ -323,7 +331,9 @@ export function mountWeaponExperimentationCalcPanel(container, runtime, opts = {
 
   function renderExperimentation(snap) {
     clearDynamic('experimentation');
-    const pool = snap?.pool ?? { spent: 0, total: 0, remaining: 0, base: 10, skillBonus: 0, foodBonus: 0, tapeBonus: 0 };
+    const pool = snap?.pool && typeof snap.pool === 'object' && !Array.isArray(snap.pool)
+      ? snap.pool
+      : { spent: 0, total: 0, remaining: 0, base: 10, skillBonus: 0, foodBonus: 0, tapeBonus: 0 };
     poolBarEl.textContent = `Points: ${pool.spent} / ${pool.total} (Rem: ${pool.remaining}) | Base ${pool.base} + Skill ${pool.skillBonus} + Food ${pool.foodBonus} + Tape ${pool.tapeBonus}`;
 
     clearNode(allocListEl);
@@ -361,7 +371,9 @@ export function mountWeaponExperimentationCalcPanel(container, runtime, opts = {
       allocListEl.appendChild(row);
     }
 
-    const sim = snap?.lastSimulation;
+    const sim = snap?.lastSimulation && typeof snap.lastSimulation === 'object' && !Array.isArray(snap.lastSimulation)
+      ? snap.lastSimulation
+      : null;
     if (sim) {
       simResultEl.textContent = `Simulated: ${sim.selectedTier} (x${sim.selectedMultiplier}) | Success ${sim.successPct}% / Failure ${sim.failurePct}%`;
     } else {
@@ -369,7 +381,9 @@ export function mountWeaponExperimentationCalcPanel(container, runtime, opts = {
     }
 
     clearNode(draftListEl);
-    const drafts = snap?.drafts ?? [];
+    const drafts = (Array.isArray(snap?.drafts) ? snap.drafts : []).filter(
+      (d) => d && typeof d === 'object' && !Array.isArray(d),
+    );
     for (let i = 0; i < drafts.length; i += 1) {
       const draft = drafts[i];
       const row = makeEl(doc, 'div', 'pwec-draft-row');
@@ -391,7 +405,7 @@ export function mountWeaponExperimentationCalcPanel(container, runtime, opts = {
 
   function renderDpsOutput(snap) {
     clearNode(statsGridEl);
-    const out = snap?.output ?? {};
+    const out = snap?.output && typeof snap.output === 'object' && !Array.isArray(snap.output) ? snap.output : {};
     const rows = [
       ['schematic', 'Schematic', snap?.schematic?.label ?? 'Unknown'],
       ['minDamage', 'Min Damage', out.minDamage ?? 0],
@@ -417,7 +431,9 @@ export function mountWeaponExperimentationCalcPanel(container, runtime, opts = {
     }
 
     clearNode(outcomeBandsEl);
-    const chances = snap?.lastSimulation?.chances;
+    const chances = snap?.lastSimulation?.chances && typeof snap.lastSimulation.chances === 'object' && !Array.isArray(snap.lastSimulation.chances)
+      ? snap.lastSimulation.chances
+      : null;
     if (chances) {
       for (let i = 0; i < WEAPON_OUTCOME_TIERS.length; i += 1) {
         const tier = WEAPON_OUTCOME_TIERS[i];
@@ -427,13 +443,16 @@ export function mountWeaponExperimentationCalcPanel(container, runtime, opts = {
       }
     }
 
-    const parity = snap?.parity ?? {};
+    const parity = snap?.parity && typeof snap.parity === 'object' && !Array.isArray(snap.parity)
+      ? snap.parity
+      : {};
     parityInfoEl.textContent = `Parity: ${parity.resourceListMessage ?? 'none'} (${parity.resourceListOwner ?? 'unknown'}) indexed=${Boolean(parity.resourceListIndexed)}`;
   }
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? runtime.getSnapshot();
+    const raw = snapshot ?? runtime.getSnapshot();
+    const snap = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     badgeEl.textContent = `${snap?.weighted?.qualityPct ?? 0}%`;
     dpsBadgeEl.textContent = `${snap?.output?.dps ?? 0} DPS`;
     renderResources(snap);

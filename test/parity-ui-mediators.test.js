@@ -121,7 +121,7 @@ test('BuffDisplayModel sorts by SWG conventions, prunes expiry, and tracks blink
   const model = new BuffDisplayModel({ maxBuffs: 2, maxDebuffs: 2, clock: () => now });
 
   model.upsert({ id: 'b_low', name: 'Food\x00Buff', group: 'food', kind: 'buff', stacks: 1, priority: 1, durationMs: 30_000 });
-  model.upsert({ id: 'b_high_short', name: 'Doc Mind', group: 'doc', kind: 'buff', stacks: 1, priority: 10, durationMs: 8_000 });
+  model.upsert({ id: 'b_high_short', name: 'Doc Action', group: 'doc', kind: 'buff', stacks: 1, priority: 10, durationMs: 8_000 });
   model.upsert({ id: 'b_high_stack', name: 'Doc Health', group: 'doc', kind: 'buff', stacks: 3, priority: 10, durationMs: 60_000 });
   model.upsert({ id: 'b_hidden', name: 'Internal', group: 'sys', kind: 'buff', visible: false, durationMs: 60_000 });
   model.upsert({ id: 'd_poison', name: 'Poison', group: 'dot', kind: 'debuff', priority: 5, durationMs: 5_000 });
@@ -312,7 +312,8 @@ test('CombatTargetModel distinguishes look-at vs intended target and secondary m
   approx(snap.lookAt.pools.health.ratio, 0.5);
   assert.equal(snap.lookAt.pools.action.valid, false);
   assert.equal(snap.lookAt.pools.action.ratio, 0);
-  approx(snap.lookAt.pools.mind.ratio, 0.25);
+  assert.equal(snap.lookAt.pools.mind, undefined);
+  assert.equal(snap.lookAt.ham.length, 2);
   assert.equal(snap.intended.key, 'life_202');
   assert.equal(snap.sameTarget, false);
   assert.equal(snap.canAttackIntended, false); // invulnerable

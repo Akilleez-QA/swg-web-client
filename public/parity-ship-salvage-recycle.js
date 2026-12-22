@@ -247,7 +247,9 @@ export function mountShipSalvageRecyclePanel(container, runtime, opts = {}) {
     wrap.appendChild(form);
 
     // Queue list
-    const queue = Array.isArray(snap.queue) ? snap.queue : [];
+    const queue = (Array.isArray(snap?.queue) ? snap.queue : []).filter(
+      (p) => p && typeof p === 'object' && !Array.isArray(p),
+    );
     const list = makeEl(doc, 'ul', 'parity-ssr-queue-list');
     setData(list, 'list', 'queue');
     if (queue.length === 0) {
@@ -257,7 +259,9 @@ export function mountShipSalvageRecyclePanel(container, runtime, opts = {}) {
         const part = queue[i];
         const li = makeEl(doc, 'li', 'parity-ssr-queue-item');
         setData(li, 'partId', part.id);
-        const est = part.estimate ?? {};
+        const est = part.estimate && typeof part.estimate === 'object' && !Array.isArray(part.estimate)
+          ? part.estimate
+          : {};
         const condPct = Math.round((Number.isFinite(part.condition) ? part.condition : 0) * 100);
         const info = makeEl(
           doc,
@@ -329,7 +333,9 @@ export function mountShipSalvageRecyclePanel(container, runtime, opts = {}) {
     const wrap = makeEl(doc, 'div', 'parity-ssr-tab-panel');
     setData(wrap, 'tabPanel', 'scrap');
 
-    const byType = snap.scrapByType ?? {};
+    const byType = snap?.scrapByType && typeof snap.scrapByType === 'object' && !Array.isArray(snap.scrapByType)
+      ? snap.scrapByType
+      : {};
     const breakdown = makeEl(
       doc,
       'div',
@@ -374,7 +380,9 @@ export function mountShipSalvageRecyclePanel(container, runtime, opts = {}) {
     wrap.appendChild(form);
 
     // Credit ledger
-    const ledger = Array.isArray(snap.ledger) ? snap.ledger : [];
+    const ledger = (Array.isArray(snap?.ledger) ? snap.ledger : []).filter(
+      (e) => e && typeof e === 'object' && !Array.isArray(e),
+    );
     const list = makeEl(doc, 'ul', 'parity-ssr-ledger-list');
     setData(list, 'list', 'ledger');
     if (ledger.length === 0) {
@@ -432,7 +440,9 @@ export function mountShipSalvageRecyclePanel(container, runtime, opts = {}) {
     wrap.appendChild(form);
 
     // Policies list
-    const policies = Array.isArray(snap.policies) ? snap.policies : [];
+    const policies = (Array.isArray(snap?.policies) ? snap.policies : []).filter(
+      (p) => p && typeof p === 'object' && !Array.isArray(p),
+    );
     const list = makeEl(doc, 'ul', 'parity-ssr-policy-list');
     setData(list, 'list', 'policies');
     if (policies.length === 0) {
@@ -491,7 +501,7 @@ export function mountShipSalvageRecyclePanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const snap = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : {};
     lastSnapshot = snap;
     tagBadge.textContent = snap.shipWireTag ? String(snap.shipWireTag) : 'PIHS';
     creditsEl.textContent = `Credits: ${formatNum(snap.credits)}`;

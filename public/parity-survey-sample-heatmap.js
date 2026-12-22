@@ -110,6 +110,14 @@ function formatNum(value, decimals = 1) {
   return value.toFixed(decimals);
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 export function mountSurveySampleHeatmapPanel(container, runtime, opts = {}) {
   const doc = getDoc(container, opts);
   const planets = Array.isArray(opts.planets) && opts.planets.length > 0 ? opts.planets : DEFAULT_PLANETS;
@@ -369,19 +377,25 @@ export function mountSurveySampleHeatmapPanel(container, runtime, opts = {}) {
   }
 
   function renderHeatmap(snap) {
-    const { grid, bestSpot, cooldown } = snap;
+    const grid = safeObj(snap.grid);
+    const cells = safeObjList(grid.cells);
+    const bestSpot = safeObj(snap.bestSpot);
+    const cooldown = safeObj(snap.cooldown);
+    const pings = Array.isArray(snap.pings) ? snap.pings : [];
+    const gridSize = Number.isFinite(grid.gridSize) && grid.gridSize > 0 ? grid.gridSize : 1;
     if (gridContainer.style) {
-      gridContainer.style.gridTemplateColumns = `repeat(${grid.gridSize}, minmax(0, 1fr))`;
+      gridContainer.style.gridTemplateColumns = `repeat(${gridSize}, minmax(0, 1fr))`;
     }
     clearNode(gridContainer);
-    for (let i = 0; i < grid.cells.length; i += 1) {
-      const cell = grid.cells[i];
-      const cellEl = makeEl(doc, 'div', 'parity-ssh-cell', `${Math.round(cell.concentration)}`);
+    for (let i = 0; i < cells.length; i += 1) {
+      const cell = cells[i];
+      const conc = Number.isFinite(cell.concentration) ? Math.round(cell.concentration) : 0;
+      const cellEl = makeEl(doc, 'div', 'parity-ssh-cell', `${conc}`);
       if (cellEl.style) {
         cellEl.style.backgroundColor = concentrationToColor(cell.concentration);
       }
-      setData(cellEl, 'row', cell.row);
-      setData(cellEl, 'col', cell.col);
+      setData(cellEl, 'row', cell.row ?? 0);
+      setData(cellEl, 'col', cell.col ?? 0);
       setData(cellEl, 'concentration', formatNum(cell.concentration, 1));
       if (cell.hasExactPing) {
         setData(cellEl, 'exactPing', 'true');
@@ -390,7 +404,7 @@ export function mountSurveySampleHeatmapPanel(container, runtime, opts = {}) {
     }
 
     heatmapMeta.textContent =
-      `${snap.planet} / ${snap.resourceClass} | Range ${grid.range}m | Grid ${grid.gridSize}x${grid.gridSize} | Pings ${snap.pings.length}`;
+      `${snap.planet ?? ''} / ${snap.resourceClass ?? ''} | Range ${grid.range ?? 0}m | Grid ${grid.gridSize ?? 0}x${grid.gridSize ?? 0} | Pings ${pings.length}`;
 
     if (bestSpot.found) {
       bestSpotBadge.textContent =
@@ -399,37 +413,42 @@ export function mountSurveySampleHeatmapPanel(container, runtime, opts = {}) {
       bestSpotBadge.textContent = 'Best Spot: No pings';
     }
 
-    sampleBtn.disabled = !cooldown.ready;
-    sampleBtn.textContent = cooldown.ready
+    const ready = Boolean(cooldown.ready);
+    const remMs = Number.isFinite(cooldown.remainingMs) ? cooldown.remainingMs : 0;
+    sampleBtn.disabled = !ready;
+    sampleBtn.textContent = ready
       ? 'Take Sample'
-      : `Cooldown (${Math.ceil(cooldown.remainingMs / 1000)}s)`;
+      : `Cooldown (${Math.ceil(remMs / 1000)}s)`;
   }
 
   function renderSamples(snap) {
+    const cooldown = safeObj(snap.cooldown);
+    const remMs = Number.isFinite(cooldown.remainingMs) ? cooldown.remainingMs : 0;
+    const sampleLog = safeObjList(snap.sampleLog);
     samplesSummary.textContent =
-      `Samples: ${snap.sampleCount} | Total Units: ${snap.totalSampledUnits} | Cooldown: ${
-        snap.cooldown.ready ? 'Ready' : `${Math.ceil(snap.cooldown.remainingMs / 1000)}s`
+      `Samples: ${snap.sampleCount ?? 0} | Total Units: ${snap.totalSampledUnits ?? 0} | Cooldown: ${
+        cooldown.ready ? 'Ready' : `${Math.ceil(remMs / 1000)}s`
       }`;
     clearNode(samplesList);
-    if (snap.sampleLog.length === 0) {
+    if (sampleLog.length === 0) {
       samplesList.appendChild(makeEl(doc, 'div', 'parity-ssh-empty', 'No samples recorded yet.'));
       return;
     }
-    for (let i = 0; i < snap.sampleLog.length; i += 1) {
-      const s = snap.sampleLog[i];
+    for (let i = 0; i < sampleLog.length; i += 1) {
+      const s = sampleLog[i];
       const row = makeEl(doc, 'div', 'parity-ssh-sample-row');
-      setData(row, 'sampleId', s.id);
+      setData(row, 'sampleId', s.id ?? '');
       const label = makeEl(
         doc,
         'span',
         'parity-ssh-sample-label',
-        `${s.resourceName} (${s.planet}/${s.resourceClass}) @ (${formatNum(s.x, 1)}, ${formatNum(s.z, 1)})`,
+        `${s.resourceName ?? ''} (${s.planet ?? ''}/${s.resourceClass ?? ''}) @ (${formatNum(s.x, 1)}, ${formatNum(s.z, 1)})`,
       );
       const stats = makeEl(
         doc,
         'span',
         'parity-ssh-sample-stats',
-        `${formatNum(s.concentration, 1)}% | ${s.units} units | ${s.success ? 'OK' : 'FAIL'}`,
+        `${formatNum(s.concentration, 1)}% | ${s.units ?? 0} units | ${s.success ? 'OK' : 'FAIL'}`,
       );
       row.appendChild(label);
       row.appendChild(stats);
@@ -441,8 +460,13 @@ export function mountSurveySampleHeatmapPanel(container, runtime, opts = {}) {
   }
 
   function renderEstimator(snap) {
+    if (typeof runtime.estimateYieldPerHour !== 'function') {
+      estReadout.textContent = 'Invalid estimator inputs.';
+      return;
+    }
+    const bestSpot = safeObj(snap.bestSpot);
     const est = runtime.estimateYieldPerHour({
-      concentration: snap.bestSpot.concentration,
+      concentration: bestSpot.concentration,
       skillLevel: estState.skillLevel,
       buffBonus: estState.buffBonus,
       fatigue: estState.fatigue,
@@ -465,8 +489,8 @@ export function mountSurveySampleHeatmapPanel(container, runtime, opts = {}) {
       : (typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
     if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return null;
     clearDynamicListeners();
-    planetSelect.value = snap.planet ?? '';
-    classSelect.value = snap.resourceClass ?? '';
+    planetSelect.value = typeof snap.planet === 'string' ? snap.planet : '';
+    classSelect.value = typeof snap.resourceClass === 'string' ? snap.resourceClass : '';
     statusEl.textContent = statusText;
     syncTabVisibility();
     renderHeatmap(snap);

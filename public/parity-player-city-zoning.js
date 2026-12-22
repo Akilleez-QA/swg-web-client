@@ -378,7 +378,9 @@ export function mountPlayerCityZoningPanel(container, runtime, opts = {}) {
 
   function renderCitizens(citizens) {
     clearChildren(citizensList);
+    if (!Array.isArray(citizens)) return;
     for (const c of citizens) {
+      if (!c || typeof c !== 'object') continue;
       const li = makeEl('li', 'ppcz-list-item');
       setDataAttr(li, 'citizenId', 'data-citizen-id', c.id);
       const label = makeEl(
@@ -428,7 +430,9 @@ export function mountPlayerCityZoningPanel(container, runtime, opts = {}) {
 
   function renderCandidates(candidates) {
     clearChildren(candidateList);
+    if (!Array.isArray(candidates)) return;
     for (const cand of candidates) {
+      if (!cand || typeof cand !== 'object') continue;
       const li = makeEl('li', 'ppcz-list-item');
       setDataAttr(li, 'candidateId', 'data-candidate-id', cand.id);
       const label = makeEl(
@@ -455,7 +459,9 @@ export function mountPlayerCityZoningPanel(container, runtime, opts = {}) {
 
   function renderLedger(entries) {
     clearChildren(ledgerList);
+    if (!Array.isArray(entries)) return;
     for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') continue;
       const sign = entry.delta >= 0 ? '+' : '';
       const li = makeEl(
         'li',
@@ -470,10 +476,10 @@ export function mountPlayerCityZoningPanel(container, runtime, opts = {}) {
   function update(snapshot) {
     if (destroyed || !snapshot || typeof snapshot !== 'object') return;
     lastSnapshot = snapshot;
-    const city = snapshot.city || {};
-    const taxes = snapshot.taxes || {};
-    const election = snapshot.election || {};
-    const treasury = snapshot.treasury || {};
+    const city = snapshot.city && typeof snapshot.city === 'object' ? snapshot.city : {};
+    const taxes = snapshot.taxes && typeof snapshot.taxes === 'object' ? snapshot.taxes : {};
+    const election = snapshot.election && typeof snapshot.election === 'object' ? snapshot.election : {};
+    const treasury = snapshot.treasury && typeof snapshot.treasury === 'object' ? snapshot.treasury : {};
     const citizens = Array.isArray(snapshot.citizens) ? snapshot.citizens : [];
     const candidates = Array.isArray(election.candidates) ? election.candidates : [];
     const ledger = Array.isArray(treasury.ledger) ? treasury.ledger : [];

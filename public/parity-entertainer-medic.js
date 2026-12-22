@@ -36,6 +36,10 @@ function clearNode(node) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function formatNum(value) {
   return Number.isFinite(value) ? String(value) : '0';
 }
@@ -124,7 +128,7 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
   function renderBuffBuilder(snap) {
     clearScope('buffBuilder');
     clearNode(buffBuilderSec.body);
-    const bb = snap?.buffBuilder ?? {};
+    const bb = isRecord(snap?.buffBuilder) ? snap.buffBuilder : {};
     const status = bb.active ? 'Active' : bb.accepted ? 'Accepted' : 'Inactive';
     const budgetText = `${formatNum(bb.pointsUsed)} / ${formatNum(bb.maxPoints)} (${formatNum(bb.pointsRemaining)} left)`;
 
@@ -160,9 +164,8 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
     sessionBar.appendChild(cancelBtn);
     buffBuilderSec.body.appendChild(sessionBar);
 
-    const activeKeys = new Set(
-      (Array.isArray(bb.components) ? bb.components : []).map((c) => c.name),
-    );
+    const comps = Array.isArray(bb.components) ? bb.components.filter(isRecord) : [];
+    const activeKeys = new Set(comps.map((c) => c.name));
     const toggles = makeEl(doc, 'div', 'pem-stat-toggles');
     setData(toggles, 'role', 'buff-toggles');
     for (const preset of buffPresets) {
@@ -183,7 +186,6 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
     }
     buffBuilderSec.body.appendChild(toggles);
 
-    const comps = Array.isArray(bb.components) ? bb.components : [];
     if (comps.length === 0) {
       buffBuilderSec.body.appendChild(makeEl(doc, 'p', 'pem-empty', 'No buff components staged.'));
     } else {
@@ -200,7 +202,7 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
   function renderImageDesigner(snap) {
     clearScope('imageDesigner');
     clearNode(imageDesignerSec.body);
-    const id = snap?.imageDesigner ?? {};
+    const id = isRecord(snap?.imageDesigner) ? snap.imageDesigner : {};
     const status = id.active ? 'Active' : id.cancelled ? 'Cancelled' : 'Inactive';
 
     imageDesignerSec.body.appendChild(makeKvRow(doc, 'Session', status));
@@ -245,8 +247,8 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
     controls.appendChild(commitBtn);
     imageDesignerSec.body.appendChild(controls);
 
-    const staged = Array.isArray(id.stagedVars) ? id.stagedVars : [];
-    const committed = Array.isArray(id.committedVars) ? id.committedVars : [];
+    const staged = Array.isArray(id.stagedVars) ? id.stagedVars.filter(isRecord) : [];
+    const committed = Array.isArray(id.committedVars) ? id.committedVars.filter(isRecord) : [];
     if (staged.length > 0) {
       const stagedList = makeEl(doc, 'ul', 'pem-list pem-design-staged');
       for (const entry of staged) {
@@ -272,10 +274,10 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
 
   function renderActiveBuffs(snap) {
     clearNode(activeBuffsSec.body);
-    const display = snap?.buffs ?? {};
-    const buffs = Array.isArray(display.buffs) ? display.buffs : [];
-    const debuffs = Array.isArray(display.debuffs) ? display.debuffs : [];
-    const states = Array.isArray(display.states) ? display.states : [];
+    const display = isRecord(snap?.buffs) ? snap.buffs : {};
+    const buffs = Array.isArray(display.buffs) ? display.buffs.filter(isRecord) : [];
+    const debuffs = Array.isArray(display.debuffs) ? display.debuffs.filter(isRecord) : [];
+    const states = Array.isArray(display.states) ? display.states.filter(isRecord) : [];
 
     activeBuffsSec.body.appendChild(
       makeKvRow(doc, 'Counts', `${buffs.length} buffs / ${debuffs.length} debuffs / ${states.length} states`),
@@ -289,7 +291,7 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
     const list = makeEl(doc, 'ul', 'pem-list pem-active-buffs');
     setData(list, 'role', 'active-buff-list');
     for (const entry of entries) {
-      const rem = entry.remainingMs === null ? 'perm' : `${Math.ceil(entry.remainingMs / 1000)}s`;
+      const rem = entry.remainingMs === null || !Number.isFinite(entry.remainingMs) ? 'perm' : `${Math.ceil(entry.remainingMs / 1000)}s`;
       const suffix = entry.blinking ? ' [expiring]' : '';
       list.appendChild(
         makeEl(doc, 'li', 'pem-list-item', `${entry.name} x${formatNum(entry.stacks)} (${entry.kind}, ${rem})${suffix}`),
@@ -300,8 +302,8 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
 
   function renderMedic(snap) {
     clearNode(medicSec.body);
-    const medic = snap?.medic ?? {};
-    const pools = medic.pools ?? {};
+    const medic = isRecord(snap?.medic) ? snap.medic : {};
+    const pools = isRecord(medic.pools) ? medic.pools : {};
 
     medicSec.body.appendChild(
       makeKvRow(
@@ -314,7 +316,7 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
     const poolGrid = makeEl(doc, 'div', 'pem-medic-pools');
     setData(poolGrid, 'role', 'medic-pools');
     for (const name of ['health', 'action']) {
-      const p = pools[name] ?? { current: 0, max: 0, healed: 0 };
+      const p = isRecord(pools[name]) ? pools[name] : { current: 0, max: 0, healed: 0 };
       const label = name.charAt(0).toUpperCase() + name.slice(1);
       poolGrid.appendChild(
         makeKvRow(
@@ -326,7 +328,7 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
     }
     medicSec.body.appendChild(poolGrid);
 
-    const history = Array.isArray(medic.history) ? medic.history : [];
+    const history = Array.isArray(medic.history) ? medic.history.filter(isRecord) : [];
     if (history.length === 0) {
       medicSec.body.appendChild(makeEl(doc, 'p', 'pem-empty', 'No heals recorded.'));
       return;
@@ -346,7 +348,7 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot) return;
+    if (destroyed || !isRecord(snapshot)) return;
     renderBuffBuilder(snapshot);
     renderImageDesigner(snapshot);
     renderActiveBuffs(snapshot);

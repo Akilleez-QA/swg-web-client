@@ -39,6 +39,10 @@ function makeEl(doc, tag, className, text) {
   return node;
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function clampPct(ratio) {
   if (typeof ratio !== 'number' || !Number.isFinite(ratio)) return 0;
   return Math.round(Math.max(0, Math.min(1, ratio)) * 100);
@@ -216,7 +220,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
 
   function renderVendors(snapshot) {
     clearChildren(vendorsList);
-    const list = Array.isArray(snapshot.filteredVendors) ? snapshot.filteredVendors : [];
+    const list = Array.isArray(snapshot.filteredVendors) ? snapshot.filteredVendors.filter(isRecord) : [];
     if (list.length === 0) {
       vendorsList.appendChild(makeEl(doc, 'p', 'vmm-empty', 'No vendors registered.'));
       return;
@@ -336,6 +340,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
     categorySelect.appendChild(allOpt);
     const cats = Array.isArray(snapshot.categories) ? snapshot.categories : [];
     for (const c of cats) {
+      if (c === null || c === undefined || typeof c === 'object') continue;
       const opt = makeEl(doc, 'option', '', c);
       opt.value = c;
       categorySelect.appendChild(opt);
@@ -343,7 +348,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
     categorySelect.value = snapshot.filter?.category || 'all';
     sortSelect.value = snapshot.filter?.sortBy || 'name';
 
-    const sel = snapshot.selectedVendor;
+    const sel = isRecord(snapshot.selectedVendor) ? snapshot.selectedVendor : null;
     if (sel) {
       capSummary.textContent = `${sel.name} · Listings: ${sel.listingsCount} / ${sel.listingCap} · Low Stock: ${sel.lowStockCount}`;
     } else {
@@ -351,7 +356,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
     }
 
     clearChildren(inventoryList);
-    const items = Array.isArray(snapshot.filteredListings) ? snapshot.filteredListings : [];
+    const items = Array.isArray(snapshot.filteredListings) ? snapshot.filteredListings.filter(isRecord) : [];
     if (items.length === 0) {
       inventoryList.appendChild(makeEl(doc, 'p', 'vmm-empty', 'No matching inventory listings.'));
       return;
@@ -429,7 +434,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
 
   function renderAnalytics(snapshot) {
     clearChildren(analyticsBody);
-    const a = snapshot.analytics ?? {};
+    const a = isRecord(snapshot.analytics) ? snapshot.analytics : {};
 
     const kpiGrid = makeEl(doc, 'div', 'vmm-kpi-grid');
     const kpis = [
@@ -449,7 +454,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
 
     const catSection = makeEl(doc, 'div', 'vmm-top-categories');
     catSection.appendChild(makeEl(doc, 'h3', 'vmm-subheading', 'Top Categories'));
-    const topCats = Array.isArray(a.topCategories) ? a.topCategories : [];
+    const topCats = Array.isArray(a.topCategories) ? a.topCategories.filter(isRecord) : [];
     if (topCats.length === 0) {
       catSection.appendChild(makeEl(doc, 'p', 'vmm-empty', 'No sales recorded yet.'));
     } else {
@@ -477,7 +482,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
 
     const salesSection = makeEl(doc, 'div', 'vmm-recent-sales');
     salesSection.appendChild(makeEl(doc, 'h3', 'vmm-subheading', 'Recent Sales'));
-    const recent = Array.isArray(a.recentSales) ? a.recentSales.slice(0, 20) : [];
+    const recent = Array.isArray(a.recentSales) ? a.recentSales.filter(isRecord).slice(0, 20) : [];
     if (recent.length === 0) {
       salesSection.appendChild(makeEl(doc, 'p', 'vmm-empty', 'No recent transactions.'));
     } else {
@@ -496,7 +501,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
   }
 
   function render(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isRecord(snapshot)) return;
     lastSnapshot = snapshot;
     clearDynamicListeners();
 
@@ -504,7 +509,7 @@ export function mountVendorMarketplaceMgmtPanel(container, runtime, opts = {}) {
       activeTab = snapshot.filter.tab;
     }
 
-    const a = snapshot.analytics ?? {};
+    const a = isRecord(snapshot.analytics) ? snapshot.analytics : {};
     const warnings = (a.warningVendorCount ?? 0) + (a.criticalVendorCount ?? 0) + (a.emptyVendorCount ?? 0);
     warningBadge.textContent =
       warnings > 0

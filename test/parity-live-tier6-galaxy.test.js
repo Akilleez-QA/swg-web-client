@@ -530,3 +530,61 @@ test('public/parity-galaxy.js uses pure DOM only and mountGalaxyPanel supports m
   panel.update(runtime.getSnapshot());
   assert.equal(panel.el.collectText(), snapshotBefore);
 });
+
+test('createGalaxyRuntime normalizes wire and synthetic ChatRoomMessage payloads and preserves string senders', () => {
+  const runtime = createGalaxyRuntime({ planet: 'tatooine', playerId: '7000001' });
+
+  // Register room 71 so room path lookup resolves cleanly.
+  runtime.applyPacket(wireMessage('ChatOnCreateRoom', 4, (w) => {
+    const me = { gameCode: 'SWG', cluster: 'tatooine', name: 'alden' };
+    w.u32(0).roomData({ id: 71, path: 'SWG.tatooine.Space', owner: me, creator: me, title: 'Space' }).u32(1);
+  }));
+
+  // 1. Wire-shaped ChatRoomMessage (fromRoom, fromName object, message)
+  const wirePkt = wireMessage('ChatRoomMessage', 5, (w) => {
+    w.avatar('SWG', 'tatooine', 'Nova').u32(71).wide('Wire hello').wide('');
+  });
+  assert.equal(runtime.applyPacket(wirePkt), true);
+
+  // 2. Wire-shaped fields via applyMessage with string fromName
+  assert.equal(runtime.applyMessage({
+    type: 'ChatRoomMessage',
+    fromRoom: 71,
+    fromName: 'Vega',
+    message: 'String fromName hello',
+  }), true);
+
+  // 3. Synthetic ChatRoomMessage (roomId, sender, text)
+  assert.equal(runtime.applyMessage({
+    type: 'ChatRoomMessage',
+    roomId: 88,
+    sender: 'Mallory',
+    text: 'Synthetic hello',
+  }), true);
+
+  // 4. Invalid roomId and missing sender fall back safely
+  assert.equal(runtime.applyMessage({
+    type: 'ChatRoomMessage',
+    roomId: -5,
+    text: 12345,
+  }), true);
+
+  const msgs = runtime.getSnapshot().chat.messages;
+  assert.equal(msgs.length, 4);
+  assert.deepEqual(
+    { roomId: msgs[0].roomId, roomName: msgs[0].roomName, sender: msgs[0].sender, text: msgs[0].text },
+    { roomId: 71, roomName: 'SWG.tatooine.Space', sender: 'Nova', text: 'Wire hello' },
+  );
+  assert.deepEqual(
+    { roomId: msgs[1].roomId, roomName: msgs[1].roomName, sender: msgs[1].sender, text: msgs[1].text },
+    { roomId: 71, roomName: 'SWG.tatooine.Space', sender: 'Vega', text: 'String fromName hello' },
+  );
+  assert.deepEqual(
+    { roomId: msgs[2].roomId, roomName: msgs[2].roomName, sender: msgs[2].sender, text: msgs[2].text },
+    { roomId: 88, roomName: 'room:88', sender: 'Mallory', text: 'Synthetic hello' },
+  );
+  assert.deepEqual(
+    { roomId: msgs[3].roomId, roomName: msgs[3].roomName, sender: msgs[3].sender, text: msgs[3].text },
+    { roomId: null, roomName: 'galaxy', sender: 'System', text: '' },
+  );
+});

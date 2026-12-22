@@ -204,7 +204,7 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
     const jumps = snap?.stats?.jumpCount ?? 0;
     kinMetaEl.textContent = `Yaw: ${yawStr} rad | ${groundStr} | Jumps: ${jumps}${seatedStr}`;
 
-    const cam = snap?.cameraPose;
+    const cam = snap?.cameraPose && typeof snap.cameraPose === 'object' ? snap.cameraPose : null;
     if (cam) {
       const clamped = cam.terrainClamped ? ' | Clamped' : '';
       camMetaEl.textContent = `Camera: dist ${fmtCoord(cam.distance)}m | pitch ${fmtCoord(cam.effectivePitch)}${clamped}`;
@@ -217,7 +217,9 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
     clearNode(buildingListEl);
     clearNode(cellListEl);
 
-    const buildings = Array.isArray(snap?.buildings) ? snap.buildings : [];
+    const buildings = Array.isArray(snap?.buildings)
+      ? snap.buildings.filter((b) => b && typeof b === 'object')
+      : [];
     if (buildings.length === 0) {
       buildingListEl.appendChild(makeEl(doc, 'div', 'parity-interior-empty', 'No buildings registered'));
       return;
@@ -232,11 +234,12 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
     for (let i = 0; i < buildings.length; i += 1) {
       const b = buildings[i];
       const lockMark = b.doorLocked ? ' [LOCKED]' : '';
+      const cellCount = Array.isArray(b.cells) ? b.cells.length : 0;
       const btn = makeEl(
         doc,
         'button',
         `parity-interior-building-btn${b.id === selectedBuildingId ? ' is-selected' : ''}`,
-        `${b.name} (${b.cells.length})${lockMark}`,
+        `${b.name} (${cellCount})${lockMark}`,
       );
       if (typeof btn.setAttribute === 'function') {
         btn.setAttribute('type', 'button');
@@ -266,6 +269,7 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < cells.length; i += 1) {
       const cell = cells[i];
+      if (!cell || typeof cell !== 'object') continue;
       const isCurrent = snap?.cellId === cell.id;
       const row = makeEl(doc, 'div', `parity-interior-cell-row${isCurrent ? ' is-current' : ''}`);
       setData(row, 'cellId', cell.id);
@@ -316,7 +320,7 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
   function renderPortals(snap) {
     clearNode(portalListEl);
     const buildings = Array.isArray(snap?.buildings) ? snap.buildings : [];
-    const activeBuilding = buildings.find((b) => b.id === selectedBuildingId) ?? null;
+    const activeBuilding = buildings.find((b) => b && typeof b === 'object' && b.id === selectedBuildingId) ?? null;
     const portals = activeBuilding && Array.isArray(activeBuilding.portals) ? activeBuilding.portals : [];
 
     if (portals.length === 0) {
@@ -324,6 +328,7 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
     } else {
       for (let i = 0; i < portals.length; i += 1) {
         const p = portals[i];
+        if (!p || typeof p !== 'object') continue;
         const arrow = p.bidirectional ? '↔' : '→';
         const state = p.locked ? 'LOCKED' : 'OPEN';
         const line = makeEl(
@@ -343,7 +348,7 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
       ? `Ignore Intersect: ${ignores.join(', ')}`
       : 'Ignore Intersect: none';
 
-    const st = snap?.stats ?? {};
+    const st = snap?.stats && typeof snap.stats === 'object' ? snap.stats : {};
     statsEl.textContent = `Pkts: ${st.packetsApplied ?? 0} | Msgs: ${st.messagesApplied ?? 0} | Portals: ${st.portalTraversals ?? 0} (blk ${st.portalBlocked ?? 0}) | Stale: ${st.staleTransformsRejected ?? 0} | Ack: ${st.teleportAckCount ?? 0}`;
   }
 
@@ -357,6 +362,7 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
     }
     for (let i = 0; i < tail.length; i += 1) {
       const h = tail[i];
+      if (!h || typeof h !== 'object') continue;
       historyListEl.appendChild(
         makeEl(doc, 'li', 'parity-interior-history-item', `#${h.seq} ${h.kind}: ${h.detail}`),
       );
@@ -365,7 +371,9 @@ export function mountInteriorCellsPortalPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    const raw = snapshot ?? (runtime && typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    if (!raw || typeof raw !== 'object') return;
+    const snap = raw;
     lastSnapshot = snap;
     clearDynamicListeners();
     renderLocation(snap);

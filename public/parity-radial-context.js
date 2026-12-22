@@ -254,8 +254,8 @@ export function mountRadialContextPanel(container, runtime, opts = {}) {
       if (typeof event.preventDefault === 'function') event.preventDefault();
       const targetBtn = itemButtons[currentIdx];
       const menuId = Number(targetBtn?.dataset?.menuId);
-      const visible = currentSnapshot?.visibleItems ?? [];
-      const item = visible.find((entry) => entry.menuId === menuId);
+      const visible = Array.isArray(currentSnapshot?.visibleItems) ? currentSnapshot.visibleItems : [];
+      const item = visible.find((entry) => entry && typeof entry === 'object' && !Array.isArray(entry) && entry.menuId === menuId);
       if (item) invokeItem(item);
     }
   }
@@ -266,7 +266,7 @@ export function mountRadialContextPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    currentSnapshot = snapshot && typeof snapshot === 'object' ? snapshot : null;
+    currentSnapshot = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : null;
     clearDynamicListeners();
     clearNode(menuList);
     itemButtons = [];
@@ -294,8 +294,11 @@ export function mountRadialContextPanel(container, runtime, opts = {}) {
       root.setAttribute('data-anchor-clamped', anchor.clamped ? 'true' : 'false');
     }
 
-    const serverCount = currentSnapshot.itemsBySource?.server ?? 0;
-    const clientCount = currentSnapshot.itemsBySource?.client ?? 0;
+    const bySource = currentSnapshot.itemsBySource && typeof currentSnapshot.itemsBySource === 'object'
+      ? currentSnapshot.itemsBySource
+      : {};
+    const serverCount = bySource.server ?? 0;
+    const clientCount = bySource.client ?? 0;
     const targetLabel = currentSnapshot.objectId ? `#${currentSnapshot.objectId}` : 'None';
     metaBadge.textContent = isOpen
       ? `${targetLabel} (S:${serverCount} C:${clientCount})`
@@ -313,9 +316,9 @@ export function mountRadialContextPanel(container, runtime, opts = {}) {
       ? stack.map((entry) => String(entry?.label ?? 'Root')).join(' > ')
       : 'Root';
 
-    const visibleItems = Array.isArray(currentSnapshot.visibleItems)
-      ? currentSnapshot.visibleItems
-      : [];
+    const visibleItems = (Array.isArray(currentSnapshot.visibleItems) ? currentSnapshot.visibleItems : []).filter(
+      (item) => item && typeof item === 'object' && !Array.isArray(item),
+    );
 
     if (visibleItems.length === 0) {
       const emptyLi = makeEl(doc, 'li', {

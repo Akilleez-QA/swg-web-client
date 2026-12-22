@@ -33,6 +33,10 @@ function setAttr(node, name, value) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function formatCompactValue(value) {
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
@@ -43,7 +47,7 @@ function formatCompactValue(value) {
     if (typeof value.table === 'string' && typeof value.key === 'string') {
       return `${value.table}:${value.key}`;
     }
-    if (typeof value.x === 'number' && typeof value.y === 'number' && typeof value.z === 'number') {
+    if (Number.isFinite(value.x) && Number.isFinite(value.y) && Number.isFinite(value.z)) {
       return `(${value.x.toFixed(1)}, ${value.y.toFixed(1)}, ${value.z.toFixed(1)})`;
     }
     if (Array.isArray(value.values)) {
@@ -230,12 +234,13 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
   }
 
   function renderScenarioSelect(scenarios) {
-    const names = scenarios.map((s) => s.name);
+    const safeScenarios = Array.isArray(scenarios) ? scenarios.filter(isRecord) : [];
+    const names = safeScenarios.map((s) => s.name);
     if (!selectedScenario || !names.includes(selectedScenario)) {
       selectedScenario = names[0] || '';
     }
     clearChildren(scenarioSelect);
-    for (const sc of scenarios) {
+    for (const sc of safeScenarios) {
       const opt = makeEl(doc, 'option', '', `${sc.name} (${sc.packetCount})`);
       opt.value = sc.name;
       if (sc.name === selectedScenario) opt.selected = true;
@@ -247,7 +252,7 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
   function renderScenariosTab(snapshot) {
     const panel = tabPanels.get('scenarios');
     clearChildren(panel);
-    const scenarios = Array.isArray(snapshot?.scenarios) ? snapshot.scenarios : [];
+    const scenarios = Array.isArray(snapshot?.scenarios) ? snapshot.scenarios.filter(isRecord) : [];
     const list = makeEl(doc, 'ul', 'pph-scenario-list');
 
     for (const sc of scenarios) {
@@ -286,7 +291,7 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
     }
     panel.appendChild(list);
 
-    if (snapshot?.lastRoundTrip) {
+    if (isRecord(snapshot?.lastRoundTrip)) {
       const rt = snapshot.lastRoundTrip;
       const rtBox = makeEl(doc, 'div', 'pph-roundtrip-box');
       rtBox.textContent = `Last round-trip (${rt.name}): ${rt.decoded}/${rt.total} decoded, ${rt.failed} failed`;
@@ -297,7 +302,7 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
   function renderTraceTab(snapshot) {
     const panel = tabPanels.get('trace');
     clearChildren(panel);
-    const history = Array.isArray(snapshot?.history) ? snapshot.history : [];
+    const history = Array.isArray(snapshot?.history) ? snapshot.history.filter(isRecord) : [];
     if (history.length === 0) {
       panel.appendChild(makeEl(doc, 'div', 'pph-empty', 'No packets traced yet. Run or Step a scenario.'));
       return;
@@ -337,7 +342,7 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
     }
     panel.appendChild(filterRow);
 
-    const allObjects = Array.isArray(snapshot?.objects) ? snapshot.objects : [];
+    const allObjects = Array.isArray(snapshot?.objects) ? snapshot.objects.filter(isRecord) : [];
     const filtered = objectTagFilter === 'all'
       ? allObjects
       : allObjects.filter((o) => o.tagName === objectTagFilter);
@@ -366,7 +371,7 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
       card.appendChild(head);
 
       const fieldList = makeEl(doc, 'ul', 'pph-field-list');
-      const fields = obj.fields && typeof obj.fields === 'object' ? Object.entries(obj.fields) : [];
+      const fields = isRecord(obj.fields) ? Object.entries(obj.fields) : [];
       for (const [key, val] of fields.slice(0, 12)) {
         const li = makeEl(doc, 'li', 'pph-field-row', `${key}: ${formatCompactValue(val)}`);
         fieldList.appendChild(li);
@@ -381,9 +386,9 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
     const panel = tabPanels.get('archive');
     clearChildren(panel);
 
-    const archiveHist = Array.isArray(snapshot?.archiveHistory) ? snapshot.archiveHistory : [];
-    const iffHist = Array.isArray(snapshot?.iffHistory) ? snapshot.iffHistory : [];
-    const stfHist = Array.isArray(snapshot?.stfHistory) ? snapshot.stfHistory : [];
+    const archiveHist = Array.isArray(snapshot?.archiveHistory) ? snapshot.archiveHistory.filter(isRecord) : [];
+    const iffHist = Array.isArray(snapshot?.iffHistory) ? snapshot.iffHistory.filter(isRecord) : [];
+    const stfHist = Array.isArray(snapshot?.stfHistory) ? snapshot.stfHistory.filter(isRecord) : [];
 
     const archSection = makeEl(doc, 'section', 'pph-sub-section');
     archSection.appendChild(makeEl(doc, 'h3', 'pph-sub-title', `Archive Round-Trips (${archiveHist.length})`));
@@ -411,8 +416,9 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
     } else {
       const list = makeEl(doc, 'ul', 'pph-iff-list');
       for (const rec of iffHist) {
-        const chunks = rec.validation?.chunkCount ?? 0;
-        const form = rec.validation?.formType ?? rec.formType ?? 'n/a';
+        const validation = isRecord(rec.validation) ? rec.validation : null;
+        const chunks = validation?.chunkCount ?? 0;
+        const form = validation?.formType ?? rec.formType ?? 'n/a';
         const li = makeEl(
           doc,
           'li',
@@ -446,12 +452,12 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
   }
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !isRecord(snapshot)) return;
     lastSnapshot = snapshot;
     clearBindings(dynamicBindings);
 
     sceneBadge.textContent = snapshot.activeScene ? `Scene: ${snapshot.activeScene}` : 'Scene: none';
-    const stats = snapshot.stats || {};
+    const stats = isRecord(snapshot.stats) ? snapshot.stats : {};
     summaryPackets.textContent = `Packets: ${stats.decodedPackets ?? 0}/${stats.totalPackets ?? 0}`;
     summaryTano.textContent = `TANO: ${snapshot.tanoCount ?? 0}`;
     summarySclt.textContent = `SCLT: ${snapshot.scltCount ?? 0}`;

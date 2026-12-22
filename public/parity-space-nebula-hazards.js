@@ -395,7 +395,7 @@ export function mountSpaceNebulaHazardsPanel(container, runtime, opts = {}) {
   function renderZones(zones) {
     clearBucket(dynamicListeners);
     clearChildren(zoneListEl);
-    const list = Array.isArray(zones) ? zones : [];
+    const list = (Array.isArray(zones) ? zones : []).filter((z) => z && typeof z === 'object');
     for (const z of list) {
       const row = makeEl(doc, 'div', 'parity-space-hazards-zone-row');
       row.setAttribute('data-zone-id', String(z.id ?? ''));
@@ -432,7 +432,7 @@ export function mountSpaceNebulaHazardsPanel(container, runtime, opts = {}) {
 
   function renderLog(entries) {
     clearChildren(logListEl);
-    const list = Array.isArray(entries) ? entries : [];
+    const list = (Array.isArray(entries) ? entries : []).filter((e) => e && typeof e === 'object');
     if (list.length === 0) {
       logListEl.appendChild(makeEl(doc, 'li', 'parity-space-hazards-log-empty', 'No exposure events recorded.'));
       return;
@@ -453,12 +453,14 @@ export function mountSpaceNebulaHazardsPanel(container, runtime, opts = {}) {
     if (destroyed || !snapshot || typeof snapshot !== 'object') return;
     lastSnapshot = snapshot;
 
-    const warn = snapshot.warning ?? {};
+    const warn = snapshot.warning && typeof snapshot.warning === 'object' && !Array.isArray(snapshot.warning) ? snapshot.warning : {};
     const level = String(warn.level ?? 'clear');
     warningBadge.textContent = level.toUpperCase();
     warningBadge.setAttribute('data-warning-level', level);
 
-    const active = snapshot.activeZone;
+    const active = snapshot.activeZone && typeof snapshot.activeZone === 'object' && !Array.isArray(snapshot.activeZone)
+      ? snapshot.activeZone
+      : null;
     if (active) {
       activeZoneSummary.textContent = `Active: ${active.label ?? active.id} (${active.type ?? 'hazard'}, ${active.severity ?? 'moderate'}) in ${active.sector ?? 'space'}`;
       exitEtaEl.textContent = `Exit ETA: ${formatEta(active.safeExitEtaSec)} (${formatNum(active.distanceToExit, 1)}m remaining)`;
@@ -468,7 +470,7 @@ export function mountSpaceNebulaHazardsPanel(container, runtime, opts = {}) {
     }
     warningDetailEl.textContent = `Warning Score: ${formatNum(warn.score, 2)} (${warn.active ? 'ACTIVE' : 'CLEAR'})`;
 
-    const ship = snapshot.ship ?? {};
+    const ship = snapshot.ship && typeof snapshot.ship === 'object' && !Array.isArray(snapshot.ship) ? snapshot.ship : {};
     hullStat.textContent = `Hull: ${formatNum(ship.hull, 1)} / ${formatNum(ship.hullMax, 1)}`;
     shieldStat.textContent = `Shields: Fore ${formatNum(ship.shieldFront, 1)} / ${formatNum(ship.shieldFrontMax, 1)} | Aft ${formatNum(ship.shieldBack, 1)} / ${formatNum(ship.shieldBackMax, 1)}`;
     capStat.textContent = `Capacitor: ${formatNum(ship.capacitor, 1)} / ${formatNum(ship.capacitorMax, 1)}`;
@@ -483,7 +485,7 @@ export function mountSpaceNebulaHazardsPanel(container, runtime, opts = {}) {
       btn.setAttribute('aria-pressed', onState ? 'true' : 'false');
     }
 
-    const totals = snapshot.totals ?? {};
+    const totals = snapshot.totals && typeof snapshot.totals === 'object' && !Array.isArray(snapshot.totals) ? snapshot.totals : {};
     totalsEl.textContent = `Totals: SHD ${formatNum(totals.shieldDamage, 1)} | HULL ${formatNum(totals.hullDamage, 1)} | CAP ${formatNum(totals.capacitorDrain, 1)} | SNS ${formatNum(totals.sensorDrain, 1)}`;
 
     renderZones(snapshot.zones);

@@ -281,7 +281,7 @@ export function mountSpaceDutyMissionsPanel(container, runtime, opts = {}) {
   let renderedZoneKeys = '';
 
   function syncSelectors(snap) {
-    const catalog = Array.isArray(snap.missionCatalog) ? snap.missionCatalog : [];
+    const catalog = (Array.isArray(snap.missionCatalog) ? snap.missionCatalog : []).filter((m) => m && typeof m === 'object');
     const missionKeySig = catalog.map((m) => m.key).join('|');
     if (missionKeySig !== renderedMissionKeys) {
       renderedMissionKeys = missionKeySig;
@@ -300,7 +300,7 @@ export function mountSpaceDutyMissionsPanel(container, runtime, opts = {}) {
       ? `${selectedMission.description} (Base: ${formatNum(selectedMission.baseCredits)} cr / ${formatNum(selectedMission.baseXp)} XP)`
       : '';
 
-    const zones = Array.isArray(snap.zones) ? snap.zones : [];
+    const zones = (Array.isArray(snap.zones) ? snap.zones : []).filter((z) => typeof z === 'string');
     const zoneKeySig = zones.join('|');
     if (zoneKeySig !== renderedZoneKeys) {
       renderedZoneKeys = zoneKeySig;
@@ -317,7 +317,7 @@ export function mountSpaceDutyMissionsPanel(container, runtime, opts = {}) {
   }
 
   function renderActiveDuty(snap) {
-    const active = snap.activeDuty;
+    const active = snap.activeDuty && typeof snap.activeDuty === 'object' && !Array.isArray(snap.activeDuty) ? snap.activeDuty : null;
     const isRunning = snap.status === 'active' && Boolean(active);
 
     acceptBtn.disabled = isRunning;
@@ -341,15 +341,17 @@ export function mountSpaceDutyMissionsPanel(container, runtime, opts = {}) {
       return;
     }
 
-    const tierPct = `${Math.round(Math.max(0, Math.min(5, active.currentTier)) * 20)}%`;
-    const tierInfo = active.tierInfo;
+    const tierVal = Number.isFinite(active.currentTier) ? active.currentTier : 0;
+    const tierPct = `${Math.round(Math.max(0, Math.min(5, tierVal)) * 20)}%`;
+    const tierInfo = active.tierInfo && typeof active.tierInfo === 'object' ? active.tierInfo : null;
+    const activeStatusLabel = (typeof snap.status === 'string' && snap.status ? snap.status : 'active').toUpperCase();
     activeSummaryEl.textContent =
-      `${active.missionLabel} — ${safeZoneLabel(active.zoneId)} (${snap.status.toUpperCase()})`;
+      `${active.missionLabel} — ${safeZoneLabel(active.zoneId)} (${activeStatusLabel})`;
 
     tierGaugeValue.textContent = tierInfo
-      ? `Tier ${active.currentTier} / 5 (${tierInfo.hazardRating}, x${tierInfo.creditMultiplier})`
-      : `Tier ${active.currentTier} / 5`;
-    tierGaugeWrap.setAttribute('data-tier', String(active.currentTier));
+      ? `Tier ${tierVal} / 5 (${tierInfo.hazardRating}, x${tierInfo.creditMultiplier})`
+      : `Tier ${tierVal} / 5`;
+    tierGaugeWrap.setAttribute('data-tier', String(tierVal));
     tierGaugeWrap.setAttribute('data-gauge-pct', tierPct);
     if (tierGaugeFill.style) tierGaugeFill.style.width = tierPct;
 
@@ -367,7 +369,7 @@ export function mountSpaceDutyMissionsPanel(container, runtime, opts = {}) {
       `Elapsed: ${formatElapsed(active.elapsedMs)}`;
 
     clearChildren(waveLogList);
-    const waveHistory = Array.isArray(active.waveHistory) ? active.waveHistory : [];
+    const waveHistory = (Array.isArray(active.waveHistory) ? active.waveHistory : []).filter((w) => w && typeof w === 'object');
     for (let i = waveHistory.length - 1; i >= 0; i -= 1) {
       const w = waveHistory[i];
       const item = makeEl(
@@ -382,8 +384,8 @@ export function mountSpaceDutyMissionsPanel(container, runtime, opts = {}) {
   }
 
   function renderHistory(snap) {
-    const list = Array.isArray(snap.payoutHistory) ? snap.payoutHistory : [];
-    const totals = snap.totals ?? {};
+    const list = (Array.isArray(snap.payoutHistory) ? snap.payoutHistory : []).filter((e) => e && typeof e === 'object');
+    const totals = snap.totals && typeof snap.totals === 'object' && !Array.isArray(snap.totals) ? snap.totals : {};
     totalsSummaryEl.textContent =
       `Banked: ${formatNum(totals.bankedCredits)} cr / ${formatNum(totals.bankedXp)} XP | ` +
       `Aborts: ${formatNum(totals.abortCount)} | Failures: ${formatNum(totals.failureCount)} | ` +

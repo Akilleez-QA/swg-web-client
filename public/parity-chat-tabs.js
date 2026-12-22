@@ -100,7 +100,9 @@ export function mountChatTabsPanel(container, runtime, opts = {}) {
   function renderTabs(snapshot) {
     clearBindings(tabBindings);
     clearChildren(tabStrip);
-    const tabs = Array.isArray(snapshot?.tabs) ? snapshot.tabs : [];
+    const tabs = Array.isArray(snapshot?.tabs)
+      ? snapshot.tabs.filter((t) => t && typeof t === 'object')
+      : [];
     for (const tab of tabs) {
       const btn = makeEl(
         doc,
@@ -128,10 +130,13 @@ export function mountChatTabsPanel(container, runtime, opts = {}) {
     setData(channelIndicator, 'channel', activeChannel);
 
     clearChildren(channelList);
-    const tabs = Array.isArray(snapshot?.tabs) ? snapshot.tabs : [];
+    const tabs = Array.isArray(snapshot?.tabs)
+      ? snapshot.tabs.filter((t) => t && typeof t === 'object')
+      : [];
     const activeTab = tabs.find((t) => t.active) ?? tabs[0] ?? null;
     const channels = Array.isArray(activeTab?.channels) ? activeTab.channels : [];
     for (const ch of channels) {
+      if (typeof ch !== 'string') continue;
       const pill = makeEl(
         doc,
         'span',
@@ -145,7 +150,9 @@ export function mountChatTabsPanel(container, runtime, opts = {}) {
 
   function renderMessages(snapshot) {
     clearChildren(logEl);
-    const tabs = Array.isArray(snapshot?.tabs) ? snapshot.tabs : [];
+    const tabs = Array.isArray(snapshot?.tabs)
+      ? snapshot.tabs.filter((t) => t && typeof t === 'object')
+      : [];
     const activeTab = tabs.find((t) => t.active) ?? null;
     const messages = Array.isArray(activeTab?.messages)
       ? activeTab.messages
@@ -158,6 +165,7 @@ export function mountChatTabsPanel(container, runtime, opts = {}) {
     }
 
     for (const msg of messages) {
+      if (!msg || typeof msg !== 'object') continue;
       const item = makeEl(doc, 'li', 'pct-message');
       setData(item, 'channel', msg.channel ?? '');
       const chSpan = makeEl(doc, 'span', 'pct-msg-channel', `[${msg.channel ?? 'system'}] `);
@@ -172,9 +180,11 @@ export function mountChatTabsPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot && typeof snapshot === 'object'
+    const raw = snapshot && typeof snapshot === 'object'
       ? snapshot
       : (typeof runtime?.getSnapshot === 'function' ? runtime.getSnapshot() : {});
+    if (!raw || typeof raw !== 'object') return;
+    const snap = raw;
     renderTabs(snap);
     renderChannels(snap);
     renderMessages(snap);

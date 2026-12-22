@@ -32,8 +32,12 @@ function clearNode(node) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function formatBreakdown(obj) {
-  if (!obj || typeof obj !== 'object') return 'none';
+  if (!isRecord(obj)) return 'none';
   const keys = Object.keys(obj);
   if (keys.length === 0) return 'none';
   return keys.map((k) => `${k}: ${obj[k]}`).join(', ');
@@ -188,7 +192,7 @@ export function mountMahjongTcgPanel(container, runtime, opts = {}) {
   }
 
   function renderMahjong(snap) {
-    const mj = snap?.mahjong ?? {};
+    const mj = isRecord(snap?.mahjong) ? snap.mahjong : {};
     const remaining = mj.remainingTiles ?? 0;
     const total = mj.totalTiles ?? 0;
     const freeCount = Array.isArray(mj.freeTileIds) ? mj.freeTileIds.length : 0;
@@ -200,7 +204,7 @@ export function mountMahjongTcgPanel(container, runtime, opts = {}) {
     undoBtn.disabled = (mj.undoDepth ?? 0) === 0;
     hintBtn.disabled = legalCount === 0;
 
-    if (mj.activeHint) {
+    if (isRecord(mj.activeHint)) {
       mjStatusLine.textContent = `Hint: ${mj.activeHint.idA} + ${mj.activeHint.idB}`;
     } else if (statusMessage) {
       mjStatusLine.textContent = statusMessage;
@@ -211,8 +215,8 @@ export function mountMahjongTcgPanel(container, runtime, opts = {}) {
     clearScoped('mahjong');
     clearNode(mjBoard);
 
-    const tileList = Array.isArray(mj.tiles) ? mj.tiles : [];
-    const hintIds = mj.activeHint ? new Set([mj.activeHint.idA, mj.activeHint.idB]) : new Set();
+    const tileList = Array.isArray(mj.tiles) ? mj.tiles.filter(isRecord) : [];
+    const hintIds = isRecord(mj.activeHint) ? new Set([mj.activeHint.idA, mj.activeHint.idB]) : new Set();
 
     for (let i = 0; i < tileList.length; i += 1) {
       const tile = tileList[i];
@@ -236,8 +240,8 @@ export function mountMahjongTcgPanel(container, runtime, opts = {}) {
   }
 
   function renderTcg(snap) {
-    const tcg = snap?.tcg ?? {};
-    const v = tcg.validation ?? {
+    const tcg = isRecord(snap?.tcg) ? snap.tcg : {};
+    const v = isRecord(tcg.validation) ? tcg.validation : {
       valid: false,
       totalCards: 0,
       minDeckSize: 0,
@@ -257,14 +261,14 @@ export function mountMahjongTcgPanel(container, runtime, opts = {}) {
       `Avg cost: ${v.averageCost ?? 0} · Factions: ${formatBreakdown(v.factionBreakdown)} · Archetypes: ${formatBreakdown(v.archetypeBreakdown)}`;
 
     clearNode(tcgErrors);
-    const errList = Array.isArray(v.errors) ? v.errors : [];
+    const errList = Array.isArray(v.errors) ? v.errors.filter(isRecord) : [];
     for (let i = 0; i < errList.length; i += 1) {
       tcgErrors.appendChild(makeEl(doc, 'div', 'pmt-tcg-error-item', errList[i].message ?? errList[i].code));
     }
 
     clearScoped('tcg');
     clearNode(tcgCatalog);
-    const cards = Array.isArray(tcg.catalog) ? tcg.catalog : [];
+    const cards = Array.isArray(tcg.catalog) ? tcg.catalog.filter(isRecord) : [];
     for (let i = 0; i < cards.length; i += 1) {
       const card = cards[i];
       const row = makeEl(doc, 'div', 'pmt-card-row');
@@ -295,18 +299,18 @@ export function mountMahjongTcgPanel(container, runtime, opts = {}) {
   }
 
   function renderPacks(snap) {
-    const packs = snap?.packs ?? {};
+    const packs = isRecord(snap?.packs) ? snap.packs : {};
     const opened = packs.totalOpened ?? 0;
     const maxPacks = packs.maxPacks ?? 0;
     packSummaryEl.textContent = `Opened ${opened}/${maxPacks} booster packs`;
     packFeedbackEl.textContent = packFeedback;
 
     clearNode(packHistoryEl);
-    const history = Array.isArray(packs.history) ? packs.history : [];
+    const history = Array.isArray(packs.history) ? packs.history.filter(isRecord) : [];
     for (let i = 0; i < history.length; i += 1) {
       const entry = history[i];
       const item = makeEl(doc, 'div', 'pmt-pack-entry');
-      const cardNames = Array.isArray(entry.cards) ? entry.cards.map((c) => c.name).join(', ') : '';
+      const cardNames = Array.isArray(entry.cards) ? entry.cards.filter(isRecord).map((c) => c.name).join(', ') : '';
       item.textContent = `${entry.packId}: ${cardNames}`;
       packHistoryEl.appendChild(item);
     }
@@ -314,7 +318,9 @@ export function mountMahjongTcgPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    lastSnapshot = snapshot ?? runtime.getSnapshot();
+    const snap = snapshot ?? runtime.getSnapshot();
+    if (!isRecord(snap)) return;
+    lastSnapshot = snap;
     const mjRem = lastSnapshot?.mahjong?.remainingTiles ?? 0;
     const deckCnt = lastSnapshot?.tcg?.validation?.totalCards ?? 0;
     const packCnt = lastSnapshot?.packs?.totalOpened ?? 0;

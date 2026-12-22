@@ -285,6 +285,24 @@ test('real wire codec integration: OpenExamineWindow, AttributeListMessage, GetA
   assert.equal(w1After.rows.find((r) => r.key === 'health')?.value, '850');
   assert.equal(w1After.rows.find((r) => r.key === 'max_health')?.value, '1000');
 
+  const setMindPkt = makeObjControllerPacket(
+    CONTROLLER_WAVE6_CODES.CM_setAttribute,
+    1001n,
+    encodeSetAttribute({ attribute: 4, value: 500 }),
+  );
+  const setMindRes = runtime.applyPacket(setMindPkt);
+  assert.equal(setMindRes.applied, false);
+  assert.equal(setMindRes.reason, 'nonVitalAttribute');
+  const setConstPkt = makeObjControllerPacket(
+    CONTROLLER_WAVE6_CODES.CM_setMaxAttribute,
+    1001n,
+    encodeSetMaxAttribute({ attribute: 1, value: 200 }),
+  );
+  assert.equal(runtime.applyPacket(setConstPkt).applied, false);
+  const w1AfterNonVital = runtime.getSnapshot().windows.find((w) => w.id === '1001');
+  assert.equal(w1AfterNonVital.rows.find((r) => r.key === 'mind'), undefined);
+  assert.equal(w1AfterNonVital.rows.find((r) => r.key === 'max_constitution'), undefined);
+
   // 6. GetAuctionDetailsResponse
   const detailsBody = new PacketWriter()
     .id(2002n)

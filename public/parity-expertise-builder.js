@@ -157,7 +157,7 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
     if (wrap.dataset) wrap.dataset.panel = 'trees';
 
     const selector = makeEl(doc, 'div', 'peb-tree-selector');
-    const trees = Array.isArray(snap.trees) ? snap.trees : [];
+    const trees = (Array.isArray(snap.trees) ? snap.trees : []).filter((t) => t && typeof t === 'object');
     for (const tree of trees) {
       const active = tree.id === snap.selectedTreeId;
       const btn = makeEl(
@@ -183,7 +183,7 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
       wrap.appendChild(makeEl(doc, 'div', 'peb-cycle-warning', 'Prerequisite cycle detected: allocations blocked.'));
     }
 
-    const activeTree = snap.activeTree;
+    const activeTree = snap.activeTree && typeof snap.activeTree === 'object' ? snap.activeTree : null;
     if (!activeTree || !Array.isArray(activeTree.nodes) || activeTree.nodes.length === 0) {
       wrap.appendChild(makeEl(doc, 'p', 'peb-empty', 'No expertise nodes in this tree.'));
       return wrap;
@@ -191,6 +191,7 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
 
     const byTier = new Map();
     for (const node of activeTree.nodes) {
+      if (!node || typeof node !== 'object') continue;
       const tier = Number.isInteger(node.tier) ? node.tier : 1;
       let list = byTier.get(tier);
       if (!list) {
@@ -221,24 +222,30 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
         card.appendChild(makeEl(doc, 'div', 'peb-node-cost', `Cost: ${formatNumber(node.costPerRank)} pt/rank`));
 
         if (Array.isArray(node.prereqs) && node.prereqs.length > 0) {
-          const prereqRow = makeEl(doc, 'div', 'peb-prereqs');
-          for (const p of node.prereqs) {
-            const badge = makeEl(
-              doc,
-              'span',
-              p.met ? 'peb-prereq-badge is-met' : 'peb-prereq-badge is-unmet',
-              `${p.met ? 'OK' : 'REQ'} ${p.label} >= ${formatNumber(p.minRank)}`,
-            );
-            prereqRow.appendChild(badge);
+          const prereqs = node.prereqs.filter((p) => p && typeof p === 'object');
+          if (prereqs.length > 0) {
+            const prereqRow = makeEl(doc, 'div', 'peb-prereqs');
+            for (const p of prereqs) {
+              const badge = makeEl(
+                doc,
+                'span',
+                p.met ? 'peb-prereq-badge is-met' : 'peb-prereq-badge is-unmet',
+                `${p.met ? 'OK' : 'REQ'} ${p.label} >= ${formatNumber(p.minRank)}`,
+              );
+              prereqRow.appendChild(badge);
+            }
+            card.appendChild(prereqRow);
           }
-          card.appendChild(prereqRow);
         }
 
         if (Array.isArray(node.skillModEntries) && node.skillModEntries.length > 0) {
-          const modsText = node.skillModEntries
-            .map((m) => `${m.key} ${formatModValue(m.value)}/rank`)
-            .join(', ');
-          card.appendChild(makeEl(doc, 'div', 'peb-node-mods', modsText));
+          const modEntries = node.skillModEntries.filter((m) => m && typeof m === 'object');
+          if (modEntries.length > 0) {
+            const modsText = modEntries
+              .map((m) => `${m.key} ${formatModValue(m.value)}/rank`)
+              .join(', ');
+            card.appendChild(makeEl(doc, 'div', 'peb-node-mods', modsText));
+          }
         }
 
         const ctrl = makeEl(doc, 'div', 'peb-node-controls');
@@ -281,8 +288,8 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
     const wrap = makeEl(doc, 'div', 'peb-tab-panel peb-roadmap-panel');
     if (wrap.dataset) wrap.dataset.panel = 'roadmap';
 
-    const roadmap = snap.roadmap ?? {};
-    const tracks = Array.isArray(snap.tracks) ? snap.tracks : [];
+    const roadmap = snap.roadmap && typeof snap.roadmap === 'object' && !Array.isArray(snap.roadmap) ? snap.roadmap : {};
+    const tracks = (Array.isArray(snap.tracks) ? snap.tracks : []).filter((t) => t && typeof t === 'object');
 
     wrap.appendChild(makeEl(doc, 'h3', 'peb-section-title', 'Profession Tracks'));
     const trackRow = makeEl(doc, 'div', 'peb-track-selector');
@@ -369,7 +376,7 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
       ),
     );
     const msList = makeEl(doc, 'ul', 'peb-milestones');
-    const milestones = Array.isArray(roadmap.milestones) ? roadmap.milestones : [];
+    const milestones = (Array.isArray(roadmap.milestones) ? roadmap.milestones : []).filter((m) => m && typeof m === 'object');
     if (milestones.length === 0) {
       msList.appendChild(makeEl(doc, 'li', 'peb-empty', 'No roadmap milestones registered.'));
     } else {
@@ -396,7 +403,7 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
     if (wrap.dataset) wrap.dataset.panel = 'skillmods';
 
     wrap.appendChild(makeEl(doc, 'h3', 'peb-section-title', 'Aggregated Skill Mods'));
-    const entries = Array.isArray(snap.skillMods?.entries) ? snap.skillMods.entries : [];
+    const entries = (Array.isArray(snap.skillMods?.entries) ? snap.skillMods.entries : []).filter((e) => e && typeof e === 'object');
     if (entries.length === 0) {
       wrap.appendChild(makeEl(doc, 'p', 'peb-empty', 'Allocate expertise ranks to see skill mod bonuses.'));
     } else {
@@ -410,7 +417,7 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
       wrap.appendChild(list);
     }
 
-    const plan = snap.plan ?? {};
+    const plan = snap.plan && typeof snap.plan === 'object' && !Array.isArray(snap.plan) ? snap.plan : {};
     const committed = Array.isArray(plan.committedExpertises) ? plan.committedExpertises : [];
     wrap.appendChild(
       makeEl(
@@ -438,8 +445,8 @@ export function mountExpertiseBuilderPanel(container, runtime, opts = {}) {
     } else if (typeof runtime.getSnapshot === 'function') {
       lastSnapshot = runtime.getSnapshot();
     }
-    const snap = lastSnapshot;
-    const pts = snap.points ?? {};
+    const snap = lastSnapshot && typeof lastSnapshot === 'object' ? lastSnapshot : {};
+    const pts = snap.points && typeof snap.points === 'object' && !Array.isArray(snap.points) ? snap.points : {};
     pointsBadge.textContent = `${formatNumber(pts.spent)} / ${formatNumber(pts.enforcedCap ?? pts.max)} pts (${formatNumber(pts.remaining)} left)`;
     dirtyBadge.textContent = snap.plan?.dirty ? 'unsaved' : 'committed';
     dirtyBadge.className = snap.plan?.dirty ? 'peb-dirty-badge is-dirty' : 'peb-dirty-badge is-clean';

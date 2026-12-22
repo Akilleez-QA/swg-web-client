@@ -221,12 +221,15 @@ export function mountMountsVehiclesPanel(container, runtime, opts = {}) {
   });
 
   function update(snapshot) {
-    if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     lastSnapshot = snapshot;
     clearDynamicHandlers();
 
-    const vehicles = Array.isArray(snapshot.vehicles) ? snapshot.vehicles : [];
-    const active = snapshot.mounted ?? snapshot.selected ?? vehicles[0] ?? null;
+    const vehicles = (Array.isArray(snapshot.vehicles) ? snapshot.vehicles : []).filter(
+      (v) => v && typeof v === 'object' && !Array.isArray(v),
+    );
+    const rawActive = snapshot.mounted ?? snapshot.selected ?? vehicles[0] ?? null;
+    const active = rawActive && typeof rawActive === 'object' && !Array.isArray(rawActive) ? rawActive : null;
     const total = Number.isFinite(snapshot.totalVehicles) ? snapshot.totalVehicles : vehicles.length;
     const disabledCount = Number.isFinite(snapshot.disabledCount)
       ? snapshot.disabledCount
@@ -374,7 +377,7 @@ export function mountMountsVehiclesPanel(container, runtime, opts = {}) {
       const passengers = Array.isArray(active.passengers) ? active.passengers : [];
       const maxSeats = Number.isFinite(active.maxPassengers) ? active.maxPassengers : 0;
       for (let s = 1; s <= maxSeats; s += 1) {
-        const rider = passengers.find((p) => p.seatIndex === s);
+        const rider = passengers.find((p) => p && typeof p === 'object' && !Array.isArray(p) && p.seatIndex === s);
         const text = rider
           ? `Seat ${s}: ${rider.name} (#${rider.id})`
           : `Seat ${s}: open`;
@@ -383,7 +386,7 @@ export function mountMountsVehiclesPanel(container, runtime, opts = {}) {
     }
 
     // Error banner
-    if (snapshot.lastError && typeof snapshot.lastError.error === 'string') {
+    if (snapshot.lastError && typeof snapshot.lastError === 'object' && typeof snapshot.lastError.error === 'string') {
       errorEl.textContent = snapshot.lastError.error;
       setDataAttr(errorEl, 'code', 'data-code', String(snapshot.lastError.code ?? 'error'));
     } else {

@@ -702,11 +702,28 @@ test('full boot() happy path for edition="hd" verifies @nextgen.cfg, 4 pinned lo
     { path: '/swg/screenshots/screen_02.bmp', filename: 'screen_02.bmp', mime: 'image/bmp', bytes: makeMinimalBmp() },
     { path: '/swg/screenshots/screen_03.jpg', filename: 'screen_03.jpg', mime: 'image/jpeg', bytes: makeMinimalJpeg() },
   ];
-  for (const shot of shots) {
-    assert.equal(
-      Module.SWGUSERFS.onFileWritten(shot.path, shot.bytes, { format: shot.mime }),
-      'persisted:' + shot.path,
-    );
+  const scheduledRevokes = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const entry = { fn, ms, args, cleared: false };
+    scheduledRevokes.push(entry);
+    return { unref() {}, __entry: entry };
+  };
+  globalThis.clearTimeout = id => {
+    if (id?.__entry) id.__entry.cleared = true;
+    else return origClearTimeout(id);
+  };
+  try {
+    for (const shot of shots) {
+      assert.equal(
+        Module.SWGUSERFS.onFileWritten(shot.path, shot.bytes, { format: shot.mime }),
+        'persisted:' + shot.path,
+      );
+    }
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
   }
   assert.equal(state.originalOnFileWrittenCalls.length, 4);
   for (const call of state.originalOnFileWrittenCalls) {
@@ -779,8 +796,14 @@ test('full boot() happy path for edition="hd" verifies @nextgen.cfg, 4 pinned lo
   assert.equal(dom.status.hidden, false);
   assert.equal(dom.classes.has('error'), false);
 
-  // Allow scheduled URL.revokeObjectURL timers to flush.
-  await new Promise(resolve => setTimeout(resolve, 10));
+  // Verify 60s URL.revokeObjectURL timers are scheduled, then flush them cleanly.
+  assert.equal(env.revokedUrls.length, 0);
+  assert.equal(scheduledRevokes.length, shots.length);
+  assert.ok(scheduledRevokes.every(entry => entry.ms === 60_000));
+  for (const entry of scheduledRevokes) {
+    if (!entry.cleared) entry.fn(...entry.args);
+  }
+  scheduledRevokes.length = 0;
   assert.deepEqual(env.revokedUrls, env.blobs.map(b => b.url));
 });
 

@@ -43,14 +43,27 @@ function setData(el, key, value) {
   }
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
+function safeFixed(v, d = 1) {
+  const fallback = d > 0 ? `0.${'0'.repeat(d)}` : '0';
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : fallback;
+}
+
 function formatRunway(runway) {
-  if (!runway) return '—';
+  if (!runway || typeof runway !== 'object' || Array.isArray(runway)) return '—';
   if (runway.hourlyRate === 0) return 'No burn';
   if (runway.depleted) return 'DEPLETED (0.0h)';
-  if (runway.daysRemaining >= 2) {
-    return `${runway.daysRemaining.toFixed(1)}d (${runway.hoursRemaining.toFixed(0)}h)${runway.low ? ' LOW' : ''}`;
+  if (Number.isFinite(runway.daysRemaining) && runway.daysRemaining >= 2) {
+    return `${safeFixed(runway.daysRemaining, 1)}d (${safeFixed(runway.hoursRemaining, 0)}h)${runway.low ? ' LOW' : ''}`;
   }
-  return `${runway.hoursRemaining.toFixed(1)}h${runway.low ? ' LOW' : ''}`;
+  return `${safeFixed(runway.hoursRemaining, 1)}h${runway.low ? ' LOW' : ''}`;
 }
 
 export function mountGuildHallMaintenancePanel(container, runtime, opts = {}) {
@@ -152,7 +165,7 @@ export function mountGuildHallMaintenancePanel(container, runtime, opts = {}) {
   root.appendChild(body);
 
   function ensureSelection(snapshot) {
-    const list = Array.isArray(snapshot?.structures) ? snapshot.structures : [];
+    const list = safeObjList(snapshot?.structures);
     if (list.length === 0) {
       selectedStructId = null;
       return null;
@@ -164,7 +177,7 @@ export function mountGuildHallMaintenancePanel(container, runtime, opts = {}) {
   }
 
   function renderStructuresTab(snapshot) {
-    const list = Array.isArray(snapshot?.structures) ? snapshot.structures : [];
+    const list = safeObjList(snapshot?.structures);
     const wrap = makeEl(doc, 'section', 'pghm-view pghm-view-structures');
     setData(wrap, 'view', 'structures');
 
@@ -176,16 +189,16 @@ export function mountGuildHallMaintenancePanel(container, runtime, opts = {}) {
     for (const s of list) {
       const row = makeEl(doc, 'article', 'pghm-structure-row');
       setData(row, 'role', 'structure-row');
-      setData(row, 'structId', s.id);
-      setData(row, 'status', s.status);
+      setData(row, 'structId', s.id ?? '');
+      setData(row, 'status', s.status ?? '');
 
-      const nameEl = makeEl(doc, 'div', 'pghm-structure-name', s.name);
+      const nameEl = makeEl(doc, 'div', 'pghm-structure-name', s.name ?? '');
       setData(nameEl, 'role', 'structure-name');
       const metaEl = makeEl(
         doc,
         'div',
         'pghm-structure-meta',
-        `${s.kind} • ${s.planet} • ${s.lotsUsed}/${s.lots} lots • ${s.status.toUpperCase()} • ${s.condition.toFixed(0)}% cond • ${s.itemCount}/${s.itemCap} items`,
+        `${s.kind ?? ''} • ${s.planet ?? ''} • ${s.lotsUsed ?? 0}/${s.lots ?? 0} lots • ${String(s.status ?? '').toUpperCase()} • ${safeFixed(s.condition, 0)}% cond • ${s.itemCount ?? 0}/${s.itemCap ?? 0} items`,
       );
       setData(metaEl, 'role', 'structure-meta');
 
@@ -226,15 +239,18 @@ export function mountGuildHallMaintenancePanel(container, runtime, opts = {}) {
   }
 
   function renderMaintenanceTab(snapshot) {
-    const list = Array.isArray(snapshot?.structures) ? snapshot.structures : [];
+    const list = safeObjList(snapshot?.structures);
     const wrap = makeEl(doc, 'section', 'pghm-view pghm-view-maintenance');
     setData(wrap, 'view', 'maintenance');
 
+    const totalBalance = Number(snapshot?.totalBalance ?? 0);
+    const totalHourlyBurn = Number(snapshot?.totalHourlyBurn ?? 0);
+    const totalDailyBurn = Number(snapshot?.totalDailyBurn ?? 0);
     const summary = makeEl(
       doc,
       'div',
       'pghm-maint-summary',
-      `Total Balance: ${Number(snapshot?.totalBalance ?? 0).toFixed(0)} cr • Burn: ${Number(snapshot?.totalHourlyBurn ?? 0).toFixed(1)} cr/hr (${Number(snapshot?.totalDailyBurn ?? 0).toFixed(0)} cr/day)`,
+      `Total Balance: ${safeFixed(totalBalance, 0)} cr • Burn: ${safeFixed(totalHourlyBurn, 1)} cr/hr (${safeFixed(totalDailyBurn, 0)} cr/day)`,
     );
     setData(summary, 'role', 'maint-summary');
     wrap.appendChild(summary);
@@ -258,14 +274,14 @@ export function mountGuildHallMaintenancePanel(container, runtime, opts = {}) {
     for (const s of list) {
       const card = makeEl(doc, 'article', 'pghm-maint-card');
       setData(card, 'role', 'maint-card');
-      setData(card, 'structId', s.id);
+      setData(card, 'structId', s.id ?? '');
 
-      card.appendChild(makeEl(doc, 'div', 'pghm-maint-name', s.name));
+      card.appendChild(makeEl(doc, 'div', 'pghm-maint-name', s.name ?? ''));
       const info = makeEl(
         doc,
         'div',
         'pghm-maint-info',
-        `Balance: ${s.maintenanceBalance.toFixed(0)} cr • ${s.hourlyRate.toFixed(1)}/hr (${s.dailyRate.toFixed(0)}/day) • Runway: ${formatRunway(s.runway)} • Condition: ${s.condition.toFixed(1)}%`,
+        `Balance: ${safeFixed(s.maintenanceBalance, 0)} cr • ${safeFixed(s.hourlyRate, 1)}/hr (${safeFixed(s.dailyRate, 0)}/day) • Runway: ${formatRunway(s.runway)} • Condition: ${safeFixed(s.condition, 1)}%`,
       );
       setData(info, 'role', 'maint-info');
       card.appendChild(info);
@@ -424,14 +440,17 @@ export function mountGuildHallMaintenancePanel(container, runtime, opts = {}) {
   function render(snapshot) {
     if (destroyed) return;
     lastSnapshot = snapshot ?? (typeof runtime?.getSnapshot === 'function' ? runtime.getSnapshot() : null);
-    const snap = lastSnapshot || {};
+    const snap = safeObj(lastSnapshot);
 
-    const usedLots = Number(snap.usedLots ?? 0);
-    const maxLots = Number(snap.maxLots ?? 0);
-    const pct = Math.max(0, Math.min(100, Number(snap.lotUtilization ?? 0) * 100));
+    const rawUsedLots = Number(snap.usedLots ?? 0);
+    const rawMaxLots = Number(snap.maxLots ?? 0);
+    const usedLots = Number.isFinite(rawUsedLots) ? rawUsedLots : 0;
+    const maxLots = Number.isFinite(rawMaxLots) ? rawMaxLots : 0;
+    const rawUtil = Number(snap.lotUtilization ?? 0);
+    const pct = Number.isFinite(rawUtil) ? Math.max(0, Math.min(100, rawUtil * 100)) : 0;
     lotLabel.textContent = `${usedLots} / ${maxLots} lots${snap.overLimit ? ' (OVER LIMIT)' : ''}`;
     if (lotFill.style) {
-      lotFill.style.width = `${pct.toFixed(1)}%`;
+      lotFill.style.width = `${safeFixed(pct, 1)}%`;
     }
     if (typeof lotTrack.setAttribute === 'function') {
       lotTrack.setAttribute('aria-valuemax', String(maxLots));

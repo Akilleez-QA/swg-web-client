@@ -49,8 +49,6 @@ export function mountHudPanel(container, runtime, opts = {}) {
   const hamSection = makeEl(doc, 'div', 'parity-hud-ham');
   setData(hamSection, 'section', 'ham');
   const hamTitle = makeEl(doc, 'h3', 'parity-hud-heading', 'HAM');
-  const shockLabel = makeEl(doc, 'div', 'parity-hud-shock', 'Shock: 0');
-  setData(shockLabel, 'role', 'shock-wounds');
   const hamRows = {};
   hamSection.appendChild(hamTitle);
   for (const key of ['health', 'action', 'mind']) {
@@ -70,7 +68,6 @@ export function mountHudPanel(container, runtime, opts = {}) {
     hamSection.appendChild(row);
     hamRows[key] = { row, header, fill, woundFill, meta, labelName };
   }
-  hamSection.appendChild(shockLabel);
 
   // --- Posture section ---
   const postureSection = makeEl(doc, 'div', 'parity-hud-posture');
@@ -168,7 +165,7 @@ export function mountHudPanel(container, runtime, opts = {}) {
     const hp = view.pools?.health;
     const hpText = hp ? `HP ${hp.current}/${hp.maximum}` : 'HP 0/0';
     const conText = con?.tier ? ` [${con.tier}]` : '';
-    const distText = typeof view.distance === 'number' ? ` ${view.distance.toFixed(1)}m` : '';
+    const distText = Number.isFinite(view.distance) ? ` ${view.distance.toFixed(1)}m` : '';
     const postureText = view.posture ? ` (${view.posture})` : '';
     return `${prefix}: ${view.name}${conText}${postureText} ${hpText}${distText}`;
   }
@@ -188,13 +185,14 @@ export function mountHudPanel(container, runtime, opts = {}) {
       refs.meta.textContent = `W: ${pool.wounds} E: ${pool.encumbrance ?? 0}`;
       setData(refs.row, 'incapacitated', pool.incapacitated ? 'true' : 'false');
     }
-    shockLabel.textContent = `Shock: ${ham.shockWounds ?? 0}`;
 
     // 2. Posture bar (all 15 postures)
     const posture = snapshot.posture ?? { id: 0, name: 'upright', all: [] };
     postureLabel.textContent = `Posture: ${posture.name}`;
     clearNode(postureBar);
-    const allPostures = Array.isArray(posture.all) ? posture.all : [];
+    const allPostures = Array.isArray(posture.all)
+      ? posture.all.filter((x) => x && typeof x === 'object')
+      : [];
     for (const item of allPostures) {
       const pill = makeEl(doc, 'span', 'parity-hud-posture-pill', item.name);
       setData(pill, 'postureId', item.id);
@@ -206,7 +204,9 @@ export function mountHudPanel(container, runtime, opts = {}) {
 
     // 3. State badges (all active out of 41 States.def entries)
     const states = snapshot.states ?? { activeCount: 0, badges: [] };
-    const badges = Array.isArray(states.badges) ? states.badges : [];
+    const badges = Array.isArray(states.badges)
+      ? states.badges.filter((x) => x && typeof x === 'object')
+      : [];
     const activeCount = Number.isInteger(states.activeCount)
       ? states.activeCount
       : badges.filter((b) => b.active).length;
@@ -230,7 +230,9 @@ export function mountHudPanel(container, runtime, opts = {}) {
 
     // 5. Buff / debuff timer bar
     const buffs = snapshot.buffs ?? {};
-    const buffEntries = Array.isArray(buffs.slots) ? buffs.slots : [];
+    const buffEntries = Array.isArray(buffs.slots)
+      ? buffs.slots.filter((x) => x && typeof x === 'object')
+      : [];
     clearNode(buffsList);
     for (const entry of buffEntries) {
       const rem = formatSeconds(entry.remainingMs);
@@ -245,7 +247,9 @@ export function mountHudPanel(container, runtime, opts = {}) {
 
     // 6. Clickable toolbar slots + cooldowns
     const toolbar = snapshot.toolbar ?? { pane: 0, slots: [] };
-    const slotList = Array.isArray(toolbar.slots) ? toolbar.slots : [];
+    const slotList = Array.isArray(toolbar.slots)
+      ? toolbar.slots.filter((x) => x && typeof x === 'object')
+      : [];
     clearToolbarListeners();
     clearNode(toolbarGrid);
     for (const slotInfo of slotList) {
@@ -277,7 +281,9 @@ export function mountHudPanel(container, runtime, opts = {}) {
 
     // 7. Group frame summary
     const group = snapshot.group ?? { size: 0, maxSize: 8, lootCode: 'FF', members: [] };
-    const members = Array.isArray(group.members) ? group.members : [];
+    const members = Array.isArray(group.members)
+      ? group.members.filter((x) => x && typeof x === 'object')
+      : [];
     groupSummary.textContent = `Group: ${group.size ?? members.length}/${group.maxSize ?? 8} (${group.lootCode ?? 'FF'})`;
     clearNode(groupList);
     for (const member of members) {
@@ -293,14 +299,16 @@ export function mountHudPanel(container, runtime, opts = {}) {
 
     // 8. Radar blip list
     const radar = snapshot.radar ?? { range: 128, orientation: 'north-up', blips: [] };
-    const blips = Array.isArray(radar.blips) ? radar.blips : [];
+    const blips = Array.isArray(radar.blips)
+      ? radar.blips.filter((x) => x && typeof x === 'object')
+      : [];
     radarSummary.textContent = `Radar: ${radar.range}m (${radar.orientation}) - ${blips.length} blips`;
     clearNode(radarList);
     for (const blip of blips) {
       const marker = blip.isTarget ? '* ' : '';
       const clamped = blip.clamped ? ' [edge]' : '';
       const label = blip.label ?? blip.key ?? 'unknown';
-      const dist = typeof blip.distance === 'number' ? `${blip.distance.toFixed(1)}m` : '?';
+      const dist = Number.isFinite(blip.distance) ? `${blip.distance.toFixed(1)}m` : '?';
       const li = makeEl(doc, 'li', `parity-hud-radar-blip parity-hud-radar-${blip.kind}`, `${marker}${label} (${blip.kind}) ${dist}${clamped}`);
       setData(li, 'kind', blip.kind);
       if (blip.key) setData(li, 'entityKey', blip.key);

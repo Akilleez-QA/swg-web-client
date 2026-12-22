@@ -58,6 +58,14 @@ function formatCountdown(ms) {
   return `${minutes}m`;
 }
 
+function safeObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function safeObjList(raw) {
+  return Array.isArray(raw) ? raw.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
   const options = opts && typeof opts === 'object' ? opts : {};
   const doc = options.document ?? container?.ownerDocument ?? globalThis.document;
@@ -368,37 +376,40 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
 
   function renderEventList(snapshot) {
     clearChildren(eventListEl);
-    const items = Array.isArray(snapshot.events) ? snapshot.events : [];
+    const items = safeObjList(snapshot.events);
     if (items.length === 0) {
       eventListEl.appendChild(makeEl('p', 'pgec-empty', 'No events match this category filter.'));
       return;
     }
 
     for (const ev of items) {
+      const rsvpCounts = safeObj(ev.rsvpCounts);
+      const partyRoster = safeObj(ev.partyRoster);
       const card = makeEl('article', 'pgec-event-card');
-      setDataAttr(card, 'eventId', 'data-event-id', ev.id);
-      setDataAttr(card, 'status', 'data-status', ev.status);
+      setDataAttr(card, 'eventId', 'data-event-id', ev.id ?? '');
+      setDataAttr(card, 'status', 'data-status', ev.status ?? '');
 
       const cardHead = makeEl('div', 'pgec-card-head');
-      const cardTitle = makeEl('h3', 'pgec-card-title', ev.title);
-      const badge = makeEl('span', 'pgec-category-badge', ev.categoryLabel);
+      const cardTitle = makeEl('h3', 'pgec-card-title', ev.title ?? '');
+      const badge = makeEl('span', 'pgec-category-badge', ev.categoryLabel ?? '');
       cardHead.appendChild(cardTitle);
       cardHead.appendChild(badge);
       card.appendChild(cardHead);
 
       const metaLine = ev.activeNow
-        ? `${ev.planet} | ${ev.location || 'TBD'} | Active Now | ${ev.cadence}`
+        ? `${ev.planet ?? ''} | ${ev.location || 'TBD'} | Active Now | ${ev.cadence ?? ''}`
         : ev.cancelled
-          ? `${ev.planet} | ${ev.location || 'TBD'} | Cancelled`
-          : `${ev.planet} | ${ev.location || 'TBD'} | In ${formatCountdown(ev.timeUntilStartMs)} | ${ev.cadence}`;
+          ? `${ev.planet ?? ''} | ${ev.location || 'TBD'} | Cancelled`
+          : `${ev.planet ?? ''} | ${ev.location || 'TBD'} | In ${formatCountdown(ev.timeUntilStartMs)} | ${ev.cadence ?? ''}`;
       card.appendChild(makeEl('p', 'pgec-card-meta', metaLine));
 
       if (ev.description) {
         card.appendChild(makeEl('p', 'pgec-card-desc', ev.description));
       }
 
-      const countsText = `Accepted: ${ev.rsvpCounts.accepted} | Tentative: ${ev.rsvpCounts.tentative} | Declined: ${ev.rsvpCounts.declined} | Party: ${ev.partyRoster.memberCount}/${ev.partyRoster.maxPartySize}`
-        + (ev.partyRoster.benchCount > 0 ? ` (+${ev.partyRoster.benchCount} bench)` : '');
+      const benchCount = Number.isFinite(partyRoster.benchCount) ? partyRoster.benchCount : 0;
+      const countsText = `Accepted: ${rsvpCounts.accepted ?? 0} | Tentative: ${rsvpCounts.tentative ?? 0} | Declined: ${rsvpCounts.declined ?? 0} | Party: ${partyRoster.memberCount ?? 0}/${partyRoster.maxPartySize ?? 0}`
+        + (benchCount > 0 ? ` (+${benchCount} bench)` : '');
       const countsEl = makeEl('p', 'pgec-card-counts', countsText);
       setDataAttr(countsEl, 'role', 'data-role', 'rsvp-counts');
       card.appendChild(countsEl);
@@ -409,13 +420,13 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
           const btn = makeEl('button', 'pgec-btn', action.label);
           btn.type = 'button';
           setDataAttr(btn, 'rsvpAction', 'data-rsvp-action', action.status);
-          setDataAttr(btn, 'eventId', 'data-event-id', ev.id);
+          setDataAttr(btn, 'eventId', 'data-event-id', ev.id ?? '');
           listen(btn, 'click', () => {
             if (destroyed || typeof runtime.setRsvp !== 'function') return;
             const pid = String(playerInput.value ?? currentPlayerId).trim() || 'player_1';
             currentPlayerId = pid;
             const res = runtime.setRsvp(ev.id, pid, action.status);
-            reportResult(res, `${pid} marked ${action.status} for ${ev.title}`);
+            reportResult(res, `${pid} marked ${action.status} for ${ev.title ?? ''}`);
             refreshFromRuntime();
           });
           actions.appendChild(btn);
@@ -424,11 +435,11 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
         const cancelBtn = makeEl('button', 'pgec-btn pgec-btn-danger', 'Cancel');
         cancelBtn.type = 'button';
         setDataAttr(cancelBtn, 'action', 'data-action', 'cancel-event');
-        setDataAttr(cancelBtn, 'eventId', 'data-event-id', ev.id);
+        setDataAttr(cancelBtn, 'eventId', 'data-event-id', ev.id ?? '');
         listen(cancelBtn, 'click', () => {
           if (destroyed || typeof runtime.cancelEvent !== 'function') return;
           const res = runtime.cancelEvent(ev.id);
-          reportResult(res, `Cancelled ${ev.title}`);
+          reportResult(res, `Cancelled ${ev.title ?? ''}`);
           refreshFromRuntime();
         });
         actions.appendChild(cancelBtn);
@@ -440,11 +451,11 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
   }
 
   function renderRsvpTab(snapshot) {
-    const allItems = Array.isArray(snapshot.allEvents) ? snapshot.allEvents : [];
+    const allItems = safeObjList(snapshot.allEvents);
     clearChildren(eventPicker);
     for (const ev of allItems) {
-      const optEl = makeEl('option', '', `${ev.title} (${ev.status})`);
-      optEl.value = ev.id;
+      const optEl = makeEl('option', '', `${ev.title ?? ''} (${ev.status ?? ''})`);
+      optEl.value = ev.id ?? '';
       eventPicker.appendChild(optEl);
     }
 
@@ -458,12 +469,16 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
     if (!picked) {
       rosterSummaryEl.textContent = 'No event selected';
     } else {
-      rosterSummaryEl.textContent = `${picked.title} — ${picked.rsvpCounts.accepted} accepted, ${picked.rsvpCounts.tentative} tentative, ${picked.rsvpCounts.declined} declined (Party ${picked.partyRoster.memberCount}/${picked.partyRoster.maxPartySize})`;
-      const partySet = new Set(picked.partyRoster.members.map((m) => m.key));
-      if (picked.rsvps.length === 0) {
+      const rsvpCounts = safeObj(picked.rsvpCounts);
+      const partyRoster = safeObj(picked.partyRoster);
+      const members = safeObjList(partyRoster.members);
+      const rsvps = safeObjList(picked.rsvps);
+      rosterSummaryEl.textContent = `${picked.title ?? ''} — ${rsvpCounts.accepted ?? 0} accepted, ${rsvpCounts.tentative ?? 0} tentative, ${rsvpCounts.declined ?? 0} declined (Party ${partyRoster.memberCount ?? 0}/${partyRoster.maxPartySize ?? 0})`;
+      const partySet = new Set(members.map((m) => m.key));
+      if (rsvps.length === 0) {
         rosterListEl.appendChild(makeEl('li', 'pgec-empty', 'No RSVPs yet.'));
       } else {
-        for (const rsvp of picked.rsvps) {
+        for (const rsvp of rsvps) {
           const slotLabel = rsvp.status === 'accepted'
             ? partySet.has(rsvp.playerId)
               ? ' [Party]'
@@ -472,7 +487,7 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
           const li = makeEl(
             'li',
             'pgec-roster-item',
-            `${rsvp.playerName} (${rsvp.playerId}) — ${rsvp.status}${slotLabel}`,
+            `${rsvp.playerName ?? ''} (${rsvp.playerId ?? ''}) — ${rsvp.status ?? ''}${slotLabel}`,
           );
           rosterListEl.appendChild(li);
         }
@@ -480,7 +495,7 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
     }
 
     clearChildren(remindersListEl);
-    const reminders = Array.isArray(snapshot.reminders) ? snapshot.reminders : [];
+    const reminders = safeObjList(snapshot.reminders);
     if (reminders.length === 0) {
       remindersListEl.appendChild(makeEl('li', 'pgec-empty', 'No reminder alerts fired yet.'));
     } else {
@@ -489,7 +504,7 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
         const li = makeEl(
           'li',
           'pgec-reminder-item',
-          `[${label}] ${rem.title} (${rem.planet}) — ${rem.acceptedCount} accepted`,
+          `[${label}] ${rem.title ?? ''} (${rem.planet ?? ''}) — ${rem.acceptedCount ?? 0} accepted`,
         );
         remindersListEl.appendChild(li);
       }
@@ -498,16 +513,17 @@ export function mountGalacticEventCalendarPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot && typeof snapshot === 'object'
+    const snap = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
       ? snapshot
       : typeof runtime.getSnapshot === 'function'
         ? runtime.getSnapshot()
         : null;
-    if (!snap) return;
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return;
 
+    const counts = safeObj(snap.counts);
     lastSnapshot = snap;
-    summaryBadge.textContent = `${snap.eventCount ?? 0} Events (${snap.counts?.scheduled ?? 0} scheduled)`;
-    reminderBadge.textContent = `${snap.counts?.remindersFired ?? 0} Reminders`;
+    summaryBadge.textContent = `${snap.eventCount ?? 0} Events (${counts.scheduled ?? 0} scheduled)`;
+    reminderBadge.textContent = `${counts.remindersFired ?? 0} Reminders`;
     categorySelect.value = snap.categoryFilter ?? 'all';
 
     renderEventList(snap);

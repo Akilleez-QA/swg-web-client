@@ -140,7 +140,7 @@ async function getParity(signal, key) {
     cache: 'no-store',
     redirect: 'error',
     headers: { 'X-World-Session': key },
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
   });
   if (response.status !== 200) return null;
   const rawType = response.headers?.get?.('content-type');
@@ -159,6 +159,8 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   const unread = { local: 0, tell: 0 };
   const drafts = { local: '', tell: '' };
   let key, phase, currentLetter, mailTimer, mailSendTimer, parityTimer, parityOverlay, parityRoot, channel = 'local', sending = false;
+  let parityInFlight = false;
+  let parityPollSeq = 0;
   let timeout;
   const feedback = (message = '') => { $('feedback').textContent = message; };
   const firstName = player => (typeof player === 'string' ? player : '').split(/\s+/)[0] || '';
@@ -187,13 +189,17 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       modules: PARITY_SLICE_MOUNTERS,
     });
     const pollParity = async () => {
-      if (signal.aborted || phase !== 'ready' || !key || !parityOverlay?.shell?.isOpen?.()) return;
+      if (parityInFlight || signal.aborted || phase !== 'ready' || !key || !parityOverlay?.shell?.isOpen?.()) return;
+      parityInFlight = true;
+      const seq = ++parityPollSeq;
       try {
         const snap = await getParity(signal, key);
-        if (!signal.aborted && snap && typeof snap === 'object') {
+        if (!signal.aborted && seq === parityPollSeq && snap && typeof snap === 'object') {
           parityOverlay.shell.updateFromSession(snap);
         }
-      } catch {}
+      } catch {} finally {
+        if (seq === parityPollSeq) parityInFlight = false;
+      }
     };
     parityTimer = setInterval(() => { pollParity(); }, 2000);
   }
@@ -205,6 +211,8 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     clearTimeout(mailSendTimer);
     mailSendTimer = undefined;
     clearInterval(parityTimer);
+    parityPollSeq++;
+    parityInFlight = false;
     try { parityOverlay?.destroy?.(); } catch {}
     parityRoot?.remove?.();
     parityOverlay = undefined;

@@ -52,6 +52,10 @@ function clearNode(node) {
   }
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function formatNum(value) {
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : '0';
 }
@@ -301,13 +305,13 @@ export function mountEntertainerPropsStagePanel(container, runtime, opts = {}) {
     clearNode(layoutSummary);
     clearNode(propListBody);
 
-    const limits = snap.limits ?? {};
+    const limits = isRecord(snap.limits) ? snap.limits : {};
     layoutSummary.appendChild(makeKvRow(doc, 'Venue', snap.venue ?? ''));
     layoutSummary.appendChild(
       makeKvRow(doc, 'Props', `${formatNum(snap.propCount)} / ${formatNum(limits.maxProps)}`),
     );
 
-    const propList = Array.isArray(snap.props) ? snap.props : [];
+    const propList = Array.isArray(snap.props) ? snap.props.filter(isRecord) : [];
     if (propList.length === 0) {
       propListBody.appendChild(makeEl(doc, 'div', 'peps-empty', 'No stage props placed'));
       return;
@@ -341,9 +345,9 @@ export function mountEntertainerPropsStagePanel(container, runtime, opts = {}) {
     clearNode(effectsSummary);
     clearNode(activeEffectsBody);
 
-    const effects = snap.effects ?? {};
-    const active = Array.isArray(effects.active) ? effects.active : [];
-    const cooldowns = Array.isArray(effects.cooldowns) ? effects.cooldowns : [];
+    const effects = isRecord(snap.effects) ? snap.effects : {};
+    const active = Array.isArray(effects.active) ? effects.active.filter(isRecord) : [];
+    const cooldowns = Array.isArray(effects.cooldowns) ? effects.cooldowns.filter(isRecord) : [];
     effectsSummary.appendChild(makeKvRow(doc, 'Active Effects', formatNum(effects.activeCount ?? active.length)));
 
     for (const cd of cooldowns) {
@@ -353,7 +357,7 @@ export function mountEntertainerPropsStagePanel(container, runtime, opts = {}) {
         btn.textContent = `${cd.label}: Ready`;
         setData(btn, 'ready', 'true');
       } else {
-        btn.textContent = `${cd.label}: ${formatNum(Math.ceil(cd.remainingMs))}ms`;
+        btn.textContent = `${cd.label}: ${formatNum(Math.ceil(Number.isFinite(cd.remainingMs) ? cd.remainingMs : 0))}ms`;
         setData(btn, 'ready', 'false');
       }
     }
@@ -369,7 +373,7 @@ export function mountEntertainerPropsStagePanel(container, runtime, opts = {}) {
           doc,
           'div',
           'peps-effect-row',
-          `${eff.label} (${eff.color}) | ${formatNum(Math.ceil(eff.remainingMs))}ms left | x${formatNum(eff.intensity)} | ${eff.source}`,
+          `${eff.label} (${eff.color}) | ${formatNum(Math.ceil(Number.isFinite(eff.remainingMs) ? eff.remainingMs : 0))}ms left | x${formatNum(eff.intensity)} | ${eff.source}`,
         ),
       );
     }
@@ -380,8 +384,8 @@ export function mountEntertainerPropsStagePanel(container, runtime, opts = {}) {
     clearNode(showSummary);
     clearNode(cueListBody);
 
-    const show = snap.show ?? {};
-    const cueState = snap.cues ?? {};
+    const show = isRecord(snap.show) ? snap.show : {};
+    const cueState = isRecord(snap.cues) ? snap.cues : {};
     showSummary.appendChild(makeKvRow(doc, 'Show', show.active ? (show.name || 'Live') : 'Stopped'));
     showSummary.appendChild(makeKvRow(doc, 'Tempo', `${formatNum(show.tempoBpm)} BPM (${formatNum(show.beatDurationMs)}ms/beat)`));
     showSummary.appendChild(makeKvRow(doc, 'Clock', `${formatNum(show.elapsedMs)}ms | Beat ${formatNum(show.currentBeat)}`));
@@ -393,7 +397,7 @@ export function mountEntertainerPropsStagePanel(container, runtime, opts = {}) {
       ),
     );
 
-    const items = Array.isArray(cueState.items) ? cueState.items : [];
+    const items = Array.isArray(cueState.items) ? cueState.items.filter(isRecord) : [];
     if (items.length === 0) {
       cueListBody.appendChild(makeEl(doc, 'div', 'peps-empty', 'No cues queued'));
       return;
@@ -427,9 +431,10 @@ export function mountEntertainerPropsStagePanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const snap = snapshot && typeof snapshot === 'object' ? snapshot : runtime.getSnapshot();
-    const show = snap.show ?? {};
-    const hype = snap.hype ?? {};
+    const snap = isRecord(snapshot) ? snapshot : runtime.getSnapshot();
+    if (!isRecord(snap)) return;
+    const show = isRecord(snap.show) ? snap.show : {};
+    const hype = isRecord(snap.hype) ? snap.hype : {};
     statusEl.textContent = `${snap.venue ?? ''} | ${show.active ? 'Live' : 'Idle'} | ${formatNum(show.tempoBpm)} BPM`;
     hypeEl.textContent = `Hype: ${formatNum(hype.score)} / 100 (${hype.tier ?? 'Quiet'})`;
     renderLayout(snap);

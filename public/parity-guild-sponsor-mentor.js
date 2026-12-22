@@ -334,6 +334,7 @@ export function mountGuildSponsorMentorPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < applications.length; i += 1) {
       const app = applications[i];
+      if (!app || typeof app !== 'object') continue;
       const row = makeEl('article', 'pgsm-row');
       setDataAttr(row, 'appId', 'data-app-id', app.appId);
       setDataAttr(row, 'status', 'data-status', app.status);
@@ -411,6 +412,7 @@ export function mountGuildSponsorMentorPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < pairings.length; i += 1) {
       const pair = pairings[i];
+      if (!pair || typeof pair !== 'object') continue;
       const row = makeEl('article', 'pgsm-row');
       setDataAttr(row, 'pairId', 'data-pair-id', pair.pairId);
       setDataAttr(row, 'status', 'data-status', pair.status);
@@ -493,7 +495,7 @@ export function mountGuildSponsorMentorPanel(container, runtime, opts = {}) {
 
   function renderMotd(currentMotd, motdHistory) {
     clearChildren(currentMotdCard);
-    if (currentMotd) {
+    if (currentMotd && typeof currentMotd === 'object') {
       currentMotdCard.appendChild(makeEl('div', 'pgsm-motd-label', 'Current MOTD'));
       currentMotdCard.appendChild(makeEl('div', 'pgsm-motd-text', currentMotd.text));
       currentMotdCard.appendChild(
@@ -511,6 +513,7 @@ export function mountGuildSponsorMentorPanel(container, runtime, opts = {}) {
 
     for (let i = 0; i < motdHistory.length; i += 1) {
       const entry = motdHistory[i];
+      if (!entry || typeof entry !== 'object') continue;
       const row = makeEl('article', 'pgsm-row');
       setDataAttr(row, 'motdId', 'data-motd-id', entry.id);
       row.appendChild(makeEl('div', 'pgsm-row-title', entry.text));
@@ -526,7 +529,7 @@ export function mountGuildSponsorMentorPanel(container, runtime, opts = {}) {
     lastSnapshot = snapshot;
     releaseListeners(rowListeners);
 
-    const stats = snapshot.stats ?? {};
+    const stats = snapshot.stats && typeof snapshot.stats === 'object' ? snapshot.stats : {};
     rosterBadge.textContent = `${stats.rosterCount ?? 0} members`;
     pendingBadge.textContent = `${stats.pendingApplications ?? 0} pending`;
     activePairsBadge.textContent = `${stats.activePairings ?? 0} pairings`;
