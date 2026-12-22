@@ -130,7 +130,7 @@ function stripFilterLeading(s, keyPunct = false, leadingDot = false) {
 const unsafePathValue = /^(?:[a-z]:|[\\/]|\.\.)/i;
 const parentSegment = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
 const isUnsafePath = value => unsafePathValue.test(value) || parentSegment.test(value);
-const blockedSection = /^(?:NextGen|Remaster|ClientGraphics\s*[\\/]+\s*PostProcessing(?:\s*$|[\s/;#&]))/i;
+const blockedSection = /^(?:NextGen|Remaster|ClientGraphics\s*[\\/]+\s*PostProcessing(?:\s*$|[\s\\/;#&]))/i;
 const forbiddenKey = /^(?:search(?:Path|Tree|TOC|Absolute|Cache)|maxSearchPriority|sceneGrade$|sceneContact$|shadowMapTier$|cloudHorizon$)/i;
 
 export function stockLines(text) {
@@ -291,7 +291,7 @@ export function filterStockConfig(name, text, overridden) {
     const matchKey = key ?? (normalizedSuspect && /^[a-z0-9_]+$/i.test(normalizedSuspect) ? normalizedSuspect : undefined);
     const altSuspect = !matchKey && suspectKey ? stripInvisibleAll(stripFilterLeading(suspectKey, true, true)).trim() : undefined;
     const altKey = altSuspect && /^[a-z0-9_]+$/i.test(altSuspect) ? altSuspect : undefined;
-    const sectionKey = section?.toLowerCase();
+    const sectionKey = section?.toLowerCase().split(/[\s\\/;#&=]/, 1)[0];
     const hasUnsafePath = hasUnsafePathValue(line);
     if (isForbiddenKey(sectionKey, matchKey) ||
         (altKey && isForbiddenKey(sectionKey, altKey)) ||

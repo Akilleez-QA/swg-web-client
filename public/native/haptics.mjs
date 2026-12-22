@@ -89,10 +89,27 @@ function readProp(obj, key, fallback) {
   }
 }
 
+function readPadId(pad) {
+  try {
+    const id = pad?.id;
+    return typeof id === 'string' && id.length > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isSamePad(entry, pad) {
+  const curId = readPadId(pad);
+  if (entry.padId !== undefined || curId !== undefined) {
+    return entry.padId === curId;
+  }
+  return true;
+}
+
 function defaultNow() {
   const perf = globalThis.performance;
-  if (perf && typeof perf.now === 'function') return perf.now();
-  return Date.now();
+  if (perf && typeof perf.now === 'function') return { value: perf.now(), domain: 'perf' };
+  return { value: Date.now(), domain: 'date' };
 }
 
 /**
@@ -105,17 +122,18 @@ function defaultNow() {
 export function createHapticsController(options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
   const getGamepads = typeof opts.getGamepads === 'function' ? opts.getGamepads : defaultGetGamepads;
-  const now = typeof opts.now === 'function' ? opts.now : defaultNow;
-  /** @type {Map<number, number>} padIndex -> expiry timestamp (ms) */
+  const hasCustomNow = typeof opts.now === 'function';
+  const now = hasCustomNow ? opts.now : defaultNow;
+  /** @type {Map<number, { expiresAt: number, domain: string | null, padId: string | undefined }>} */
   const activePads = new Map();
   let stopEpoch = 0;
 
-  function trackPad(idx, expiresAt) {
+  function trackPad(idx, entry) {
     if (!activePads.has(idx) && activePads.size >= MAX_GAMEPADS) {
       const oldest = activePads.keys().next().value;
       activePads.delete(oldest);
     }
-    activePads.set(idx, expiresAt);
+    activePads.set(idx, entry);
   }
 
   function readPads() {
@@ -130,16 +148,23 @@ export function createHapticsController(options = {}) {
 
   function readNow() {
     try {
-      const value = Number(now());
-      return Number.isFinite(value) ? value : null;
+      if (hasCustomNow) {
+        const value = Number(now());
+        return Number.isFinite(value) ? { value, domain: 'custom' } : null;
+      }
+      const sample = defaultNow();
+      const value = Number(sample.value);
+      return Number.isFinite(value) ? { value, domain: sample.domain } : null;
     } catch {
       return null;
     }
   }
 
   function pruneExpired(currentNow) {
-    for (const [idx, expiresAt] of activePads) {
-      if (expiresAt <= currentNow) activePads.delete(idx);
+    for (const [idx, entry] of activePads) {
+      if (entry.domain === currentNow.domain && entry.expiresAt <= currentNow.value) {
+        activePads.delete(idx);
+      }
     }
   }
 
@@ -179,6 +204,7 @@ export function createHapticsController(options = {}) {
 
     const pads = readPads();
     let padIndex = index;
+    let activePadId;
     let actuator;
 
     if (padIndex !== undefined && padIndex !== null) {
@@ -187,6 +213,7 @@ export function createHapticsController(options = {}) {
       }
       const pad = readPad(pads, padIndex);
       if (!isConnectedPad(pad)) return { ok: false, reason: 'no-gamepad' };
+      activePadId = readPadId(pad);
       actuator = readActuator(pad);
       let hasPlay = false;
       try {
@@ -220,6 +247,7 @@ export function createHapticsController(options = {}) {
           hasActuator = true;
           if (hasDualRumble(act)) {
             padIndex = i;
+            activePadId = readPadId(pad);
             actuator = act;
             break;
           }
@@ -257,12 +285,20 @@ export function createHapticsController(options = {}) {
     if (currentNow !== null) {
       pruneExpired(currentNow);
       if (duration > 0 && (strong > 0 || weak > 0)) {
-        trackPad(padIndex, currentNow + duration);
+        trackPad(padIndex, {
+          expiresAt: currentNow.value + duration,
+          domain: currentNow.domain,
+          padId: activePadId,
+        });
       } else {
         activePads.delete(padIndex);
       }
     } else if (duration > 0 && (strong > 0 || weak > 0)) {
-      trackPad(padIndex, Infinity);
+      trackPad(padIndex, {
+        expiresAt: Infinity,
+        domain: null,
+        padId: activePadId,
+      });
     } else {
       activePads.delete(padIndex);
     }
@@ -276,14 +312,14 @@ export function createHapticsController(options = {}) {
     const currentNow = readNow();
     if (currentNow !== null) pruneExpired(currentNow);
     if (activePads.size === 0) return { ok: true, stopped: 0 };
-    const targets = [...activePads.keys()];
+    const targets = [...activePads.entries()];
     activePads.clear();
 
     const pads = readPads();
     let stopped = 0;
-    for (const idx of targets) {
+    for (const [idx, entry] of targets) {
       const pad = readPad(pads, idx);
-      if (!isConnectedPad(pad)) continue;
+      if (!isConnectedPad(pad) || !isSamePad(entry, pad)) continue;
       const actuator = readActuator(pad);
       if (!actuator) continue;
 

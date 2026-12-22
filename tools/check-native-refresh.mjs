@@ -24,6 +24,12 @@ const app = join(tmp, 'app'), folder = join(tmp, 'game'), from = join(tmp, 'sour
 const state = { edition: 'hd', ready: true, folder };
 let route, browser, send, cleanupPromise, escalate, exitSignal;
 const isAlive = () => browser?.pid && browser.exitCode === null && browser.signalCode === null;
+const sendBrowserSignal = (sig, fallback) => {
+  if (process.platform !== 'win32' && browser?.pid) {
+    try { process.kill(-browser.pid, sig); return; } catch {}
+  }
+  try { fallback(); } catch {}
+};
 function cleanup(immediate = false, forceKill = false) {
   if (immediate) escalate?.(forceKill);
   if (cleanupPromise) return cleanupPromise;
@@ -38,12 +44,12 @@ function cleanup(immediate = false, forceKill = false) {
           if (!isAlive()) return;
           if (killNow) {
             if (killTimer) { clearTimeout(killTimer); killTimer = null; }
-            try { browser.kill('SIGKILL'); } catch {}
+            sendBrowserSignal('SIGKILL', () => browser.kill('SIGKILL'));
             return;
           }
-          try { browser.kill('SIGTERM'); } catch {}
+          sendBrowserSignal('SIGTERM', () => browser.kill('SIGTERM'));
           if (!killTimer) {
-            killTimer = setTimeout(() => { if (isAlive()) try { browser.kill('SIGKILL'); } catch {} }, 2000);
+            killTimer = setTimeout(() => { if (isAlive()) sendBrowserSignal('SIGKILL', () => browser.kill('SIGKILL')); }, 2000);
             killTimer.unref?.();
           }
         };
@@ -111,7 +117,12 @@ async function open(graphics = false) {
       last = value[0];
       return;
     }
-    throw Error('Browser boot timed out. ' + await evaluate('document.querySelector("#status")?.textContent'));
+    const statusText = String(await evaluate('document.querySelector("#status")?.textContent').catch(() => '') ?? '')
+      .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
+      .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+      .replace(/\x1b[@-Z\\-_]/g, '')
+      .replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+    throw Error('Browser boot timed out. ' + statusText);
   }
   await call('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/native/' + (graphics ? '#graphics' : '') });
   async function choose(id, wanted, width, height) {
@@ -203,7 +214,7 @@ try {
   browser = spawn(executable, ['--headless', '--remote-debugging-pipe', '--user-data-dir=' + join(tmp, 'browser'),
     '--mute-audio', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-background-networking',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
-  { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] });
+  { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
   send = controller(browser);
   console.log((await send('Browser.getVersion')).product);
   const stock = [0, null, null];
@@ -244,6 +255,6 @@ try {
   assert.deepEqual(settings, ['/native/terrain.cfg', '/native/materials.cfg', ...Array(3).fill('/native/terrain.cfg')]);
   console.log('PASS installed, Escape, Historical, terrain and material launches across five viewport sizes');
 } finally {
-  await cleanup();
-  for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal);
+  try { await cleanup(); }
+  finally { for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal); }
 }

@@ -58,6 +58,10 @@ function safeText(value) {
 
 function redactSecrets(text) {
   return safeText(text)
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
     .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>]*)/gi, url => {
       const schemeEnd = url.indexOf('://') + 3;
       let rest = url.slice(schemeEnd);
@@ -79,7 +83,9 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'")
+    .replace(/(^|[\s'"`(\[=,:;])(?:\/(?!\/)[^\s/'"`<>#,;\])]+(?:\/[^\s/'"`<>#,;\])]*)+|[A-Za-z]:[\\/][^\s'"`<>#,;\])]*)/g, '$1[PATH]')
+    .replace(/[\r\n]+/g, '');
 }
 
 function redactUrlInput(input) {

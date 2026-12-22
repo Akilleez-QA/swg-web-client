@@ -23,6 +23,8 @@ const MAX_ITERATIONS = 5000;
 const MAX_WARMUP = 500;
 const NS_PER_MS = 1_000_000;
 const BYTES_PER_MB = 1_000_000;
+const REQUEST_TIMEOUT_MS = 10_000;
+const MIN_EFFECTIVE_MS = 0.001;
 
 function safeText(value) {
   if (typeof value === 'string') return value;
@@ -32,6 +34,10 @@ function safeText(value) {
 
 function redactSecrets(text) {
   return safeText(text)
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
     .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>]*)/gi, url => {
       const schemeEnd = url.indexOf('://') + 3;
       let rest = url.slice(schemeEnd);
@@ -53,7 +59,9 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'")
+    .replace(/(^|[\s'"`(\[=,:;])(?:\/(?!\/)[^\s/'"`<>#,;\])]+(?:\/[^\s/'"`<>#,;\])]*)+|[A-Za-z]:[\\/][^\s'"`<>#,;\])]*)/g, '$1[PATH]')
+    .replace(/[\r\n]+/g, '');
 }
 
 const USAGE = `Usage: node tools/native-bench.mjs [options]
@@ -73,9 +81,12 @@ Options:
 `;
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
+const normalizeZero = value => (value === 0 ? 0 : value);
 const round = (value, digits = 3) => {
   const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
+  const scaled = value * factor;
+  const rounded = Number.isFinite(scaled) ? Math.round(scaled) / factor : value;
+  return normalizeZero(rounded);
 };
 
 function parseBoundedInt(raw, flag, min, max) {
@@ -159,19 +170,29 @@ export function summarizeSamples(samplesMs, bytesTotal, totalDurationMs) {
   if (typeof totalDurationMs !== 'number' || !Number.isFinite(totalDurationMs)) {
     throw Error(`Invalid totalDurationMs: ${redactSecrets(totalDurationMs)}`);
   }
-  const sorted = [...samplesMs].sort((a, b) => a - b);
-  const effectiveMs = totalDurationMs > 0 ? totalDurationMs : Math.max(sorted.reduce((s, v) => s + v, 0), 0.001);
-  const seconds = effectiveMs / 1000;
+  const safeBytesTotal = normalizeZero(bytesTotal);
+  const sorted = samplesMs.map(normalizeZero).sort((a, b) => a - b);
+  const sumMs = sorted.reduce((s, v) => s + v, 0);
+  const rawMs = totalDurationMs > 0 ? totalDurationMs : Math.max(sumMs, MIN_EFFECTIVE_MS);
+  const effectiveMs = Number.isFinite(rawMs) && rawMs >= MIN_EFFECTIVE_MS ? rawMs : MIN_EFFECTIVE_MS;
+  const rawSeconds = effectiveMs / 1000;
+  const seconds = Number.isFinite(rawSeconds) && rawSeconds > 0 ? rawSeconds : MIN_EFFECTIVE_MS / 1000;
   // A one-byte range taking more than 2 ms rounds to zero at three
   // decimal places. Retain significant digits for these small samples.
-  const rate = bytesTotal / BYTES_PER_MB / seconds;
+  const rate = normalizeZero(safeBytesTotal / BYTES_PER_MB / seconds);
+  const durationMs = round(effectiveMs, 3);
+  const requestsPerSec = round(sorted.length / seconds, 2);
+  const throughputMBps = rate === 0 ? 0 : (rate < 0.001 ? normalizeZero(Number(rate.toPrecision(3))) : round(rate, 3));
+  if (!Number.isFinite(durationMs) || !Number.isFinite(requestsPerSec) || !Number.isFinite(throughputMBps)) {
+    throw Error('Computed benchmark metrics are not finite');
+  }
   return {
     iterations: sorted.length,
-    bytesPerRequest: Math.round(bytesTotal / sorted.length),
-    bytesTotal,
-    durationMs: round(effectiveMs, 3),
-    requestsPerSec: round(sorted.length / seconds, 2),
-    throughputMBps: rate < 0.001 ? Number(rate.toPrecision(3)) : round(rate, 3),
+    bytesPerRequest: normalizeZero(Math.round(safeBytesTotal / sorted.length)),
+    bytesTotal: safeBytesTotal,
+    durationMs,
+    requestsPerSec,
+    throughputMBps,
     latencyMs: {
       min: round(sorted[0], 3),
       p50: round(percentile(sorted, 50), 3),
@@ -247,8 +268,15 @@ function createFixture(archiveBytes, existingRoot = null) {
   }
 }
 
-function httpGet(port, agent, path, headers = {}) {
+function httpGet(port, agent, path, headers = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   return new Promise((resolveReq, rejectReq) => {
+    let settled = false;
+    const done = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
     const req = request(
       {
         host: '127.0.0.1',
@@ -262,19 +290,27 @@ function httpGet(port, agent, path, headers = {}) {
         const chunks = [];
         res.on('data', chunk => chunks.push(chunk));
         res.on('end', () => {
-          resolveReq({
+          done(resolveReq, {
             status: res.statusCode,
             headers: res.headers,
             body: chunks.length === 1 ? chunks[0] : Buffer.concat(chunks),
           });
         });
-        res.on('error', rejectReq);
+        res.on('error', err => done(rejectReq, err));
         res.on('close', () => {
-          if (!res.complete) rejectReq(Error('Connection closed prematurely'));
+          if (!res.complete) done(rejectReq, Error('Connection closed prematurely'));
         });
       },
     );
-    req.on('error', rejectReq);
+    const onTimeout = () => {
+      const err = Error(`Request timed out after ${timeoutMs}ms`);
+      done(rejectReq, err);
+      req.destroy(err);
+    };
+    const timer = setTimeout(onTimeout, timeoutMs);
+    timer.unref?.();
+    req.setTimeout(timeoutMs, onTimeout);
+    req.on('error', err => done(rejectReq, err));
     req.end();
   });
 }
@@ -333,13 +369,18 @@ export async function runBench(options = {}) {
     if (!server) return Promise.resolve();
     const s = server;
     server = undefined;
-    if (!s.listening) {
+    closePromise = new Promise(resolveClose => {
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        s.off('close', done);
+        resolveClose();
+      };
+      s.once('close', done);
+      try { s.close(() => done()); } catch { done(); }
       try { s.closeAllConnections?.(); } catch {}
-      closePromise = Promise.resolve();
-      return closePromise;
-    }
-    closePromise = new Promise(resolveClose => s.close(() => resolveClose()));
-    try { s.closeAllConnections?.(); } catch {}
+    });
     return closePromise;
   };
   const exitIfInterrupted = () => {
@@ -372,8 +413,23 @@ export async function runBench(options = {}) {
       native: { appDir: fixture.appDir },
     });
     agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    if (interruptedSignal) return null;
+    const srv = server;
     server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await new Promise((resolveListen, rejectListen) => {
+      const cleanupListen = () => {
+        srv.off('listening', onListen);
+        srv.off('error', onError);
+        srv.off('close', onClose);
+      };
+      const onListen = () => { cleanupListen(); resolveListen(); };
+      const onError = err => { cleanupListen(); rejectListen(err); };
+      const onClose = () => { cleanupListen(); resolveListen(); };
+      srv.once('listening', onListen);
+      srv.once('error', onError);
+      srv.once('close', onClose);
+    });
+    if (interruptedSignal || !server?.listening) return null;
     const port = server.address().port;
 
     const status = await measureEndpoint('GET /native/status.json', {
@@ -443,7 +499,7 @@ export async function runBench(options = {}) {
         if (verify) {
           const expectedRange = `bytes ${start}-${end}/${fixture.archiveFileBytes}`;
           if (res.headers['content-range'] !== expectedRange) {
-            throw Error(`archive/<id> Content-Range mismatch: ${res.headers['content-range']}`);
+            throw Error(`archive/<id> Content-Range mismatch: ${redactSecrets(res.headers['content-range'])}`);
           }
           if (!res.body.equals(fixture.tre.subarray(start, end + 1))) {
             throw Error('archive/<id> payload bytes did not match synthetic fixture');

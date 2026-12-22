@@ -1,10 +1,11 @@
 // Offline verification for the optional HD rock materials. No gateway, game
 // assets or credentials are needed to run the rest of the client.
 import { createHash } from 'node:crypto';
-import { constants, realpathSync, unlinkSync } from 'node:fs';
+import { constants, lstatSync, realpathSync, unlinkSync } from 'node:fs';
 import { lstat, open, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseUniqueJson } from '../lib/native-artwork.js';
 import { selectRockSource } from '../lib/rock-orm.js';
 
 const release = '7f1e8f516ecc676cdf575e646a2b7326dd5546e56283e27b3518612cb8320c5f';
@@ -43,7 +44,7 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^\r\n]*'/gi, "$1'[PATH]'");
 }
 
 async function inspect(file, expectedLength) {
@@ -54,12 +55,12 @@ async function inspect(file, expectedLength) {
   const valid = expectedLength === undefined
     ? before.size > 0n && before.size <= BigInt(maxManifestBytes)
     : before.size === BigInt(expectedLength);
-  check(before.isFile() && valid, 'Unexpected input ' + basename(file));
+  check(before.isFile() && before.nlink === 1n && valid, 'Unexpected input ' + basename(file));
   const fd = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const id = stamp(before);
     const openedStat = await fd.stat({ bigint: true });
-    check(openedStat.isFile() && stamp(openedStat) === id, 'Input changed while opening');
+    check(openedStat.isFile() && openedStat.nlink === 1n && stamp(openedStat) === id, 'Input changed while opening');
     let data, sha;
     if (expectedLength === undefined) {
       const chunks = [];
@@ -87,7 +88,10 @@ async function inspect(file, expectedLength) {
       }
       sha = digest.digest('hex');
     }
-    check(stamp(await fd.stat({ bigint: true })) === id && stamp(await stat(file)) === id,
+    const afterFd = await fd.stat({ bigint: true });
+    const afterPath = await stat(file);
+    check(afterFd.isFile() && afterFd.nlink === 1n && stamp(afterFd) === id &&
+      afterPath.isFile() && afterPath.nlink === 1n && stamp(afterPath) === id,
       'Input changed during verification');
     return { data, sha, stamp: id };
   } finally {
@@ -113,13 +117,21 @@ async function main(args) {
   check(await stat(output).then(() => false, err => err?.code === 'ENOENT'),
     'Choose a new receipt path. Existing files are never replaced.');
 
+  const ensureRoot = async () => {
+    let current;
+    try { current = await realpath(root); }
+    catch { throw new Error('Archive directory is invalid or unavailable'); }
+    check(current === root && (await stat(root)).isDirectory(), 'Archive directory is invalid or unavailable');
+  };
+
   const inventory = [];
   let pack;
   for (const name of manifests) {
+    await ensureRoot();
     const { sha, data } = await inspect(join(root, name));
     inventory.push([name, sha]);
     if (name === manifests[0]) {
-      try { pack = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)); }
+      try { pack = parseUniqueJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)); }
       catch { throw new Error('Unrecognized HD archive set'); }
     }
   }
@@ -137,40 +149,74 @@ async function main(args) {
   for (const [index, shard] of pack.shards.entries()) {
     const name = 'akilleez_hd_pbr_orm_' + String(index + 1).padStart(2, '0') + '.tre';
     check(shard.filename === name && shard.verify_tre?.ok === true, 'Unexpected archive order');
+    await ensureRoot();
     const { stamp, sha } = await inspect(join(root, name), shard.bytes);
     check(sha === shard.sha256, 'Digest mismatch in ' + name);
     files[name] = { stamp, sha };
     console.log('Verified', name);
   }
-  for (const [name, entry] of Object.entries(files))
-    check(stamp(await stat(join(root, name))) === entry.stamp, 'Archive changed during verification');
+  await ensureRoot();
+  for (const [name, entry] of Object.entries(files)) {
+    const cur = await stat(join(root, name));
+    check(cur.isFile() && cur.nlink === 1n && stamp(cur) === entry.stamp, 'Archive changed during verification');
+  }
   let pendingReceipt = null;
+  let createdStamp = null;
   const onSignal = signal => {
-    if (pendingReceipt) {
-      try { unlinkSync(pendingReceipt); } catch {}
+    if (pendingReceipt && createdStamp) {
+      try {
+        const current = lstatSync(pendingReceipt, { bigint: true });
+        if (current.isFile() && current.nlink === 1n && stamp(current) === createdStamp) {
+          unlinkSync(pendingReceipt);
+        }
+      } catch {}
     }
     process.exit(signal === 'SIGINT' ? 130 : 143);
   };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
   try {
+    let currentParent;
+    try { currentParent = await realpath(dirname(output)); }
+    catch { throw new Error('Use a separate, existing directory for the private receipt'); }
+    check(currentParent === parent, 'Use a separate, existing directory for the private receipt');
     const file = await open(output, 'wx', 0o600);
     pendingReceipt = output;
     try {
+      createdStamp = stamp(await file.stat({ bigint: true }));
       await file.writeFile(JSON.stringify({ version: 1, root, files }, null, 2));
+      createdStamp = stamp(await file.stat({ bigint: true }));
       await file.sync();
+      const written = await file.stat({ bigint: true });
+      check(written.isFile() && written.nlink === 1n, 'Receipt changed while writing');
+      createdStamp = stamp(written);
+      await ensureRoot();
+      // Exercise the same reader used by the gateway, including its member hashes.
+      const read = selectRockSource({ SWG_HD_ROCK_ORM_TRE_ROOT: root, SWG_HD_ROCK_ORM_TRE_SEAL: output });
+      for (const id of ['lg', 'm', 'm_a1', 'sm'])
+        check(read('w4_rock_endr_mossyrock_' + id + '_l0')?.length === 5592560,
+          'The reader rejected the receipt. Keep this set disabled and check archive identity.');
+      const beforeChmod = await file.stat({ bigint: true });
+      const diskBeforeChmod = await stat(output);
+      check(beforeChmod.isFile() && beforeChmod.nlink === 1n && stamp(beforeChmod) === createdStamp &&
+        diskBeforeChmod.isFile() && diskBeforeChmod.nlink === 1n && stamp(diskBeforeChmod) === createdStamp,
+        'Receipt changed during verification');
       await file.chmod(0o400);
+      createdStamp = stamp(await file.stat({ bigint: true }));
     } finally {
       await file.close();
     }
-    // Exercise the same reader used by the gateway, including its member hashes.
-    const read = selectRockSource({ SWG_HD_ROCK_ORM_TRE_ROOT: root, SWG_HD_ROCK_ORM_TRE_SEAL: output });
-    for (const id of ['lg', 'm', 'm_a1', 'sm'])
-      check(read('w4_rock_endr_mossyrock_' + id + '_l0')?.length === 5592560,
-        'The reader rejected the receipt. Keep this set disabled and check archive identity.');
     pendingReceipt = null;
+    createdStamp = null;
   } catch (err) {
-    if (pendingReceipt) await unlink(pendingReceipt).catch(() => {});
+    if (pendingReceipt && createdStamp) {
+      try {
+        const current = lstatSync(pendingReceipt, { bigint: true });
+        if (current.isFile() && current.nlink === 1n && stamp(current) === createdStamp) {
+          await unlink(pendingReceipt);
+        }
+      } catch {}
+    }
     throw err;
   } finally {
     process.off('SIGINT', onSignal);

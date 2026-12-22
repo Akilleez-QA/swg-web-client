@@ -39,7 +39,11 @@ function redactSecrets(text) {
 const empty = () => ({ commits: 0, added: 0, removed: 0, binaryFiles: 0, bulkCommits: 0,
   bulkLines: 0, testLines: 0, docLines: 0, otherLines: 0 });
 function add(sum, item) {
-  for (const key of Object.keys(sum)) sum[key] += item[key];
+  for (const key of Object.keys(sum)) {
+    const next = sum[key] + item[key];
+    if (!Number.isSafeInteger(next)) throw Error('Line counts did not reconcile.');
+    sum[key] = next;
+  }
   return sum;
 }
 
@@ -93,6 +97,13 @@ export function summarize(rows) {
     if (!r || typeof r !== 'object' || Array.isArray(r) || !Number.isSafeInteger(r.time) ||
         !keys.every(k => Object.hasOwn(r, k) && Number.isSafeInteger(r[k]) && r[k] >= 0))
       throw Error('Invalid activity row.');
+    const totalLines = r.added + r.removed;
+    const categoryLines = r.testLines + r.docLines + r.otherLines;
+    if (!Number.isSafeInteger(totalLines) || !Number.isSafeInteger(categoryLines) ||
+        !Number.isSafeInteger(categoryLines + r.bulkLines) ||
+        r.bulkCommits > r.commits || r.bulkLines > totalLines ||
+        totalLines !== categoryLines + r.bulkLines)
+      throw Error('Invalid activity row.');
   }
   const times = rows.map(r => r.time).sort((a, b) => a - b);
   const first = times[0], last = times.at(-1);
@@ -119,11 +130,17 @@ export function measure(options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error('Invalid report options.');
   const { from = workBase, to = 'HEAD', cwd = defaultRoot } = options;
   if (typeof cwd !== 'string' || !cwd || cwd.includes('\0')) throw Error('Invalid repository directory.');
-  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
+  const env = {
+    ...process.env,
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+  };
   for (const k of [
     'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
     'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_REPLACE_REF_BASE',
-    'GIT_SHALLOW_FILE', 'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
+    'GIT_SHALLOW_FILE', 'GIT_CONFIG', 'GIT_CONFIG_SYSTEM',
     'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
     'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_ATTR_SOURCE', 'GIT_TEMPLATE_DIR',
     'GIT_PAGER', 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM',
@@ -131,7 +148,7 @@ export function measure(options = {}) {
     'LD_PRELOAD', 'LD_LIBRARY_PATH',
   ]) delete env[k];
   for (const k of Object.keys(env)) {
-    if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(k)) delete env[k];
+    if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(k) || /^GIT_TRACE/.test(k)) delete env[k];
   }
   const git = (...args) => {
     const r = spawnSync('git', ['--no-pager', '--no-replace-objects', '-c', 'core.fsmonitor=false',

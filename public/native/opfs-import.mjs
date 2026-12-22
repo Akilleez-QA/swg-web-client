@@ -124,6 +124,7 @@ async function copyOne(dir, storage, request, row, report) {
     if (!est || typeof est !== 'object') return;
     const { quota, usage } = est;
     if (typeof quota === 'bigint') {
+      if (usage === Infinity) throw noSpace();
       const used = typeof usage === 'bigint' ? (usage > 0n ? usage : 0n)
         : (Number.isFinite(usage) && usage > 0 ? BigInt(Math.ceil(usage)) : 0n);
       if (quota - used < BigInt(remaining)) throw noSpace();
@@ -131,19 +132,32 @@ async function copyOne(dir, storage, request, row, report) {
     }
     if (quota === -Infinity) throw noSpace();
     if (Number.isFinite(quota)) {
+      if (usage === Infinity) throw noSpace();
+      if (typeof usage === 'bigint') {
+        const used = usage > 0n ? usage : 0n;
+        if (BigInt(Math.floor(quota)) - used < BigInt(remaining)) throw noSpace();
+        return;
+      }
       const used = Number.isFinite(usage) && usage > 0 ? usage : 0;
       if (quota - used < remaining) throw noSpace();
     }
   };
   let part;
+  let createdPart = false;
   try { part = await dir.getFileHandle(key + '.part'); }
   catch (error) {
     if (error?.name !== 'NotFoundError') throw error;
     // Don't create empty partials for entries that cannot fit.
     await checkRoom(row.bytes);
     part = await dir.getFileHandle(key + '.part', { create: true });
+    createdPart = true;
   }
-  if (typeof part.move !== 'function') throw Error('Atomic archive rename unavailable');
+  if (typeof part.move !== 'function') {
+    if (createdPart) {
+      try { await dir.removeEntry?.(key + '.part'); } catch {}
+    }
+    throw Error('Atomic archive rename unavailable');
+  }
   const writer = await part.createSyncAccessHandle();
   let discardPart = false;
   let failed = false;

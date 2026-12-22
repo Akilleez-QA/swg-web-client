@@ -34,14 +34,15 @@ const isCount = n => Number.isSafeInteger(n) && n >= 0;
 
 export function activityGraphic(report) {
   if (!report || typeof report !== 'object' || Array.isArray(report)) throw Error('Invalid activity report.');
-  const { totals: t, bins, binSeconds: step, start, first, last, authorRate } = report;
-  if (typeof report.base !== 'string' || typeof report.tip !== 'string' ||
-      !hexRef.test(report.base) || !hexRef.test(report.tip))
+  const { base, tip, totals: t, bins, binSeconds: step, start, first, last, authorRate } = report;
+  if (typeof base !== 'string' || typeof tip !== 'string' ||
+      !hexRef.test(base) || !hexRef.test(tip))
     throw Error('Invalid commit ID in activity report.');
   if (!t || typeof t !== 'object' || Array.isArray(t) ||
       !countKeys.every(k => Object.hasOwn(t, k) && isCount(t[k])) ||
       !Number.isSafeInteger(t.added + t.removed) || !Number.isSafeInteger(lines(t)) ||
       t.bulkLines > t.added + t.removed || t.bulkCommits > t.commits ||
+      (t.bulkCommits === 0 && t.bulkLines > 0) ||
       t.added + t.removed !== lines(t) + t.bulkLines)
     throw Error('Invalid activity totals.');
   if (!Array.isArray(bins) || !bins.length || bins.length > maxBins)
@@ -54,6 +55,7 @@ export function activityGraphic(report) {
         !countKeys.every(k => Object.hasOwn(b, k) && isCount(b[k])) ||
         !Number.isSafeInteger(b.added + b.removed) || !Number.isSafeInteger(lines(b)) ||
         b.bulkLines > b.added + b.removed || b.bulkCommits > b.commits ||
+        (b.bulkCommits === 0 && b.bulkLines > 0) ||
         b.added + b.removed !== lines(b) + b.bulkLines)
       throw Error('Invalid activity bins.');
     for (const k of countKeys) {
@@ -203,7 +205,7 @@ export function activityGraphic(report) {
   label(65, 1068, count(t.bulkLines) + ' in ' + plural(t.bulkCommits, 'bulk commit') + '  ·  ' + part(t.bulkLines, all), 22, white, 600);
   label(1615, 1068, count(lines(t)) + ' in all other commits', 22, cyan, 600, 'end');
   label(65, 1125, 'Git author times. First and last intervals can be partial. Additions and deletions include repeated edits. Merge commits and binary lines excluded.', 19);
-  label(65, 1156, 'Akilleez-QA/swg-web-client    /    ' + report.base.slice(0, 7) + '..' + report.tip.slice(0, 7), 18, muted, 500);
+  label(65, 1156, 'Akilleez-QA/swg-web-client    /    ' + base.slice(0, 7) + '..' + tip.slice(0, 7), 18, muted, 500);
   out.push('</g></svg>');
   return out.join('\n') + '\n';
 }

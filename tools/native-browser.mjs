@@ -46,10 +46,10 @@ export function controller(child) {
       if (!frame) continue;
       let msg;
       try { msg = JSON.parse(frame); }
-      catch (err) { fail(err); return; }
+      catch (err) { fail(err); continue; }
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
         fail(Error('Malformed Chromium control message'));
-        return;
+        continue;
       }
       if (Object.hasOwn(msg, 'id')) pending.get(msg.id)?.(msg);
     }
@@ -57,6 +57,7 @@ export function controller(child) {
   child.once('error', error => { closed = true; resetBuffer(); fail(error); });
   const finish = msg => { closed = true; resetBuffer(); fail(Error(msg)); };
   child.stdio[3].on('error', fail);
+  child.stdio[3].once('close', () => finish('Chromium control pipe closed'));
   child.stdio[4].on('error', fail);
   child.stdio[4].once('end', () => finish('Chromium control pipe closed'));
   child.stdio[4].once('close', () => finish('Chromium control pipe closed'));
@@ -66,11 +67,13 @@ export function controller(child) {
     const n = ++id;
     const timer = setTimeout(() => pending.get(n)?.({ error: Error('timeout') }), 10000);
     timer.unref?.();
-    pending.set(n, ({ result, error }) => {
+    pending.set(n, msg => {
       clearTimeout(timer);
       pending.delete(n);
-      if (error) reject(Error(method + ': ' + (error?.message ?? String(error))));
-      else resolve(result);
+      if (msg && Object.hasOwn(msg, 'error') && msg.error !== undefined && msg.error !== null) {
+        const error = msg.error;
+        reject(Error(method + ': ' + (error?.message ?? String(error))));
+      } else resolve(msg?.result);
     });
     try {
       child.stdio[3].write(JSON.stringify({ id: n, method, params, sessionId }) + '\0');

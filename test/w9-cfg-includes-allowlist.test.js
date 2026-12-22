@@ -197,4 +197,119 @@ describe('W9 cfg includes extension/dotfile/reserved-name allowlist', () => {
       ['a.cfg', 'b.inc'],
     );
   });
+
+  it('blocks whitespace and invisible chars inside double-extension segments', () => {
+    for (const bad of [
+      'secret.pem .cfg',
+      'secret. pem.cfg',
+      'secret.p em.cfg',
+      'a.env\u200b.cfg',
+      'a.p\u200bem.inc',
+      'secret.pem\u00a0.cfg',
+      'id_rsa\u200b.cfg',
+    ]) {
+      assert.deepEqual(normalizeIncludePath(bad), { ok: false, reason: 'blocked-extension' }, JSON.stringify(bad));
+    }
+  });
+
+  it('prevents BOM and invisible format chars from bypassing path checks', () => {
+    assert.deepEqual(normalizeIncludePath('\ufeffcon.cfg'), { ok: false, reason: 'reserved-name' });
+    assert.deepEqual(normalizeIncludePath('\xef\xbb\xbfcon.cfg'), { ok: false, reason: 'reserved-name' });
+    assert.deepEqual(normalizeIncludePath('sub/\ufeffcon.cfg'), { ok: false, reason: 'reserved-name' });
+    assert.deepEqual(normalizeIncludePath('\ufeff.hidden.cfg'), { ok: false, reason: 'dotfile' });
+    assert.deepEqual(normalizeIncludePath('\u200b.env'), { ok: false, reason: 'dotfile' });
+    assert.deepEqual(normalizeIncludePath('\u202e.hidden.cfg'), { ok: false, reason: 'dotfile' });
+    assert.deepEqual(normalizeIncludePath('\ufeff/etc/passwd'), { ok: false, reason: 'absolute' });
+    assert.deepEqual(normalizeIncludePath('\ufeff../secret.cfg'), { ok: false, reason: 'traversal' });
+    assert.deepEqual(normalizeIncludePath('\ufeffclient.cfg'), { ok: false, reason: 'control-char' });
+    assert.deepEqual(normalizeIncludePath('\ufeff'), { ok: false, reason: 'empty' });
+
+    withTempRoot(root => {
+      const utf8Content = [
+        '.include "\ufeffcon.cfg"',
+        '.include "\ufeff.hidden.cfg"',
+        '.include "a.env\u200b.cfg"',
+        '.include "secret.pem .cfg"',
+      ].join('\n') + '\n';
+      writeFile(root, 'client.cfg', Buffer.from(utf8Content, 'utf8'));
+
+      const utf16Content = Buffer.concat([
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('.include "\ufeffcon.cfg"\r\n.include "\ufeff.hidden.cfg"\r\n', 'utf16le'),
+      ]);
+      writeFile(root, 'wide.cfg', utf16Content);
+
+      const manifest = discoverCfgIncludes(root, { seeds: ['client.cfg', 'wide.cfg'] });
+      assert.deepEqual(manifest.files.map(f => f.relPath), ['client.cfg', 'wide.cfg']);
+      assert.deepEqual(
+        manifest.rejected.map(r => [r.includedBy, r.reason]),
+        [
+          ['client.cfg', 'reserved-name'],
+          ['client.cfg', 'dotfile'],
+          ['client.cfg', 'blocked-extension'],
+          ['client.cfg', 'blocked-extension'],
+          ['wide.cfg', 'reserved-name'],
+          ['wide.cfg', 'dotfile'],
+        ],
+      );
+    });
+  });
+
+  it('rejects NTFS alternate-data-stream colons in path segments', () => {
+    for (const bad of [
+      'con:stream.cfg',
+      'sub/con:stream.cfg',
+      'client.cfg:ads.cfg',
+      'client.cfg:$DATA',
+      'sub/nul :stream.inc',
+    ]) {
+      assert.deepEqual(normalizeIncludePath(bad), { ok: false, reason: 'reserved-name' }, bad);
+    }
+  });
+
+  it('checks parent directory segments for blocked extensions and secret names', () => {
+    for (const bad of [
+      'id_rsa/client.cfg',
+      'sub/id_ed25519.backup/client.cfg',
+      'dir.pem/client.cfg',
+      'dir.pem /client.cfg',
+      'dir.env.bak/client.cfg',
+      'sub/server.key/ok.inc',
+    ]) {
+      assert.deepEqual(normalizeIncludePath(bad), { ok: false, reason: 'blocked-extension' }, bad);
+    }
+
+    assert.deepEqual(normalizeIncludePath('dir.pem/../client.cfg'), { ok: false, reason: 'traversal' });
+    assert.deepEqual(normalizeIncludePath('dir.pem/.hidden.cfg'), { ok: false, reason: 'dotfile' });
+
+    withTempRoot(root => {
+      writeFile(root, 'client.cfg', [
+        '.include "id_rsa/client.cfg"',
+        '.include "dir.pem/client.cfg"',
+      ].join('\n') + '\n');
+      writeFile(root, 'id_rsa/client.cfg', 'secret=1\n');
+      writeFile(root, 'dir.pem/client.cfg', 'secret=2\n');
+
+      const manifest = discoverCfgIncludes(root, { seeds: ['client.cfg'] });
+      assert.deepEqual(manifest.files.map(f => f.relPath), ['client.cfg']);
+      assert.deepEqual(
+        manifest.rejected.map(r => [r.raw, r.reason]),
+        [
+          ['id_rsa/client.cfg', 'blocked-extension'],
+          ['dir.pem/client.cfg', 'blocked-extension'],
+        ],
+      );
+    });
+  });
+
+  it('safely formats non-string and null-prototype entries in allowedExtensions', () => {
+    const nullProto = Object.create(null);
+    const throwingToString = { toString() { throw new Error('boom'); } };
+    for (const bad of [nullProto, throwingToString, Symbol('x'), null, undefined, 42]) {
+      assert.throws(
+        () => normalizeIncludePath('a.cfg', { allowedExtensions: [bad] }),
+        err => err instanceof TypeError && /Invalid extension in allowedExtensions:/.test(err.message),
+      );
+    }
+  });
 });

@@ -19,6 +19,12 @@ const appDir = join(tmp, 'app'), folder = join(tmp, 'empty');
 const game = { status: async () => ({ ready: true, edition: 'historical', folder }) };
 let browser, send, route, cleanupPromise, escalate, exitSignal;
 const isAlive = () => browser?.pid && browser.exitCode === null && browser.signalCode === null;
+const sendBrowserSignal = (sig, fallback) => {
+  if (process.platform !== 'win32' && browser?.pid) {
+    try { process.kill(-browser.pid, sig); return; } catch {}
+  }
+  try { fallback(); } catch {}
+};
 function cleanup(immediate = false, forceKill = false) {
   if (immediate) escalate?.(forceKill);
   if (cleanupPromise) return cleanupPromise;
@@ -33,12 +39,12 @@ function cleanup(immediate = false, forceKill = false) {
           if (!isAlive()) return;
           if (killNow) {
             if (killTimer) { clearTimeout(killTimer); killTimer = null; }
-            try { browser.kill('SIGKILL'); } catch {}
+            sendBrowserSignal('SIGKILL', () => browser.kill('SIGKILL'));
             return;
           }
-          try { browser.kill('SIGTERM'); } catch {}
+          sendBrowserSignal('SIGTERM', () => browser.kill('SIGTERM'));
           if (!killTimer) {
-            killTimer = setTimeout(() => { if (isAlive()) try { browser.kill('SIGKILL'); } catch {} }, 2000);
+            killTimer = setTimeout(() => { if (isAlive()) sendBrowserSignal('SIGKILL', () => browser.kill('SIGKILL')); }, 2000);
             killTimer.unref?.();
           }
         };
@@ -172,7 +178,7 @@ try {
   browser = spawn(executable, ['--headless', '--remote-debugging-pipe', '--user-data-dir=' + join(tmp, 'browser'),
     '--mute-audio', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-background-networking',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
-  { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] });
+  { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
   send = controller(browser);
   console.log((await send('Browser.getVersion')).product);
   for (const dpr of [1, 1.25, 1.5, 2])
