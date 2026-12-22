@@ -296,7 +296,7 @@ test('W10 rock-trees: realpathSync.native post-read, inflateSync info bytesWritt
 
   // Verify source invariants: realpathSync.native pre & post read, inflateSync info:true bytesWritten check, exact() on seal & pin.
   const treesSrc = readFileSync(new URL('../lib/rock-trees.js', import.meta.url), 'utf8');
-  assert.equal((treesSrc.match(/realpathSync\.native\(path\)===path/g) ?? []).length, 2);
+  assert.equal((treesSrc.match(/sameRealPath\(path,realpathSync\.native\(path\)\)/g) ?? []).length, 2);
   assert.doesNotMatch(treesSrc, /\brealpathSync\(/);
   assert.match(treesSrc, /inflateSync\(data,\{maxOutputLength:5592560,info:true\}\)/);
   assert.match(treesSrc, /inflated\.engine\.bytesWritten===row\.packed/);
