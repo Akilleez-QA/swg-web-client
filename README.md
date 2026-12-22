@@ -18,7 +18,7 @@ This is an early test version.
 
 ## Start
 
-**Windows package:** download it from [Releases](https://github.com/Akilleez-QA/swg-web-client/releases), extract all of it to a folder you can write to, and run **Start Web Client.cmd**. Use **Stop Web Client.cmd** to stop.
+**Windows package:** download it from [Releases](https://github.com/Akilleez-QA/swg-web-client/releases), extract all of it to a folder you can write to, and run **Start Web Client.cmd**. Use **Stop Web Client.cmd** to stop. If Windows blocks the start file of `akilleez-hd-web-preview.2`, open a Command Prompt in that folder, run `runtime\node.exe server.js` and open the address it prints.
 
 **From source,** on Windows, Mac or Linux: clone or download this repository, then in its folder:
 
