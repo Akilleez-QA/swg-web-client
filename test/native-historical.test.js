@@ -108,12 +108,12 @@ test('legacy mounts require an explicit SKU and the pinned type and priority', (
     row + '\nsearchTree_03_7=other.tre']) assert.throws(() => parse(bad), /stock/);
 });
 
-test('stock includes retain native trailing comments and keep audio preferences separate from local host settings', () => {
+test('stock includes strip trailing comments per RT8 and keep audio preferences separate from local host settings', () => {
   const client = '.include "login.cfg"  # local settings\n.include "options.cfg" ; display\n';
   const result = files({
     'client.cfg': client,
     'options.cfg': '[ClientAudio]\nproviderHost=other\nproviderDll=other\nsoundProvider=system\n',
   });
-  assert.equal(String(result.get('client.cfg')), client);
+  assert.equal(String(result.get('client.cfg')), '.include "login.cfg"\n.include "options.cfg"\n');
   assert.equal(String(result.get('options.cfg')), '[ClientAudio]\nsoundProvider=system\n');
 });

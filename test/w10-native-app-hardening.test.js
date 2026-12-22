@@ -1,0 +1,494 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gateway } from '../server.js';
+import {
+  createNativeApp,
+  hasDuplicateHeader,
+  hasDuplicateHost,
+} from '../lib/native-app.js';
+import { nativeCoverage } from '../lib/native-coverage.js';
+
+const sha = buf => createHash('sha256').update(buf).digest('hex');
+
+function makeMemory64Wasm() {
+  const header = [0, 97, 115, 109, 1, 0, 0, 0];
+  const item = [3, ...Buffer.from('env'), 6, ...Buffer.from('memory'), 2, 7, 1, 8];
+  const section = [2, item.length + 1, 1, ...item];
+  return Uint8Array.from([...header, ...section]);
+}
+
+function makeFixture(t, { withPins = true, memory64 = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'swg-w10-app-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const appDir = join(root, 'app');
+  const gameDir = join(root, 'game');
+  mkdirSync(appDir);
+  mkdirSync(gameDir);
+
+  writeFileSync(join(appDir, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
+  writeFileSync(
+    join(appDir, 'SwgClient.wasm'),
+    memory64 ? makeMemory64Wasm() : Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]),
+  );
+
+  const archive = 'original.tre';
+  const names = Buffer.from('texture/surface.dds\0');
+  const toc = Buffer.alloc(36 + archive.length + 1 + 24 + names.length);
+  const at = 36 + archive.length + 1;
+  toc.write(' COT1000');
+  toc.writeUInt32LE(1, 12);
+  toc.writeUInt32LE(at - 36, 32);
+  toc.write(archive, 36);
+  toc.writeUInt32LE(36, at + 12);
+  toc.writeUInt32LE(40, at + 16);
+  names.copy(toc, at + 24);
+  const tre = Buffer.alloc(76);
+  writeFileSync(join(gameDir, 'sku0_client.toc'), toc);
+  writeFileSync(join(gameDir, archive), tre);
+  writeFileSync(join(gameDir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n[Client]\nmaxFps=60\n');
+  writeFileSync(join(gameDir, 'custom.cfg'), '[ClientGraphics]\nscreenWidth=1280\n');
+  writeFileSync(join(gameDir, 'remaster_gfx.cfg'), '[ClientGraphics]\nscreenHeight=720\n');
+
+  const pins = [
+    {
+      name: 'sku0_client.toc',
+      role: 'stock',
+      priority: 0,
+      bytes: toc.length,
+      head: toc.length,
+      sha256: sha(toc),
+    },
+    {
+      name: archive,
+      role: 'stock',
+      priority: null,
+      bytes: tre.length,
+      head: 36,
+      sha256: sha(tre.subarray(0, 36)),
+    },
+  ];
+  if (withPins) {
+    writeFileSync(join(appDir, 'indices.json'), JSON.stringify(pins));
+  }
+  return { root, appDir, gameDir, toc, pins };
+}
+
+function rawHttp(port, path, { method = 'GET', headers = [] } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      { host: '127.0.0.1', port, method, path, setHost: false, headers },
+      res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks),
+        }));
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function startServer(t, { appDir, gameDir, edition = 'historical', ready = true, coverage, artworkUrl, artworkFetch } = {}) {
+  const state = { ready, folder: gameDir, edition };
+  let statusCalls = 0;
+  const game = {
+    requireAssets: async () => ({ edition: state.edition }),
+    status: async () => { statusCalls++; return state; },
+  };
+  const server = gateway(
+    { host: '127.0.0.1', port: 41002 },
+    game,
+    { native: { appDir, coverage, artworkUrl, artworkFetch } },
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.closeAllConnections?.();
+    server.close();
+  });
+  const port = server.address().port;
+  return {
+    state,
+    port,
+    host: `127.0.0.1:${port}`,
+    origin: `http://127.0.0.1:${port}`,
+    getStatusCalls: () => statusCalls,
+    resetStatusCalls: () => { statusCalls = 0; },
+  };
+}
+
+function makeMockReqRes({ url, port = 8787, headers = {}, rawHeaders, method = 'GET', destroyed = false } = {}) {
+  let writeHeadCalls = 0;
+  let endCalls = 0;
+  let status = null;
+  let resHeaders = {};
+  const chunks = [];
+  const res = new EventEmitter();
+  res.destroyed = destroyed;
+  res.headersSent = false;
+  res.writableEnded = false;
+  res.writeHead = (code, h = {}) => {
+    writeHeadCalls++;
+    status = code;
+    res.headersSent = true;
+    resHeaders = Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  };
+  res.end = data => {
+    endCalls++;
+    res.writableEnded = true;
+    if (data !== undefined) chunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data));
+    res.emit('finish');
+  };
+  res.destroy = () => { res.destroyed = true; };
+  const req = {
+    url,
+    method,
+    socket: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1', localPort: port },
+    headers: { host: `127.0.0.1:${port}`, ...headers },
+    rawHeaders: rawHeaders ?? ['Host', `127.0.0.1:${port}`],
+    complete: true,
+  };
+  return {
+    req,
+    res,
+    get writeHeadCalls() { return writeHeadCalls; },
+    get endCalls() { return endCalls; },
+    get status() { return status; },
+    get resHeaders() { return resHeaders; },
+    get body() { return Buffer.concat(chunks); },
+  };
+}
+
+test('W10/1: hasDuplicateHeader detects duplicates case-insensitively while preserving hasDuplicateHost', async t => {
+  assert.equal(hasDuplicateHeader({ rawHeaders: ['X-SWG-Boot', 'a', 'x-swg-boot', 'b'] }, 'x-swg-boot'), true);
+  assert.equal(hasDuplicateHeader({ rawHeaders: ['X-SWG-Boot', 'a'] }, 'x-swg-boot'), false);
+  assert.equal(hasDuplicateHeader({ rawHeaders: ['Range', 'bytes=0-1', 'RANGE', 'bytes=2-3'] }, 'range'), true);
+  assert.equal(hasDuplicateHeader({ rawHeaders: null }, 'range'), false);
+  assert.equal(hasDuplicateHeader({ rawHeaders: ['Host', 'a', 'Host', 'b'] }, null), false);
+  assert.equal(hasDuplicateHost({ rawHeaders: ['Host', 'a', 'host', 'b'] }), true);
+  assert.equal(hasDuplicateHost({ rawHeaders: ['Host', 'a'] }), false);
+
+  const f = makeFixture(t);
+  const { port, host } = await startServer(t, { appDir: f.appDir, gameDir: f.gameDir });
+
+  const dupCases = [
+    ['/native/config.json', ['Host', host, 'X-SWG-Boot', 'a'.repeat(32), 'x-swg-boot', 'b'.repeat(32)]],
+    ['/native/cfg/client.cfg', ['Host', host, 'X-SWG-Boot', 'a'.repeat(32), 'X-SWG-Boot', 'a'.repeat(32)]],
+    ['/native/archive/manifest', ['Host', host, 'X-SWG-Archive', 'range-v1', 'x-swg-archive', 'range-v1']],
+    ['/native/cfg/client.cfg', ['Host', host, 'Range', 'bytes=0-1', 'range', 'bytes=2-3']],
+    ['/native/archive/manifest', ['Host', host, 'X-SWG-Archive', 'range-v1', 'Range', 'bytes=0-1', 'RANGE', 'bytes=0-2']],
+  ];
+  for (const [path, headers] of dupCases) {
+    const res = await rawHttp(port, path, { headers });
+    assert.equal(res.status, 400, `${path} should reject duplicate header with 400`);
+    assert.deepEqual(JSON.parse(res.body.toString('utf8')), { error: 'invalid' });
+    assert.equal(res.headers['cross-origin-embedder-policy'], 'require-corp');
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  }
+
+  // Precedence: 403 origin and 405 method still beat duplicate-header 400.
+  const crossSiteDup = await rawHttp(port, '/native/config.json', {
+    headers: ['Host', host, 'Sec-Fetch-Site', 'cross-site', 'X-SWG-Boot', 'a', 'X-SWG-Boot', 'b'],
+  });
+  assert.equal(crossSiteDup.status, 403);
+  const postDup = await rawHttp(port, '/native/config.json', {
+    method: 'POST',
+    headers: ['Host', host, 'X-SWG-Boot', 'a', 'X-SWG-Boot', 'b'],
+  });
+  assert.equal(postDup.status, 405);
+});
+
+test('W10/2: archive manifest checks x-swg-boot before calling currentCatalog()', async t => {
+  const f = makeFixture(t, { withPins: false });
+  const { port, host, getStatusCalls, resetStatusCalls } = await startServer(t, {
+    appDir: f.appDir,
+    gameDir: f.gameDir,
+  });
+
+  // Without indices.json, reaching currentCatalog() would return JSON 503 { error: 'noCatalog' }.
+  // With a bogus x-swg-boot, manifest MUST return binary 409 BEFORE calling currentCatalog().
+  resetStatusCalls();
+  const early = await rawHttp(port, '/native/archive/manifest', {
+    headers: ['Host', host, 'X-SWG-Archive', 'range-v1', 'X-SWG-Boot', 'f'.repeat(32)],
+  });
+  assert.equal(early.status, 409);
+  assert.equal(early.headers['content-type'], 'application/octet-stream');
+  assert.equal(early.body.length, 0);
+  assert.equal(getStatusCalls(), 0, 'currentCatalog() must not be called on mismatched x-swg-boot');
+
+  // Unheadered manifest still reaches currentCatalog() and returns 503 noCatalog.
+  const unheadered = await rawHttp(port, '/native/archive/manifest', {
+    headers: ['Host', host, 'X-SWG-Archive', 'range-v1'],
+  });
+  assert.equal(unheadered.status, 503);
+  assert.deepEqual(JSON.parse(unheadered.body.toString('utf8')), { error: 'noCatalog' });
+  assert.ok(getStatusCalls() >= 1);
+});
+
+test('W10/2b: archive manifest rechecks bootId after currentCatalog() and after artwork()', async t => {
+  const f = makeFixture(t, { withPins: true, memory64: true });
+  const state = { ready: true, folder: f.gameDir, edition: 'hd' };
+  let flipOnNextStatus = false;
+  let artworkCalls = 0;
+  const game = {
+    status: async () => {
+      if (flipOnNextStatus) {
+        flipOnNextStatus = false;
+        return { ready: true, folder: f.gameDir, edition: 'historical' };
+      }
+      return state;
+    },
+  };
+  const route = createNativeApp({
+    appDir: f.appDir,
+    game,
+    artworkUrl: 'https://publisher.example.test/',
+    artworkFetch: async () => {
+      artworkCalls++;
+      // Flip edition during artwork fetch so the post-artwork recheck fires.
+      state.edition = 'historical';
+      return new Response(JSON.stringify({ version: 1, files: [] }), { status: 503 });
+    },
+  });
+
+  // Mint initial HD bootId.
+  const cfg = makeMockReqRes({ url: '/native/config.json' });
+  await route(cfg.req, cfg.res);
+  assert.equal(cfg.status, 200);
+  const { bootId, memory64 } = JSON.parse(cfg.body.toString('utf8'));
+  assert.equal(memory64, true);
+
+  // Trigger selection change inside currentCatalog().
+  flipOnNextStatus = true;
+  const postCatalog = makeMockReqRes({
+    url: '/native/archive/manifest',
+    headers: { 'x-swg-archive': 'range-v1', 'x-swg-boot': bootId },
+  });
+  await route(postCatalog.req, postCatalog.res);
+  assert.equal(postCatalog.status, 409);
+  assert.equal(postCatalog.resHeaders['content-type'], 'application/octet-stream');
+
+  // Restore HD and mint a fresh bootId, then flip during artwork().
+  state.edition = 'hd';
+  const cfg2 = makeMockReqRes({ url: '/native/config.json' });
+  await route(cfg2.req, cfg2.res);
+  const bootId2 = JSON.parse(cfg2.body.toString('utf8')).bootId;
+
+  const postArt = makeMockReqRes({
+    url: '/native/archive/manifest',
+    headers: { 'x-swg-archive': 'range-v1', 'x-swg-boot': bootId2 },
+  });
+  await route(postArt.req, postArt.res);
+  assert.equal(artworkCalls, 1);
+  assert.equal(postArt.status, 409);
+  assert.equal(postArt.resHeaders['content-type'], 'application/octet-stream');
+});
+
+test('W10/3: archive manifest passes the emitted manifest snapshot as 3rd arg to coverage.start()', async t => {
+  const f = makeFixture(t, { withPins: true });
+  const captured = [];
+  const spyCoverage = {
+    start(current, rows, manifest) {
+      captured.push({ current, rows, manifest });
+    },
+    read() {},
+    report() { return ''; },
+  };
+  const { port, host } = await startServer(t, {
+    appDir: f.appDir,
+    gameDir: f.gameDir,
+    coverage: spyCoverage,
+  });
+
+  const res = await rawHttp(port, '/native/archive/manifest', {
+    headers: ['Host', host, 'X-SWG-Archive', 'range-v1'],
+  });
+  assert.equal(res.status, 200);
+  assert.equal(captured.length, 1);
+  assert.deepEqual(captured[0].rows, f.pins);
+  assert.ok(Buffer.isBuffer(captured[0].manifest));
+  assert.ok(captured[0].manifest.equals(res.body));
+
+  // Verify real nativeCoverage accepts the 3-arg call cleanly.
+  const realCoverage = nativeCoverage(['texture/surface.dds']);
+  const f2 = makeFixture(t, { withPins: true });
+  const s2 = await startServer(t, {
+    appDir: f2.appDir,
+    gameDir: f2.gameDir,
+    coverage: realCoverage,
+  });
+  const r2 = await rawHttp(s2.port, '/native/archive/manifest', {
+    headers: ['Host', s2.host, 'X-SWG-Archive', 'range-v1'],
+  });
+  assert.equal(r2.status, 200);
+  assert.match(realCoverage.report(), /^Native coverage historical, completed ranges 0/);
+});
+
+test('W10/4: unheadered GET /native/cfg/* uses readLaunch and never mints or rotates packet.bootId', async t => {
+  const f = makeFixture(t, { withPins: true });
+  const { port, host } = await startServer(t, { appDir: f.appDir, gameDir: f.gameDir });
+
+  // Before any config.json commit, unheadered cfg read succeeds without minting packet.
+  const unheadered1 = await rawHttp(port, '/native/cfg/client.cfg', { headers: ['Host', host] });
+  assert.equal(unheadered1.status, 200);
+  assert.match(unheadered1.body.toString('utf8'), /maxFps=60/);
+
+  // Probing config.json with any x-swg-boot proves packet is still null (no bootId echoed).
+  const probeBefore = await rawHttp(port, '/native/config.json', {
+    headers: ['Host', host, 'X-SWG-Boot', 'a'.repeat(32)],
+  });
+  assert.equal(probeBefore.status, 200);
+  const probeBeforeJson = JSON.parse(probeBefore.body.toString('utf8'));
+  assert.equal('bootId' in probeBeforeJson, false);
+
+  // Now commit bootId via unheadered config.json.
+  const commit = await rawHttp(port, '/native/config.json', { headers: ['Host', host] });
+  const { bootId } = JSON.parse(commit.body.toString('utf8'));
+  assert.match(bootId, /^[a-f0-9]{32}$/);
+
+  // Change client.cfg on disk and hit unheadered /native/cfg/client.cfg.
+  const updated = '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n[Client]\nmaxFps=120\n';
+  writeFileSync(join(f.gameDir, 'client.cfg'), updated);
+  const unheadered2 = await rawHttp(port, '/native/cfg/client.cfg', { headers: ['Host', host] });
+  assert.equal(unheadered2.status, 200);
+  assert.match(unheadered2.body.toString('utf8'), /maxFps=120/);
+
+  // Active packet.bootId must NOT have been rotated: headered read still serves the old snapshot.
+  const headered = await rawHttp(port, '/native/cfg/client.cfg', {
+    headers: ['Host', host, 'X-SWG-Boot', bootId],
+  });
+  assert.equal(headered.status, 200);
+  assert.match(headered.body.toString('utf8'), /maxFps=60/);
+});
+
+test('W10/5: headered GET /native/config.json does not call startup() and echoes bootId/memory64 only on exact match', async t => {
+  const f = makeFixture(t, { withPins: true, memory64: true });
+  const { port, host } = await startServer(t, { appDir: f.appDir, gameDir: f.gameDir, edition: 'hd' });
+
+  // Before commit: headered config.json must NOT mint bootId or include memory64.
+  const preProbe = await rawHttp(port, '/native/config.json', {
+    headers: ['Host', host, 'X-SWG-Boot', '0'.repeat(32)],
+  });
+  assert.equal(preProbe.status, 200);
+  const preJson = JSON.parse(preProbe.body.toString('utf8'));
+  assert.equal(preJson.ready, true);
+  assert.equal('bootId' in preJson, false);
+  assert.equal('memory64' in preJson, false);
+
+  // Commit launch via unheadered config.json.
+  const commit = await rawHttp(port, '/native/config.json', { headers: ['Host', host] });
+  const commitJson = JSON.parse(commit.body.toString('utf8'));
+  assert.match(commitJson.bootId, /^[a-f0-9]{32}$/);
+  assert.equal(commitJson.memory64, true);
+
+  // Exact match: bootId and memory64: true are included.
+  const matchProbe = await rawHttp(port, '/native/config.json', {
+    headers: ['Host', host, 'X-SWG-Boot', commitJson.bootId],
+  });
+  const matchJson = JSON.parse(matchProbe.body.toString('utf8'));
+  assert.equal(matchJson.bootId, commitJson.bootId);
+  assert.equal(matchJson.memory64, true);
+
+  // Wrong bootId: omitted, and active bootId is NOT rotated.
+  const wrongProbe = await rawHttp(port, '/native/config.json', {
+    headers: ['Host', host, 'X-SWG-Boot', 'f'.repeat(32)],
+  });
+  const wrongJson = JSON.parse(wrongProbe.body.toString('utf8'));
+  assert.equal('bootId' in wrongJson, false);
+  assert.equal('memory64' in wrongJson, false);
+
+  const stillMatches = await rawHttp(port, '/native/config.json', {
+    headers: ['Host', host, 'X-SWG-Boot', commitJson.bootId],
+  });
+  assert.equal(JSON.parse(stillMatches.body.toString('utf8')).bootId, commitJson.bootId);
+
+  // Fingerprint mismatch (cfg modified on disk): bootId and memory64 omitted, packet not rotated.
+  writeFileSync(join(f.gameDir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n;changed\n');
+  const staleProbe = await rawHttp(port, '/native/config.json', {
+    headers: ['Host', host, 'X-SWG-Boot', commitJson.bootId],
+  });
+  const staleJson = JSON.parse(staleProbe.body.toString('utf8'));
+  assert.equal('bootId' in staleJson, false);
+  assert.equal('memory64' in staleJson, false);
+
+  // Verify packet still holds the original bootId (headered cfg read still succeeds with original contents).
+  const oldCfg = await rawHttp(port, '/native/cfg/client.cfg', {
+    headers: ['Host', host, 'X-SWG-Boot', commitJson.bootId],
+  });
+  assert.equal(oldCfg.status, 200);
+  assert.doesNotMatch(oldCfg.body.toString('utf8'), /;changed/);
+});
+
+test('W10/6: nativeRoute(req, res, signal) short-circuits on aborted signal and destroyed response', async t => {
+  const f = makeFixture(t, { withPins: true });
+  let statusCalls = 0;
+  let releaseStatus;
+  let holdStatus = false;
+  const route = createNativeApp({
+    appDir: f.appDir,
+    game: {
+      status: async () => {
+        statusCalls++;
+        if (holdStatus) await new Promise(resolve => { releaseStatus = resolve; });
+        return { ready: true, folder: f.gameDir, edition: 'historical' };
+      },
+    },
+  });
+
+  // Pre-aborted signal short-circuits before any I/O or writeHead/end.
+  const preAborted = new AbortController();
+  preAborted.abort();
+  for (const [url, headers] of [
+    ['/native/', {}],
+    ['/native/native.css', {}],
+    ['/native/config.json', {}],
+    ['/native/SwgClient.mjs', {}],
+    ['/native/cfg/client.cfg', {}],
+    ['/native/archive/manifest', { 'x-swg-archive': 'range-v1' }],
+    ['/native/archive/' + '0'.repeat(32), { 'x-swg-archive': 'range-v1', range: 'bytes=0-1' }],
+  ]) {
+    const m = makeMockReqRes({ url, headers });
+    const handled = await route(m.req, m.res, preAborted.signal);
+    assert.equal(handled, true, url);
+    assert.equal(m.writeHeadCalls, 0, `${url}: writeHead must not be called`);
+    assert.equal(m.endCalls, 0, `${url}: end must not be called`);
+  }
+  assert.equal(statusCalls, 0, 'game.status must not be called when signal is pre-aborted');
+
+  // Pre-destroyed response also short-circuits cleanly.
+  const destroyedMock = makeMockReqRes({ url: '/native/config.json', destroyed: true });
+  assert.equal(await route(destroyedMock.req, destroyedMock.res), true);
+  assert.equal(destroyedMock.writeHeadCalls, 0);
+  assert.equal(statusCalls, 0);
+
+  // Mid-flight abort during async selection() short-circuits without sending.
+  const mid = new AbortController();
+  holdStatus = true;
+  const midMock = makeMockReqRes({ url: '/native/config.json' });
+  const pending = route(midMock.req, midMock.res, mid.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(statusCalls, 1);
+  mid.abort();
+  releaseStatus();
+  assert.equal(await pending, true);
+  assert.equal(statusCalls, 1, 'must not call readLaunch/startup after mid-flight abort');
+  assert.equal(midMock.writeHeadCalls, 0);
+  assert.equal(midMock.endCalls, 0);
+
+  // Omitting optional 3rd argument preserves normal behavior.
+  holdStatus = false;
+  const normal = makeMockReqRes({ url: '/native/config.json' });
+  assert.equal(await route(normal.req, normal.res), true);
+  assert.equal(normal.status, 200);
+});
