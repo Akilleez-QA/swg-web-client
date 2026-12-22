@@ -137,6 +137,18 @@ const files = new Map([
   ['/parity-support-kb-browser.js', ['parity-support-kb-browser.js', 'text/javascript']],
   ['/parity-voice-chat-social.js', ['parity-voice-chat-social.js', 'text/javascript']],
   ['/parity-world-clock-regions.js', ['parity-world-clock-regions.js', 'text/javascript']],
+  ['/parity-bounty-hunter-tracking.js', ['parity-bounty-hunter-tracking.js', 'text/javascript']],
+  ['/parity-character-sync-customize.js', ['parity-character-sync-customize.js', 'text/javascript']],
+  ['/parity-combat-dps-meter.js', ['parity-combat-dps-meter.js', 'text/javascript']],
+  ['/parity-crafting-stage-mods.js', ['parity-crafting-stage-mods.js', 'text/javascript']],
+  ['/parity-cybernetics-implants.js', ['parity-cybernetics-implants.js', 'text/javascript']],
+  ['/parity-mounts-vehicles.js', ['parity-mounts-vehicles.js', 'text/javascript']],
+  ['/parity-player-city-zoning.js', ['parity-player-city-zoning.js', 'text/javascript']],
+  ['/parity-resource-splitter-crates.js', ['parity-resource-splitter-crates.js', 'text/javascript']],
+  ['/parity-smuggler-slicing.js', ['parity-smuggler-slicing.js', 'text/javascript']],
+  ['/parity-space-group-launch.js', ['parity-space-group-launch.js', 'text/javascript']],
+  ['/parity-space-mining-salvage.js', ['parity-space-mining-salvage.js', 'text/javascript']],
+  ['/parity-zone-transition-startloc.js', ['parity-zone-transition-startloc.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
