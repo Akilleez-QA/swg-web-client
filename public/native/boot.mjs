@@ -899,6 +899,35 @@ function fitNativeFrame(canvas) {
   };
 }
 
+// R2-BH-01: errors that belong to the game runtime, not to the page. A Wasm trap (any thread),
+// an Emscripten ExitStatus/abort, or an error raised from the client's own module or worker
+// script. Anything else (extensions, unrelated page scripts, a failed image) is left alone.
+function runtimeFault(value, filename, entry) {
+  const name = typeof value?.name === 'string' ? value.name : '';
+  if (typeof WebAssembly === 'object' && value instanceof WebAssembly.RuntimeError) return true;
+  if (name === 'RuntimeError' || name === 'ExitStatus') return true;
+  const text = typeof value === 'string' ? value : typeof value?.message === 'string' ? value.message : '';
+  if (/^(?:Uncaught )?RuntimeError: /.test(text) || /^Aborted\(/.test(text)) return true;
+  const file = typeof filename === 'string' ? filename : '';
+  return Boolean(file && typeof entry === 'string' && entry && file.split(/[?#]/)[0].endsWith('/' + entry.split('/').pop()));
+}
+function watchRuntimeErrors(config, onFault) {
+  const target = globalThis;
+  if (typeof target.addEventListener !== 'function') return () => {};
+  const onError = e => {
+    if (runtimeFault(e?.error ?? e?.message, e?.filename, config?.entry)) onFault(e?.error ?? e?.message);
+  };
+  const onRejection = e => {
+    if (runtimeFault(e?.reason, undefined, config?.entry)) onFault(e.reason);
+  };
+  target.addEventListener('error', onError);
+  target.addEventListener('unhandledrejection', onRejection);
+  return () => {
+    target.removeEventListener?.('error', onError);
+    target.removeEventListener?.('unhandledrejection', onRejection);
+  };
+}
+
 let activeFrameDetach;
 let activePagehide;
 let activeProfileDetach;
@@ -1029,6 +1058,24 @@ export async function boot(doc = document) {
     try { mod?.PThread?.terminateAllThreads?.(); } catch (error) { console.warn('native client: thread stop failed:', safeErrorText(error)); }
   };
   let crashedModule;
+  // R2-BH-01: one crash path for onAbort, a rejected callMain promise and errors that escape
+  // the runtime (a trap in a pthread arrives as a window error from the Worker, not as onAbort).
+  let crashed = false, unwatchCrash = () => {};
+  // The status always shows the latest report (onAbort may fire more than once); the
+  // side effects run on the first.
+  const crash = (mod, what) => {
+    if (!crashed) {
+      crashed = true;
+      unwatchCrash();
+      stopHaptics();
+      save();
+      endThreads(mod);
+    } else {
+      stopHaptics();
+      save();
+    }
+    say('The native client stopped: ' + safeText(what), 'error');
+  };
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: '00000409',
@@ -1042,16 +1089,12 @@ export async function boot(doc = document) {
     print: t => console.log(t),
     printErr: t => console.error(t),
     onExit: code => {
+      unwatchCrash();
       stopHaptics();
       save();
       say('The native client exited (' + safeText(code) + ').');
     },
-    onAbort: what => {
-      stopHaptics();
-      save();
-      endThreads(crashedModule);
-      say('The native client stopped: ' + safeText(what), 'error');
-    },
+    onAbort: what => crash(crashedModule, what),
   }));
   crashedModule = Module;
   assertCurrent();
@@ -1210,13 +1253,9 @@ export async function boot(doc = document) {
     // like an abort instead of becoming an unhandled rejection.
     const ran = Module.callMain(launchArgs);
     if (ran && typeof ran.then === 'function') {
-      ran.then(undefined, error => {
-        stopHaptics();
-        save();
-        endThreads(Module);
-        say('The native client stopped: ' + safeText(error), 'error');
-      });
+      ran.then(undefined, error => crash(Module, error));
     }
+    unwatchCrash = watchRuntimeErrors(config, what => crash(Module, what));
     return Module;
   } catch (error) {
     if (onPagehide && activePagehide === onPagehide) {

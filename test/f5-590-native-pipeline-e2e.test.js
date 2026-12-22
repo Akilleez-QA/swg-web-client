@@ -935,6 +935,82 @@ test('JSPI: a promise from callMain is not awaited, and its rejection shows the 
   assert.equal(env.rejections.length, 0);
 });
 
+test('R2-BH-01: a runtime error from a thread stops the client once; harmless page errors do not', async t => {
+  const env = installRuntimeEnv(t);
+  t.mock.method(console, 'warn', () => {});
+  const stateKey = '__r2_bh_01_state';
+  const state = {
+    seq: 0, memory64: false, events: [], attachArgs: [], userFsList: [],
+    restoredResults: [], callMains: [], modules: [],
+  };
+  globalThis[stateKey] = state;
+  t.after(() => { delete globalThis[stateKey]; });
+  const cfg = makeConfig({ edition: 'historical', archives: false });
+  registerClientHook(t, cfg.entry, makeClientSource(stateKey));
+  const dom = makeSyntheticDom();
+  const fetchMock = t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/native/config.json') return Response.json(cfg);
+    if (url.startsWith('/native/cfg/')) return new Response('[Client]\n', { status: 200 });
+    throw new Error('Unexpected fetch: ' + url);
+  });
+  const mod = await boot(dom.doc);
+  const ended = [];
+  mod.PThread = { terminateAllThreads: () => ended.push(1) };
+  const status = dom.els.get('status');
+  const before = status.textContent;
+  const flushes = () => state.events.filter(e => e[0] === 'userfs.flush' && e[1] === mod.id).length;
+  const flushed = flushes();
+  // Harmless: an extension script error, a failed resource, a non-runtime rejection.
+  env.emit('error', { message: 'Script error.', filename: 'chrome-extension://x/content.js', error: new TypeError('x is undefined') });
+  env.emit('error', { message: 'ResizeObserver loop completed with undelivered notifications.' });
+  env.emit('unhandledrejection', { reason: new DOMException('The play() request was interrupted', 'AbortError') });
+  assert.equal(status.textContent, before);
+  assert.deepEqual(ended, []);
+  assert.equal(flushes(), flushed);
+  // A trap in a pthread: the Worker's error surfaces on the page as a RuntimeError.
+  env.emit('error', { message: 'Uncaught RuntimeError: unreachable', filename: 'http://127.0.0.1/native/SwgClient.worker.js', error: Object.assign(new Error('unreachable'), { name: 'RuntimeError' }) });
+  assert.match(status.textContent, /stopped: .*unreachable/);
+  assert.deepEqual(ended, [1]);
+  assert.equal(flushes(), flushed + 1);
+  // Listeners are gone after the first fault; a later rejection changes nothing.
+  assert.equal(env.listenerCount('error'), 0);
+  assert.equal(env.listenerCount('unhandledrejection'), 0);
+  fetchMock.mock.restore();
+  assert.equal(env.rejections.length, 0);
+});
+
+test('R2-BH-01: an unhandled RuntimeError rejection also stops the client; a clean exit removes the watch', async t => {
+  const env = installRuntimeEnv(t);
+  t.mock.method(console, 'warn', () => {});
+  const stateKey = '__r2_bh_01b_state';
+  const state = {
+    seq: 0, memory64: false, events: [], attachArgs: [], userFsList: [],
+    restoredResults: [], callMains: [], modules: [],
+  };
+  globalThis[stateKey] = state;
+  t.after(() => { delete globalThis[stateKey]; });
+  const cfg = makeConfig({ edition: 'historical', archives: false });
+  registerClientHook(t, cfg.entry, makeClientSource(stateKey));
+  const dom = makeSyntheticDom();
+  const fetchMock = t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/native/config.json') return Response.json(cfg);
+    if (url.startsWith('/native/cfg/')) return new Response('[Client]\n', { status: 200 });
+    throw new Error('Unexpected fetch: ' + url);
+  });
+  const a = await boot(dom.doc);
+  const ended = [];
+  a.PThread = { terminateAllThreads: () => ended.push('a') };
+  env.emit('unhandledrejection', { reason: new WebAssembly.RuntimeError('memory access out of bounds') });
+  assert.deepEqual(ended, ['a']);
+  assert.match(dom.els.get('status').textContent, /out of bounds/);
+  const b = await boot(dom.doc);
+  assert.equal(env.listenerCount('unhandledrejection'), 1);
+  b.options.onExit(0);
+  assert.equal(env.listenerCount('unhandledrejection'), 0);
+  assert.equal(env.listenerCount('error'), 0);
+  fetchMock.mock.restore();
+});
+
 test('F5-590 invariants: stock.mjs has no stateful regexes and loose HD sizes match contract', () => {
   assert.doesNotMatch(STOCK_SRC, /\/(?:\\.|[^/\\\r\n])+\/[a-z]*[gy][a-z]*/);
   assert.equal(typeof attachUserProfile, 'function');
