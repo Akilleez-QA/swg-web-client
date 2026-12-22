@@ -473,13 +473,21 @@ test('Mulberry32 adversarial FrameReader fuzz: malformed, truncated, oversized, 
       const rsv = (i & 7) << 4;
       const hdr = makeRawHeader({ opcode, fin: rng() < 0.5, rsv, masked: true, code: 127, ext });
       const cut = randInt(rng, 1, 9);
-      assert.deepEqual(reader.push(hdr.subarray(0, cut)), []);
       const expectProtocol = rsv !== 0 || (opcode >= 3 && opcode <= 7) || opcode >= 8;
-      assert.throws(
-        () => reader.push(hdr.subarray(cut)),
-        err => (expectProtocol ? err?.closeCode === 1002 : /frame/.test(err?.message) && err?.closeCode === 1009),
-        `mutation oversize #${i}`,
-      );
+      if (cut >= 2 && expectProtocol) {
+        assert.throws(
+          () => reader.push(hdr.subarray(0, cut)),
+          err => err?.closeCode === 1002,
+          `mutation oversize #${i}`,
+        );
+      } else {
+        assert.deepEqual(reader.push(hdr.subarray(0, cut)), []);
+        assert.throws(
+          () => reader.push(hdr.subarray(cut)),
+          err => (expectProtocol ? err?.closeCode === 1002 : /frame/.test(err?.message) && err?.closeCode === 1009),
+          `mutation oversize #${i}`,
+        );
+      }
     } else if (kind === 2) {
       // Cumulative multi-fragment overflow (> MAX_FRAME_BYTES) split across 3..5 chunks.
       const parts = randInt(rng, 3, 5);
