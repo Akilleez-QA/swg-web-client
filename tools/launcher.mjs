@@ -110,10 +110,19 @@ function openBrowser(url) {
   child.unref();
 }
 
+// Where the browser opens: /native/ when this package has a valid native-app folder, / otherwise.
+// The start page itself never links to /native/ (isolation), so the launcher is the way in.
+export function startUrls(port, nativeArgs) {
+  const web = `http://127.0.0.1:${port}/`;
+  const native = nativeArgs.length ? web + 'native/' : null;
+  return { web, native, open: native ?? web };
+}
+
 async function start(port) {
-  const url = `http://127.0.0.1:${port}/`;
+  const args = nativeAppArgs();
+  const urls = startUrls(port, args);
   if (!(await probe(port))) {
-    const child = spawn(process.execPath, [join(ROOT, 'server.js'), ...nativeAppArgs()], {
+    const child = spawn(process.execPath, [join(ROOT, 'server.js'), ...args], {
       cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true,
     });
     child.unref();
@@ -131,8 +140,9 @@ async function start(port) {
       return 1;
     }
   }
-  console.log('SWG Web Client  %s', url);
-  openBrowser(url);
+  console.log('SWG Web Client  %s', urls.web);
+  if (urls.native) console.log('Native client   %s', urls.native);
+  openBrowser(urls.open);
   return 0;
 }
 
