@@ -165,6 +165,7 @@ function readRegularFileUtf8(path, label, maxBytes = MAX_INPUT_FILE_BYTES) {
     if (err?.code === 'ENOENT' || err?.code === 'ELOOP') throw Error(`Missing ${label} file`);
     throw err;
   }
+  let hasError = false;
   try {
     const st = fstatSync(fd);
     if (st.isDirectory()) {
@@ -187,8 +188,11 @@ function readRegularFileUtf8(path, label, maxBytes = MAX_INPUT_FILE_BYTES) {
     } catch {
       throw Error(`${label} file contains invalid UTF-8`);
     }
+  } catch (err) {
+    hasError = true;
+    throw err;
   } finally {
-    closeSync(fd);
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
   }
 }
 
@@ -196,13 +200,17 @@ function appendRegularFileUtf8(path, content) {
   const flags = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT |
     (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const fd = openSync(path, flags, 0o666);
+  let hasError = false;
   try {
     if (!fstatSync(fd).isFile()) {
       throw Error('history.jsonl path is not a regular file');
     }
     writeFileSync(fd, content, 'utf8');
+  } catch (err) {
+    hasError = true;
+    throw err;
   } finally {
-    closeSync(fd);
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
   }
 }
 
@@ -213,10 +221,14 @@ function writeFileAtomic(path, content) {
   try {
     fd = openSync(tmp, 'wx', 0o666);
     created = true;
+    let hasError = false;
     try {
       writeFileSync(fd, content, 'utf8');
+    } catch (err) {
+      hasError = true;
+      throw err;
     } finally {
-      closeSync(fd);
+      try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
     }
     renameSync(tmp, path);
   } catch (err) {

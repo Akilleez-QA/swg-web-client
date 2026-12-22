@@ -112,11 +112,17 @@ function writeLockOwner(lock) {
   const ownerPath = join(lock, 'owner.json');
   const token = randomUUID();
   const fd = openSync(ownerPath, 'wx', 0o600);
+  let hasError = false;
   try {
     writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now(), token }));
     fsyncSync(fd);
     return { token, ownerInfo: fstatSync(fd, { bigint: true }) };
-  } finally { closeSync(fd); }
+  } catch (err) {
+    hasError = true;
+    throw err;
+  } finally {
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
+  }
 }
 
 const isStaleTombstone = (name, lockName) =>
@@ -130,12 +136,18 @@ function removeStaleTombstone(tombstone, expected = null) {
   if (expected?.info) check(sameNode(expected.info, info), 'Unexpected stale lock entry');
   const entries = [];
   const stream = opendirSync(tombstone);
+  let hasError = false;
   try {
     for (let e; (e = stream.readSync());) {
       entries.push(e.name);
       check(entries.length === 1 && e.name === 'owner.json', 'Unexpected stale lock entry');
     }
-  } finally { stream.closeSync(); }
+  } catch (err) {
+    hasError = true;
+    throw err;
+  } finally {
+    try { stream.closeSync(); } catch (closeErr) { if (!hasError) throw closeErr; }
+  }
   if (expected && entries.length !== expected.entries.length) {
     throw Error('Unexpected stale lock entry');
   }
@@ -165,12 +177,18 @@ function tryRecoverStaleLock(parent, lock, lockName, staleAgeMs = STALE_LOCK_AGE
   if (!info || !info.isDirectory() || info.isSymbolicLink()) return false;
   const entries = [];
   const stream = opendirSync(lock);
+  let hasError = false;
   try {
     for (let e; (e = stream.readSync());) {
       entries.push(e.name);
       if (entries.length > 1) return false;
     }
-  } finally { stream.closeSync(); }
+  } catch (err) {
+    hasError = true;
+    throw err;
+  } finally {
+    try { stream.closeSync(); } catch (closeErr) { if (!hasError) throw closeErr; }
+  }
   if (entries.length === 1 && entries[0] !== 'owner.json') return false;
   let stale = false;
   let reason = '';
@@ -293,6 +311,7 @@ function readWithStat(path, limit) {
   check(before?.isFile() && before.nlink === 1n && before.size > 0 && before.size <= limit,
     'Invalid artwork file');
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  let hasError = false;
   try {
     const stable = () => check(same(before, fstatSync(fd, { bigint: true })) && same(before, stat(path)),
       'Artwork changed during read');
@@ -305,7 +324,12 @@ function readWithStat(path, limit) {
     }
     stable();
     return { data, info: before };
-  } finally { closeSync(fd); }
+  } catch (err) {
+    hasError = true;
+    throw err;
+  } finally {
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
+  }
 }
 
 function read(path, limit) {
@@ -329,9 +353,15 @@ function blob(dir, hash) {
 
 function eachName(path, visit) {
   const entries = opendirSync(path);
+  let hasError = false;
   try {
     for (let e; (e = entries.readSync());) visit(e.name);
-  } finally { entries.closeSync(); }
+  } catch (err) {
+    hasError = true;
+    throw err;
+  } finally {
+    try { entries.closeSync(); } catch (closeErr) { if (!hasError) throw closeErr; }
+  }
 }
 
 const MAX_STALE_TOMBSTONES = 4096;
