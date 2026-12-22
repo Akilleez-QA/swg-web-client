@@ -2,9 +2,9 @@
 
 [Back to the overview](README.md). How to read an entry: [guide](README.md#how-to-read-the-full-record).
 
-142 decisions. Still makes sense: 76 yes, 37 partly, 25 no, 4 unknown.
+173 decisions. Still makes sense: 93 yes, 48 partly, 27 no, 5 unknown.
 
-**Systems:** [Terrain detail levels](#terrain-detail-levels) · [Terrain chunks and tiles](#terrain-chunks-and-tiles) · [Terrain drawing and caches](#terrain-drawing-and-caches) · [Terrain generation](#terrain-generation) · [Flora](#flora) · [Visibility](#visibility) · [Draw sorting and batching](#draw-sorting-and-batching) · [Mesh detail levels](#mesh-detail-levels) · [Shadows and lights](#shadows-and-lights) · [Portals and interiors](#portals-and-interiors) · [Skinned characters](#skinned-characters) · [Water](#water) · [Sky and environment](#sky-and-environment) · [Space scenes](#space-scenes) · [World loading distances](#world-loading-distances)
+**Systems:** [Terrain detail levels](#terrain-detail-levels) · [Terrain chunks and tiles](#terrain-chunks-and-tiles) · [Terrain drawing and caches](#terrain-drawing-and-caches) · [Terrain generation](#terrain-generation) · [Flora](#flora) · [Visibility](#visibility) · [Draw sorting and batching](#draw-sorting-and-batching) · [Mesh detail levels](#mesh-detail-levels) · [Shadows and lights](#shadows-and-lights) · [Portals and interiors](#portals-and-interiors) · [Skinned characters](#skinned-characters) · [Water](#water) · [Sky and environment](#sky-and-environment) · [Space scenes](#space-scenes) · [World loading distances](#world-loading-distances) · [Component objects](#component-objects)
 
 ## Terrain detail levels
 
@@ -717,6 +717,101 @@
 - **Where:** sharedTerrain ProceduralTerrainAppearance.cpp:45, 365, 399 (FLORA\_ALLOWED\_DISTANCE)
 - **Recommendation:** Keep. It also means raising plant distance makes the client build fine 8 m chunks further out, which is the hidden cost of longer tree distance.
 
+### <a name="geo-143"></a>GEO-143: Ground borders are hard cuts because soft ones cost more blending
+
+**Still makes sense: partly** · Limit · [Question 37](README.md#decisions-for-akilleez)
+
+- **What it does:** Where a ground texture's area fades out, it stops at a fixed strength. A second version, written next to it but switched off, scatters both grounds across the soft zone.
+- **Why:** The comment on the switched-off version says "this causes better looking terrain, but more shader blends".
+- **Basis for the reason:** stated
+- **Original limit:** Number of blended ground materials per tile; the drawing code allows four.
+- **Does the reason still hold:** partly: The blending cost is far less important now, but the shipped look and plant placement were made with the hard cut.
+- **Native x64 today:** The blending cost is far less important now, but the shipped look and plant placement were made with the hard cut.
+- **Browser today:** Every extra blend is another pass or material draw in the present renderer, so the cost still counts there.
+- **If it changed, a player would notice:** Mixed, speckled borders between grass, sand and rock instead of clear edges. Layers that place plants by ground type would also move some plants.
+- **Must stay the same:** ground heights, collidable plants, default look
+- **How to prove it:** Side-by-side pictures and a list of plants that move. Server and client must agree on collidable plants.
+- **Effort:** M
+- **Risk:** Later layers can read the ground type, so plants may move. The random stream must also stay the same.
+- **Where:** sharedTerrain generator AffectorShader.cpp:103-107, 131-135, 324-328
+- **Recommendation:** Keep. Offer it to Akilleez as an option only, because it changes the picture everywhere.
+
+### <a name="geo-144"></a>GEO-144: Areas are circles, boxes, polygons and lines tested point by point
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** Each layer area is tested for every ground point. Circles and boxes also have a row version for whole chunks; polygons and lines walk all their corners for each point.
+- **Why:** Simple shapes are small to store and quick to test. Polygon detail was bounded by the author, not by code.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** partly: Correct, but long lines cost corners x points.
+- **Native x64 today:** Correct, but long lines cost corners x points.
+- **Browser today:** Same, on the main thread.
+- **If it changed, a player would notice:** nothing if results are identical
+- **Must stay the same:** the whole behaviour
+- **How to prove it:** Byte comparison of every chunk map.
+- **Gain:** not known; count corners per planet file first.
+- **Effort:** S
+- **Owner or related work:** PERF-TERRAIN
+- **Where:** generator Boundary.cpp:81-155, 480-590, 1174-1215, 1637-1680
+- **Recommendation:** Possible: skip line segments that cannot reach the chunk, keeping the same arithmetic for the rest.
+
+### <a name="geo-145"></a>GEO-145: Filters ask what earlier layers produced
+
+**Still makes sense: yes** · Art
+
+- **What it does:** A layer can be limited by height, slope, direction, noise, picture or the ground texture already chosen, each with a soft edge.
+- **Why:** Lets artists say "snow above this height" or "rock on steep slopes" instead of painting.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Snow lines, cliffs and plant belts would move.
+- **Must stay the same:** the whole behaviour
+- **Where:** generator Filter.cpp:34-53, 75, 242, 661, 836, 990, 1081
+- **Recommendation:** Keep, with the order. It is why layers cannot be merged or reordered safely.
+
+### <a name="geo-146"></a>GEO-146: Roads and rivers are smoothed from the ground below them
+
+**Still makes sense: yes** · Art
+
+- **What it does:** Road heights are the average of three neighbouring samples. Rivers only step downhill, in steps of about 0.35 m (5 degrees over 4 m).
+- **Why:** Roads should not copy every bump, and water should not run uphill.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Bumpy roads or uphill rivers.
+- **Must stay the same:** the whole behaviour
+- **Where:** generator HeightData.cpp createRoadData, createRiverData
+- **Recommendation:** Keep. The data is stored in the planet files.
+
+### <a name="geo-147"></a>GEO-147: Road and river height found by walking a list
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** For each ground point near a road or river, the game walks the stored points in order until it finds the right pair.
+- **Why:** Not stated. Short lists make it cheap.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** partly: A binary search gives the same pair when the points are in order along the chosen axis; that is not guaranteed for bent roads.
+- **Native x64 today:** A binary search gives the same pair when the points are in order along the chosen axis; that is not guaranteed for bent roads.
+- **Browser today:** Same.
+- **If it changed, a player would notice:** nothing if the same pair is found
+- **Must stay the same:** the whole behaviour
+- **How to prove it:** Same pair for every point of every road and river.
+- **Gain:** not known
+- **Effort:** S
+- **Where:** generator HeightData.cpp Segment::find; AffectorRoad.cpp:141-215; AffectorRiver.cpp:137-210
+- **Recommendation:** Measure first. Change only for segments proved to be in order.
+
+### <a name="geo-148"></a>GEO-148: River bed edges wander with noise
+
+**Still makes sense: yes** · Art
+
+- **What it does:** A river's width follows a noise curve along its length, and bank and bottom have their own ground textures.
+- **Why:** Natural looking banks.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Straight, canal-like rivers.
+- **Must stay the same:** the whole behaviour
+- **Where:** generator AffectorRiver.cpp:41-42, 155-205
+- **Recommendation:** Keep.
+
 ## Flora
 
 ### <a name="geo-46"></a>GEO-46: Bushes and small plants stop at 64 m although HD asks for 1,024 m
@@ -1428,6 +1523,44 @@
 - **Where:** DetailAppearance.cpp (\_setDpvsWriteShape)
 - **Recommendation:** Keep.
 
+### <a name="geo-149"></a>GEO-149: Exact click and camera tests use nine boxes of triangles
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** Meshes over 64 triangles are split into eight corners plus a middle group, each with a box. Smaller ones are searched whole. A group that is touched is searched triangle by triangle.
+- **Why:** Fewer triangles per test with little memory. The number 64 has no stated reason.
+- **Basis for the reason:** inferred
+- **Original limit:** One split only; made for original meshes, while HD meshes have more triangles.
+- **Does the reason still hold:** partly: A tree of boxes is the present method.
+- **Native x64 today:** A tree of boxes is the present method.
+- **Browser today:** Same code on the main thread.
+- **If it changed, a player would notice:** nothing
+- **Must stay the same:** the hit point and which triangle wins on ties
+- **How to prove it:** Same hits for a large set of recorded rays.
+- **Gain:** not known
+- **Effort:** M
+- **Owner or related work:** PERF-CPU
+- **Where:** clientGraphics ShaderPrimitiveSetTemplate.cpp:86-95, 440-512, 863-921
+- **Recommendation:** Modernise only if these tests show up in a profile: build a tree and keep the same nearest hit.
+
+### <a name="geo-150"></a>GEO-150: Mesh positions kept a second time for hit tests
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** At load, each solid mesh is copied without texture data and duplicates, by reading its drawing buffer back.
+- **Why:** The drawing copy may live in video memory, where reading is slow.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** partly: Fine.
+- **Native x64 today:** Fine.
+- **Browser today:** The browser buffers keep a copy in memory for reading, so points exist twice or more.
+- **If it changed, a player would notice:** nothing
+- **Must stay the same:** the whole behaviour
+- **Gain:** not known
+- **Effort:** M
+- **Owner or related work:** LOAD, PORT
+- **Where:** ShaderPrimitiveSetTemplate.cpp:863-921
+- **Recommendation:** Build the copy when the file is read, without going through the drawing buffer.
+
 ## Shadows and lights
 
 ### <a name="geo-91"></a>GEO-91: Hard shadow volumes built on the processor
@@ -1469,7 +1602,7 @@
 
 ### <a name="geo-93"></a>GEO-93: Shadow distance 512 m and 256 m
 
-**Still makes sense: partly** · Art · [Question 14](README.md#decisions-for-akilleez)
+**Still makes sense: partly** · Art · [Question 12](README.md#decisions-for-akilleez)
 
 - **What it does:** Full shadows can reach 128 to 512 m and simple ones 32 to 256 m. The installed HD file and the browser set both to the maximum, 512 and 256 m. The test setup has volume shadows off: none without a preset, simple shadows with one.
 - **Why:** The original default is the lowest step. HD raised it for the look.
@@ -1544,6 +1677,38 @@
 - **Effort:** M
 - **Where:** clientObject ShadowBlobManager.cpp
 - **Recommendation:** Measure in a crowd first. Then use the visible object's bounds to skip pairs early.
+
+### <a name="geo-153"></a>GEO-153: Shadow darkness laid over the whole screen
+
+**Still makes sense: partly** · Art
+
+- **What it does:** All shadow volumes are counted first. Then one dark full-screen sheet is drawn where the count is not zero, at up to 70 percent outdoors and 10 percent indoors.
+- **Why:** The method cannot tell which light is blocked, so it darkens what is already drawn.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** partly: Physically simple, but it is the shipped look.
+- **Native x64 today:** Physically simple, but it is the shipped look.
+- **Browser today:** Same result needed; one full-screen draw.
+- **If it changed, a player would notice:** Shadow strength, also over glowing surfaces.
+- **Must stay the same:** the whole behaviour
+- **Where:** clientObject ShadowVolume.cpp:981-1055; ConfigClientObject.cpp:113
+- **Recommendation:** Keep the numbers while volume shadows are in use.
+
+### <a name="geo-154"></a>GEO-154: Two ways to draw a shadow volume
+
+**Still makes sense: no** · Limit
+
+- **What it does:** Cards with two-sided counting draw each volume once; others draw front and back separately. The ends are closed so the camera can stand inside a shadow.
+- **Why:** Two-sided counting was new in 2003.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** no: Every present card has it.
+- **Native x64 today:** Every present card has it.
+- **Browser today:** Always available in WebGL2, so the one-sided path is never needed.
+- **If it changed, a player would notice:** nothing
+- **Must stay the same:** the whole behaviour
+- **Gain:** not known
+- **Effort:** S
+- **Where:** ShadowVolume.cpp:1188-1212, 1590-1655
+- **Recommendation:** The one-sided path can be dropped from the browser build. Little gain beyond simpler code.
 
 ## Portals and interiors
 
@@ -1658,6 +1823,62 @@
 - **Must stay the same:** the whole behaviour
 - **Where:** clientObject InteriorEnvironmentBlock.cpp
 - **Recommendation:** Keep.
+
+### <a name="geo-155"></a>GEO-155: Doors open by distance with a springy, smoothed move
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** A door opens when a character enters its round trigger area and stays open until all have moved beyond 1.5 times that distance. The move uses a spring and a cosine curve set per door.
+- **Why:** The comments say it makes the door "seem to spring open faster" and "not quite so jarring".
+- **Basis for the reason:** stated
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Door timing and feel.
+- **Must stay the same:** the whole behaviour
+- **Where:** sharedCollision DoorObject.cpp:40-44, 261, 408-450, 584-610
+- **Recommendation:** Keep.
+
+### <a name="geo-156"></a>GEO-156: A door remembers at most 25 characters
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** The list of characters holding a door open stops at 25.
+- **Why:** The comment says "Don't let this collection of tracked-by objects get too long".
+- **Basis for the reason:** stated
+- **Original limit:** 25 characters.
+- **Does the reason still hold:** yes: Harmless: the door only needs one character to stay open.
+- **Native x64 today:** Harmless: the door only needs one character to stay open.
+- **Browser today:** Same.
+- **If it changed, a player would notice:** nothing likely
+- **Must stay the same:** the whole behaviour
+- **Where:** DoorObject.cpp:42, 561-575
+- **Recommendation:** Keep.
+
+### <a name="geo-157"></a>GEO-157: Force fields drawn from the doorway shape
+
+**Still makes sense: yes** · Art
+
+- **What it does:** A force-field door has no model. Its surface is the doorway polygon in a fixed pinkish grey.
+- **Why:** Fits any doorway without extra art.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Colour and shape of force fields.
+- **Must stay the same:** the whole behaviour
+- **Where:** DoorObject.cpp:36, 214-240
+- **Recommendation:** Keep.
+
+### <a name="geo-158"></a>GEO-158: Indoor walking uses a floor map and at most eight slides
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Characters are circles on a floor mesh. A step into a wall is turned along it, up to eight times. They keep 1 cm from walls and can step on floors up to 30 cm above the ground.
+- **Why:** Flat tests are cheap and stable; the server uses the same library.
+- **Basis for the reason:** inferred
+- **Original limit:** 8 slides; 0.01 m; 0.30 m.
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Getting stuck, sliding differently or being corrected by the server.
+- **Must stay the same:** the whole behaviour
+- **Where:** sharedCollision CollisionResolve.cpp:340-460; ConfigSharedCollision.cpp:63-69
+- **Recommendation:** Keep every number: this is movement feel and must match the server.
 
 ## Skinned characters
 
@@ -1838,6 +2059,101 @@
 - **Must stay the same:** the whole behaviour
 - **Where:** SoftwareBlendSkeletalShaderPrimitive.cpp:1261, 1315-1322
 - **Recommendation:** Keep. Triangle order matters for see-through hair and visors.
+
+### <a name="geo-159"></a>GEO-159: Every second turn position of an animation is thrown away at load
+
+**Still makes sense: no** · Limit · [Question 38](README.md#decisions-for-akilleez)
+
+- **What it does:** When animation files load, every other stored joint rotation is skipped, except the first and last. Repeated rotations are dropped too. The game blends between those that remain.
+- **Why:** No reason is written. The switch is called "rotation compression fix" and halving the positions halves their memory.
+- **Basis for the reason:** inferred
+- **Original limit:** Memory of 32-bit clients.
+- **Does the reason still hold:** no: Memory is no longer a reason. The full motion is in the shipped files.
+- **Native x64 today:** Memory is no longer a reason. The full motion is in the shipped files.
+- **Browser today:** More memory for animations; amount not counted.
+- **If it changed, a player would notice:** Quick moves would follow the animators' work more closely, for example hits, dances and landings. The difference may be small.
+- **Must stay the same:** length, events, foot timing and movement speed
+- **How to prove it:** Compare joint angles per frame for all animations, then pictures of the largest differences.
+- **Gain:** quality, not speed; costs memory
+- **Effort:** S
+- **Risk:** It is a visible change, though small, in every character.
+- **Where:** clientSkeletalAnimation CompressedKeyframeAnimationTemplate.cpp:52, 553-600
+- **Recommendation:** Ask Akilleez, then offer a side-by-side test. This is original art that the client discards.
+
+### <a name="geo-160"></a>GEO-160: Repeated movement positions dropped at load
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** Stored joint positions equal to the one before are skipped, except first, middle and last.
+- **Why:** Memory.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** partly: Skipping can turn a pause followed by a move into a slow drift, because the game blends across the gap.
+- **Native x64 today:** Skipping can turn a pause followed by a move into a slow drift, because the game blends across the gap.
+- **Browser today:** Same.
+- **If it changed, a player would notice:** Possibly small drifts before a movement.
+- **Must stay the same:** the whole behaviour
+- **Gain:** not known
+- **Effort:** S
+- **Where:** CompressedKeyframeAnimationTemplate.cpp:54-60, 636-668
+- **Recommendation:** Study together with the entry above.
+
+### <a name="geo-161"></a>GEO-161: Joint rotations squeezed into 32 bits
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** Rotations are stored as three numbers of 11, 11 and 10 bits, with a range chosen per joint. The fourth number is recalculated.
+- **Why:** A quarter of the size of four full numbers.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** yes: The loss is in the shipped files and cannot be undone.
+- **Native x64 today:** The loss is in the shipped files and cannot be undone.
+- **Browser today:** Unpacking happens on the processor for each joint used.
+- **If it changed, a player would notice:** nothing
+- **Must stay the same:** the whole behaviour
+- **Gain:** not known
+- **Owner or related work:** PERF-CPU
+- **Where:** sharedMath CompressedQuaternion.cpp:82-125
+- **Recommendation:** Keep the format. Unpacking once at load would trade memory for processor time; measure crowds first.
+
+### <a name="geo-162"></a>GEO-162: Clothes hide the body parts they cover
+
+**Still makes sense: yes** · Art
+
+- **What it does:** Triangles belong to named body zones. When a worn item covers a zone, the triangles below it are left out.
+- **Why:** Prevents skin showing through clothes and saves triangles.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Skin poking through clothing.
+- **Must stay the same:** the whole behaviour
+- **Where:** SkeletalMeshGeneratorTemplate.cpp:1231-1300
+- **Recommendation:** Keep.
+
+### <a name="geo-163"></a>GEO-163: Very small body-shape changes ignored
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** Body and face shape sliders below 0.9 percent have no effect when a character is built.
+- **Why:** Not stated. It avoids work for shapes that are practically zero.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** nothing noticeable
+- **Must stay the same:** the whole behaviour
+- **Where:** SkeletalMeshGeneratorTemplate.cpp:209, 3385, 3799, 3847, 3939
+- **Recommendation:** Keep.
+
+### <a name="geo-164"></a>GEO-164: Simplest-first skeletons per detail level
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** A skeleton file can hold several versions with fewer joints. Characters choose one with their mesh detail level.
+- **Why:** Fewer joints to calculate for far characters.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** partly: Full skeletons at all distances are affordable for a few characters.
+- **Native x64 today:** Full skeletons at all distances are affordable for a few characters.
+- **Browser today:** Joints are calculated on the processor, so it still helps crowds.
+- **If it changed, a player would notice:** Fingers and faces of far characters.
+- **Must stay the same:** the whole behaviour
+- **Where:** LodSkeletonTemplate.cpp:49-190
+- **Recommendation:** Keep until crowds are measured.
 
 ## Water
 
@@ -2109,6 +2425,34 @@
 - **Where:** SkyBoxAppearance.cpp:150-157; SkyBox6SidedAppearance.cpp; GroundEnvironment.cpp:2121-2155
 - **Recommendation:** Keep.
 
+### <a name="geo-165"></a>GEO-165: Gradient sky copied from a mesh, positions only
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** The sky dome loads as a normal mesh file, then its points and triangle list are copied into new buffers without other data. Loading waits for it.
+- **Why:** The colour comes from a picture strip by height, so nothing else is needed.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes: Runs once per scene.
+- **Native x64 today:** Runs once per scene.
+- **Browser today:** Same.
+- **If it changed, a player would notice:** nothing
+- **Must stay the same:** the whole behaviour
+- **Where:** clientTerrain GradientSkyAppearance.cpp:115-180
+- **Recommendation:** Keep.
+
+### <a name="geo-166"></a>GEO-166: Sun glow grows as you look at it
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Glow strength rises evenly from 0 at a right angle to full when looking at the sun, and changes over half a second. In space it is always full unless something blocks it.
+- **Why:** Imitates being dazzled.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Sun glare.
+- **Must stay the same:** the whole behaviour
+- **Where:** clientTerrain CelestialObject.cpp:172-218
+- **Recommendation:** Keep. There is no separate lens flare drawing in the client; only unused option names remain.
+
 ## Space scenes
 
 ### <a name="geo-135"></a>GEO-135: Space has no ground, only a sky with real planets
@@ -2193,6 +2537,112 @@
 - **Where:** NebulaManagerClient.cpp:726, 998-1019
 - **Recommendation:** Keep.
 
+### <a name="geo-167"></a>GEO-167: Asteroid fields grown from a seed
+
+**Still makes sense: yes** · Art
+
+- **What it does:** Position, size, turn and type of each rock come from a random list with a stored seed per field. A place that hits an existing rock is tried again.
+- **Why:** Server and client get the same field without sending it.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes
+- **If it changed, a player would notice:** Rocks elsewhere than the server expects.
+- **Must stay the same:** the whole behaviour
+- **Where:** sharedGame AsteroidGenerationManager.cpp:338-520
+- **Recommendation:** Keep the seed, order and arithmetic exactly.
+
+### <a name="geo-168"></a>GEO-168: Asteroids thin out with distance
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** Each field has a distance for all rocks and a larger one for none; between them a share is created. This is checked every 2 seconds, and rocks are removed only after a 25 percent change.
+- **Why:** The comment says the goal is "to avoid creating lots of objects in the same frame".
+- **Basis for the reason:** stated
+- **Does the reason still hold:** partly: Many more rocks could be shown at once.
+- **Native x64 today:** Many more rocks could be shown at once.
+- **Browser today:** Each rock is an object with its own draws, so more rocks cost more there.
+- **If it changed, a player would notice:** Fuller fields from afar and less popping in.
+- **Must stay the same:** the whole behaviour
+- **Effort:** M
+- **Owner or related work:** space has never been profiled
+- **Where:** clientGame ClientAsteroidManager.cpp:110-119, 348-388
+- **Recommendation:** Keep the shipped distances. Combine with instancing before asking for more.
+
+### <a name="geo-169"></a>GEO-169: Loose rocks around the ship, at most 20 new per frame
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** Inside a field, small rocks appear around the ship as it moves. No more than 20 are made per frame.
+- **Why:** The comment says "to limit stuttering as you enter an asteroid field".
+- **Basis for the reason:** stated
+- **Original limit:** 20 per frame.
+- **Does the reason still hold:** yes: Harmless.
+- **Native x64 today:** Harmless.
+- **Browser today:** Useful there.
+- **If it changed, a player would notice:** How quickly the field fills around you.
+- **Must stay the same:** the whole behaviour
+- **Where:** ClientAsteroidManager.cpp:117, 337-342, 580-640
+- **Recommendation:** Keep.
+
+### <a name="geo-170"></a>GEO-170: Destroyed ships are cut in pieces while playing
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** A dying ship is split by planes into debris, with explosions along the cuts until a final one. Pieces under a set size are not split.
+- **Why:** Any ship can break apart without extra art.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes: Cutting happens on the processor in one step.
+- **Native x64 today:** Cutting happens on the processor in one step.
+- **Browser today:** A possible hitch in large battles; not measured.
+- **If it changed, a player would notice:** How ships die.
+- **Must stay the same:** the whole behaviour
+- **Gain:** not known
+- **Where:** clientGame ShipObjectDestruction.cpp:51-72, 173-330, 404-580
+- **Recommendation:** Keep the look. Measure the cut in a space battle.
+
+### <a name="geo-171"></a>GEO-171: Hyperspace hides everything but the ship
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** The jump is a staged camera scene. Space scenery is switched off, other objects are left out of each picture, and the view angle is set to 60 degrees.
+- **Why:** The comments say other objects should not be drawn, and "we don't want to smack into asteroids".
+- **Basis for the reason:** stated
+- **Does the reason still hold:** yes: Objects are found by going through all world lists each frame, which is fine for a short scene.
+- **Native x64 today:** Objects are found by going through all world lists each frame, which is fine for a short scene.
+- **Browser today:** Same.
+- **If it changed, a player would notice:** The hyperspace jump.
+- **Must stay the same:** the whole behaviour
+- **Where:** clientGame HyperspaceIoWin.cpp:98-104, 320-368, 940
+- **Recommendation:** Keep.
+
+### <a name="geo-172"></a>GEO-172: Black film bars for hyperspace written but unused
+
+**Still makes sense: unknown** · Unknown
+
+- **What it does:** Code for wide film bars (2.35 to 1) exists but nothing calls it. It also mixes up width and height.
+- **Why:** The comment says "currently not used". The reason is not recorded.
+- **Basis for the reason:** stated
+- **Does the reason still hold:** not shown
+- **If it changed, a player would notice:** Film bars during the jump, which the shipped game does not have.
+- **Must stay the same:** the whole behaviour
+- **Where:** HyperspaceIoWin.cpp:118, 370-388
+- **Recommendation:** Keep unused.
+
+### <a name="geo-173"></a>GEO-173: Ship parts, engine glow and damage attached as objects
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** Weapons, engines and damage effects are child objects at named points on the hull. Engine glow scales from 10 to 100 percent with speed.
+- **Why:** Players can fit any component on any ship.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** yes: Fine.
+- **Native x64 today:** Fine.
+- **Browser today:** More objects per ship, so more draws in battles; not measured.
+- **If it changed, a player would notice:** Ship look.
+- **Must stay the same:** the whole behaviour
+- **Owner or related work:** space has never been profiled
+- **Where:** clientGame ShipObjectAttachments.cpp:230-600; ShipObjectEffects.cpp:353-425
+- **Recommendation:** Keep. Count draws per ship when space is profiled.
+
 ## World loading distances
 
 ### <a name="geo-140"></a>GEO-140: Every placed object loads at 512 m or more
@@ -2246,3 +2696,42 @@
 - **Risk:** Objects stay visible slightly longer, which is visible at the edge, so check with Akilleez.
 - **Where:** WorldSnapshot.cpp:783-880 (one search result used for both)
 - **Recommendation:** Ask Akilleez after measuring. Unloading a little later (for example 10 percent) would stop the repetition, but objects would stay visible slightly longer.
+
+## Component objects
+
+### <a name="geo-151"></a>GEO-151: Objects built from parts, each part a full object
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** A part list file names meshes and positions. Every part becomes its own child object with its own movement, drawing and visibility settings.
+- **Why:** Reuse of shared parts and no special drawing path.
+- **Basis for the reason:** inferred
+- **Does the reason still hold:** partly: Many small objects are costly; parts that never move could share one position.
+- **Native x64 today:** Many small objects are costly; parts that never move could share one position.
+- **Browser today:** Same, and each part is at least one draw.
+- **If it changed, a player would notice:** nothing
+- **Must stay the same:** hit tests, damage or door parts that move, sorting
+- **How to prove it:** Same pictures and same hit results.
+- **Gain:** not known
+- **Effort:** L
+- **Owner or related work:** PERF-CPU
+- **Where:** clientObject ComponentAppearance.cpp, ComponentAppearanceTemplate.cpp
+- **Recommendation:** Consider together with instancing: treat still parts as plain drawn pieces with one parent position.
+
+### <a name="geo-152"></a>GEO-152: One shared box for all copies of a part-built object
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** The first loaded copy works out a box from its parts; all others reuse it for the visibility test. The box adds each part's position but not its rotation.
+- **Why:** Saves work per copy. A comment says it covers old files that do not contain valid extents.
+- **Basis for the reason:** stated
+- **Does the reason still hold:** partly: A strongly rotated part can stick out of its box and disappear too early at the screen edge.
+- **Native x64 today:** A strongly rotated part can stick out of its box and disappear too early at the screen edge.
+- **Browser today:** Same.
+- **If it changed, a player would notice:** Rarely, a part popping out at the edge of the view.
+- **Must stay the same:** the whole behaviour
+- **Gain:** not known
+- **Effort:** S
+- **Risk:** Only matters for old files; not shown to happen.
+- **Where:** ComponentAppearance.cpp createExtent, calculateExtent, fetchDpvsTestModel
+- **Recommendation:** Check the shipped part files for rotated parts without stored boxes before touching it.

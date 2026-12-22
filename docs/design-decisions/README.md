@@ -1,6 +1,6 @@
 # Why the game was built this way, and what still makes sense
 
-A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 and in the browser. 973 decisions in seven areas, 22 December 2026. This is a first pass and is still being extended.
+A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 and in the browser. 1054 decisions in seven areas, 22 December 2026. This is a first pass from reading code, settings and data.
 
 **On this page:** [Summary](#summary) · [Why things were done this way](#why-things-were-done-this-way) · [What to modernise first](#what-to-modernise-first) · [What must not change](#what-must-not-change) · [Decisions for Akilleez](#decisions-for-akilleez) · [Everything that no longer makes sense](#everything-that-no-longer-makes-sense) · [What was not covered](#what-was-not-covered) · [How to read the full record](#how-to-read-the-full-record)
 
@@ -8,20 +8,20 @@ A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 a
 
 ## Summary
 
-**The short answer: most of what makes the game look and feel the way it does still makes sense. Most of what is outdated is how the work gets done.** We recorded 973 design decisions, with the reason for each one where it could be found.
+**The short answer: most of what makes the game look and feel the way it does still makes sense. Most of what is outdated is how the work gets done.** We recorded 1054 design decisions, with the reason for each one where it could be found.
 
 “Partly” usually means the result is right but the method is old: keep what the player sees, and change how it is made.
 
 | Area | Decisions | Yes | Partly | No | Unknown |
 | --- | --- | --- | --- | --- | --- |
 | [Feel and preservation baseline](feel-and-preservation.md) | 145 | 94 | 39 | 11 | 1 |
-| [World: terrain, plants, objects, space](world.md) | 142 | 76 | 37 | 25 | 4 |
+| [World: terrain, plants, objects, space](world.md) | 173 | 93 | 48 | 27 | 5 |
 | [Materials, shaders and render passes](materials-and-rendering.md) | 141 | 33 | 72 | 33 | 3 |
 | [Engine core, threads and simulation](engine-core.md) | 142 | 53 | 46 | 35 | 8 |
 | [Loading, files and memory](loading-and-memory.md) | 110 | 50 | 40 | 19 | 1 |
-| [Interface, sound, effects and input](interface-sound-input.md) | 109 | 47 | 41 | 16 | 5 |
+| [Interface, sound, effects and input](interface-sound-input.md) | 159 | 75 | 56 | 22 | 6 |
 | [Browser port, network and movement](browser-port-and-network.md) | 184 | 98 | 53 | 30 | 3 |
-| Total | 973 | 451 | 328 | 169 | 25 |
+| Total | 1054 | 496 | 354 | 177 | 27 |
 
 ### What we learned
 
@@ -34,7 +34,7 @@ A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 a
 
 ### How far to trust this
 
-- **It is a first pass.** Several systems were only partly read or not reached. The coverage chapter names them.
+- **It is a first pass by all seven auditors.** Several systems were only partly read or not reached. The coverage chapter names them.
 - **It comes from reading.** The auditors read source code, settings and game data. They changed nothing and tested almost nothing in a running game.
 - **The reasons are often our best reading.** The original authors rarely wrote down why. Many entries say whether a reason was stated, counted from the code, or inferred.
 - **Timings are for ranking only.** Nearly all come from one still view on Rori at 4K on a shared computer. Towns, crowds, fights and space were not measured. Savings overlap, so they must not be added up.
@@ -48,13 +48,13 @@ The same recorded frame on Rori at 4K. Drawing every layer in one pass changed 0
 
 | Kind of reason | Decisions | What it means |
 | --- | --- | --- |
-| **Art** | 95 | Made to look that way |
-| **Experience** | 236 | How the game feels or plays |
-| **Limit** | 419 | Forced by the computers or tools of the time |
-| **Port** | 199 | Added by the browser port or the HD work |
-| **Unknown** | 24 | No reason found yet |
+| **Art** | 106 | Made to look that way |
+| **Experience** | 263 | How the game feels or plays |
+| **Limit** | 454 | Forced by the computers or tools of the time |
+| **Port** | 205 | Added by the browser port or the HD work |
+| **Unknown** | 26 | No reason found yet |
 
-Of the 95 art decisions, 1 is judged outdated. Of the 419 decisions forced by old limits, 112 are.
+Of the 106 art decisions, 1 is judged outdated. Of the 454 decisions forced by old limits, 117 are.
 
 #### Graphics cards could only do a little work per pixel
 
@@ -138,17 +138,17 @@ Everything here could change how the game looks, sounds or feels, so nothing cha
 | 3 | Should world time stop losing part of every millisecond? The world runs about 4% slow at 60 fps today. | **Keep it until native’s clock is measured.** Changing it alters every movement speed. The browser seems to lose about 1% more on its own; if native does not, that part is our bug to fix. | [KEEP-01](feel-and-preservation.md#keep-01), [CORE-18](engine-core.md#core-18), [CORE-13](engine-core.md#core-13), [PORT-72](browser-port-and-network.md#port-72) |
 | 4 | Should mouse sensitivity be fixed? The setting works only for diagonal moves, and slow moves are rounded down. | **Fix the diagonal fault.** Decide on the rounding after trying it. | [UIFX-91](interface-sound-input.md#uifx-91), [UIFX-92](interface-sound-input.md#uifx-92) |
 |  | **Distance and detail** |  |  |
-| 5 | The browser draws bushes and small plants to 64 m, while the installed native HD should reach 1,024 m. Should the browser match it? | **Yes, once identical plants are drawn together.** 1,024 m has about 250 times as many plant spots as 64 m, so it is too slow today. | [GEO-46](world.md#geo-46), [UIFX-101](interface-sound-input.md#uifx-101) |
-| 6 | Should the top preset and sliders reach the shipped view distance of 8,192 m? | **Yes.** The best preset should not make the view shorter. | [UIFX-100](interface-sound-input.md#uifx-100) |
+| 5 | The browser draws bushes and small plants to 64 m, while the installed native HD should reach 1,024 m. Should the browser match it? | **Yes, once identical plants are drawn together.** 1,024 m has about 250 times as many plant spots as 64 m, so it is too slow today. | [GEO-46](world.md#geo-46) |
+| 6 | The top preset cuts the view from 8,192 m to 3,072 m, and the “Defaults” button cuts grass from 288 m to 32 m. Should both use the shipped distances? | **Yes.** The best preset should not make the view shorter. The presets are not in the shipped menu yet, so there is time. | [UIFX-100](interface-sound-input.md#uifx-100), [UIFX-101](interface-sound-input.md#uifx-101) |
 | 7 | Should trees and houses appear beyond 512 m? | **Yes, later,** when drawing is cheaper. | [GEO-140](world.md#geo-140) |
 | 8 | Should distant characters stay visible longer and bend smoothly? | **Yes, after characters are bent on the card.** | [GEO-100](world.md#geo-100), [GEO-101](world.md#geo-101), [CORE-36](engine-core.md#core-36), [CORE-37](engine-core.md#core-37), [MAT-81](materials-and-rendering.md#mat-81) |
 | 9 | Should small plants stay in the same place each time you return? | **Keep as shipped.** It is the original behaviour. | [GEO-48](world.md#geo-48) |
 | 10 | Should stars grow with the screen, so they look the same size at 4K as before? | **Yes.** It brings back the original look. | [GEO-131](world.md#geo-131) |
 |  | **Light, shadow and picture** |  |  |
 | 11 | May all ground layers be drawn in one pass, with nothing regrouped? Every layer, mask and the tile order stay. | **Yes, if the pictures match everywhere.** One frame matches so far. You will see comparisons before it ships. | [MAT-02](materials-and-rendering.md#mat-02), [MAT-03](materials-and-rendering.md#mat-03), [KEEP-56](feel-and-preservation.md#keep-56), [GEO-20](world.md#geo-20) |
-| 12 | Which settings are the reference: the native HD set or the browser’s “hd-v29” set? They disagree on the sun shadow, fog strength, sky light and fades. | **The native HD set.** The browser is measured against native. The sun shadow could cost up to 2.9 ms per frame, so it should move to the card first. | [MAT-54](materials-and-rendering.md#mat-54), [MAT-37](materials-and-rendering.md#mat-37), [MAT-102](materials-and-rendering.md#mat-102), [MAT-103](materials-and-rendering.md#mat-103), [MAT-121](materials-and-rendering.md#mat-121), [MAT-57](materials-and-rendering.md#mat-57), [MAT-60](materials-and-rendering.md#mat-60), [CORE-132](engine-core.md#core-132) |
+| 12 | Which native version is the reference: the installed HD game or our newer test setup? They disagree on shadows, fog strength, sky light, fades, and plant and grass distance. | **The installed HD game,** because it is what players have. The test setup’s sun shadow could be an option later; it could cost up to 2.9 ms per frame. | [MAT-54](materials-and-rendering.md#mat-54), [MAT-37](materials-and-rendering.md#mat-37), [MAT-102](materials-and-rendering.md#mat-102), [MAT-103](materials-and-rendering.md#mat-103), [MAT-121](materials-and-rendering.md#mat-121), [MAT-57](materials-and-rendering.md#mat-57), [MAT-60](materials-and-rendering.md#mat-60), [CORE-132](engine-core.md#core-132), [GEO-93](world.md#geo-93) |
 | 13 | Should bloom and heat shimmer be on? Both are original effects and both are off in HD. | **Look at pictures first,** then choose. Both cost time. | [MAT-66](materials-and-rendering.md#mat-66), [MAT-11](materials-and-rendering.md#mat-11), [UIFX-103](interface-sound-input.md#uifx-103) |
-| 14 | Should dense models get missing shadows back, and should shadows reach beyond 128 m? | **Yes to missing shadows,** after listing the models. Leave the distance until speed allows. | [GEO-92](world.md#geo-92), [GEO-93](world.md#geo-93) |
+| 14 | Should dense models get their missing shadows back? | **Yes,** after listing which models are affected. | [GEO-92](world.md#geo-92) |
 | 15 | Should lights beyond the limits show up? | **Count first.** We do not know whether any place goes over 32. | [MAT-41](materials-and-rendering.md#mat-41), [MAT-42](materials-and-rendering.md#mat-42), [GEO-81](world.md#geo-81) |
 | 16 | May the underwater part of rocks and plants show through the water’s edge? | **Yes, if a picture check looks right.** Other objects already do this. | [MAT-34](materials-and-rendering.md#mat-34) |
 | 17 | Would you like optional picture upgrades: fog and lamp light per pixel, softer leaf edges, less banding in the sky? | **Not by default.** They could be options later. | [MAT-05](materials-and-rendering.md#mat-05), [MAT-22](materials-and-rendering.md#mat-22), [MAT-35](materials-and-rendering.md#mat-35), [MAT-43](materials-and-rendering.md#mat-43), [MAT-44](materials-and-rendering.md#mat-44), [MAT-52](materials-and-rendering.md#mat-52), [MAT-68](materials-and-rendering.md#mat-68) |
@@ -162,7 +162,7 @@ Everything here could change how the game looks, sounds or feels, so nothing cha
 | 23 | Should the radar be finer, and show new creatures sooner? | **Finer picture, yes. Sooner, no,** because it changes what players know in a fight. | [UIFX-34](interface-sound-input.md#uifx-34), [UIFX-37](interface-sound-input.md#uifx-37) |
 | 24 | Should chat keep more than 1,000 lines? | **Not until adding a line is cheap.** | [UIFX-44](interface-sound-input.md#uifx-44) |
 | 25 | Should menus use the system’s own pointer with the game’s picture? | **Yes.** The pointer would follow the hand at once. | [UIFX-95](interface-sound-input.md#uifx-95), [PORT-43](browser-port-and-network.md#port-43) |
-| 26 | Should options that do nothing in the browser be greyed out? | **Yes.** | [UIFX-106](interface-sound-input.md#uifx-106) |
+| 26 | Should options that do nothing in the browser be greyed out? | **Yes.** | [UIFX-106](interface-sound-input.md#uifx-106), [UIFX-156](interface-sound-input.md#uifx-156) |
 |  | **Effects and sound** |  |  |
 | 27 | Should big fights show more than 2,048 particles, and smoke beyond 200 m? | **Yes, once particles are cheaper to draw.** | [UIFX-72](interface-sound-input.md#uifx-72), [UIFX-73](interface-sound-input.md#uifx-73), [UIFX-83](interface-sound-input.md#uifx-83), [UIFX-87](interface-sound-input.md#uifx-87) |
 | 28 | Should 64 sounds play at once instead of 32? | **Yes.** The game already offers it. | [UIFX-49](interface-sound-input.md#uifx-49), [UIFX-52](interface-sound-input.md#uifx-52) |
@@ -176,6 +176,10 @@ Everything here could change how the game looks, sounds or feels, so nothing cha
 | 35 | May music and movies decode with faster code, if the difference is tiny? | **Yes, with a set tolerance.** | [PORT-99](browser-port-and-network.md#port-99) |
 |  | **Added later** |  |  |
 | 36 | Should buildings and props unload once you are far away? The code meant to do this, but its distance is always 0, so they stay until you leave the planet, on native too. | **Confirm it with a 2 km walk first.** Then unload well beyond the distance where they can be seen, so nothing visibly disappears. | [CORE-123](engine-core.md#core-123), [GEO-142](world.md#geo-142) |
+| 37 | Would you like to see softer borders between ground types? The original developers wrote them and called them better looking, but switched them off because of the cost. | **Keep the shipped borders.** Look at a test picture before deciding on an option. | [GEO-143](world.md#geo-143) |
+| 38 | Would you like to see the full animations? The game drops every second stored joint position when it loads them. | **Yes, side by side first.** The full motion is original art that is already in the files. | [GEO-159](world.md#geo-159) |
+| 39 | Should the interface scale slider work? It does nothing today, on native either. | **Yes.** A slider that does nothing is a fault. Keep today’s size as the starting point. | [UIFX-154](interface-sound-input.md#uifx-154) |
+| 40 | Are ground marks and wet surfaces wanted? Both are new looks, and both are off. | **Leave them off.** They are not part of the original look. | [UIFX-147](interface-sound-input.md#uifx-147), [UIFX-149](interface-sound-input.md#uifx-149) |
 
 #### What question 1 means in numbers
 
@@ -197,7 +201,7 @@ Today’s speed at three steady frame rates. Following time at 60 would give the
 
 #### Smaller points
 
-These entries also mention a choice for you. My recommendation is to leave all of them as they are for now.
+These entries also mention a choice for you. Claude’s recommendation is to leave all of them as they are for now.
 
 - [KEEP-35](feel-and-preservation.md#keep-35) Unseen characters stop choosing new animations after 30 frames
 - [KEEP-40](feel-and-preservation.md#keep-40) Thrown sword is tested once per frame
@@ -224,11 +228,12 @@ These entries also mention a choice for you. My recommendation is to leave all o
 - [LOAD-50](loading-and-memory.md#load-50) Sound samples cached by reference count
 - [UIFX-27](interface-sound-input.md#uifx-27) Name size shrinks with distance and picks the nearest font
 - [UIFX-40](interface-sound-input.md#uifx-40) Planet maps are drawn for a 512-pixel picture
+- [UIFX-148](interface-sound-input.md#uifx-148) Ground marks are chosen by words in the effect name
 - [PORT-115](browser-port-and-network.md#port-115) Client settings that never reach the library
 
 ## Everything that no longer makes sense
 
-All 169 decisions with the verdict “No”. Effort is S (small), M (medium) or L (large), where the auditor gave one. “No” does not always mean work: some of these are already switched off or have no effect today.
+All 177 decisions with the verdict “No”. Effort is S (small), M (medium) or L (large), where the auditor gave one. “No” does not always mean work: some of these are already switched off or have no effect today.
 
 #### Feel and preservation baseline (11)
 
@@ -246,7 +251,7 @@ All 169 decisions with the verdict “No”. Effort is S (small), M (medium) or 
 | [KEEP-144](feel-and-preservation.md#keep-144) | Delayed calls count whole sixtieths and drop the rest | carry the remainder |
 | [KEEP-76](feel-and-preservation.md#keep-76) | Slides and fades move one step per frame, never more | follow real time; see Question 1 in “Decisions for Akilleez” | S |
 
-#### World: terrain, plants, objects, space (25)
+#### World: terrain, plants, objects, space (27)
 
 | ID | Decision | Better way, or what to do | Effort |
 | --- | --- | --- | --- |
@@ -268,10 +273,12 @@ All 169 decisions with the verdict “No”. Effort is S (small), M (medium) or 
 | [GEO-80](world.md#geo-80) | One draw per part of each object | Modernise: add the browser function and enable it for solid, non-fading, equal pieces. | M |
 | [GEO-92](world.md#geo-92) | Dense models silently cast no shadow | Ask Akilleez, after listing which shipped models go over the limit. | M |
 | [GEO-96](world.md#geo-96) | Slow edge search when a caster is first built | Modernise: use a hash table and keep the same order of results. | S |
+| [GEO-154](world.md#geo-154) | Two ways to draw a shadow volume | The one-sided path can be dropped from the browser build. Little gain beyond simpler code. | S |
 | [GEO-98](world.md#geo-98) | Crowd limiter, switched off by the shipped settings | Keep off. Make crowds cheap another way (next entries). |
 | [GEO-100](world.md#geo-100) | Very small characters not drawn | Ask Akilleez. It is a visible gain and costs time. |
 | [GEO-102](world.md#geo-102) | Characters bent on the processor | Modernise: bend on the graphics card, keep the processor version for shadows, collision and tests. | L |
 | [GEO-107](world.md#geo-107) | Group drawing of far characters switched off by default | Keep off. It lowers the picture. |
+| [GEO-159](world.md#geo-159) | Every second turn position of an animation is thrown away at load | Ask Akilleez, then offer a side-by-side test. This is original art that the client discards. | S |
 | [GEO-124](world.md#geo-124) | Old water reflection map code left unused | Keep as is. Dead code, no gain in touching it. |
 | [GEO-130](world.md#geo-130) | Stars copied to the card every frame | Modernise: put all stars in one fixed buffer. | S |
 | [GEO-131](world.md#geo-131) | Stars are 2 pixels wide at any resolution | Ask Akilleez. It is an accuracy gain, but a visible change. | S |
@@ -378,7 +385,7 @@ All 169 decisions with the verdict “No”. Effort is S (small), M (medium) or 
 | [LOAD-72](loading-and-memory.md#load-72) | Archives not stored in the browser by default | Finish it: store the archives a planet needs | L |
 | [LOAD-81](loading-and-memory.md#load-81) | Mesh list lock held while reading a file | Same fix as the texture list | M |
 
-#### Interface, sound, effects and input (16)
+#### Interface, sound, effects and input (22)
 
 | ID | Decision | Better way, or what to do | Effort |
 | --- | --- | --- | --- |
@@ -386,18 +393,24 @@ All 169 decisions with the verdict “No”. Effort is S (small), M (medium) or 
 | [UIFX-06](interface-sound-input.md#uifx-06) | Each connected line strip creates its own buffer and draw | Expand to pairs in the normal batch | S |
 | [UIFX-13](interface-sound-input.md#uifx-13) | Unused interface textures are dropped after 10 seconds | Longer timeout with a memory cap | S |
 | [UIFX-22](interface-sound-input.md#uifx-22) | Colour array half as long as it should be for plain white lines | numLines \* 2 | S |
+| [UIFX-115](interface-sound-input.md#uifx-115) | Trees draw the text of every open row, visible or not | Start and end the loop at the scroll position | S |
+| [UIFX-129](interface-sound-input.md#uifx-129) | The capacity text of a bag is rewritten every frame | Remember the last numbers | S |
 | [UIFX-28](interface-sound-input.md#uifx-28) | All names share one text object, so each is laid out again every frame | Small cache keyed by text, style, image | S |
 | [UIFX-45](interface-sound-input.md#uifx-45) | Adding one chat line re-measures the whole tab | Store lines with their heights | M |
+| [UIFX-116](interface-sound-input.md#uifx-116) | Lists draw the text of every row, visible or not | Limit the loop to visible rows | S |
 | [UIFX-59](interface-sound-input.md#uifx-59) | Large 2D sounds count as streams, but the browser reads them whole | Background read, one shared copy | M |
 | [UIFX-68](interface-sound-input.md#uifx-68) | Music manager reads settings by name every frame | Store at start | S |
 | [UIFX-74](interface-sound-input.md#uifx-74) | Particles are sorted by comparing every pair | std::sort with a rule for equal depths | S |
+| [UIFX-148](interface-sound-input.md#uifx-148) | Ground marks are chosen by words in the effect name | Improve only if Akilleez wants the feature on. |
 | [UIFX-91](interface-sound-input.md#uifx-91) | Sensitivity works only for diagonal pointer moves | Use "or" | S |
 | [UIFX-98](interface-sound-input.md#uifx-98) | The page measures its position on every mouse move | Reuse the tracked rectangle | S |
 | [UIFX-99](interface-sound-input.md#uifx-99) | Force feedback and the keyboard display are dead ends | Keep as is. |
-| [UIFX-100](interface-sound-input.md#uifx-100) | Quality presets lower the shipped view distance | 8,192 m and 1,024 m as the top values | S |
-| [UIFX-101](interface-sound-input.md#uifx-101) | "Defaults" for plants falls back when the setting is over 640 m | Same top value | S |
+| [UIFX-100](interface-sound-input.md#uifx-100) | Quality presets lower the shipped view distance | 8,192 m as the top view value; bush and grass values as Akilleez decides | S |
+| [UIFX-101](interface-sound-input.md#uifx-101) | "Defaults" for plants ignores the shipped distances | Same top value | S |
 | [UIFX-104](interface-sound-input.md#uifx-104) | Low-memory choices for characters, models and textures | Keep. The preload itself belongs to the LOAD area. |
 | [UIFX-106](interface-sound-input.md#uifx-106) | Several new checkboxes do nothing in the browser | Ask the renderer what it supports | S |
+| [UIFX-154](interface-sound-input.md#uifx-154) | The interface scale slider does nothing | Set the factor the interface already uses | S |
+| [UIFX-156](interface-sound-input.md#uifx-156) | A second preset list in the shipped menu asks for effects, not detail | Handle with the checkboxes that do nothing. |
 
 #### Browser port, network and movement (30)
 
@@ -448,11 +461,11 @@ Every area keeps a map of what it read. These systems were partly read or not re
 
 #### World: terrain, plants, objects, space
 
-**8** systems read through, **7** partly, **2** not reached.
+**14** systems read through, **2** partly, **1** not reached.
 
-**Partly:** Terrain generation; Mesh detail levels; Shadows and lights; Portals and interiors; Skinned characters; Sky and environment; Space scenes.
+**Partly:** Portals and interiors; Skinned characters.
 
-**Not reached:** Component objects; Particles and weapon trails.
+**Not reached:** Particles and weapon trails.
 
 #### Materials, shaders and render passes
 
@@ -478,11 +491,11 @@ Every area keeps a map of what it read. These systems were partly read or not re
 
 #### Interface, sound, effects and input
 
-**6** systems read through, **17** partly, **9** not reached.
+**8** systems read through, **23** partly, **1** not reached.
 
-**Partly:** Interface library: canvas, render helper, manager; Text drawing; Tables and lists; Planet map and space radar; 3D viewers and icons; Chat window and console; Interface saved settings; Sound templates and editors; Browser sound mixer; Music; Trails and lightning; Client effect templates; Pointer and interface input; Options: graphics and terrain; Options: sound and controls; Options: other pages; Windows setup program.
+**Partly:** Interface library: canvas, render helper, manager; Interface library: loader, packing, tree view; Tables and lists; Planet map and space radar; 3D viewers and icons; Chat window and console; Other game windows (about 226 files); Other interface pages; Interface text commands; Interface saved settings; Sound templates and editors; Browser sound mixer; Music; Movies; Trails and lightning; Wave forms, colour ramps, particle textures; Client effect templates; Projected decals and new HD effects; Pointer and interface input; Key mapping and Asian text input; Options: sound and controls; Options: other pages; Windows setup program.
 
-**Not reached:** Interface library: loader, packing, tree view; Other game windows (about 226 files); Other interface pages; Interface text commands; Voice chat; Movies; Wave forms, colour ramps, particle textures; Projected decals and new HD effects; Key mapping and Asian text input.
+**Not reached:** Voice chat.
 
 #### Browser port, network and movement
 

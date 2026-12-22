@@ -2,7 +2,7 @@
 
 [Back to the overview](README.md). How to read an entry: [guide](README.md#how-to-read-the-full-record).
 
-109 decisions. Still makes sense: 47 yes, 41 partly, 16 no, 5 unknown.
+159 decisions. Still makes sense: 75 yes, 56 partly, 22 no, 6 unknown.
 
 **Systems:** [Interface drawing](#interface-drawing) · [Text and names](#text-and-names) · [Radar, maps and 3D windows](#radar-maps-and-3d-windows) · [Chat and lists](#chat-and-lists) · [Sound](#sound) · [Particles and effects](#particles-and-effects) · [Input](#input) · [Options and detected defaults](#options-and-detected-defaults)
 
@@ -255,10 +255,10 @@
 
 **Still makes sense: partly** · Experience · [Question 22](README.md#decisions-for-akilleez)
 
-- **What it does:** Everything after names and bubbles is scaled by one factor, 0.5 to 4. Icons and letters are stretched pictures.
+- **What it does:** The game draws every window at a logical size and enlarges the picture. The shipped factor is 2.0 on native and in the browser, at every screen size.
 - **Why:** The original layouts are for 1:1 pixels, too small at 4K. The scale is an HD addition.
 - **Basis for the reason:** counted
-- **Original limit:** Two shipped files disagree: remaster\_gfx.cfg:74 says 2.0, nextgen.cfg:10 says 1.0. The last one loaded wins; the order is set outside the folder and was not traced.
+- **Original limit:** A second 1.0 in nextgen.cfg:10 is a different setting that no code reads, so the two files do not conflict.
 - **Does the reason still hold:** Partly. The scale is needed; stretching bitmap letters is the weak part.
 - **If it changed, a player would notice:** Crisper letters if fonts were redrawn at the true size.
 - **Modern way:** Fonts drawn at the final size with the same shapes and widths
@@ -267,8 +267,8 @@
 - **Gain:** none in speed
 - **Effort:** L
 - **Risk:** letter shapes would change slightly
-- **Where:** CuiManager.cpp:382,469-471,888-896; ConfigClientUserInterface.cpp:208-214
-- **Recommendation:** Keep the scale. Ask Akilleez about sharper fonts. Settle which file wins.
+- **Where:** CuiManager.cpp:382; ConfigClientUserInterface.cpp:208; remaster\_gfx.cfg:73-74
+- **Recommendation:** Keep 2.0. Ask Akilleez about sharper letters, and see the decision on the scale slider that does nothing.
 
 ### <a name="uifx-17"></a>UIFX-17: Names and speech bubbles are not enlarged
 
@@ -365,6 +365,293 @@
 - **Owner or related work:** game-ui
 - **Where:** CuiLayer\_EngineCanvas.cpp:445 against CuiLayerRenderer.cpp:341-398
 - **Recommendation:** Modernise: insert twice the count. Report to the game-ui lane.
+
+### <a name="uifx-110"></a>UIFX-110: Layouts are text files, parsed at start
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** All windows come from 169 text files (17.0 MB in our merged copy). Each file is read once, even if several files name it.
+- **Why:** Artists could edit windows without a programmer (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes. It is also what lets players and this project add their own windows. Parse time belongs to the loading study.
+- **If it changed, a player would notice:** Custom interface files would stop working.
+- **Must stay the same:** the whole behaviour
+- **Where:** UILoader.cpp:134-180
+- **Recommendation:** Keep the format.
+
+### <a name="uifx-111"></a>UIFX-111: The loader can check for unused styles but the check is off
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** A build switch prints styles nobody uses, with a list of known exceptions.
+- **Why:** A tool for the original team (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes. Costs nothing when off.
+- **If it changed, a player would notice:** Nothing.
+- **Must stay the same:** the whole behaviour
+- **Where:** UILoader.cpp:19,500-560
+- **Recommendation:** Keep.
+
+### <a name="uifx-112"></a>UIFX-112: Window parts follow short packing codes
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Codes such as "a,f" say how a part grows or sticks when its window changes size. Old names stay as aliases.
+- **Why:** Comment: aliases exist for backwards compatibility.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** Yes. Every shipped layout depends on them.
+- **If it changed, a player would notice:** Windows would lay out wrongly.
+- **Must stay the same:** the whole behaviour
+- **Where:** UIPacking.cpp:76,200-265
+- **Recommendation:** Keep.
+
+### <a name="uifx-113"></a>UIFX-113: Windows are laid out only when marked dirty
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** A page packs its parts when something changed, and never inside its own packing.
+- **Why:** Saves work and prevents endless loops (comment: prevent packing from stacking).
+- **Basis for the reason:** counted
+- **Does the reason still hold:** Yes. It is the modern method too.
+- **If it changed, a player would notice:** Nothing.
+- **Must stay the same:** the whole behaviour
+- **Where:** UIPage.cpp:613-662
+- **Recommendation:** Keep.
+
+### <a name="uifx-114"></a>UIFX-114: Item grids are laid out by walking every visible cell
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Grid pages place cells one after another, from left to right, and pass the accepted drag types to each cell as text.
+- **Why:** Simple, and cells may have different sizes.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** Yes. It only runs when the grid changed.
+- **If it changed, a player would notice:** Icons in other places.
+- **Must stay the same:** the whole behaviour
+- **Where:** UIVolumePage.cpp:781-930
+- **Recommendation:** Keep.
+
+### <a name="uifx-115"></a>UIFX-115: Trees draw the text of every open row, visible or not
+
+**Still makes sense: no** · Limit
+
+- **What it does:** The background loop stops at the bottom edge. The text loop does not: it lays out every open row and lets clipping hide the rest.
+- **Why:** A "cache this" note shows it was meant to be improved.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** No on both. Tables already draw only visible rows.
+- **If it changed, a player would notice:** Nothing.
+- **Modern way:** Start and end the loop at the scroll position
+- **Must stay the same:** Row order, indents, icons and selection
+- **How to prove it:** Compare a recorded list of draws (texture, vertices, order) and the final image, bit for bit, before and after.
+- **Gain:** text layout for every hidden open row; count not known
+- **Effort:** S
+- **Risk:** low: rows partly visible at the edge
+- **Where:** UITreeView.cpp:433,711
+- **Recommendation:** Modernise: skip rows outside the visible area.
+
+### <a name="uifx-117"></a>UIFX-117: Fades, slides and turns move in fixed steps of 1/60 s
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Opacity, colour, position, size, scrolling and rotation change a fixed amount per interface tick.
+- **Why:** A comment on the rotation line guesses the 60 ticks a second.
+- **Basis for the reason:** counted
+- **Original limit:** 60 steps a second
+- **Does the reason still hold:** Yes. [UIFX-18](#uifx-18) explains how the ticks follow real time.
+- **If it changed, a player would notice:** Animations would run at another speed.
+- **Must stay the same:** the whole behaviour
+- **Where:** UIOpacityEffector.cpp:55,104,239; UIColorEffector.cpp:362; UILocationEffector.cpp:212; UIRotationEffector.cpp:200-201
+- **Recommendation:** Keep.
+
+### <a name="uifx-118"></a>UIFX-118: Colour fades step in whole units of 255
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** The step is cut to a whole number, so a speed below about 0.24 gives a step of zero and the fade never moves.
+- **Why:** Colours are stored as bytes.
+- **Basis for the reason:** counted
+- **Original limit:** 1 unit a tick
+- **Does the reason still hold:** Partly. Only slow fades suffer; whether a shipped layout uses such a speed was not checked.
+- **If it changed, a player would notice:** Slow colour fades would move.
+- **Must stay the same:** the whole behaviour
+- **Where:** UIColorEffector.cpp:359-362
+- **Recommendation:** Keep, unless a shipped layout has a stuck fade.
+
+### <a name="uifx-119"></a>UIFX-119: The wave effect uses two different formulas
+
+**Still makes sense: unknown** · Unknown
+
+- **What it does:** The one-shot version adds time to the position; the continuous version multiplies them, so the ripple gets finer the longer it runs.
+- **Why:** Reason unknown: no comment. It may be a slip or a chosen look; the original author could settle it.
+- **Basis for the reason:** behaviour counted, reason unknown
+- **Does the reason still hold:** Not known. Six wave effects exist in the shipped layouts.
+- **If it changed, a player would notice:** A different ripple.
+- **Must stay the same:** the whole behaviour
+- **Where:** UIDeformerWave.cpp:213-214,228-229
+- **Recommendation:** Keep: the look is what players know.
+
+### <a name="uifx-120"></a>UIFX-120: The turning-page effect uses rounded pi values
+
+**Still makes sense: yes** · Art
+
+- **What it does:** It uses 3.14 and 4.71 and its own time rate of 0.03.
+- **Why:** Good enough for a short effect (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes. Twelve shipped effects were tuned with it.
+- **If it changed, a player would notice:** A slightly different turn.
+- **Must stay the same:** the whole behaviour
+- **Where:** UIDeformerRotate.cpp:35-37,412
+- **Recommendation:** Keep.
+
+### <a name="uifx-123"></a>UIFX-123: 107 window files have an update step that runs every frame
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** 107 of 226 window files define one. It runs while the window is active; some use their own timers.
+- **Why:** The simplest way to stay up to date (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Partly on both. Most steps are short; the four windows below do the most work.
+- **If it changed, a player would notice:** Nothing.
+- **Must stay the same:** the whole behaviour
+- **Where:** swgClientUserInterface/src/shared/page (counted by name)
+- **Recommendation:** Measure first (profiling plan), then only change windows that show up.
+
+### <a name="uifx-124"></a>UIFX-124: The toolbar checks every slot every frame
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** Up to 24 slots, plus 9 pet slots, look up their cooldown groups as named text properties each frame. The list of slots is copied each time.
+- **Why:** Cooldown circles must move smoothly.
+- **Basis for the reason:** counted
+- **Original limit:** 24 and 9 slots
+- **Does the reason still hold:** Partly. The circles need each frame; the name lookups and copies do not.
+- **If it changed, a player would notice:** Nothing.
+- **Modern way:** Keep the group numbers beside each slot
+- **Must stay the same:** Circles, numbers and shading
+- **How to prove it:** Compare circle fill and text for one recorded fight
+- **Gain:** not known
+- **Effort:** M
+- **Risk:** medium: many special cases
+- **Where:** SwgCuiToolbar.cpp:128-129,2526-2830
+- **Recommendation:** Modernise if the profile shows it.
+
+### <a name="uifx-125"></a>UIFX-125: Cooldown clocks ignore small backward corrections
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** A server update may move the circle back only when the difference is large enough.
+- **Why:** Comment: keeps the timer from being choppy when receiving server updates.
+- **Basis for the reason:** stated
+- **Original limit:** 0.25 and 0.4 of the circle
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Circles would jump.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiToolbar.cpp:227-229
+- **Recommendation:** Keep.
+
+### <a name="uifx-126"></a>UIFX-126: Cooldowns count real time, also outside the game world
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** The toolbar adds the time since its last step, so waiting at character selection counts.
+- **Why:** A long comment explains it: cooldowns can last 60 minutes.
+- **Basis for the reason:** stated
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Long cooldowns would appear to stop.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiToolbar.cpp:2560-2625
+- **Recommendation:** Keep.
+
+### <a name="uifx-127"></a>UIFX-127: The target window refreshes every field every frame
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** Name, arrow, distance, faction, health, buffs, level, guild and title are set again each frame, then the page is wrapped to its children. Group windows also re-pack every frame.
+- **Why:** No change messages exist for all these values (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Partly. Distance and arrow need it; the rest changes rarely.
+- **If it changed, a player would notice:** Nothing.
+- **Modern way:** Compare with the last value first
+- **Must stay the same:** Every shown value and its timing
+- **How to prove it:** Record all shown values for a fight before and after
+- **Gain:** not known; grows with group size
+- **Effort:** M
+- **Risk:** medium: a missed change shows old data
+- **Where:** SwgCuiStatusGround.cpp:1170-1295
+- **Recommendation:** Modernise if the profile shows it: set a field only when its value changed.
+
+### <a name="uifx-128"></a>UIFX-128: What is under the mouse is searched every frame
+
+**Still makes sense: partly** · Experience
+
+- **What it does:** The game shoots a line up to 160 m (2,048 m in space) through polygons and boxes each frame while the pointer is over the world.
+- **Why:** The pointer picture and target name must react at once.
+- **Basis for the reason:** counted
+- **Original limit:** 160 m; 2,048 m
+- **Does the reason still hold:** Partly. The result can be reused only if camera, pointer and all objects stand still.
+- **If it changed, a player would notice:** Late targeting if done less often.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiHud.cpp:365-400,1253,1280; ConfigClientGame.cpp:1093-1094
+- **Recommendation:** Keep the rate; measure the cost.
+
+### <a name="uifx-129"></a>UIFX-129: The capacity text of a bag is rewritten every frame
+
+**Still makes sense: no** · Limit
+
+- **What it does:** Text such as "(40/80)" is formatted and set each frame for each open bag. The item list itself changes only when marked dirty.
+- **Why:** No reason is given.
+- **Basis for the reason:** behaviour counted, reason unknown
+- **Does the reason still hold:** No, but it is small.
+- **If it changed, a player would notice:** Nothing.
+- **Modern way:** Remember the last numbers
+- **Must stay the same:** Same text
+- **How to prove it:** Compare text
+- **Gain:** small; not known
+- **Effort:** S
+- **Risk:** low
+- **Where:** SwgCuiInventoryContainer.cpp:825-905
+- **Recommendation:** Modernise as a tidy-up: write only when a number changed.
+
+### <a name="uifx-130"></a>UIFX-130: The quest path is recalculated every ten seconds
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** The path is refreshed after 10 s and about 10 m of movement; the arrow hides within 3 m.
+- **Why:** Limits route searches (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** 10 s; 10 m
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** The path would jump more often.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiQuestHelper.cpp:74-84
+- **Recommendation:** Keep.
+
+### <a name="uifx-132"></a>UIFX-132: The server can open its own windows
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** A data-driven page is built from messages: the server names a layout, sets values and receives the answers it asked for.
+- **Why:** New quests and shops without a new client (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes. The message format belongs to the server.
+- **If it changed, a player would notice:** Server windows would break.
+- **Must stay the same:** the whole behaviour
+- **Where:** CuiDataDrivenPage.cpp:197-268,308-361
+- **Recommendation:** Keep.
+
+### <a name="uifx-133"></a>UIFX-133: Notes may hold about a million characters
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** The notepad limit is 1,048,576.
+- **Why:** A plain safety limit (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** 1,048,576
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Nothing.
+- **Must stay the same:** the whole behaviour
+- **Where:** CuiNotepad.cpp:27
+- **Recommendation:** Keep.
 
 ## Text and names
 
@@ -532,6 +819,19 @@
 - **Where:** CuiDamageManager.cpp:82; CuiCombatManager.cpp:300-303,383
 - **Recommendation:** Keep.
 
+### <a name="uifx-121"></a>UIFX-121: Japanese line-break list mixes two character codes
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** The list of characters that may not end or start a line holds Unicode values and old Shift-JIS values. As Unicode, the old ones are ordinary Chinese characters.
+- **Why:** A web page is named as the source; it probably listed Shift-JIS codes (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Partly. Only the Japanese setting uses it, where some breaks may be refused without need.
+- **If it changed, a player would notice:** Slightly better Japanese line breaks.
+- **Must stay the same:** the whole behaviour
+- **Where:** UITextStyle.cpp:69-97,665-690
+- **Recommendation:** Keep; fix only if Japanese is offered.
+
 ## Radar, maps and 3D windows
 
 ### <a name="uifx-34"></a>UIFX-34: The radar ground picture is 128 x 128 and coloured on the processor
@@ -692,6 +992,33 @@
 - **Where:** SwgCuiAllTargets.cpp:159,400-600,877-919
 - **Recommendation:** Keep.
 
+### <a name="uifx-122"></a>UIFX-122: Item viewers have a fixed lens, lights and turning speed
+
+**Still makes sense: yes** · Art
+
+- **What it does:** 22.5 degree view, two lights, 0.008 turn per mouse pixel, and a smooth approach at rate 2.
+- **Why:** Shows items without distortion (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Items would look different.
+- **Must stay the same:** the whole behaviour
+- **Where:** CuiWidget3dObjectListViewer.cpp:253,371-380,1204
+- **Recommendation:** Keep.
+
+### <a name="uifx-131"></a>UIFX-131: The planet map slides at 1,000 pixels a second, at least 10 a frame
+
+**Still makes sense: partly** · Experience
+
+- **What it does:** The minimum of 10 pixels applies per frame, so above 100 frames a second the slide gets faster.
+- **Why:** Stops very slow slides (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** 10 pixels a frame
+- **Does the reason still hold:** Yes at 30 to 60 frames a second.
+- **If it changed, a player would notice:** Nothing at these rates.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiPlanetMap.cpp:964-1035
+- **Recommendation:** Keep.
+
 ## Chat and lists
 
 ### <a name="uifx-44"></a>UIFX-44: A chat tab keeps 1,000 lines and saves the last 40,000 characters
@@ -771,6 +1098,64 @@
 - **If it changed, a player would notice:** Nothing.
 - **Must stay the same:** the whole behaviour
 - **Where:** UITable.cpp:131-164,501-805
+- **Recommendation:** Keep.
+
+### <a name="uifx-116"></a>UIFX-116: Lists draw the text of every row, visible or not
+
+**Still makes sense: no** · Limit
+
+- **What it does:** Same pattern as trees: the text loop runs over all rows each frame.
+- **Why:** The same "cache this" note.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** No on both.
+- **If it changed, a player would notice:** Nothing.
+- **Modern way:** Limit the loop to visible rows
+- **Must stay the same:** Row text, colours and selection
+- **How to prove it:** Compare a recorded list of draws (texture, vertices, order) and the final image, bit for bit, before and after.
+- **Gain:** text layout for every hidden row; count not known
+- **Effort:** S
+- **Risk:** low
+- **Where:** UIList.cpp:524-570
+- **Recommendation:** Modernise together with trees.
+
+### <a name="uifx-134"></a>UIFX-134: Typed commands go through four parsers, exact names first
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Game commands, interface commands, emotes and chat rooms are tried in order; anything else is chat.
+- **Why:** A comment explains it: parsers complete partial names, and an exact match should always win.
+- **Basis for the reason:** stated
+- **Does the reason still hold:** Yes. It runs only when a line is typed.
+- **If it changed, a player would notice:** Commands could do something else.
+- **Must stay the same:** the whole behaviour
+- **Where:** CuiChatParserStrategy.cpp:100-190
+- **Recommendation:** Keep.
+
+### <a name="uifx-135"></a>UIFX-135: Test commands are left out of public builds
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Many developer commands exist only when a build switch is set.
+- **Why:** Players should not have them (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Unwanted powers.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiCommandParserDefault.cpp:152-167; SwgCuiCommandParserScene.cpp:145-283
+- **Recommendation:** Keep.
+
+### <a name="uifx-136"></a>UIFX-136: Macros are cut at 1,024 characters and paused between steps
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** A looping macro gets a forced pause of 0.25 s and a macro called by another one 0.1 s.
+- **Why:** Protects the server and the client from flooding (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** 1,024 characters; 0.25 and 0.1 s
+- **Does the reason still hold:** Yes. The server relies on fair command rates.
+- **If it changed, a player would notice:** Faster macros would be an advantage in play.
+- **Must stay the same:** the whole behaviour
+- **Where:** ClientMacroManager.cpp:54,85,90,137
 - **Recommendation:** Keep.
 
 ## Sound
@@ -1056,7 +1441,7 @@
 - **Does the reason still hold:** Unknown.
 - **If it changed, a player would notice:** Shores would make sound.
 - **Must stay the same:** the whole behaviour
-- **Where:** GameMusicManager.cpp:382-387,445-465; nextgen.cfg (audioBackend=legacy)
+- **Where:** GameMusicManager.cpp:382-387,445-465; nextgen.cfg (audioBackend)
 - **Recommendation:** Ask Akilleez: is silent water the original experience?
 
 ### <a name="uifx-68"></a>UIFX-68: Music manager reads settings by name every frame
@@ -1115,6 +1500,88 @@
 - **Must stay the same:** the whole behaviour
 - **Where:** CuiLayer.cpp:143
 - **Recommendation:** Keep.
+
+### <a name="uifx-138"></a>UIFX-138: Combat music follows attackers for ten seconds
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** In space an attacker counts for 10 s, the state is checked on a 5 s timer, and enemies must be within 1,024 m.
+- **Why:** Stops music from switching back and forth (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** 10 s; 5 s; 1,024 m
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Restless music.
+- **Must stay the same:** the whole behaviour
+- **Where:** GameMusicManager.cpp:102-103,682-800
+- **Recommendation:** Keep.
+
+### <a name="uifx-139"></a>UIFX-139: An area plays its first tune only once per session
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** The game remembers which areas and rooms have already played it.
+- **Why:** Makes arriving special (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Repeated music.
+- **Must stay the same:** the whole behaviour
+- **Where:** GameMusicManager.cpp:540-565
+- **Recommendation:** Keep.
+
+### <a name="uifx-140"></a>UIFX-140: Movies pass through a 1,024 x 1,024 picture
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** Each frame is copied into one fixed picture and drawn over the screen. Larger movies would not fit.
+- **Why:** Large enough for movies of the time (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** 1,024 pixels
+- **Does the reason still hold:** Partly. Fine for the originals if none is larger; their sizes were not checked.
+- **If it changed, a player would notice:** Nothing now.
+- **Must stay the same:** the whole behaviour
+- **Where:** VideoBlit.cpp:23,100-190
+- **Recommendation:** Keep; raise it only if larger movies are added.
+
+### <a name="uifx-141"></a>UIFX-141: Small movies switch the screen to 640 x 480
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** Used only when the graphics card cannot stretch a movie.
+- **Why:** Old cards could not stretch pictures (the code tests for it).
+- **Basis for the reason:** counted
+- **Original limit:** 640 x 480
+- **Does the reason still hold:** Partly. The stretch path should always be taken now; that was read, not run.
+- **If it changed, a player would notice:** Nothing.
+- **Must stay the same:** the whole behaviour
+- **Where:** CutScene.cpp:193-222
+- **Recommendation:** Keep: harmless.
+
+### <a name="uifx-142"></a>UIFX-142: Other sounds go silent during a movie
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Music is set to zero and effects are silenced, then restored.
+- **Why:** The movie has its own sound.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Two pieces of music at once.
+- **Must stay the same:** the whole behaviour
+- **Where:** CutScene.cpp:224-260
+- **Recommendation:** Keep.
+
+### <a name="uifx-143"></a>UIFX-143: The browser decodes movies on the game thread, four frames at most
+
+**Still makes sense: partly** · Port
+
+- **What it does:** After a stall at most four frames are caught up per tick. Native uses a separate helper program and has no such limit.
+- **Why:** Comment: limits catch-up work after a stall.
+- **Basis for the reason:** counted
+- **Original limit:** 4 frames a tick
+- **Does the reason still hold:** Partly. Picture and sound can drift apart after long stalls (AV-07, AV-08).
+- **If it changed, a player would notice:** Steadier movies on slow machines.
+- **Owner or related work:** audio (AV-08, AV-13)
+- **Where:** MoviePlayer.cpp:94-125; deficiency AV-13
+- **Recommendation:** Leave to the audio lane, where the rows are open.
 
 ## Particles and effects
 
@@ -1387,6 +1854,86 @@
 - **Where:** ClientEffectManager.cpp:62,101-141,393,794
 - **Recommendation:** Keep.
 
+### <a name="uifx-144"></a>UIFX-144: Particle curves are read from control points each time
+
+**Still makes sense: yes** · Art
+
+- **What it does:** Size, speed and colour follow short curves, straight or smooth. Curves with one value return at once.
+- **Why:** Artists shape effects with a few points.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** Yes. Curves remember their position; colours search from the start, which is short.
+- **If it changed, a player would notice:** Effects would look different.
+- **Must stay the same:** the whole behaviour
+- **Where:** WaveForm.cpp:607-745; ColorRamp.cpp:300-400
+- **Recommendation:** Keep.
+
+### <a name="uifx-145"></a>UIFX-145: Some particle curves get a new random value every update
+
+**Still makes sense: partly** · Art
+
+- **What it does:** "Continuous" curves draw a random value each time they are read, so the flicker follows the frame rate.
+- **Why:** Flicker made by artists at the speeds of their day (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Partly. At low frame rates flames flicker less often than on native.
+- **If it changed, a player would notice:** Flicker that matches native at low frame rates.
+- **Must stay the same:** the whole behaviour
+- **Where:** WaveForm.cpp:694-705
+- **Recommendation:** Keep; reaching a higher frame rate solves it.
+
+### <a name="uifx-146"></a>UIFX-146: Animated particle pictures have 1, 4 or 16 frames
+
+**Still makes sense: yes** · Limit
+
+- **What it does:** Frames sit in a 1, 2 or 4 wide square; other counts only warn.
+- **Why:** Square sheets waste no space (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** 1, 4, 16
+- **Does the reason still hold:** Yes. The shipped art follows it.
+- **If it changed, a player would notice:** Broken animation.
+- **Must stay the same:** the whole behaviour
+- **Where:** ParticleTexture.cpp:318-343
+- **Recommendation:** Keep.
+
+### <a name="uifx-147"></a>UIFX-147: Marks on the ground are an optional HD addition, switched off
+
+**Still makes sense: partly** · Port · [Question 40](README.md#decisions-for-akilleez)
+
+- **What it does:** Scorch marks, footprints and blood can be projected on the ground: 256 marks, 96 corners each, seen to 180 m. The shipped setting is off.
+- **Why:** Added by the HD project; the original game did not have it here.
+- **Basis for the reason:** counted
+- **Original limit:** 256 marks; 180 m
+- **Does the reason still hold:** Partly. It changes the picture, so it is Akilleez's decision.
+- **If it changed, a player would notice:** New marks after explosions.
+- **Must stay the same:** the whole behaviour
+- **Where:** GroundScene.cpp:1110-1126; ProjectedDecalManager.h:190-205; nextgen.cfg (enableProjectedDecals=false)
+- **Recommendation:** Keep off. Earlier the browser could switch it on at the next start and native could not (R2-HDNG-03).
+
+### <a name="uifx-148"></a>UIFX-148: Ground marks are chosen by words in the effect name
+
+**Still makes sense: no** · Port
+
+- **What it does:** Names containing "explosion", "blaster", "footstep" or "blood" each give one kind of mark. Footprints always point the same way.
+- **Why:** Quick to add without new data (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** No. Unrelated effects can match, and footprints ignore the walking direction.
+- **If it changed, a player would notice:** Marks that fit the effect.
+- **Must stay the same:** the whole behaviour
+- **Where:** GroundScene.cpp:690-720
+- **Recommendation:** Improve only if Akilleez wants the feature on.
+
+### <a name="uifx-149"></a>UIFX-149: Wetness, snow and wind build up and fade at their own speeds
+
+**Still makes sense: yes** · Port · [Question 40](README.md#decisions-for-akilleez)
+
+- **What it does:** Surfaces wet faster than they dry; steps are smooth at any frame rate; indoors everything fades four times faster.
+- **Why:** Comments give the reasons.
+- **Basis for the reason:** stated
+- **Does the reason still hold:** Yes as a design. The shipped settings leave it off.
+- **If it changed, a player would notice:** A different weather look if on.
+- **Must stay the same:** the whole behaviour
+- **Where:** WeatherSurfaceController.cpp:318-365
+- **Recommendation:** Keep off unless Akilleez asks.
+
 ## Input
 
 ### <a name="uifx-89"></a>UIFX-89: Input is collected in order, up to 512 events per device per frame
@@ -1553,44 +2100,103 @@
 - **Where:** NOTES-input.md (Force feedback); deficiency GU-20, GU-21
 - **Recommendation:** Keep as is.
 
+### <a name="uifx-150"></a>UIFX-150: Held keys repeat once per drawn frame
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** After 0.5 s (or at once) a held key sends its command every frame.
+- **Why:** Fits movement keys, which are read each frame.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** Partly. Movement is scaled by time elsewhere; any command that is not would run faster at higher frame rates. No such case was looked for.
+- **If it changed, a player would notice:** Nothing for movement.
+- **Must stay the same:** the whole behaviour
+- **Where:** InputMap.cpp:53,1018-1060
+- **Recommendation:** Keep; check single commands only if a problem is reported.
+
+### <a name="uifx-151"></a>UIFX-151: Shift, Ctrl and Alt switch to another key map
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Each combination has its own small map that can borrow the plain one. Releasing a key sends the command it started with.
+- **Why:** Lets players bind any combination; no stuck keys.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Stuck or lost keys.
+- **Must stay the same:** the whole behaviour
+- **Where:** InputMap.cpp:640-770
+- **Recommendation:** Keep.
+
+### <a name="uifx-152"></a>UIFX-152: Key settings are written straight to a file
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Changes are saved when the player accepts the page.
+- **Why:** Keeps bindings between sessions.
+- **Basis for the reason:** counted
+- **Does the reason still hold:** Yes. In the browser this depends on saved files surviving a reload, which FILES-29 has fixed.
+- **If it changed, a player would notice:** Lost bindings.
+- **Must stay the same:** the whole behaviour
+- **Where:** InputMap.cpp:342-366; SwgCuiOptKeymap.cpp:225-236,640-650
+- **Recommendation:** Keep.
+
+### <a name="uifx-153"></a>UIFX-153: Asian text input is built for Windows versions up to XP
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** The code loads the Windows input library and knows Chinese input programs by file name and version.
+- **Why:** No common way to read the typed syllables existed then (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** Windows 98 to XP
+- **Does the reason still hold:** Partly. The browser has its own standard for this; the port feeds it into the old code, but only when a page setting is on (GU-28).
+- **If it changed, a player would notice:** Chinese, Japanese and Korean players could type.
+- **Modern way:** Browser composition events as already built
+- **Must stay the same:** Text and message lengths
+- **How to prove it:** Type a phrase in each language
+- **Gain:** function, not speed
+- **Effort:** S to switch on
+- **Risk:** medium: needs real testers
+- **Owner or related work:** engine (GU-28, GU-29)
+- **Where:** IMEManager.cpp:27,43-66
+- **Recommendation:** Modernise in the input lane: decide whether to switch it on.
+
 ## Options and detected defaults
 
 ### <a name="uifx-100"></a>UIFX-100: Quality presets lower the shipped view distance
 
 **Still makes sense: no** · Limit · [Question 6](README.md#decisions-for-akilleez)
 
-- **What it does:** The best preset, "Cinematic", sets 3,072 m view and 224 m plants. The shipped HD setting is 8,192 m and 1,024 m. The view slider ends at 4,096 m and the plant slider at 640 m.
-- **Why:** Slider ranges date from smaller view distances; the presets are an HD addition made before the present settings (inferred).
+- **What it does:** "Cinematic" sets 3,072 m view, 224 m bushes and 160 m grass. The browser starts at 8,192 m, 64 m and 288 m. So it lowers view and grass, and raises bushes. In the test setup (8,192, 192, 128 m) it lowers only the view.
+- **Why:** The preset values are called provisional starting points in pass44/presets/README.md. The view slider end dates from smaller distances (inferred).
 - **Basis for the reason:** behaviour counted, reason inferred
-- **Original limit:** 3,072 / 4,096 m against 8,192 m; 224 / 640 m against 1,024 m
-- **Does the reason still hold:** No on both. Choosing the highest preset makes the world smaller, and the player cannot get back with the sliders.
+- **Original limit:** View: 3,072 m preset and 4,096 m slider end, against 8,192 m shipped.
+- **Does the reason still hold:** No for the view distance, on both. The menu with these presets is only in the test setup layout: the installed HD copy, the release folder and the browser copy have no such list, so players there cannot pick Cinematic.
 - **If it changed, a player would notice:** A player who picks "Cinematic" would keep the full view.
-- **Modern way:** 8,192 m and 1,024 m as the top values
+- **Modern way:** 8,192 m as the top view value; bush and grass values as Akilleez decides
 - **Must stay the same:** Other presets, or as Akilleez decides
 - **How to prove it:** Read back each setting after choosing each preset
 - **Gain:** none: protects quality
 - **Effort:** S
 - **Risk:** slower for players on low presets if those change too
-- **Where:** SwgCuiOptGraphics.cpp:646,656,882; SwgCuiOptTerrain.cpp:33-46,101; remaster\_gfx.cfg:46,67; user.cfg:42,44
-- **Recommendation:** Ask Akilleez, then fix: raise the slider ends and the Cinematic values to the shipped ones.
+- **Where:** SwgCuiOptGraphics.cpp:646,655,656,882; ClientProceduralTerrainAppearance.cpp:178-206,335-353; remaster\_gfx.cfg:46,48,67; logs/modernize/EFFECTIVE-SETTINGS.tsv
+- **Recommendation:** Ask Akilleez: which native version should the browser match for view, bush and grass distance, and may a preset lower the view below it?
 
-### <a name="uifx-101"></a>UIFX-101: "Defaults" for plants falls back when the setting is over 640 m
+### <a name="uifx-101"></a>UIFX-101: "Defaults" for plants ignores the shipped distances
 
-**Still makes sense: no** · Limit · [Question 5](README.md#decisions-for-akilleez)
+**Still makes sense: no** · Limit · [Question 6](README.md#decisions-for-akilleez)
 
-- **What it does:** The HD default reader rejects values above 640 and uses the old default instead.
-- **Why:** The limit matches the slider end.
-- **Basis for the reason:** counted
-- **Original limit:** 640 m against the shipped 1,024 m
-- **Does the reason still hold:** No. Pressing Defaults shortens the plant distance.
-- **If it changed, a player would notice:** Plants vanish nearer after pressing Defaults.
+- **What it does:** In the shipped menu layout the button sets fixed values: 32 m grass and 64 m bushes. The sliders end at 64 and 128 m. Only the test setup layout reads the settings file, and it rejects values over 640 m.
+- **Why:** Fixed values and slider ends come from the original menu (inferred). The 640 m limit matches the end of the newer slider.
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Original limit:** 32 and 64 m fixed; 640 m limit in the test setup layout.
+- **Does the reason still hold:** No for grass: Defaults cuts it from 288 to 32 m in the browser. For bushes it gives 64 m, the same as a fresh start there. In the test setup it gives 128 and 192 m.
+- **If it changed, a player would notice:** Grass stays as far as shipped after pressing Defaults.
 - **Modern way:** Same top value
 - **Must stay the same:** Shipped value
 - **How to prove it:** Press Defaults and read back
 - **Effort:** S
 - **Risk:** low
-- **Where:** SwgCuiOptTerrain.cpp:33-46
-- **Recommendation:** Modernise with the item above.
+- **Where:** SwgCuiOptTerrain.cpp:33-46,98,101; ConfigClientTerrain.cpp:235-246
+- **Recommendation:** Ask Akilleez with the item above: Defaults should mean the shipped values.
 
 ### <a name="uifx-102"></a>UIFX-102: Shader and feature checks that hide options
 
@@ -1666,7 +2272,7 @@
 - **Effort:** S
 - **Risk:** low
 - **Owner or related work:** hd-nextgen (HDNG-44)
-- **Where:** deficiency GU-25, HDNG-44; NextGenOptionsBridge.cpp
+- **Where:** SwgCuiOptGraphics.cpp:594-632; deficiency GU-25, HDNG-44; NextGenOptionsBridge.cpp
 - **Recommendation:** Modernise: grey out what the browser does not support. Akilleez approves the menu change.
 
 ### <a name="uifx-107"></a>UIFX-107: Sliders have 100 steps
@@ -1709,4 +2315,105 @@
 - **If it changed, a player would notice:** Window positions could be lost.
 - **Owner or related work:** files (R2-FILES-01)
 - **Where:** CuiSettings.cpp:882-890; CuiChatHistory.cpp:807-815; ConfigClientUserInterface.cpp:243
+- **Recommendation:** Keep.
+
+### <a name="uifx-137"></a>UIFX-137: A version number can reset everybody's interface settings
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Raising one number makes every client return to the default windows.
+- **Why:** The comment says so.
+- **Basis for the reason:** stated
+- **Does the reason still hold:** Yes. Raising it by mistake would wipe players' layouts.
+- **If it changed, a player would notice:** Lost window layouts.
+- **Must stay the same:** the whole behaviour
+- **Where:** CuiPreferences.cpp:118-120
+- **Recommendation:** Keep, and never raise it in passing.
+
+### <a name="uifx-154"></a>UIFX-154: The interface scale slider does nothing
+
+**Still makes sense: no** · Port · [Question 39](README.md#decisions-for-akilleez)
+
+- **What it does:** The slider (1 to 3) and the presets write a value in nextgen.cfg that no code reads. The size stays at 2.0 whatever the player chooses.
+- **Why:** Reason unknown; the menu bridge was probably added before the link to the interface (inferred).
+- **Basis for the reason:** behaviour counted, reason unknown
+- **Does the reason still hold:** No on both. At 1080p a fixed 2.0 leaves half the usual room; at 4K it fits.
+- **If it changed, a player would notice:** Players could choose their own size.
+- **Modern way:** Set the factor the interface already uses
+- **Must stay the same:** 2.0 at 4K
+- **How to prove it:** Read back the factor and compare a 4K picture
+- **Gain:** a working option, not frame time
+- **Effort:** S
+- **Risk:** medium: windows must stay on screen
+- **Where:** SwgCuiOptGraphics.cpp:690-707,1049-1051; NextGenOptionsBridge.cpp; remaster\_gfx.cfg:73-74
+- **Recommendation:** Ask Akilleez: connect the slider, and which size should each screen start with?
+
+### <a name="uifx-155"></a>UIFX-155: Settings named in a file beat the player's saved choice at each start
+
+**Still makes sense: partly** · Limit
+
+- **What it does:** If a settings file names a value, the saved one is ignored. So view distance, detail and shadows return to the shipped values after a restart.
+- **Why:** Lets a settings file force values for testing or repair (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Partly on both. It protects the HD look, but a player's changes vanish without a word. The test setup keeps accepted presets with its own switch.
+- **If it changed, a player would notice:** Choices would last.
+- **Modern way:** Treat shipped values as defaults
+- **Must stay the same:** First start identical
+- **How to prove it:** Change, restart and read back
+- **Gain:** a lasting choice, not frame time
+- **Effort:** M
+- **Risk:** old saved files may suddenly count
+- **Where:** OptionManager.cpp:350-395
+- **Recommendation:** Ask Akilleez: should players' choices last, with the shipped values only as the start?
+
+### <a name="uifx-156"></a>UIFX-156: A second preset list in the shipped menu asks for effects, not detail
+
+**Still makes sense: no** · Port · [Question 26](README.md#decisions-for-akilleez)
+
+- **What it does:** "Next-Gen Preset" offers five entries. It sets about 60 effect switches. The shipped state matches none of them, so it shows Custom, and only Cancel brings it back.
+- **Why:** Made for the newer native renderer (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** No for the browser: the renderer ignores it (HDNG-44). Native reads the file itself, but the shipped scene grade masks at least the grading switches.
+- **If it changed, a player would notice:** Fewer switches without effect.
+- **Must stay the same:** the whole behaviour
+- **Where:** NextGenOptionsBridge.cpp:1110-1300; SwgCuiOptGraphics.cpp:505-521; nextgen.cfg
+- **Recommendation:** Handle with the checkboxes that do nothing.
+
+### <a name="uifx-157"></a>UIFX-157: Some options start from settings, others from fixed values
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Names, chat and damage text take their defaults from settings; loot, radar and helmet options are fixed in code.
+- **Why:** Options were added over many years (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes. Players see one menu.
+- **If it changed, a player would notice:** Nothing.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiOptMisc.cpp:78-164; SwgCuiOptUi.cpp:196-315; SwgCuiOptChat.cpp:77-151; SwgCuiOptCombat.cpp:27-69
+- **Recommendation:** Keep.
+
+### <a name="uifx-158"></a>UIFX-158: Text sizes and ranges have gentle limits
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Damage text 0.25 to 2 times, floating text 0.33 to 3, bubbles 0.1 to 3, names 0.25 to 4, combat messages from 1 to 128 m.
+- **Why:** Keeps text readable (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes. These sliders already help at 4K.
+- **If it changed, a player would notice:** Unreadable extremes.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiOptCombat.cpp:27-36; SwgCuiOptUi.cpp:276; SwgCuiOptChat.cpp:81,141; SwgCuiOptMisc.cpp:90
+- **Recommendation:** Keep.
+
+### <a name="uifx-159"></a>UIFX-159: Space and controller options have wide ranges and safe defaults
+
+**Still makes sense: yes** · Experience
+
+- **What it does:** Dead zone 0.1, hat snap 60 degrees, zoom 1 to 3, dead zone of the pointer up to 700 pixels.
+- **Why:** Fits many joysticks (inferred).
+- **Basis for the reason:** behaviour counted, reason inferred
+- **Does the reason still hold:** Yes.
+- **If it changed, a player would notice:** Harder flying.
+- **Must stay the same:** the whole behaviour
+- **Where:** SwgCuiOptControls.cpp:104-193; CuiPreferences.cpp:288-313
 - **Recommendation:** Keep.
