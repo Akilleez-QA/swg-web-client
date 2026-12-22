@@ -11,12 +11,14 @@ export const SCREENSHOT_MIME_TYPES = Object.freeze({
 });
 
 const SCREENSHOT_PREFIX = '/swg/screenshots/';
-const SCREENSHOT_PATH_RE = /^\/swg\/screenshots\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.(tga|bmp|jpe?g)$/i;
+const SCREENSHOT_REL_PREFIX = 'screenshots/';
+const SCREENSHOT_PATH_RE = /^(?:\/swg\/)?screenshots\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.(tga|bmp|jpe?g)$/i;
 const SAFE_BASENAME_RE = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.(tga|bmp|jpe?g)$/i;
 
 function matchScreenshotPath(path) {
-  if (typeof path !== 'string' || path.length < 22 ||
-      path.slice(0, SCREENSHOT_PREFIX.length).toLowerCase() !== SCREENSHOT_PREFIX ||
+  if (typeof path !== 'string' || path.length < 17 ||
+      (path.slice(0, SCREENSHOT_PREFIX.length).toLowerCase() !== SCREENSHOT_PREFIX &&
+       path.slice(0, SCREENSHOT_REL_PREFIX.length).toLowerCase() !== SCREENSHOT_REL_PREFIX) ||
       path.includes('\0') || path.includes('..') || path.includes('\\')) {
     return null;
   }
@@ -238,12 +240,23 @@ export function createScreenshotExporter(options = {}) {
       } finally {
         if (!detached) {
           try {
-            if (arguments.length < 2 && data === undefined && typeof path === 'string' &&
+            if (data === undefined && typeof path === 'string' &&
                 typeof userFs.readFile === 'function') {
-              const isRel = !path.startsWith('/');
-              const fullPath = isRel ? `/swg/${path}` : path;
-              if (matchScreenshotPath(fullPath)) {
-                capture(fullPath, userFs.readFile(isRel ? path : path.slice(5)));
+              if (matchScreenshotPath(path)) {
+                const relPath = path[0] === '/' ? path.slice(5) : path;
+                const readResult = userFs.readFile(relPath);
+                if (readResult && typeof readResult.then === 'function') {
+                  readResult.then(
+                    resolved => {
+                      if (!detached) {
+                        try { capture(path, resolved); } catch {}
+                      }
+                    },
+                    () => {},
+                  );
+                } else {
+                  capture(path, readResult);
+                }
               }
             } else {
               capture(path, data);

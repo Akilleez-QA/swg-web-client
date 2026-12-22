@@ -219,7 +219,7 @@ total) and audited by `npm run native:modules`.
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 26,699 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 91,564 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 94,313 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
-| `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 9,446 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
+| `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 9,938 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
 | `public/native/user-files.mjs` | `/native/native-user-files.mjs` | 32,193 B | 21 | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`FILES-19`; standalone helper). |
 
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for full export lists and test mappings.
