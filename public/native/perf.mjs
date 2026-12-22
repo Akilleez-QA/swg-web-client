@@ -47,7 +47,9 @@ export const PERF_PARTS = Object.freeze({
   names: Object.freeze(['unassigned', 'input', 'housekeeping', 'network', 'objects', 'animation', 'skinning', 'collision',
     'movement', 'scene', 'terrainUpdate', 'terrainDraw', 'radialPlants', 'staticPlants', 'water', 'culling', 'sceneDraw',
     'particles', 'uiUpdate', 'uiDraw', 'sound', 'loader', 'textureBake', 'graphicsFrame', 'present', 'waiting']),
-  counts: Object.freeze(['draws', 'objects', 'skinned', 'loads', 'loadBytes', 'links', 'uploads', 'uploadBytes', 'grownBytes', 'timerReads']),
+  counts: Object.freeze(['draws', 'objects', 'skinned', 'loads', 'loadBytes', 'links', 'uploads', 'uploadBytes', 'grownBytes', 'timerReads',
+    // build F: files the game thread opened itself (preloaded ones are in 'loads'), their size, objects created, character meshes rebuilt
+    'files', 'fileBytes', 'objectsMade', 'meshRebuilds']),
 });
 
 const PLANET = /^[a-z][a-z0-9_]{0,22}$/;
