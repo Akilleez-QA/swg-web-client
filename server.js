@@ -155,6 +155,18 @@ const files = new Map([
   ['/parity-jedi-force-frs.js', ['parity-jedi-force-frs.js', 'text/javascript']],
   ['/parity-lfg-community-search.js', ['parity-lfg-community-search.js', 'text/javascript']],
   ['/parity-vendor-marketplace-mgmt.js', ['parity-vendor-marketplace-mgmt.js', 'text/javascript']],
+  ['/parity-armor-sockets-sealing.js', ['parity-armor-sockets-sealing.js', 'text/javascript']],
+  ['/parity-bio-dna-sampler.js', ['parity-bio-dna-sampler.js', 'text/javascript']],
+  ['/parity-chef-buff-stomach.js', ['parity-chef-buff-stomach.js', 'text/javascript']],
+  ['/parity-fishing-minigame.js', ['parity-fishing-minigame.js', 'text/javascript']],
+  ['/parity-guild-war-diplomacy.js', ['parity-guild-war-diplomacy.js', 'text/javascript']],
+  ['/parity-heroic-instance-lockouts.js', ['parity-heroic-instance-lockouts.js', 'text/javascript']],
+  ['/parity-jedi-lightsaber-crafting.js', ['parity-jedi-lightsaber-crafting.js', 'text/javascript']],
+  ['/parity-medic-triage-stims.js', ['parity-medic-triage-stims.js', 'text/javascript']],
+  ['/parity-space-chassis-blueprints.js', ['parity-space-chassis-blueprints.js', 'text/javascript']],
+  ['/parity-space-duty-missions.js', ['parity-space-duty-missions.js', 'text/javascript']],
+  ['/parity-space-pob-interior.js', ['parity-space-pob-interior.js', 'text/javascript']],
+  ['/parity-treasure-map-digging.js', ['parity-treasure-map-digging.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
