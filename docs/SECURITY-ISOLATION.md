@@ -32,13 +32,13 @@ flowchart TD
     Dispatch -- "Yes (and !previewOnly)" --> NH["nativeHeaders(port)<br/>COOP / COEP / CORP / strict CSP"]
     NH --> NOrigin["remote/local === 127.0.0.1, Host exact,<br/>optional Origin exact, Sec-Fetch-Site"]
     NOrigin -- "Fail" --> E403["403 { error: 'origin' }"]
-    NOrigin -- "Pass" --> NMethod{"Method === GET?"}
+    NOrigin -- "Pass" --> NMethod{"Method === GET?<br/>(or POST /native/perf)"}
     NMethod -- "No" --> E405["405 { error: 'method' }"]
-    NMethod -- "Yes" --> NRoute["/native 308 | /native/ HTML | OWN map<br/>meta JSON | scanApp O_NOFOLLOW<br/>cfg/ boot+Range | archive/ range-v1+TOCTOU"]
+    NMethod -- "Yes" --> NRoute["/native 308 | /native/ HTML | OWN map<br/>meta JSON | resolve | POST perf<br/>scanApp O_NOFOLLOW | cfg/ | archive/"]
 
     Dispatch -- "No" --> Legacy{"previewOnly?"}
     Legacy -- "Yes" --> PrevGate["Allow only static files, GET /api/target,<br/>POST /api/game-files, /api/preview, /api/visual<br/>(else 404 { error: 'missing' })"]
-    Legacy -- "No" --> LegPost["GET static / /api/target, GET/POST /api/parity,<br/>or POST /api/* (Origin + application/json)<br/>Body limit (2 KiB; 12 KiB /api/action);<br/>/api/parity adds X-World-Session + 30/s limit"]
+    Legacy -- "No" --> LegPost["GET static / /api/target / /api/select-server,<br/>GET/POST /api/parity, or POST /api/* (Origin + JSON)<br/>Body limit (2 KiB; 12 KiB /api/action);<br/>/api/select-server &amp; /api/allow-server require page token"]
 
     WS["HTTP Upgrade"] --> WSEn{"previewOnly?"}
     WSEn -- "Yes" --> WS404["No relay attached<br/>404 { error: 'missing' }"]
@@ -46,7 +46,7 @@ flowchart TD
     WSPath -- "No" --> WSRej404["404"]
     WSPath -- "Yes" --> WSAuth["Loopback + exact Host + required Origin<br/>else 403 & rejectedOrigins++"]
     WSAuth --> WSKey["sec-websocket-key & upgrade: websocket<br/>else 400"]
-    WSKey --> Relay["RFC 6455 masked FrameReader<br/>relayAllowed() RFC 1918 + port &gt; 0"]
+    WSKey --> Relay["RFC 6455 masked FrameReader<br/>effectiveRelayAllow() + port &gt; 0"]
 ```
 
 ---
@@ -107,13 +107,15 @@ always takes precedence over `405`).
 | `GET/POST /api/parity` headers & rate | `server.js` | Exact `X-World-Session` matching active session, no duplicate `X-World-Session` or `Content-Type`, `Sec-Fetch-Site` absent or `'same-origin'`, `Origin` + `Content-Type: application/json` on `POST`, `<= 30` req/`1000 ms` per session | Duplicate header (`400`), foreign `Sec-Fetch-Site` / bad `POST` `Origin` or `Content-Type` (`403`), missing/stale `X-World-Session` (`403`), over rate limit (`429`) | `400 { error: 'invalid' }`, `403 { error: 'origin' \| 'session' }`, or `429 { error: 'busy' }` |
 | `Origin` & `Sec-Fetch-Site` (`/udp` WS upgrade) | `lib/udp-relay.js` | **Required** exact `Origin: http://127.0.0.1:<port>`, `Sec-Fetch-Site` absent or `'same-origin'`, `GET` HTTP/1.1+, `Connection: upgrade`, `sec-websocket-version: 13` | Missing/mismatched origin or foreign `Sec-Fetch-Site` (`403`), bad handshake (`400`), `activeSessions >= 64` (`503`) | `403` (increments `rejectedOrigins`), `400`, or `503` |
 | `Sec-Fetch-Site` (`/native*`) | `lib/native-app.js` | Absent (non-browser CLI probes), `'same-origin'` on any `/native*` route, or `'none'` **solely** on `/native/` HTML page | `'cross-site'`, `'same-site'`, `''`, unknown values, whitespace-padded values (exact untrimmed compare), `'none'` on `/native` or any subresource | `403 { error: 'origin' }` |
-| HTTP method (`405`) | `lib/native-app.js` | `GET` only on `/native` and `/native/*` | `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`, `HEAD` | `405 { error: 'method' }` with `nativeHeaders(port)` and `Allow: GET` (`HEAD` has empty body) |
+| HTTP method (`405`) | `lib/native-app.js` | `GET` on `/native` and `/native/*`, except `POST` only on `/native/perf` (when `perfDir` is active; requires `Content-Type: application/json`) | Wrong method on any `/native*` route (`405`); non-JSON `Content-Type` on `POST /native/perf` (`415`) | `405 { error: 'method' }` with `nativeHeaders(port)` and `Allow: GET` (or `Allow: POST` on `/native/perf`); `415 { error: 'type' }` |
+| Server choice token (`/api/select-server`, `/api/allow-server`) | `server.js` | One-time 48-hex token (`SELECT_TOKEN_TTL_MS = 10 min`, `SELECT_TOKEN_MAX = 64`, `timingSafeEqual`) injected only on root `GET /` document navigations (non-`/native` `Referer`); no duplicate `Origin`/`Sec-Fetch-Site`/`Content-Type`; no prototype keys | Missing/reused/expired token (`403 { error: 'token' }`), duplicate headers (`403`), in-game change (`409 { error: 'inWorld' }`), blocked/non-public IP (`403 { error: 'blockedAddress' }`) | `400`, `403`, or `409` JSON (rotates `nextToken` on valid token) |
 
 Additional legacy API guards in `server.js` and `lib/destination.js`:
 - Body limits: `2048` bytes default for `POST /api/*` (including `POST /api/parity`); `12288` bytes for `POST /api/action`.
 - Malformed or non-object JSON bodies return `400 { error: 'invalid' }`.
 - `POST /api/action` requires an active world session matching `X-World-Session` (`403 { error: 'session' }`).
 - `GET/POST /api/parity` additionally rejects non-`GET`/`POST` methods (`404 { error: 'missing' }`), duplicate `X-World-Session` / `Content-Type` headers (`400 { error: 'invalid' }`), foreign `Sec-Fetch-Site` values (`403 { error: 'origin' }`), forbidden prototype keys (`__proto__`, `constructor`, `prototype`) recursively via `hasForbiddenParityKey()`, unknown `kind` / `tier` values (`kind` in `snapshot`/`reset`/`dispatch`; `tier` in `PARITY_TIERS`), invalid action names (must match `/^[a-zA-Z][a-zA-Z0-9]{0,63}$/`), and `args` arrays longer than `8` entries. Rate-limited per session (`30` requests per `1000 ms`, else `429 { error: 'busy' }`).
+- Single-target server selection (`POST /api/select-server`, `POST /api/allow-server`): pins one resolved login IPv4 (and optionally one explicitly approved blocked game-server IPv4 `connectionIp`), applies an in-memory `login.cfg` / `client.cfg` override via `applyLoginTarget()` without modifying disk files, invalidates the active `/native/` launch packet, and narrows `/udp` and `/native/resolve` exclusively to those pinned IP(s).
 - Scene endpoints validate `X-Visual-Edition` against the active installation edition (`409 { error: 'gameFiles' }`).
 - `destination()` and `validHost()` (`public/endpoint.js`) accept a single numeric IPv4 destination (`1..223`, excluding `169.254.*` and `.255`) and integer port `1..65535`; galaxy-advertised hosts are never trusted.
 
@@ -215,7 +217,7 @@ strictly validated display overrides, and strips from stock cfgs:
 | `head` | Integer `1..min(bytes, 16777216)` (`MAX_HEAD` = 16 MiB). |
 | `sha256` | Lowercase 64-hex string covering the first `head` bytes. |
 | `indexHash` | Optional (`null` / omitted) or lowercase 64-hex string; requires `head >= 32`, `offset + size <= bytes`, and `size <= 8388608` (`MAX_INDEX` = 8 MiB). |
-| Manifest projection | Exposes only `{ name, id, bytes, priority }` (plus optional `sha256` from validated `fileSha256`) with random opaque 32-hex `randomBytes(16)` IDs; extra pin fields never leak. |
+| Manifest projection | Exposes only `{ name, id, bytes, priority }` (plus optional `sha256` from validated `fileSha256`) with opaque 32-hex IDs (`R2-FILES-08` HMAC-SHA256 of `(swg-archive-id-v1, realPath, size, mtimeNs)` keyed by mode-`0600` `SWG_NATIVE_ID_KEY` / `runtime/native-archive-id.key`, with per-process `randomBytes(16)` fallback; retired catalog LRU cap `RETIRED_MAX = 16384`); extra pin fields and host paths never leak. |
 
 ### `validateLoose(rows, edition)` & `bindLoose()` (`lib/native-app.js`)
 
@@ -227,7 +229,7 @@ strictly validated display overrides, and strips from stock cfgs:
 | Total bytes | Sum of all `bytes` `<= 33554432` (32 MiB). |
 | Fixed root allow-list (`looseRootSizes`) | Exact case-sensitive name and byte length: `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`). |
 | Typed path allow-list (`looseTypes`) | 8 lowercase regexes (`ui/*.{ui,inc}`, `{object,datatables}/**/*.iff`, `string/**/*.stf`, `appearance/**/*.{apt,flr,lod,msh,swh}`, `clientdata/**/*.cdf`, `{customization,misc}/*.iff`, `shader/*.sht`, `texture/*.dds`) with `36 <= bytes <= 4194304` (4 MiB). |
-| Digest check (`bindLoose`) | Enforces lowercase 64-hex `sha256` (not checked by `validateLoose()` alone) and verifies the full file digest before issuing an opaque 32-hex ID. |
+| Digest check (`bindLoose`) | Enforces lowercase 64-hex `sha256` (not checked by `validateLoose()` alone) and verifies the full file digest before issuing an opaque 32-hex ID (`R2-FILES-08` HMAC-SHA256 minter or random fallback). |
 
 ### Range, header & diagnostic bounds
 
@@ -235,7 +237,9 @@ strictly validated display overrides, and strips from stock cfgs:
 - **Archive `Range`:** `/native/archive/manifest` rejects any `Range` with `416`. `/native/archive/<id>` requires one explicit closed range `bytes=a-b` (`/^bytes=(\d{1,10})-(\d{1,10})$/`) with `a <= b < length` and `b - a < MAX_RANGE` (`524288` B / 512 KiB); otherwise returns `416` with `Content-Range: bytes */<length>`.
 - **Config files (`cfg/`):** `MAX_CFG = 1048576` B (1 MiB) — larger files are excluded from `config.json`, `args`, and return `404`. `parseRange(header, length)` requires `Number.isSafeInteger(length) && length >= 0` (returning `null` → `416` for negative, fractional, `NaN`, or unsafe lengths) and supports `bytes=a-b`, `bytes=a-`, and `bytes=-n` (clamping end to EOF; rejecting multi-ranges, `bytes=-0`, `bytes=-`, reversed, or >15-digit bounds with `416`).
 - **Launch snapshot (`X-SWG-Boot`):** Mismatched or stale `X-SWG-Boot` returns `409` on `/native/cfg/<name>`, `/native/archive/manifest`, and (including missing `X-SWG-Boot`) `/native/terrain.cfg` and `/native/materials.cfg`.
+- **DNS resolver (`GET /native/resolve`, `R2-NET-01`):** accepts a single non-numeric DNS `name` (`<= 253` chars), enforces a `3 s` timeout, returns at most `8` IPv4 answers filtered through `effectiveRelayAllow`, and rate-limits to a `20`-request burst refilled every `500 ms` with at most `2` concurrent lookups (`429 { error: 'busy' }`).
 - **Optional coverage (`lib/native-coverage.js`):** `--native-coverage` accepts `1..512` distinct lowercase virtual keys (no `..`), caps recorded ranges at `65536`, prints aggregate status to `stderr` only on `SIGINT`/`SIGTERM`, and exposes no HTTP endpoint, paths, IDs, or payloads.
+- **Optional frame log (`POST /native/perf`, `PERF-REC`):** accepts `application/json` only (`415`), `PERF_MAX_BODY = 256 KiB`, `PERF_MAX_LINES = 600` per request, 16-hex session `id`, and rebuilds each record strictly from allow-listed numeric/enum fields (no free text or paths) into private mode-`0700`/`0600` JSONL files (`PERF_MAX_FILE = 16 MiB`, `PERF_MAX_FILES = 512`, else `507 { error: 'full' }`).
 
 ---
 
@@ -248,7 +252,7 @@ When `gateway(..., { previewOnly: true })` or `node server.js --preview-only` is
 | `/native` & `/native/*` | Active when `SWG_NATIVE_APP` / `--native-app` is set | `nativeRoute` is `null` (`createNativeApp()` is never called; invalid `appDir` is skipped); returns `404 { error: 'missing' }` with legacy headers |
 | `/udp` WebSocket relay | `attachUdpRelay(server)` upgrades valid requests to `101` | `relay` is `null` (no `upgrade` listener attached); requests do not upgrade and return `404 { error: 'missing' }` |
 | `GET/POST /api/parity` | Enabled (requires active `X-World-Session`) | Blocked with `404 { error: 'missing' }` |
-| `POST /api/check`, `/api/login`, `/api/enter`, `/api/action` | Enabled | Blocked with `404 { error: 'missing' }` |
+| `POST /api/check`, `/api/login`, `/api/enter`, `/api/action`, `GET/POST /api/select-server`, `POST /api/allow-server` | Enabled (`GET /` injects page token) | Blocked with `404 { error: 'missing' }` (no token injected on `GET /`) |
 | `GET /api/target` | Configured target defaults | `{ host: '', port: '', previewOnly: true, survey, ... }` |
 | `POST /api/game-files`, `/api/preview`, `/api/visual` | Enabled | Enabled (unverified local surveys remain disabled and private) |
 | `--native-coverage` CLI flag | Allowed with `--native-app` | Throws at startup (`server.js`) |
@@ -278,6 +282,8 @@ refuses to act as an open proxy.
 | `172.16.0.0/12` (`172.16.0.0`–`172.31.255.255`) | Allowed | RFC 1918 private network |
 | `192.168.0.0/16` | Allowed | RFC 1918 private network |
 | Public IPv4, `0.0.0.0`, `100.64.0.0/10`, `169.254.0.0/16`, `224.0.0.0/4`, `255.255.255.255` | Dropped (`droppedPackets++`) | Prevents external/link-local/CGNAT/multicast/broadcast egress |
+| Operator `SWG_UDP_ALLOW` (`NET-01`) | Allowed (when set; hard ceiling for server choice) | Up to `RELAY_ALLOW_MAX = 32` canonical `/16`–`/32` unicast IPv4 entries; invalid entries throw at startup |
+| Single-target `selectedServer` (`/api/select-server`, `/api/allow-server`) | Allowed **exclusively** for `selectedServer.ip` (+ approved `connectionIp`) | Overrides default loopback/RFC 1918 and `SWG_UDP_ALLOW` while active; always refuses reserved/link-local/multicast/broadcast (including `.255`); records eligible blocked IPs for explicit approval on `/` |
 
 - **Upgrade & framing guards:**
   - Exact leading-slash raw path and pathname `/udp` (else `404`).
@@ -285,7 +291,7 @@ refuses to act as an open proxy.
   - Requires `GET`, HTTP/1.1+, `Connection: upgrade`, `upgrade: websocket`, `sec-websocket-version: 13`, and canonical 16-byte base64 `sec-websocket-key` (else `400`); rejects with `503` when `activeSessions >= DEFAULT_MAX_SESSIONS` (`64`).
   - Drops port `0` and binary frames shorter than `6` bytes (`droppedPackets++`).
   - `FrameReader` (RFC 6455) rejects unmasked client frames, non-zero RSV bits, reserved opcodes, fragmented/oversized control frames, and invalid close codes/non-UTF-8 close reasons; caps fragmented messages at `MAX_FRAGMENTS = 128`, bounds 64-bit lengths and reassembly at `MAX_DATAGRAM + 6` (`65513` bytes, `MAX_DATAGRAM = 65507`), and closes idle sessions with code `1000` after `DEFAULT_IDLE_TIMEOUT_MS` (`300000` ms).
-  - Outbound backpressure drops inbound UDP frames when `socket.writableLength > 4 MiB` or `writableLength + headLen + payloadLen > 4 MiB` (`droppedPackets++`).
+  - Bound primary and per-peer UDP sockets request `RELAY_RECV_BUFFER = 4 MiB` (`R2-NET-03`); outbound backpressure drops inbound UDP frames when `socket.writableLength > 4 MiB` or `writableLength + headLen + payloadLen > 4 MiB` (`droppedPackets++`).
   - Outbound UDP queue caps (`MAX_INFLIGHT_UDP = 64`, `UDP_LOW_WATER = 32`, `MAX_PENDING_UDP = 4096`, `MAX_PENDING_UDP_BYTES = 4 MiB`): when `pendingUdp.length >= 4096` or `pendingUdpBytes + payload.length > 4 MiB`, the datagram is dropped (`droppedPackets++`), a warning is logged, and TCP reads are paused (`socket.pause()`) until `inFlightUdp + pendingUdp.length <= UDP_LOW_WATER`.
   - Synthetic `SWG-ICMP/1 unreach`: on `ECONNREFUSED` from a connected peer or send error, emits a binary WS frame with header `0.0.0.0:0` and payload `SWG-ICMP/1 unreach <ip> <port>`, rate-limited per peer to `UNREACH_BURST = 2` per `UNREACH_COOLDOWN_MS = 250` ms (`unreachState` LRU-evicted map capped at `MAX_PEERS = 64`, refreshed on in-window retry); dropped (`droppedPackets++`) if `writableLength` or `writableLength + frameLen > 4 MiB`.
   - Closes UDP sockets (primary and per-peer secondary) and WebSocket on close, error, or RFC 6455 Close frame; client opcode `8` runs an idempotent graceful drain (`bindPromise` + `pendingUdp` + `inFlightUdp`, bounded by `.unref()`'d `CLOSE_DRAIN_MS = 1000`) with `data` listener removed and reads paused before closing UDP sockets and echoing Close (`.unref()`'d `CLOSE_FLUSH_MS = 25` destroy fallback), while `relay.close()` / server `close` immediately closes active sessions with `1001`.
@@ -329,7 +335,7 @@ secret files:
 | `parsePins`, `validateLoose`, `buildCatalog` & range bounds (`parseRange` length guard) | `test/native-pins-security.test.js`, `test/native-archive-ranges.test.js`, `test/native-archive-protocol-edge.test.js`, `test/generate-native-pins.test.js`, `test/native-app.test.js` |
 | Historical config stripping (`historicalFiles()`) | `test/native-historical.test.js` |
 | Legacy boundary & `previewOnly` `/native/` + `/udp` gate | `test/native-server-isolation.test.js`, `test/preview-only.test.js` |
-| RFC 1918 UDP confinement, RFC 6455 fuzzing & stats counters | `test/udp-relay.test.js`, `test/udp-relay-strict-ip.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-metrics.test.js`, `test/native-udp-stats.test.js` |
+| RFC 1918 / single-target UDP confinement, RFC 6455 fuzzing, perf sink & stats counters | `test/udp-relay.test.js`, `test/udp-relay-strict-ip.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-metrics.test.js`, `test/native-udp-stats.test.js`, `test/native-selected-server.test.js`, `test/perf-rec-frame-recorder.test.js` |
 | `origin=no_push` & tracked-file hygiene | `test/flywheel-remotes.test.js`, `test/flywheel-doctor.test.js`, `test/flywheel-ship.test.js`, `test/flywheel-summary.test.js` |
 
 ### Quick CPU-only verification commands

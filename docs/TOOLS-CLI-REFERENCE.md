@@ -263,11 +263,12 @@ oversized input. This check measures delivery only. Inspect the actual frames fo
   - For TRE archives: opens with `O_NOFOLLOW`, enforces regular-file and size bounds (`36` B to `2147483647` B), validates `EERT5000` magic, hashes the 36-byte header and index block (`<=8 MiB`), and assigns non-overlapping shard priorities (`60–81` textures, `84–88` geometry, `89` compat, `90–99` PBR ORM for `geom5`; `59–84` textures, `85–94` PBR ORM, `95–98` geometry, `99` compat when `core_tex_26` is combined with PBR; `60–85`, `95–98`, `99` for no-PBR extended sets) or maps flat `[SharedFile]` `searchTree_00_<n>` priorities from `--mount-cfg`. Retains untouched group rows from `--base-indices`.
   - For loose manifests: starts from the reviewed `looseRootSizes` set (plus optional `--base-loose` and any present `looseProgramSizes` entries) without recursively walking the install directory; checks exact byte sizes and program signatures.
   - Validates both selected outputs before writing either file.
-- **Flags** (all require a value; duplicate, unknown, or missing-value flags fail; at least one `--out-*` is required and both output paths must be distinct; no `-h`/`--help`):
+- **Flags** (all except `--skip-non-hd` require a value; duplicate, unknown, or missing-value flags fail; at least one `--out-*` is required and both output paths must be distinct; no `-h`/`--help`):
   - `--base-indices <file>` — Existing `indices.json` to retain untouched archive rows from.
   - `--hd-dir <dir>` — Directory containing HD texture/geometry `.tre` shards.
   - `--pbr-dir <dir>` — Directory containing HD PBR ORM `.tre` shards.
   - `--mount-cfg <file>` — Flat `[SharedFile]` config defining `maxSearchPriority` and `searchTree_00_<n>` mounts (requires `--out-indices`).
+  - `--skip-non-hd` — Boolean flag (takes no value). Skips non-HD `.tre` archives in `--hd-dir` / `--pbr-dir` (retaining only `--mount-cfg` mounts when supplied, or `akilleez_hd_pbr_orm_NN.tre` / `pbr_orm_sidecar_*` for `--pbr-dir` and `akilleez_hd_*` excluding `akilleez_hd_web_*` or `full_hd_*` for `--hd-dir`) and reports the skipped count to `stderr`.
   - `--hash-dir <game-dir>` — Directory of flat archive files to stream-hash for whole-file `fileSha256` pins (requires `--out-indices`).
   - `--out-indices <file>` — Output path for validated `indices.json`.
   - `--base-loose <file>` — Existing `loose.json` to validate and carry forward reviewed entries from (requires `--out-loose`).

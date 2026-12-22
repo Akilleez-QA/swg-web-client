@@ -117,10 +117,12 @@ Only a draw trace can confirm what appeared on screen.
 |---|---|
 | `/native/` | Page: `#canvas` (HWND, the only visible and focusable element) and a hidden `#draw` (offscreen canvas for `present=draw`) |
 | `/native/native-boot.mjs`, `/native/native.css` | Boot script and style (`public/native/`) |
-| `/native/config.json` | Ready state, edition, entry module, cfg names present, launcher arguments, relay URL |
+| `/native/config.json` | Ready state, edition, entry module, cfg names present, launcher arguments, relay URL, `bootId`, and optional `udpAllow`, `selectedServer`, `memory64` |
+| `/native/resolve?name=<host>` | `R2-NET-01` IPv4 lookup for `SWG_UDP_RESOLVE`, filtered by the active relay policy (pinned server or loopback/RFC 1918 + `SWG_UDP_ALLOW`) |
+| `POST /native/perf` | `PERF-REC` local frame-telemetry sink (`?perf=1` only; allow-listed JSONL written to `SWG_NATIVE_PERF_DIR` / `runtime/perf/`) |
 | `/native/<file>` | App files, allow-listed by a one-level scan at startup: names `[A-Za-z0-9_][A-Za-z0-9_.-]*.(mjs\|js\|wasm)`, regular files only |
-| `/native/cfg/<name>` | Edition-specific snapshot of approved configuration files, including a generated `historical.cfg` when applicable. At most 1 MiB per file, single Range supported |
-| `/native/archive/manifest` | `{version:1, edition, files:[{name,id,bytes,priority}]}` plus optional HD `loose` entries. IDs are random per catalog |
+| `/native/cfg/<name>` | Edition-specific snapshot of approved configuration files, including a generated `historical.cfg` when applicable and an in-memory `login.cfg` override when a server is selected on `/`. At most 1 MiB per file, single Range supported |
+| `/native/archive/manifest` | `{version:1, edition, files:[{name,id,bytes,priority}]}` plus optional HD `loose` entries. IDs are opaque 32-hex `R2-FILES-08` HMAC-SHA256 digests keyed by `runtime/native-archive-id.key` (or `SWG_NATIVE_ID_KEY`) with per-process random fallback |
 | `/native/archive/<id>` | Exactly one explicit `Range: bytes=a-b`, at most 512 KiB, `b` inside the file. 206 with `Content-Range`. Otherwise 416 |
 
 Archive requests need `X-SWG-Archive: range-v1`. This matches the native OsFile replacement, which issues synchronous
@@ -131,7 +133,7 @@ worker XHRs to `/native/archive/<id>`.
 `native-boot.mjs` follows the boot harness. It checks `crossOriginIsolated` and reads `config.json` and the archive
 manifest. Then it instantiates the module with the display options above and
 `SWG_UDP_RELAY_URL=ws://127.0.0.1:<port>/udp` (the key `library_swg_winsock.js` reads), with `locateFile` under
-`/native/`. It writes the cfgs
+`/native/`. When a server was chosen on `/` with **Use server for play** (`POST /api/select-server`), `config.json` includes `selectedServer`, narrows `udpAllow` to the pinned login IP (and any explicitly approved game-server IP from `POST /api/allow-server`), and `/native/cfg/login.cfg` (plus `client.cfg` `.include "login.cfg"` precedence) reflects that target in memory without editing disk files. Optional `?perf=1` loads `/native/native-perf.mjs` (`PERF-REC`) and posts allow-listed frame records to `POST /native/perf`. It writes the cfgs
 into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed archive catalog (`_swg_archive_add` /
 `_seal`), changes directory to `/swg` and calls `callMain` with the validated arguments for the same boot.
 HD starts with `-- @custom.cfg @remaster_gfx.cfg`, as the native launchers do. `nextgen.cfg` is staged and
@@ -157,7 +159,7 @@ The profile is synced out on exit and on `pagehide`.
 - Every request still passes the gateway's checks first: peer 127.0.0.1 and `Host` exactly `127.0.0.1:<port>`.
   The handler repeats them. It also requires the local address to be 127.0.0.1, any `Origin` to be
   `http://127.0.0.1:<port>`, and `Sec-Fetch-Site` to be `same-origin` (or `none` only for the page navigation).
-  It accepts GET only. Duplicate `X-SWG-Boot`, `X-SWG-Archive`, or `Range` headers return 400.
+  It accepts GET only except `POST /native/perf` (`PERF-REC`, `application/json`, strict field allow-list). Duplicate `Host`, `X-SWG-Boot`, `X-SWG-Archive`, or `Range` headers return 400.
 - `/native` responses carry COOP `same-origin`, COEP `require-corp`, CORP `same-origin`, `nosniff`, `no-referrer`,
   `private, no-store` and the CSP `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self';
   connect-src 'self' ws://127.0.0.1:<port> wss://127.0.0.1:<port>; style-src 'self'; base-uri 'none'; form-action
@@ -170,9 +172,8 @@ The profile is synced out on exit and on `pagehide`.
   `hd` adds the HD rows; the GameFiles `historical`/`hd` choice maps directly. Each file must exist with the pinned size,
   and its pinned head (whole TOCs, TRE headers) and optional index block must match SHA-256. Each Range read checks
   the file's dev/ino/size/mtime/ctime before and after, and a changed file returns 409, never partial bytes.
-- A new game folder or edition builds a new catalog with new ids. Old ids return 404, so the page must be reloaded
-  (a fresh module per install, as the adapter requires).
-- The UDP relay is unchanged: same-origin WebSocket, loopback and RFC 1918 destinations only, with [graceful Close drain](NATIVE-HTTP-API.md#bounds-opcodes-error-semantics) on opcode `8`.
+- With `R2-FILES-08` stable HMAC-SHA256 archive IDs (`runtime/native-archive-id.key` / `SWG_NATIVE_ID_KEY`), unchanged files keep the same opaque ID across gateway restarts, edition switches, and catalog rebuilds (retired catalogs retain up to `16,384` entries and both editions are warmed once after restart), while modified files receive new IDs so stale IDs never serve changed bytes. When no key is configured, IDs fall back to per-catalog random tokens and old IDs return 404 on restart or switch.
+- The UDP relay enforces same-origin WebSocket handshakes and relays loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`, `NET-01`) by default, or pins exclusively to the server chosen on `/` via **Use server for play** (`/api/select-server`, plus optional one-IP game-server approval via `/api/allow-server`), with bounded session/peer/fragment/queue limits and [graceful Close drain](NATIVE-HTTP-API.md#bounds-opcodes-error-semantics) on opcode `8`.
 
 ## Checks
 

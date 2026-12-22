@@ -24,8 +24,9 @@ Play on /native/:
   Offline preview does not include /native/.
 - Requires 64-bit WebAssembly memory (memory64): Chrome or Edge 133 or newer
   (137 or newer recommended). Safari cannot run it; Firefox is untested.
-- Server address comes from login.cfg in your selected game folder (served
-  through the gateway with the other stock .cfg files).
+- Server address comes from your choice on / ("Use server for play", applied
+  in memory to the served login.cfg snapshot without changing files on disk),
+  or falls back to login.cfg in your selected game folder when none is chosen.
 - You do not need to set SWG_UDP_ALLOW for normal play: choose a public
   server on / with "Use server for play" to pin that address. If a galaxy
   uses a separate game server address, / shows the blocked address so you

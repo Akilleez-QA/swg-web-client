@@ -13,7 +13,7 @@ Do **not** tag, upload, or publish until every gate below is checked off by the 
   - `npm run native:modules`
   - `npm run native:graph`
   - `npm run native:summary`
-  - Verify `test/w8-host-packaging-fixes.test.js`, `test/f5-578-nonjs-assets-and-ps1.test.js`, `test/f5-749-opfs-packaging-and-docs-sync.test.js`, and `test/row3-next-release-packaging.test.js` pass.
+  - Verify `test/w8-host-packaging-fixes.test.js`, `test/f5-578-nonjs-assets-and-ps1.test.js`, `test/f5-749-opfs-packaging-and-docs-sync.test.js`, `test/row3-next-release-packaging.test.js`, `test/launcher-native-autodetect.test.js`, and `test/native-selected-server.test.js` pass.
 
 ## 2. Optional Native WASM64 App Bundle (`-NativeAppDir`)
 
@@ -39,7 +39,7 @@ On Windows x64 with Node.js 24+ on `PATH` (or Wine x64 environment matching `aki
 - [ ] Do **not** pass `-Address` / `-LoginPort` for a public release archive.
 - [ ] Verify ZIP contents under `SWG Web Client/`:
   - `runtime/node.exe`, `runtime/LICENSE`, `START HERE.txt`
-  - All root `.js`, `.cmd` (including `Start Web Client Direct.cmd`), `.ps1`, `package.json`, `README.md`, `THIRD-PARTY-NOTICES.txt`, `COPYING.LGPLv2.1`
+  - Root `server.js` and `check.js`, all root `.cmd` (including `Start Web Client Direct.cmd`), all root `.ps1`, `package.json`, `README.md`, `THIRD-PARTY-NOTICES.txt`, `COPYING.LGPLv2.1`
   - `node_modules/three/{LICENSE,build/three.core.js,build/three.module.js}`
   - `lib/*.js`, `lib/parity/*.js`, `lib/terrain/*.js`, `public/*`, `public/native/*` (all 14 `.mjs` + `index.html` + `native.css`)
   - `tools/hd-library.mjs`, `tools/seal-rock-trees.mjs`, `tools/generate-native-pins.mjs`, `tools/check-native-presentation.mjs`
@@ -58,7 +58,7 @@ $h = (Get-FileHash -Algorithm SHA256 .\SWG-Web-Client-Windows-x64.zip).Hash.ToLo
 - [ ] Extract to a fresh writable folder with no prior settings.
 - [ ] Run `Preview Offline.cmd` -> verify local loopback link opens, game folder selection works, Historical Preservation and Akilleez HD Remaster (Starter/Core/Full as available) load.
 - [ ] Run `Start Web Client.cmd` -> verify clean start/stop via `Stop Web Client.cmd` and no `node.exe` left running.
-- [ ] Run `Start Web Client Direct.cmd` on real Windows (not yet tried on real Windows) -> verify direct Node launch without PowerShell scripts and clean browser launch.
+- [ ] Run `Start Web Client Direct.cmd` on real Windows (not yet tried on real Windows) -> verify direct Node launch without PowerShell scripts, open the printed local loopback link in a browser, and confirm clean exit on Ctrl+C.
 - [ ] If `native-app/` is bundled: launch with `--native-app native-app`, verify `http://127.0.0.1:<port>/native/` serves `index.html`, `native-boot.mjs`, `native.css`, `SwgClient.mjs`, `SwgClient.wasm`, and `config.json`.
 - [ ] Record exact test environment in release notes (physical Windows vs. Wine, browser version, live server tested or unverified).
 
