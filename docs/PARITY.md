@@ -1,5 +1,7 @@
 # Native x64 client parity
 
+This page is about the WebGL 2 client on `/`. The native client compiled to WebAssembly on `/native/` is separate; see [NATIVE.md](NATIVE.md).
+
 Goal: everything the native x64 SWG client does works in the browser client, with the Akilleez HD remaster edition, against a real server. The reference is the native source: no stand-ins, no approximations. A row counts as **Done** only after a live server test in the browser, using the same packets and rules as the native code it cites.
 
 Measured 2026-12-21 from the native source tree (engine/client + game/client):
@@ -16,14 +18,14 @@ Status key: **Done**: live-tested. **Partial**: some packets or paths are missin
 | Feature | Native source | Status |
 |---|---|---|
 | Procedural terrain heights | sharedTerrain generator, ClientProceduralTerrainAppearance | Partial: heights match native (≤3 mm); far LOD, stitching and exclusion maps missing |
-| Terrain rendering (chunk fans, shader families, blend, LOD) | clientTerrain | Missing (in progress: leaf chunks) |
+| Terrain rendering (chunk fans, shader families, blend, LOD) | clientTerrain | Partial: nearby ground tiles with blended surfaces are drawn in live play (`public/world-landscape.js`); not verified live |
 | Baked water map, water surfaces | ProceduralTerrainAppearanceTemplate WMAP, water tables | Partial: WMAP lots only |
-| World snapshot statics | WorldSnapshotReaderWriter, ClientWorld | Partial: parsed and served; rendering missing |
+| World snapshot statics | WorldSnapshotReaderWriter, ClientWorld | Partial: nearby objects are drawn outdoors in live play (`public/world-landscape.js`); not verified live |
 | Client buildout areas | ClientBuildoutAreaManager, buildout tables | Missing |
 | Flora (radial, far, collidable) | ClientProceduralTerrainAppearance flora | Missing for live; offline Rori preview only |
-| Sky, sun, moons, time of day | ServerTimeMessage, ClientWorld environment | Missing for live |
-| Weather | ServerWeatherMessage | Missing |
-| Outdoor movement (UpdateTransform 113) | PlayerCreatureController | Missing (in progress: Scene.setTerrain) |
+| Sky, sun, moons, time of day | ServerTimeMessage, ClientWorld environment | Partial: server time drives the outdoor light and sky (`public/world-sky.js`); not verified live |
+| Weather | ServerWeatherMessage | Partial: the message changes the outdoor light and sky; no rain or other effects; not verified live |
+| Outdoor movement (UpdateTransform 113) | PlayerCreatureController | Partial: walking on the terrain is implemented (`Scene.setTerrain`); not verified live |
 | Interior cells, portals, doors | PortalProperty, CellObject | Partial: walkable cells only |
 | Client effects (object, location, transform, stop) | PlayClientEffect*, StopClientEffectObjectByLabel | Missing |
 | Music and sound | PlayMusicMessage, clientAudio | Missing |
@@ -66,10 +68,10 @@ Measured directly from `lib/parity/index.js` and `lib/parity/*.js`:
 | Pure `SwgCui*`-style UI mediator state models | 4 | 30 models | `ui-mediators.js` (6): `HudCooldownTracker`, `BuffDisplayModel`, `GroundRadarModel`, `CombatTargetModel`, `InventoryActionBuilder`, `ToolbarSlotModel`; `ui-mediators-wave2.js` (8): `AuctionBazaarModel`, `CraftingSessionModel`, `SurveyToolModel`, `QuestJournalModel`, `MissionBrowserModel`, `GuildRosterModel`, `GroupPartyModel`, `PlanetMapModel`; `ui-mediators-space-custom.js` (8): `ShipComponentModel`, `SpaceRadarModel`, `WeaponGroupModel`, `HyperspaceMapModel`, `ImageDesignerModel`, `CyberneticsModel`, `ExpertiseRoadmapModel`, `BiographyCollectionsModel`; `ui-mediators-tier6.js` (8): `VendorHarvesterModel`, `TicketTravelModel`, `CommunitySocialModel`, `GcwStatusModel`, `ChatTabWindowModel`, `PersistentMailModel`, `DroidCommandModel`, `LootLotteryModel` |
 | Subsystem stores, domain helpers & Tier-0 math | 131 | — | `_bytes.js`, `combat-state-rules.js`, `gameplay-workflows.js`, `ground-kinematics.js`, `iff-format-helpers.js`, `live-appearance-tab-wardrobe.js`, `live-architect-harvester-deeds.js`, `live-armor-sockets-sealing.js`, `live-audio-fx.js`, `live-avatar-create.js`, `live-bazaar-price-tracker.js`, `live-bazaar-vendor.js`, `live-bounty-hunter-tracking.js`, `live-bridge-orchestrator.js`, `live-buff-cooldown-hud.js`, `live-character-sync-customize.js`, `live-character.js`, `live-chat-tabs.js`, `live-chronicles-notify.js`, `live-city-shuttleport-schedule.js`, `live-collections-badges.js`, `live-combat-dps-meter.js`, `live-combat.js`, `live-crafting-bench.js`, `live-crafting-stage-mods.js`, `live-creature-vitals-state.js`, `live-cybernetics-implants.js`, `live-datapad-pcd-manager.js`, `live-droid-command-programming.js`, `live-droid-crafting-bench.js`, `live-droid-module-programming.js`, `live-droid-pet.js`, `live-economy.js`, `live-entertainer-band.js`, `live-entertainer-medic.js`, `live-entertainer-props-stage.js`, `live-examine-tooltip.js`, `live-expertise-builder.js`, `live-faction-gcw-bases.js`, `live-faction-perk-requisitions.js`, `live-fishing-minigame.js`, `live-galactic-event-calendar.js`, `live-galaxy.js`, `live-gcw-invasion-siege.js`, `live-gcw-perk-vendor.js`, `live-group-loot.js`, `live-guild-city-elections.js`, `live-guild-city-gcw.js`, `live-guild-hall-maintenance.js`, `live-guild-raffle-ledger.js`, `live-guild-sponsor-mentor.js`, `live-guild-war-diplomacy.js`, `live-harvester-factory.js`, `live-harvester-power-grid.js`, `live-harvester-telemetry.js`, `live-heroic-instance-lockouts.js`, `live-holocron-tutorial.js`, `live-house-deco-editor.js`, `live-housing-structures.js`, `live-hud.js`, `live-incubator-beast.js`, `live-interaction.js`, `live-interior-cells-portal.js`, `live-inventory-paperdoll.js`, `live-jedi-lightsaber-crafting.js`, `live-jtl-shipyard.js`, `live-lfg-community-search.js`, `live-macros-hotbars.js`, `live-mahjong-tcg.js`, `live-mail-browser.js`, `live-merchant-tent-barker.js`, `live-minimap-canvas.js`, `live-mission-terminal.js`, `live-mounts-vehicles.js`, `live-museum-curator-displays.js`, `live-npc-conversation.js`, `live-options-keybinds.js`, `live-pilot-squadron-accolades.js`, `live-planet-map-markers.js`, `live-player-city-zoning.js`, `live-player-event-tickets.js`, `live-projectiles-events.js`, `live-protocol-harness.js`, `live-quest-tracker.js`, `live-radial-context.js`, `live-resource-spawn-alerts.js`, `live-resource-splitter-crates.js`, `live-roadmap-rewards-track.js`, `live-secure-trade-handshake.js`, `live-session-lifecycle.js`, `live-ship-salvage-recycle.js`, `live-smuggler-contraband-routes.js`, `live-smuggler-slicing.js`, `live-space-chassis-blueprints.js`, `live-space-chassis-paint.js`, `live-space-duty-missions.js`, `live-space-group-launch.js`, `live-space-gunner-turrets.js`, `live-space-mining-salvage.js`, `live-space-nebula-hazards.js`, `live-space-pilot-training.js`, `live-space-pob-interior.js`, `live-space-station-dock.js`, `live-space.js`, `live-static-loot-scripts.js`, `live-storyteller-events.js`, `live-sui-forms-engine.js`, `live-support-kb-browser.js`, `live-survey-sample-heatmap.js`, `live-tailor-wearables-dyes.js`, `live-terrain-stream.js`, `live-ticket-travel-map.js`, `live-treasure-map-digging.js`, `live-vendor-marketplace-mgmt.js`, `live-vendor-tax-economics.js`, `live-voice-chat-social.js`, `live-waypoints-pathing.js`, `live-weapon-experimentation-calc.js`, `live-world-clock-regions.js`, `live-world-env.js`, `live-zone-transition-startloc.js`, `protocol-simulator.js`, `radial-examine-models.js`, `space-flight-math.js`, `sui-page-model.js`, `swg-archive-codecs.js`, `terrain-flora-water.js`, `terrain-math.js`, `world-bridge.js`, `world-entity-store.js`, `world-tier0.js` |
 
-### Accounting for the 119-item list below
+### Accounting for the 116-item list below
 
-Of the 119 names listed under **Network messages the browser does not handle yet** (still un-wired for live browser handling):
-- **103** match `PARITY_WIRE_MESSAGE_NAMES` verbatim in `lib/parity/index.js`.
+Of the 116 names listed under **Network messages the browser does not handle yet** (still un-wired for live browser handling):
+- **100** match `PARITY_WIRE_MESSAGE_NAMES` verbatim in `lib/parity/index.js`.
 - **4** match wire opcodes registered with their literal `::MESSAGE_TYPE` suffix: `AINodeInfo::MESSAGE_TYPE`, `AIPathInfo::MESSAGE_TYPE`, `ResourceHarvesterActivatePageMessage::MESSAGE_TYPE`, `WhoListMessage::MESSAGE_TYPE`.
 - **12** are **not** standalone wire `GameNetworkMessage` classes in native source:
   - 5 internal connection-layer callbacks modeled in `login-session-messages.js`: `LoginConnectionOpened`, `LoginConnectionClosed`, `ConnectionServerConnectionOpened`, `ConnectionServerConnectionClosed`, `GameConnectionClosed`.
@@ -186,9 +188,6 @@ Additional non-wire / absent items explicitly documented in `lib/parity/`:
 - ResourceListForSurveyMessage
 - RetrieveAuctionItemResponseMessage
 - SaveTextOnClient
-- ServerNowEpochTime
-- ServerTimeMessage
-- ServerWeatherMessage
 - SetCommandCooldown
 - SetDefaultAction
 - SetSessionKey

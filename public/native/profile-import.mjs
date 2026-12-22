@@ -1,4 +1,4 @@
-// Standalone, browser-pure native SWG profile importer (FILES-07).
+// Standalone, browser-pure native SWG profile importer.
 // Ready to move directly into public/native/profile-import.mjs with zero changes.
 // Strictly read-only on source inputs: zero node:* imports, zero Buffer, zero DOM sinks.
 

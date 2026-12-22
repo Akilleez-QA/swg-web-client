@@ -11,9 +11,11 @@ tooling. The web client in the rest of this repository (`public/native/boot.mjs`
 the HD Remaster releases supply ours), proprietary third-party SDKs, binaries, files over 5 MB, and a few files
 that wire in lab-only QA controls the owner has not ruled on. `HELD.md` lists every held file and excluded SDK.
 
-It is not a standalone tree. The port is an **overlay**: `overlay.sh` builds a source tree from an SWG client
-source tree you must already have, then lays `platform/` and `patches/` over it. Nothing here builds without that
-tree.
+The port is an **overlay**: `overlay.sh` builds a source tree from a base client source tree, then lays `platform/` and
+`patches/` over it. The base defaults to `source/` here, so no other tree is needed to start.
+
+**It does not build completely yet.** Some files the client needs are withheld (see `HELD.md` and "What stops the build"
+below). The scripts check for them first and stop with one sentence that names the files and the reason.
 
 ## Layout
 
@@ -26,15 +28,15 @@ tree.
 | `flags.sh` | Every compiler and linker flag, with the reason for each. Pinned into each freeze as `FLAGS.sh`. |
 | `overlay.sh`, `freeze64.sh`, `build.sh`, `build-all.sh`, `build3rd.sh`, `check.sh` | Overlay, freeze, per-library and whole-set builds. |
 | `check-format64.sh`, `format64-*.txt` | The wasm64 printf/scanf gate and its reviewed allow-lists. |
-| `run-row-checks.sh`, `tools/hd-parity/` | Parity rows and the P17 parity ratchet (compile, config and divergence censuses). |
+| `run-row-checks.sh`, `tools/hd-parity/` | Parity rows and the parity ratchet (compile, config and divergence censuses). |
 | `tools/wasm64-audit/` | Helpers the format gate runs. |
 | `app/` | `build-app.sh` links `SwgClient`; `tests/` are the platform-layer unit tests and their runners; `harness*/` are the browser boot harnesses. |
 | `stlport/` | STLport 4.5.3, ported to Clang/Emscripten (see `stlport/MODIFIED.txt`). The client's own STL, as in the native build. |
 | `third_party/` | Build scripts only. `fetch-third-party.sh` downloads the pinned upstream releases (miniaudio, PCRE, libxml2, FFmpeg) and checks their sha256. |
 | `localize-paths.sh` | Copies this tree with path placeholders filled in (see below). |
 
-In the lab the parity tooling lives under `logs/`; here it is under `tools/`. The scripts still use the lab paths, so
-link them once (`logs/` is git-ignored):
+The build scripts look for the parity tooling under `logs/`; here it is under `tools/`, so link it once (`logs/` is
+git-ignored):
 
 ```sh
 mkdir -p logs && ln -s ../tools/hd-parity logs/hd-parity && ln -s ../tools/wasm64-audit logs/wasm64-audit
@@ -83,15 +85,16 @@ this list as a census that must reach 0.
 
 Also open: `libMozilla` (2 SOE wrapper headers, `libMozilla.h`, inside a Gecko SDK directory): licence to be classified.
 
-Link level: the app also links Codex's `dpvs.a` helper from the graphics set; it is outside this header census.
+Link level: the app also links the `dpvs.a` helper from the graphics set; it is outside this header census.
 
 ## Prerequisites
 
 - **emsdk 7.0.5**, activated (`./emsdk install 7.0.5 && ./emsdk activate 7.0.5`). `EMSDK` must point at it.
-- **An SWG client source tree** in the layout of the nextgen client (`engine/`, `external/`, `game/`, `nextgen/` under one
-  `src/`), plus the SWG Source tree for the Linux platform files nextgen lacks. Neither is in this repository.
+- The base source tree: `source/` here (default). Another client source tree with `engine/`, `external/` and `game/`
+  can be named with `SWG_UPSTREAM_SRC`.
 - bash, GNU coreutils, rsync, flock, python3 (3.10+), jq, node 20+ (tests and harnesses).
-- The pinned third-party sources: `third_party/fetch-third-party.sh`.
+- The pinned third-party sources: `third_party/fetch-third-party.sh` (miniaudio, PCRE, libxml2, FFmpeg 8.1.4).
+- For the format gate (`check-format64.sh`): the Python bindings of libclang (`python3 -c "import clang.cindex"`).
 
 ## Environment
 
@@ -99,12 +102,15 @@ Every path the scripts use is an environment variable:
 
 | Variable | Meaning |
 |---|---|
-| `SWG_PORT_ROOT` | This directory (the port root; build outputs go under it and are git-ignored). |
-| `SWG_NEXTGEN_SRC` | The client source tree's `src/` (the base the overlay is built from). |
-| `SWG_NEXTGEN` | Its parent (some parity tools read files beside `src/`). |
-| `SWG_SOURCE_SRC` | The SWG Source tree's `src/` (Linux platform files). |
-| `SWG_LAB` | The lab root. Only parity tools that compare against a native reference build read it; without one, those rows report "census unavailable". |
-| `EMSDK` | emsdk root. |
+| `SWG_PORT_ROOT` | Required. This directory (the port root; build outputs go under it and are git-ignored). |
+| `EMSDK` | Required. The emsdk root (default `$HOME/emsdk`). |
+| `SWG_SRC_TREE` | The frozen tree to build from (`.src-trees/wasm64-<stamp>`, made by `freeze64.sh`). |
+| `SWG_WASM64` | Must be `1` for `build-all.sh`, `build-movie-wasm64.sh`, `app/build-app.sh` and `third_party/build-ffmpeg8.sh`. |
+| `SWG_UPSTREAM_SRC` | Optional. Another base tree for `overlay.sh` instead of `source/`. |
+| `SWG_SOURCE_SRC` | Optional. An SWG Source tree's `src/`, for Linux platform files a different base lacks (`source/` has them). |
+| `SWG_NEXTGEN_SRC`, `SWG_NEXTGEN` | Optional. A nextgen client source tree (`SWG_UPSTREAM=nextgen`) and its parent. |
+| `TERRAIN_SET` or `GRAPHICS_STUB` | Required by `app/build-app.sh`: the folder with the graphics and terrain archives, or an archive that links a client that does not draw. |
+| `SWG_LAB` | The lab root; read only by parity tools that compare against the native reference build. |
 
 Shell and Python read these at run time. A few C++ tests and browser harnesses carry the same `${VAR}` text inside
 string literals or `#include` lines; run `./localize-paths.sh <out-dir>` to get a copy with them filled in, and build
@@ -113,15 +119,36 @@ the tests from that copy.
 ## Build flow: freeze, build, gate
 
 ```sh
-export SWG_PORT_ROOT=$PWD SWG_NEXTGEN_SRC=... SWG_SOURCE_SRC=... EMSDK=...
-./third_party/fetch-third-party.sh
-./overlay.sh                                  # src -> .src-trees/tree-<stamp> (upstream + platform/ + patches/)
+export SWG_PORT_ROOT=$PWD EMSDK=$HOME/emsdk
+./third_party/fetch-third-party.sh            # pinned sources, checked against their sha256
+SWG_WASM64=1 third_party/build-ffmpeg8.sh     # FFmpeg 8 for wasm64 -> third_party/prefix-ffmpeg8-w64 (movie playback)
+./overlay.sh                                  # src -> .src-trees/tree-<stamp> (source/ + platform/ + patches/)
 ./freeze64.sh                                 # .src-trees/wasm64-<stamp>: layer files copied, FLAGS.sh pinned, FROZEN.sha256
-SWG_WASM64=1 SWG_SRC_TREE=.src-trees/wasm64-<stamp> ./build-all.sh
+SWG_WASM64=1 SWG_SRC_TREE=$PWD/.src-trees/wasm64-<stamp> ./build-all.sh
                                               # every archive from that one tree and one flags file; publishes
                                               # build/sets64/<stamp> only if all of it built and the gates passed
-SWG_WASM64=1 app/build-app.sh                 # link SwgClient (.mjs + .wasm)
+SWG_SRC_TREE=$PWD/.src-trees/wasm64-<stamp> graphics/webgl/build.sh graphics/webgl <out>
+                                              # the WebGL renderer and shader translator archives
+SWG_WASM64=1 TERRAIN_SET=<graphics set> app/build-app.sh
+                                              # link SwgClient (.mjs + .wasm) from build/current64 and the graphics set
 ```
+
+Every archive records the sources it was built from (`record-src.sh`); `verify-src.sh` refuses a set whose archives do not
+match the tree. `build-movie-wasm64.sh` (run by `build-all.sh`) builds the movie decoder against the FFmpeg prefix above.
+
+### What stops the build
+
+Each of these stops with one sentence that names what is missing and why:
+
+- `build-all.sh` stops before compiling if a library it builds needs a withheld source file: the files that carry
+  undecided QA controls or trace switches (`HELD.md`), in `clientGame`, `clientUserInterface` and `swgClientUserInterface`.
+- `graphics/webgl/build.sh` stops because six of the files it includes are withheld: they are derived from the original
+  game's data or from compiled remaster shaders (`graphics/webgl/README.md`).
+- `app/build-app.sh` stops without `TERRAIN_SET` or `GRAPHICS_STUB`: the graphics and terrain set (`clientGraphics`,
+  `clientTerrain`, `sharedTerrain`, `clientTextureRenderer`, `clientParticle`) is not built by a published script yet.
+
+Outside the lab, `run-row-checks.sh` and the parity ratchet say they are skipped: they compare against the native
+reference build, which is not published. In the lab they run and block as before.
 
 `build-all.sh` (wasm64) runs, before it publishes:
 
@@ -129,7 +156,8 @@ SWG_WASM64=1 app/build-app.sh                 # link SwgClient (.mjs + .wasm)
    wasm64 (LP64). `SWG_FORMAT_GATE=0` skips it and the set's BUILDINFO records that.
 2. `run-row-checks.sh`: every parity row's check, against the archives about to be published.
 3. The parity ratchet (`tools/hd-parity/ratchet.sh`): the open player-visible rows may not rise and a closed row may
-   not reopen (`RATCHET_ACCEPT='<reason>'` accepts a reviewed rise).
+   not reopen (`RATCHET_ACCEPT='<reason>'` accepts a reviewed rise). It blocks publishing by default
+   (`SWG_PARITY_GATE=1`); outside the lab, where its native comparison is not available, it is reported as skipped.
 
 ## Parity censuses
 

@@ -23,7 +23,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 
 | Command | Entrypoint | Mode | Purpose |
 | --- | --- | --- | --- |
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 402 repository unit and integration test suites. |
+| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 402 repository unit and integration test suites. |
 | `npm run flywheel` | `tools/flywheel-eval.mjs` | Writes scorecard | Run the four-gate CPU-only evaluator and record `latest.json` / `history.jsonl`. |
 | `npm run flywheel:doctor` | `tools/flywheel-doctor.mjs` | Read-only | Run 7 fast health checks (Node, remotes, `/native/` assets, tokens, tracked files, syntax). |
 | `npm run flywheel:summary` | `tools/flywheel-summary.mjs` | Read-only | Print a Markdown summary table of recent flywheel runs and `origin=no_push` status. |

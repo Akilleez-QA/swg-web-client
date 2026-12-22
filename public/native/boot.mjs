@@ -200,7 +200,7 @@ async function getJson(url, headers = {}, inspect, outerSignal = null) {
   }, FETCH_TIMEOUT_MS, outerSignal);
 }
 
-// MAC review 5: config.json answers 409 {error:'selection'} when the game folder or its files could
+// config.json answers 409 {error:'selection'} when the game folder or its files could
 // not be read; say so in a sentence instead of the bare code.
 function configError(error) {
   const code = safeErrorText(error);
@@ -209,7 +209,7 @@ function configError(error) {
   return error;
 }
 
-// Player-friendly diagnostics for known /native/archive/manifest pin errors (RC-2 / Blocker #4).
+// Player-friendly diagnostics for known /native/archive/manifest pin errors.
 // Unknown error strings pass through untouched for sanitization and contract tests.
 function manifestError(error, edition) {
   const code = safeErrorText(error);
@@ -229,7 +229,7 @@ function manifestError(error, edition) {
     return Error(`The list of game archives (indices.json) in the client folder has no entry for ${error?.missing?.join(', ') || 'a required archive'}. Use the indices.json that came with the client.`);
   }
   if (code === 'noCatalog') {
-    return Error('The archive pin catalog (indices.json) is missing from the native app directory.');
+    return Error('The native client folder is missing indices.json, the list of game archives. Use a package that includes it.');
   }
   if (code === 'gameFiles') return Error('Choose a game folder in the web client first.');
   if (code === 'selection' || code === '409') return Error('The game selection changed. Reload the page.');
@@ -533,7 +533,7 @@ export function checkLaunch(config) {
     throw Error('Invalid native selection. Reload the page.');
 }
 
-// NET-01: SWG_UDP_ALLOW entries from the gateway (dotted IPv4 or CIDR /16..32). Anything
+// SWG_UDP_ALLOW entries from the gateway (dotted IPv4 or CIDR /16..32). Anything
 // malformed is dropped here; the shim and the relay each enforce the same bounds again.
 const ALLOW_ENTRY_RE = /^(?:\d{1,3}\.){3}\d{1,3}\/(?:1[6-9]|2\d|3[0-2])$/;
 function udpAllowList(config) {
@@ -546,7 +546,7 @@ function udpAllowList(config) {
   return out;
 }
 
-// R2-NET-01: the shim's SWG_UDP_RESOLVE hook. Answers "a.b.c.d" strings or null; never throws.
+// The shim's SWG_UDP_RESOLVE hook. Answers "a.b.c.d" strings or null; never throws.
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 async function resolveHostName(name) {
   if (typeof name !== 'string' || !name || name.length > 253) return null;
@@ -811,7 +811,7 @@ function modelsNotice(config, headers) {
 }
 
 const TERRAIN_CFG = 'hd_environment.cfg';
-// PERF-02: the HD install's remaster_gfx.cfg fixes the mode at 3840x2160 ("match the display")
+// The HD install's remaster_gfx.cfg fixes the mode at 3840x2160 ("match the display")
 // whatever the window. By default the page draws at the window's real pixels (stage CSS size x
 // devicePixelRatio, so page zoom and display scale count), at most the installed size: a 1080p
 // screen no longer computes four times the pixels it shows. Saved window layouts are brought to
@@ -1207,11 +1207,11 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
       if (r.status === 200) {
         if (hasUnexpectedMime(r, 'text/plain')) {
           await cancelBody(r);
-          throw Error('Invalid native terrain profile.');
+          throw Error('Invalid native terrain profile. Reload the page.');
         }
-        preset = await readProfileBytes(r, 1024, 'Invalid native terrain profile.', signal);
+        preset = await readProfileBytes(r, 1024, 'Invalid native terrain profile. Reload the page.', signal);
         if (!preset.length || preset.length > 1024 || preset.includes(0))
-          throw Error('Invalid native terrain profile.');
+          throw Error('Invalid native terrain profile. Reload the page.');
         supported = r.headers?.get?.('X-SWG-Materials') === '1';
       } else {
         await cancelBody(r);
@@ -1302,8 +1302,8 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
   return full;
 }
 
-// Only the explicit #files page pauses startup to import a profile folder (FILES-07)
-// or browse/download persisted /swg user files (FILES-19). Closed <dialog> adds no
+// Only the explicit #files page pauses startup to import a profile folder
+// or browse/download persisted /swg user files. Closed <dialog> adds no
 // overlay over #canvas during play.
 async function openFilesPanel(doc, module, config, outerSignal = null) {
   if (doc.location?.hash !== '#files') return false;
@@ -1329,7 +1329,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
   let pendingPlan = null;
   let importAbort = null;
   let importing = false;
-  // MAC review 6: a running import always finishes before the game starts (Chromium closes a modal
+  // A running import always finishes before the game starts (Chromium closes a modal
   // dialog on a second Escape even when cancel is prevented). It is never aborted half-way.
   let importRun = null;
   let closed = false;
@@ -1550,7 +1550,7 @@ function fitNativeFrame(canvas) {
   };
 }
 
-// R2-BH-01: errors that belong to the game runtime, not to the page. A Wasm trap (any thread),
+// Errors that belong to the game runtime, not to the page. A Wasm trap (any thread),
 // an Emscripten ExitStatus/abort, or an error raised from the client's own module or worker
 // script. Anything else (extensions, unrelated page scripts, a failed image) is left alone.
 function runtimeFault(value, filename, entry) {
@@ -1661,7 +1661,7 @@ const KLID_BY_LOCALE = new Map([
   ['uk', '00000422'],
 ]);
 
-// BH-09 / INP-19: resolve SWG_KEYBOARD_LAYOUT KLID from ?klid=, Keyboard Map, or BCP-47 locale.
+// Resolve SWG_KEYBOARD_LAYOUT KLID from ?klid=, Keyboard Map, or BCP-47 locale.
 async function keyboardLayout({
   search = globalThis.location?.search,
   nav = globalThis.navigator,
@@ -1714,7 +1714,7 @@ async function keyboardLayout({
   return DEFAULT_KLID;
 }
 
-// PERF-REC: the frame recorder loads only with ?perf=1 (public/native/perf.mjs). It writes to
+// The frame recorder loads only with ?perf=1 (public/native/perf.mjs). It writes to
 // this gateway's private runtime/perf folder, or offers a download when not on loopback.
 async function startPerfRecorder(Module, doc, { config, fit, terrain, jspi }) {
   let search = '';
@@ -1822,8 +1822,8 @@ export async function boot(doc = document) {
     try { detachFrame(); } catch {}
   };
   let crashedModule;
-  // R2-NET-06: a crashed client must let go of its relay sockets, as a native process's
-  // ports close when it dies. They live in the network pthread (NET-07/08); ending the
+  // A crashed client must let go of its relay sockets, as a native process's
+  // ports close when it dies. They live in the network pthread; ending the
   // threads closes them, so the server sees the port go away instead of waiting out its
   // 46 s silence timeout with the character still in the world.
   let threadsEnded = false;
@@ -1840,7 +1840,7 @@ export async function boot(doc = document) {
   const say = (text, state) => {
     if (isCurrent()) setNativeStatus(status, text + notice, state);
   };
-  if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated.');
+  if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated. Open it at the address the web client prints when it starts, in Chrome or Edge.');
   const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json', {}, undefined, bootSignal)
     .catch(error => { throw configError(error); }));
   assertCurrent();
@@ -1891,7 +1891,7 @@ export async function boot(doc = document) {
           }, bootSignal).catch(err => { throw manifestError(err, config.edition); }))
     : null;
   assertCurrent();
-  if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
+  if (config.archives && !catalog) throw Error('The requested game archive catalog is empty. Check the game folder in the web client, then reload the page.');
   const packsMount = config.edition === 'hd' && catalog?.mount !== undefined ? packsCfg(catalog.mount, catalog.maxSearchPriority) : null;
   if (config.edition === 'hd' && catalog?.mount !== undefined && !packsMount) throw Error('The list of built HD packs is not valid. Reload the page.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
@@ -1912,7 +1912,7 @@ export async function boot(doc = document) {
   const { default: SwgClient } = await telemetry.measure('wasmImportMs', () => import(BASE + config.entry));
   assertCurrent();
   status.hidden = true;
-  // PERF-02: measured once the status bar is hidden and the stage has its full 100vh.
+  // Measured once the status bar is hidden and the stage has its full 100vh.
   let fit = renderSize(config, doc.getElementById('stage'));
   input.focus({ preventScroll: true });
   let userProfile, haptics, frameDetach;
@@ -1941,7 +1941,7 @@ export async function boot(doc = document) {
   const save = () => { try { userProfile?.flush(); } catch (error) { console.warn('native client: profile flush failed:', safeErrorText(error)); } };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch (error) { console.warn('native client: haptics stop failed:', safeErrorText(error)); } };
   const safeText = safeErrorText;
-  // R2-BH-01: one crash path for onAbort, a rejected callMain promise and errors that escape
+  // One crash path for onAbort, a rejected callMain promise and errors that escape
   // the runtime (a trap in a pthread arrives as a window error from the Worker, not as onAbort).
   let crashed = false, perf = null, fatal = '';
   // The status always shows the latest report (onAbort may fire more than once); the
@@ -1967,12 +1967,12 @@ export async function boot(doc = document) {
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: klid,
     SWG_UDP_RELAY_URL: config.udp,
-    // NET-03/NET-06: name each relay socket on every (re)open, so the relay can tell a reconnect
+    // Name each relay socket on every (re)open, so the relay can tell a reconnect
     // of this page from another tab and keep its session instead of sending the farewell.
     SWG_UDP_RESUME: true,
-    // NET-01: the gateway's operator allow-list; the shim mirrors the relay's policy.
+    // The gateway's operator allow-list; the shim mirrors the relay's policy.
     ...(udpAllowList(config).length && { SWG_UDP_ALLOW: udpAllowList(config) }),
-    // R2-NET-01: host names resolve through the gateway, which returns only relay-allowed addresses.
+    // Host names resolve through the gateway, which returns only relay-allowed addresses.
     SWG_UDP_RESOLVE: resolveHostName,
     thisProgram: '/swg/SwgClient_r.exe',
     locateFile: f => BASE + f,
@@ -2022,11 +2022,11 @@ export async function boot(doc = document) {
           const r = await fetch(BASE + 'cfg/' + name, init);
           if (r.status !== 200) {
             await cancelBody(r);
-            throw Error('Cannot read ' + name + ' (' + r.status + ').');
+            throw Error('Cannot read ' + name + ' (' + r.status + '). Reload the page; if it happens again, restart the web client.');
           }
           if (hasUnexpectedMime(r, 'text/plain')) {
             await cancelBody(r);
-            throw Error('Cannot read ' + name + ' (invalid type).');
+            throw Error('Cannot read ' + name + ' (invalid type). Reload the page; if it happens again, restart the web client.');
           }
           return readProfileBytes(r, MAX_CFG, 'Cannot read ' + name + ' (invalid size).', signal);
         }, FETCH_TIMEOUT_MS, cfgAbort?.signal ?? bootSignal).catch(err => {

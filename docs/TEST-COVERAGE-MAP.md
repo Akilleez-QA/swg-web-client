@@ -26,19 +26,19 @@ node --test --test-isolation=none test/udp-relay*.test.js
 
 | Area | Suites | Primary Focus |
 | --- | ---: | --- |
-| [Gateway & Security](#gateway-security) | 28 | Loopback `/native/` gateway, headers, CLI matrix, schemas, `OWN` assets, static/upgrade fuzzing |
-| [Archive & Config](#archive-config) | 37 | TOC/TRE archives, Range serving, pins, HD tiers, artwork updates, optional profiles, config matrices |
-| [Boot & Profile](#boot-profile) | 17 | Boot lifecycle, Memory64 prefix detection, `SWGUSERFS`/`IDBFS`, telemetry, editions |
-| [Native Modules & Render Graph v4](#native-modules-render-graph-v4) | 33 | `public/native/*.mjs`, API locks, v2/v3/v4 render graphs, culling, haptics, PBR, VRAM budgets |
-| [Audio & Mirror Parity](#audio-mirror-parity) | 5 | EFX-to-WebAudio zones, route parity, `GameAudio` contract, 21 normalized mirror pairs |
-| [UDP Relay & Coverage](#udp-relay-coverage) | 13 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
-| [Flywheel & Tooling](#flywheel-tooling) | 27 | Evaluator (`--test-concurrency=12`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
-| [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 54 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
+| [Gateway and Security](#gateway-and-security) | 28 | Loopback `/native/` gateway, headers, CLI matrix, schemas, `OWN` assets, static/upgrade fuzzing |
+| [Archive and Config](#archive-and-config) | 37 | TOC/TRE archives, Range serving, pins, HD tiers, artwork updates, optional profiles, config matrices |
+| [Boot and Profile](#boot-and-profile) | 17 | Boot lifecycle, Memory64 prefix detection, `SWGUSERFS`/`IDBFS`, telemetry, editions |
+| [Native Modules and Render Graph v4](#native-modules-and-render-graph-v4) | 33 | `public/native/*.mjs`, API locks, v2/v3/v4 render graphs, culling, haptics, PBR, VRAM budgets |
+| [Audio and Mirror Parity](#audio-and-mirror-parity) | 5 | EFX-to-WebAudio zones, route parity, `GameAudio` contract, 21 normalized mirror pairs |
+| [UDP Relay and Coverage](#udp-relay-and-coverage) | 13 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
+| [Flywheel and Tooling](#flywheel-and-tooling) | 27 | Evaluator (`--test-concurrency=12`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
+| [Parity Protocol, Models and Fuzz](#parity-protocol-models-and-fuzz) | 54 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
-| [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 89 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
+| [Wave 5 Audit and Fuzz Suites](#wave-5-audit-and-fuzz-suites) | 89 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
 | **Total** | **402** | **All `test/*.test.js` suites verified present** |
 
-## Gateway & Security
+## Gateway and Security
 
 Loopback HTTP gateway routing, strict security/isolation headers, CLI flags/shutdown, JSON API schemas, `OWN` asset enforcement, static/upgrade/protocol fuzzing, and offline preview gating. (**28** suites)
 
@@ -73,7 +73,7 @@ Loopback HTTP gateway routing, strict security/isolation headers, CLI flags/shut
 | `test/public-js-audit.test.js` | Static security and boundary audit across `public/` JavaScript files |
 | `test/remaining-lib-adversarial.test.js` | Adversarial input coverage across remaining `lib/` helper modules |
 
-## Archive & Config
+## Archive and Config
 
 TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, managed HD tiers, artwork updates, optional HD environment profiles, and historical/preview cfg boundaries. (**37** suites)
 
@@ -117,7 +117,7 @@ TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, ma
 | `test/native-v29-preview-cfg.test.js` | Preview cfg size, SHA-256, priority bands, and uniqueness |
 | `test/stage-release-artwork.test.js` | Release artwork staging CLI (`tools/stage-release-artwork.mjs`) |
 
-## Boot & Profile
+## Boot and Profile
 
 Native boot orchestration, Memory64 addressing and prefix detection, per-edition `SWGUSERFS`/`IDBFS` profile isolation, telemetry, and edition switching. (**17** suites)
 
@@ -141,7 +141,7 @@ Native boot orchestration, Memory64 addressing and prefix detection, per-edition
 | `test/native-width-fuzz.test.js` | Adversarial WebAssembly prefix fuzzing for `lib/native-width.js` |
 | `test/native-width.test.js` | `importsSharedMemory64()` prefix detection and memory-section checks |
 
-## Native Modules & Render Graph v4
+## Native Modules and Render Graph v4
 
 Browser-safe `public/native/*.mjs` modules, `/native/*.mjs` route parity, API locks, render graph v2/v3/v4 validators and manifest locks, frustum/Hi-Z culling, haptics, PBR profiles, VRAM budgets, and screenshots. (**33** suites)
 
@@ -181,7 +181,7 @@ Browser-safe `public/native/*.mjs` modules, `/native/*.mjs` route parity, API lo
 | `test/native-screenshots.test.js` | Bounded capture ring path validation and download hook |
 | `test/native-vram-budgets.test.js` | Preset VRAM target sums and budget invariants across `1080p`/`1440p`/`4k` |
 
-## Audio & Mirror Parity
+## Audio and Mirror Parity
 
 EFX-to-WebAudio zone mapping, its `/native/` route, numeric/input hardening, `GameAudio` contract, and normalized mirror-pair layout parity. (**5** suites)
 
@@ -193,7 +193,7 @@ EFX-to-WebAudio zone mapping, its `/native/` route, numeric/input hardening, `Ga
 | `test/native-audio-zones.test.js` | Browser-safe EFX-to-WebAudio zone mapping (`public/native/audio-zones.mjs`) |
 | `test/native-gameaudio-contract.test.js` | Companion `GameAudio` contract checks for mirror-pair parity |
 
-## UDP Relay & Coverage
+## UDP Relay and Coverage
 
 Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metrics, `udp-stats.json`, and archive transfer coverage counters. (**13** suites)
 
@@ -207,13 +207,13 @@ Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metric
 | `test/native-udp-stats-edge.test.js` | Counter normalization and NaN/negative/overflow clamping on `udp-stats.json` |
 | `test/native-udp-stats.test.js` | `GET /native/udp-stats.json` schema and preview-mode 404 gating |
 | `test/udp-relay-fuzz.test.js` | Framing fuzz tests and allow-list boundary checks |
-| `test/net06-farewell.test.js` | NET-06: the relay sends the held SOE Terminate on tab close, reload or crash (grace for a returning connection), never twice |
+| `test/net06-farewell.test.js` | the relay sends the held SOE Terminate on tab close, reload or crash (grace for a returning connection), never twice |
 | `test/mac-review-relay.test.js` | MAC review 3/4: queued datagrams are re-checked against a withdrawn approval; an unwritten verdict is sent once the page reads again |
 | `test/udp-relay-metrics.test.js` | Detached snapshot and zero-initialized relay counters |
 | `test/udp-relay-strict-ip.test.js` | Canonical dotted-quad loopback/RFC 1918 IPv4 enforcement |
 | `test/udp-relay.test.js` | Loopback and private IPv4 relay session handling |
 
-## Flywheel & Tooling
+## Flywheel and Tooling
 
 Evaluator, health doctor, activity timeline/graphic, remote push locks, shipping guards, history/repo summaries, `package.json` script contracts, loopback diagnostics/benchmarks, docs sync, and automated hygiene tests. (**27** suites)
 
@@ -247,7 +247,7 @@ Evaluator, health doctor, activity timeline/graphic, remote push locks, shipping
 | `test/native-repo-summary.test.js` | `tools/native-repo-summary.mjs` CLI and `npm run native:summary` output checks |
 | `test/native-source-held-hygiene.test.js` | Hygiene checks on `native/source/` and `native/HELD.md` |
 
-## Parity Protocol, Models & Fuzz
+## Parity Protocol, Models and Fuzz
 
 Protocol message codecs, wave controllers, baselines, UI mediators, terrain/space math, and audit fuzz suites for `lib/parity/` and `lib/terrain/`. (**54** suites)
 
@@ -291,7 +291,7 @@ Existing WebGL 2 client UI, offline preview, interiors/portals, terrain/Rori, ma
 
 `test/bacta-order.test.js`, `test/brush-depth.test.js`, `test/captive.test.js`, `test/characters.test.js`, `test/chase.test.js`, `test/container-decal.test.js`, `test/crown.test.js`, `test/display-props.test.js`, `test/droid-shell.test.js`, `test/moncal-eye.test.js`, `test/original-actor.test.js`, `test/original-cell.test.js`, `test/original-field.test.js`, `test/original-office.test.js`, `test/original-opaque.test.js`, `test/original-props.test.js`, `test/original-wall.test.js`, `test/pillar.test.js`, `test/pilot-shadow.test.js`, `test/pods.test.js`, `test/portable-props.test.js`, `test/radar.test.js`, `test/reflective-eye.test.js`, `test/windswept.test.js`
 
-## Wave 5 Audit & Fuzz Suites
+## Wave 5 Audit and Fuzz Suites
 
 Deep fuzz, residual hardening, display counter, and roundtrip property suites added in Wave 5. (**89** suites)
 

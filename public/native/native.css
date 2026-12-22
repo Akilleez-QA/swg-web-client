@@ -84,7 +84,7 @@ body { display: flex; flex-direction: column; }
   #files > button { padding: .55rem .8rem; margin-top: .6rem; }
   .swg-user-files-list, .swg-user-files-preview-content { max-height: 9rem; }
 }
-/* PERF-REC (?perf=1): frame stats button and summary. */
+/* Frame recorder (?perf=1): frame stats button and summary. */
 /* A thin tab on the right edge, half way down: the login, character and game screens keep their
    buttons away from there at every window size. It takes clicks only inside its own small box. */
 #perf-open { position: fixed; right: 0; right: env(safe-area-inset-right, 0px); top: 50%; transform: translateY(-50%); writing-mode: vertical-rl;

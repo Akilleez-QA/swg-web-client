@@ -5,7 +5,7 @@ This reference summarizes every verified security and isolation guarantee enforc
 route, the `/udp` WebSocket-to-UDP bridge, archive/config loading, offline preview mode, and
 repository push tooling.
 
-The gateway is a **local loopback lab host** — never an internet-facing web server or an open
+The gateway is a **local, loopback-only host** — never an internet-facing web server or an open
 UDP proxy. Every boundary below fails closed.
 
 Companion documents:
@@ -217,7 +217,7 @@ strictly validated display overrides, and strips from stock cfgs:
 | `head` | Integer `1..min(bytes, 16777216)` (`MAX_HEAD` = 16 MiB). |
 | `sha256` | Lowercase 64-hex string covering the first `head` bytes. |
 | `indexHash` | Optional (`null` / omitted) or lowercase 64-hex string; requires `head >= 32`, `offset + size <= bytes`, and `size <= 8388608` (`MAX_INDEX` = 8 MiB). |
-| Manifest projection | Exposes only `{ name, id, bytes, priority }` (plus optional `sha256` from validated `fileSha256`) with opaque 32-hex IDs (`R2-FILES-08` HMAC-SHA256 of `(swg-archive-id-v1, realPath, size, mtimeNs)` keyed by mode-`0600` `SWG_NATIVE_ID_KEY` / `runtime/native-archive-id.key`, with per-process `randomBytes(16)` fallback; retired catalog LRU cap `RETIRED_MAX = 16384`); extra pin fields and host paths never leak. |
+| Manifest projection | Exposes only `{ name, id, bytes, priority }` (plus optional `sha256` from validated `fileSha256`) with opaque 32-hex IDs (HMAC-SHA256 of `(swg-archive-id-v1, realPath, size, mtimeNs)` keyed by mode-`0600` `SWG_NATIVE_ID_KEY` / `runtime/native-archive-id.key`, with per-process `randomBytes(16)` fallback; retired catalog LRU cap `RETIRED_MAX = 16384`); extra pin fields and host paths never leak. |
 
 ### `validateLoose(rows, edition)` & `bindLoose()` (`lib/native-app.js`)
 
@@ -229,7 +229,7 @@ strictly validated display overrides, and strips from stock cfgs:
 | Total bytes | Sum of all `bytes` `<= 33554432` (32 MiB). |
 | Fixed root allow-list (`looseRootSizes`) | Exact case-sensitive name and byte length: `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`). |
 | Typed path allow-list (`looseTypes`) | 8 lowercase regexes (`ui/*.{ui,inc}`, `{object,datatables}/**/*.iff`, `string/**/*.stf`, `appearance/**/*.{apt,flr,lod,msh,swh}`, `clientdata/**/*.cdf`, `{customization,misc}/*.iff`, `shader/*.sht`, `texture/*.dds`) with `36 <= bytes <= 4194304` (4 MiB). |
-| Digest check (`bindLoose`) | Enforces lowercase 64-hex `sha256` (not checked by `validateLoose()` alone) and verifies the full file digest before issuing an opaque 32-hex ID (`R2-FILES-08` HMAC-SHA256 minter or random fallback). |
+| Digest check (`bindLoose`) | Enforces lowercase 64-hex `sha256` (not checked by `validateLoose()` alone) and verifies the full file digest before issuing an opaque 32-hex ID (HMAC-SHA256 minter or random fallback). |
 
 ### Range, header & diagnostic bounds
 
@@ -237,9 +237,9 @@ strictly validated display overrides, and strips from stock cfgs:
 - **Archive `Range`:** `/native/archive/manifest` rejects any `Range` with `416`. `/native/archive/<id>` requires one explicit closed range `bytes=a-b` (`/^bytes=(\d{1,10})-(\d{1,10})$/`) with `a <= b < length` and `b - a < MAX_RANGE` (`524288` B / 512 KiB); otherwise returns `416` with `Content-Range: bytes */<length>`.
 - **Config files (`cfg/`):** `MAX_CFG = 1048576` B (1 MiB) — larger files are excluded from `config.json`, `args`, and return `404`. `parseRange(header, length)` requires `Number.isSafeInteger(length) && length >= 0` (returning `null` → `416` for negative, fractional, `NaN`, or unsafe lengths) and supports `bytes=a-b`, `bytes=a-`, and `bytes=-n` (clamping end to EOF; rejecting multi-ranges, `bytes=-0`, `bytes=-`, reversed, or >15-digit bounds with `416`).
 - **Launch snapshot (`X-SWG-Boot`):** Mismatched or stale `X-SWG-Boot` returns `409` on `/native/cfg/<name>`, `/native/archive/manifest`, and (including missing `X-SWG-Boot`) `/native/terrain.cfg` and `/native/materials.cfg`.
-- **DNS resolver (`GET /native/resolve`, `R2-NET-01`):** accepts a single non-numeric DNS `name` (`<= 253` chars), enforces a `3 s` timeout, returns at most `8` IPv4 answers filtered through `effectiveRelayAllow`, and rate-limits to a `20`-request burst refilled every `500 ms` with at most `2` concurrent lookups (`429 { error: 'busy' }`).
+- **DNS resolver (`GET /native/resolve`):** accepts a single non-numeric DNS `name` (`<= 253` chars), enforces a `3 s` timeout, returns at most `8` IPv4 answers filtered through `effectiveRelayAllow`, and rate-limits to a `20`-request burst refilled every `500 ms` with at most `2` concurrent lookups (`429 { error: 'busy' }`).
 - **Optional coverage (`lib/native-coverage.js`):** `--native-coverage` accepts `1..512` distinct lowercase virtual keys (no `..`), caps recorded ranges at `65536`, prints aggregate status to `stderr` only on `SIGINT`/`SIGTERM`, and exposes no HTTP endpoint, paths, IDs, or payloads.
-- **Optional frame log (`POST /native/perf`, `PERF-REC`):** accepts `application/json` only (`415`), `PERF_MAX_BODY = 256 KiB`, `PERF_MAX_LINES = 600` per request, 16-hex session `id`, and rebuilds each record strictly from allow-listed numeric/enum fields (no free text or paths) into private mode-`0700`/`0600` JSONL files (`PERF_MAX_FILE = 64 MiB`, `PERF_MAX_FILES = 512`, else `507 { error: 'full' }`).
+- **Optional frame log (`POST /native/perf`):** accepts `application/json` only (`415`), `PERF_MAX_BODY = 256 KiB`, `PERF_MAX_LINES = 600` per request, 16-hex session `id`, and rebuilds each record strictly from allow-listed numeric/enum fields (no free text or paths) into private mode-`0700`/`0600` JSONL files (`PERF_MAX_FILE = 64 MiB`, `PERF_MAX_FILES = 512`, else `507 { error: 'full' }`).
 
 ---
 
@@ -282,7 +282,7 @@ refuses to act as an open proxy.
 | `172.16.0.0/12` (`172.16.0.0`–`172.31.255.255`) | Allowed | RFC 1918 private network |
 | `192.168.0.0/16` | Allowed | RFC 1918 private network |
 | Public IPv4, `0.0.0.0`, `100.64.0.0/10`, `169.254.0.0/16`, `224.0.0.0/4`, `255.255.255.255` | Dropped (`droppedPackets++`) | Prevents external/link-local/CGNAT/multicast/broadcast egress |
-| Operator `SWG_UDP_ALLOW` (`NET-01`) | Allowed (when set; hard ceiling for server choice) | Up to `RELAY_ALLOW_MAX = 32` canonical `/16`–`/32` unicast IPv4 entries; invalid entries throw at startup |
+| Operator `SWG_UDP_ALLOW` | Allowed (when set; hard ceiling for server choice) | Up to `RELAY_ALLOW_MAX = 32` canonical `/16`–`/32` unicast IPv4 entries; invalid entries throw at startup |
 | Single-target `selectedServer` (`/api/select-server`, `/api/allow-server`) | Allowed **exclusively** for `selectedServer.ip` (+ approved `connectionIp`) | Overrides default loopback/RFC 1918 and `SWG_UDP_ALLOW` while active; always refuses reserved/link-local/multicast/broadcast (including `.255`); records eligible blocked IPs for explicit approval on `/` |
 
 - **Upgrade & framing guards:**
@@ -291,10 +291,10 @@ refuses to act as an open proxy.
   - Requires `GET`, HTTP/1.1+, `Connection: upgrade`, `upgrade: websocket`, `sec-websocket-version: 13`, and canonical 16-byte base64 `sec-websocket-key` (else `400`); rejects with `503` when `activeSessions >= DEFAULT_MAX_SESSIONS` (`64`).
   - Drops port `0` and binary frames shorter than `6` bytes (`droppedPackets++`).
   - `FrameReader` (RFC 6455) rejects unmasked client frames, non-zero RSV bits, reserved opcodes, fragmented/oversized control frames, and invalid close codes/non-UTF-8 close reasons; caps fragmented messages at `MAX_FRAGMENTS = 128`, bounds 64-bit lengths and reassembly at `MAX_DATAGRAM + 6` (`65513` bytes, `MAX_DATAGRAM = 65507`), and closes idle sessions with code `1000` after `DEFAULT_IDLE_TIMEOUT_MS` (`300000` ms).
-  - Bound primary and per-peer UDP sockets request `RELAY_RECV_BUFFER = 4 MiB` (`R2-NET-03`); outbound backpressure drops inbound UDP frames when `socket.writableLength > 4 MiB` or `writableLength + headLen + payloadLen > 4 MiB` (`droppedPackets++`).
+  - Bound primary and per-peer UDP sockets request `RELAY_RECV_BUFFER = 4 MiB`; outbound backpressure drops inbound UDP frames when `socket.writableLength > 4 MiB` or `writableLength + headLen + payloadLen > 4 MiB` (`droppedPackets++`).
   - Outbound UDP queue caps (`MAX_INFLIGHT_UDP = 64`, `UDP_LOW_WATER = 32`, `MAX_PENDING_UDP = 4096`, `MAX_PENDING_UDP_BYTES = 4 MiB`): when `pendingUdp.length >= 4096` or `pendingUdpBytes + payload.length > 4 MiB`, the datagram is dropped (`droppedPackets++`), a warning is logged, and TCP reads are paused (`socket.pause()`) until `inFlightUdp + pendingUdp.length <= UDP_LOW_WATER`.
-  - Live destination policy (R2-NET-LIVE): the relay is the one decision point. Every datagram is checked against the current policy; a page that sent `SWG-LIVE/1` or `SWG-ASK/1 <ip> <port>` (to `0.0.0.0:0`) is told `SWG-VERDICT/1 allow|deny <ip>` for refusals and asks, and again after `relay.policyChanged()` (approval, new server, cleared choice), so approval and revocation reach a running page without a reload. The shim only caches verdicts; nothing is forwarded for an address the relay refuses, and the default stays closed.
-  - Farewell on tab close (NET-06): the page may register one Terminate datagram (≤ 512 B) per allowed peer with `SWG-TERM/1`. It is only ever sent to that peer, from that session's own port, once, when the session ends; a refused address is never registered.
+  - Live destination policy: the relay is the one decision point. Every datagram is checked against the current policy; a page that sent `SWG-LIVE/1` or `SWG-ASK/1 <ip> <port>` (to `0.0.0.0:0`) is told `SWG-VERDICT/1 allow|deny <ip>` for refusals and asks, and again after `relay.policyChanged()` (approval, new server, cleared choice), so approval and revocation reach a running page without a reload. The shim only caches verdicts; nothing is forwarded for an address the relay refuses, and the default stays closed.
+  - Farewell on tab close: the page may register one Terminate datagram (≤ 512 B) per allowed peer with `SWG-TERM/1`. It is only ever sent to that peer, from that session's own port, once, when the session ends; a refused address is never registered.
   - Synthetic `SWG-ICMP/1 unreach`: on `ECONNREFUSED` from a connected peer or send error, emits a binary WS frame with header `0.0.0.0:0` and payload `SWG-ICMP/1 unreach <ip> <port>`, rate-limited per peer to `UNREACH_BURST = 2` per `UNREACH_COOLDOWN_MS = 250` ms (`unreachState` LRU-evicted map capped at `MAX_PEERS = 64`, refreshed on in-window retry); dropped (`droppedPackets++`) if `writableLength` or `writableLength + frameLen > 4 MiB`.
   - Closes UDP sockets (primary and per-peer secondary) and WebSocket on close, error, or RFC 6455 Close frame; client opcode `8` runs an idempotent graceful drain (`bindPromise` + `pendingUdp` + `inFlightUdp`, bounded by `.unref()`'d `CLOSE_DRAIN_MS = 1000`) with `data` listener removed and reads paused before closing UDP sockets and echoing Close (`.unref()`'d `CLOSE_FLUSH_MS = 25` destroy fallback), while `relay.close()` / server `close` immediately closes active sessions with `1001`.
 - **Metrics isolation (`/native/udp-stats.json`):** `readUdpStats()` returns a detached object of

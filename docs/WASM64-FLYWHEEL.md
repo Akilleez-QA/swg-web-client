@@ -1,8 +1,7 @@
 # 64-bit HD Remaster fork workflow
 
 This guide covers the local verification, shipping, pin-generation, and runtime contracts for the
-`Akilleez-QA/swg-web-client` 64-bit HD Remaster fork (50+ commits ahead of upstream
-`origin/main`). For the general `/native/` route design and display modes, see
+`Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For the general `/native/` route design and display modes, see
 [NATIVE.md](NATIVE.md); for the overall 64-bit topology see
 [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the `public/native/` module reference see
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for test suites, CLI flags, exit codes, and benchmark
@@ -43,7 +42,7 @@ All scripts are defined in `package.json` and target Node `>=24`:
 
 | Command | Script | Purpose |
 |---|---|---|
-| `npm test` | `node --test --test-isolation=none test/*.test.js` | Run the repository unit and integration test suite. |
+| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Run the repository unit and integration test suite. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Run the CPU-only flywheel gate suite (tests, live `/native/` probe, remote safety check, optional pin validation) and write a scorecard report. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Check the fork and any upstream, optionally commit staged changes (`-m "<message>"`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `fork/main` and `fork/hd-remaster-64bit`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only 7-check health probe covering Node version, `origin=no_push`/`fork` remotes, `OWN` assets, forbidden DOM/CSS tokens, tracked files, and syntax. |
@@ -197,7 +196,7 @@ read from `SWG_NATIVE_APP` if present, else repo root on `ENOENT`), `/native/cfg
   cfgs (`client.cfg`, `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`). `hd`
   launches add `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list, start with
   `['--', '@custom.cfg', '@remaster_gfx.cfg']`, and never pass
-  `'@nextgen.cfg'` (as the native launchers; `nextgen.cfg` stays staged and writable). For HD launches below the installed size, `public/native/boot.mjs` appends a page-written `@display_fit.cfg` (`PERF-02`, reserved root name) setting `[ClientGraphics] screenWidth/screenHeight` to stage CSS size × `devicePixelRatio` (at most the installed size) and `[ClientUserInterface] uiScalingFactor` in proportion to the height (`?render=WxH` picks a size and wins; saved window layouts are carried to the start size, since CuiSettings `load_form_0006` resets them on any size mismatch; Historical keeps `options.cfg`). `checkLaunch()` and `sameLaunch()` enforce this
+  `'@nextgen.cfg'` (as the native launchers; `nextgen.cfg` stays staged and writable). For HD launches below the installed size, `public/native/boot.mjs` appends a page-written `@display_fit.cfg` (reserved root name) setting `[ClientGraphics] screenWidth/screenHeight` to stage CSS size × `devicePixelRatio` (at most the installed size) and `[ClientUserInterface] uiScalingFactor` in proportion to the height (`?render=WxH` picks a size and wins; saved window layouts are carried to the start size, since CuiSettings `load_form_0006` resets them on any size mismatch; Historical keeps `options.cfg`). `checkLaunch()` and `sameLaunch()` enforce this
   contract before `callMain()`, and `X-Swg-Boot` pins manifest, cfg, and optional
   `/native/terrain.cfg` / `/native/materials.cfg` fetches (missing or mismatched returns `409`) to
   the same `bootId`.

@@ -10,6 +10,7 @@ if exist "%~dp0runtime\node.exe" (
 )
 if not defined NODE_EXE (
     echo Could not find node.exe on PATH.
+    echo Install Node.js 24 or newer from https://nodejs.org/ or use the Windows package, which includes it.
     pause
     exit /b 1
 )

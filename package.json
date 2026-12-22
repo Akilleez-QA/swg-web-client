@@ -1,6 +1,7 @@
 {
   "name": "swg-web-client",
   "version": "0.7.0-preview.1",
+  "description": "Play Star Wars Galaxies in a browser with your own game files, through a small gateway on your computer.",
   "private": true,
   "type": "module",
   "engines": {

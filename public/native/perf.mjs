@@ -1,4 +1,4 @@
-// PERF-REC: frame recorder for normal play (?perf=1). Off by default; imported only when asked.
+// Frame recorder for normal play (?perf=1). Off by default; imported only when asked.
 //
 // What it records, once per second: frames shown, median / 99th percentile / longest frame,
 // game-thread time per frame when the engine reports it, frames over 33 and 100 ms, tab

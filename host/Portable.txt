@@ -64,11 +64,9 @@ The web client needs your game installation. No base game files are included.
    without decompressing it. Choose the matching pack, then U to reuse
    that folder without downloading. I shows status and V verifies files.
 3. Run Preview Offline.cmd and open the link it prints. Choose your game
-   folder, Akilleez HD Remaster and Rori riverbank. No sign-in is required.
-   Choose High for 4K, Balanced for 1440p or Economy for 1080p. Adjust the
-   resolution limit to suit your display. Presets work with any pack.
-   Press Esc to free the mouse. End the preview before changing quality
-   or switching back to Historical Preservation.
+   folder, then Explore in 3D. No sign-in is required. The client uses the
+   HD artwork when a pack is installed and the original artwork otherwise.
+   Press Esc to free the mouse.
 4. Press Ctrl+C in the command window to stop the offline gateway.
    If Start Web Client.cmd is unavailable, Start Web Client Direct.cmd runs the
    full gateway (including /native/ when native-app is present) directly with

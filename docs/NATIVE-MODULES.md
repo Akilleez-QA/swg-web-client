@@ -22,8 +22,8 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | WebGL2 render-graph v3 registry, VRAM budget tables, and DAG validator (schema `3.0.0`) | Standalone helper | `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | WebGL2 render-graph v4 registry, VRAM budget tables, and DAG validator (schema `4.0.0`) | Standalone helper | `test/native-render-graph-v4.test.js`, `test/native-render-graph-v4-route.test.js` |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | Float64 WebGL2 frustum culling, conservative Hi-Z pyramid, and 64-bit `BigInt` sort keys | Standalone helper | `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` |
-| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | Zero-import read-only `/swg` profile importer (`FILES-07`) | Standalone helper | `test/w7-files-07-profile-import.test.js`, `test/w8-fuzz-files-07-19.test.js` |
-| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`FILES-19`) | Standalone helper | `test/w7-files-19-user-files.test.js`, `test/w8-fuzz-files-07-19.test.js` |
+| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | Zero-import read-only `/swg` profile importer | Standalone helper | `test/w7-files-07-profile-import.test.js`, `test/w8-fuzz-files-07-19.test.js` |
+| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view | Standalone helper | `test/w7-files-19-user-files.test.js`, `test/w8-fuzz-files-07-19.test.js` |
 
 Companion static assets in `public/native/`:
 
@@ -38,7 +38,7 @@ Companion static assets in `public/native/`:
 
 ### `public/native/boot.mjs` — `/native/native-boot.mjs`
 
-Orchestrates the native WebAssembly client startup sequence: verifies `crossOriginIsolated`, validates `/native/config.json` and `/native/archive/manifest`, instantiates the Emscripten module for the active display contract (`canvas` or `draw`), writes loose cfgs into `/swg`, attaches persistent profile storage (`SWGUSERFS` and/or `IDBFS`), wires haptics and screenshot export, binds and seals the archive catalog (supporting both 32-bit and `bigint` Memory64 pointers), records stage timings on `globalThis.__swgBootTelemetry`, and invokes `callMain()`. HD launches draw at the stage CSS size x `devicePixelRatio`, at most the installed size (`renderSize()`, PERF-02); below the installed size a page-written `@display_fit.cfg` sets `[ClientGraphics] screenWidth/screenHeight` and a `[ClientUserInterface] uiScalingFactor` in proportion to the height. `?render=WxH` picks a size; `?render=install` keeps the installed size. The engine resets saved window layouts whenever the stored screen size differs (CuiSettings `load_form_0006`). Saved layouts (`profiles/**/*.uis|.cht`) are brought to the start size (`carryLayouts()`): one kept copy per size group (`<file>.<W>x<H>.fit`, sizes within 15% share one) plus a one-time `<file>.pre-fit.bak`, carried over in interface units when a size is new. Historical keeps its `options.cfg` size.
+Orchestrates the native WebAssembly client startup sequence: verifies `crossOriginIsolated`, validates `/native/config.json` and `/native/archive/manifest`, instantiates the Emscripten module for the active display contract (`canvas` or `draw`), writes loose cfgs into `/swg`, attaches persistent profile storage (`SWGUSERFS` and/or `IDBFS`), wires haptics and screenshot export, binds and seals the archive catalog (supporting both 32-bit and `bigint` Memory64 pointers), records stage timings on `globalThis.__swgBootTelemetry`, and invokes `callMain()`. HD launches draw at the stage CSS size x `devicePixelRatio`, at most the installed size (`renderSize()`); below the installed size a page-written `@display_fit.cfg` sets `[ClientGraphics] screenWidth/screenHeight` and a `[ClientUserInterface] uiScalingFactor` in proportion to the height. `?render=WxH` picks a size; `?render=install` keeps the installed size. The engine resets saved window layouts whenever the stored screen size differs (CuiSettings `load_form_0006`). Saved layouts (`profiles/**/*.uis|.cht`) are brought to the start size (`carryLayouts()`): one kept copy per size group (`<file>.<W>x<H>.fit`, sizes within 15% share one) plus a one-time `<file>.pre-fit.bak`, carried over in interface units when a size is new. Historical keeps its `options.cfg` size.
 
 - **Exports (14):**
   - Functions: `artworkNotice`, `attachUserProfile`, `bindArchives`, `boot`, `checkLaunch`, `createBootTelemetry`, `displayFitCfg`, `displayOptions`, `hasArchiveExports`, `launchText`, `renderSize`, `sameLaunch`, `savedLayoutSize`, `screenSnapshot`
@@ -106,7 +106,7 @@ Historical applies the same configuration filter to its initial files and saved 
 
 ### `public/native/perf.mjs` — `/native/native-perf.mjs`
 
-PERF-REC frame recorder for normal play. Off by default; `boot.mjs` imports it only when the page URL has `?perf=1`. Once a second it records frames shown, median / 99th percentile / longest frame, game-thread time (when the engine exports `swg_perf_block`), frames over 33 and 100 ms, tab visibility, memory and a coarse activity mark (loading/standing/walking, town or open country, planet). Once per session it records the browser and major version, the renderer string (from a throwaway 1x1 context), canvas and screen size, device pixel ratio, picture options and JSPI. Records go only to `POST /native/perf` on the gateway that served the page, which writes them to `runtime/perf/`. A page not on a loopback host keeps them for download instead.
+Frame recorder for normal play. Off by default; `boot.mjs` imports it only when the page URL has `?perf=1`. Once a second it records frames shown, median / 99th percentile / longest frame, game-thread time (when the engine exports `swg_perf_block`), frames over 33 and 100 ms, tab visibility, memory and a coarse activity mark (loading/standing/walking, town or open country, planet). Once per session it records the browser and major version, the renderer string (from a throwaway 1x1 context), canvas and screen size, device pixel ratio, picture options and JSPI. Records go only to `POST /native/perf` on the gateway that served the page, which writes them to `runtime/perf/`. A page not on a loopback host keeps them for download instead.
 
 - **Exports (12):** `PERF_BLOCK`, `PERF_PARTS`, `browserVersion`, `createFrameRecorder`, `frameStats`, `localSink`, `mountSummary`, `perfBlock`, `perfParts`, `pictureOptions`, `rendererString`, `summaryText`.
 - **Engine block (`swg_perf_block`, version 1):** u32 magic `SWPF`, u32 version, u32 cap (power of two, 64..65536), u32 frame count (atomic), u32 flags (1 loading, 2 moving, 4 town, 8 direct present, 16 valid: the engine's state writer has run, 32 area: the town bit is meaningful), f32 clock ratio at offset 20 (game-clock seconds per real second; 0 not measured yet, -1 no clock), 24 bytes planet name at offset 24, then three `cap` f32 rings from offset 48: frame ms (present start to present start), game-thread ms (previous present end to this present start) and present ms (inside present, including a direct-present yield). Newer engines add an f32 ground speed in m/s right after the rings (-1 unknown); position is never stored. Without the valid bit the page reports activity `unknown`; with it, `loading`, `standing`, `walking`, or `running` at 3 m/s and above.
@@ -189,7 +189,7 @@ node --test --test-isolation=none \
 
 ### `public/native/profile-import.mjs` — `/native/native-profile-import.mjs`
 
-Zero-dependency, browser-pure read-only `/swg` profile importer (`FILES-07`) with reserved-name blocking (including `display_fit.cfg`), pre-copy byte-budget checks, strict conflict-policy escalation guards, and sanitized error reporting.
+Zero-dependency, browser-pure read-only `/swg` profile importer with reserved-name blocking (including `display_fit.cfg`), pre-copy byte-budget checks, strict conflict-policy escalation guards, and sanitized error reporting.
 
 - **Exports (16):**
   - Constants: `ALLOWED_MAIL_EXTENSIONS`, `ALLOWED_PROFILE_EXTENSIONS`, `ALLOWED_ROOT_FILES`, `CONFLICT_POLICIES`, `DEFAULT_CONFLICT_POLICY`, `DEFAULT_MAX_DEPTH`, `DEFAULT_MAX_FILES`, `DEFAULT_MAX_FILE_BYTES`, `DEFAULT_MAX_PATH_LENGTH`, `DEFAULT_MAX_TOTAL_BYTES`, `DEFAULT_MOUNT_POINT`, `FORBIDDEN_FILENAMES`
@@ -198,7 +198,7 @@ Zero-dependency, browser-pure read-only `/swg` profile importer (`FILES-07`) wit
 
 ### `public/native/user-files.mjs` — `/native/native-user-files.mjs`
 
-Zero-dependency, browser-pure `Module.SWGUSERFS` (`/swg`) browsing, preview, safe download naming, and ARIA DOM view helper (`FILES-19`).
+Zero-dependency, browser-pure `Module.SWGUSERFS` (`/swg`) browsing, preview, safe download naming, and ARIA DOM view helper.
 
 - **Exports (21):**
   - Constants: `DEFAULT_DOWNLOAD_MAX_BYTES`, `DEFAULT_PREVIEW_MAX_BYTES`, `DEFAULT_PREVIEW_MAX_CHARS`, `DEFAULT_REVOKE_DELAY_MS`, `USER_FILES_MOUNT`, `USER_FILE_CATEGORIES`, `USER_FILE_CATEGORY_LABELS`

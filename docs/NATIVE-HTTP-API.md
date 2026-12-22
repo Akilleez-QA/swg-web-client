@@ -15,7 +15,7 @@ Source of truth: [server.js](../server.js), [native-app.js](../lib/native-app.js
 | Coverage capture | `--native-coverage <watch.json>` (requires native app, not `--preview-only`) | Off; adds **no** HTTP or WebSocket fields |
 | Artwork feed | `SWG_NATIVE_ARTWORK_URL` (requires native app, HD Memory64 launch, matching `X-SWG-Boot`) | Local staged updates only; `X-SWG-Artwork` / `X-SWG-Artwork-Count` headers emitted when `feed \|\| update.count` |
 | Perf frame log (`POST /native/perf`) | `SWG_NATIVE_PERF_DIR` (default `runtime/perf/` when native app is active and not `--preview-only`) | `404` JSON `{ "error": "missing" }` when `perfDir` is unset |
-| Stable archive IDs (`R2-FILES-08`) | `SWG_NATIVE_ID_KEY` (default `runtime/native-archive-id.key`, created mode `0600`) | Falls back to per-process `randomBytes(16)` IDs |
+| Stable archive IDs | `SWG_NATIVE_ID_KEY` (default `runtime/native-archive-id.key`, created mode `0600`) | Falls back to per-process `randomBytes(16)` IDs |
 
 The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `config.webPort`). `SWG_NATIVE_PRESENT` selects `draw` (default) or `canvas`; any other value throws at startup.
 
@@ -59,18 +59,18 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/config.json` | `200`, `403`, `405`, `409` | `application/json` | Committing launch config (mints/rotates `bootId`) |
 | `GET /native/status.json` | `200`, `403`, `405`, `409` | `application/json` | Read-only launch metadata (never rotates `bootId`) |
 | `GET /native/udp-stats.json` | `200`, `403`, `405` | `application/json` | Sanitized live UDP relay counters |
-| `GET /native/resolve?name=<host>` | `200`, `400`, `403`, `404`, `405`, `429` | `application/json` | R2-NET-01: IPv4 addresses for the shim's `SWG_UDP_RESOLVE`, filtered by the effective relay policy (pinned `selectedServer` if set, else loopback, RFC 1918, `SWG_UDP_ALLOW`; short-circuits `[selected.ip]` for `selected.host` and records a blocked DNS IP via `onBlockedResolve`); one `name` (DNS syntax, at most 253 chars, not numeric), 3 s timeout, at most 8 answers, 20-request burst refilled every 500 ms, max `2` in flight |
-| `POST /native/perf` | `204`, `400`, `403`, `404`, `405`, `415`, `500`, `507` | `application/json` (`text/plain; charset=utf-8` empty on `204`) | `PERF-REC` frame telemetry sink (`?perf=1` only): `application/json`, ≤ 256 KiB, ≤ 600 allow-listed lines/POST; appends JSONL to `perfDir` (≤ 64 MiB/file, ≤ 512 files, mode `0600`) |
+| `GET /native/resolve?name=<host>` | `200`, `400`, `403`, `404`, `405`, `429` | `application/json` | IPv4 addresses for the shim's `SWG_UDP_RESOLVE`, filtered by the effective relay policy (pinned `selectedServer` if set, else loopback, RFC 1918, `SWG_UDP_ALLOW`; short-circuits `[selected.ip]` for `selected.host` and records a blocked DNS IP via `onBlockedResolve`); one `name` (DNS syntax, at most 253 chars, not numeric), 3 s timeout, at most 8 answers, 20-request burst refilled every 500 ms, max `2` in flight |
+| `POST /native/perf` | `204`, `400`, `403`, `404`, `405`, `415`, `500`, `507` | `application/json` (`text/plain; charset=utf-8` empty on `204`) | Frame telemetry sink (`?perf=1` only): `application/json`, ≤ 256 KiB, ≤ 600 allow-listed lines/POST; appends JSONL to `perfDir` (≤ 64 MiB/file, ≤ 512 files, mode `0600`) |
 | `GET /native/<app-file>` | `200`, `403`, `404`, `405`, `409` | `text/javascript` or `application/wasm` | Startup-scanned Emscripten files from `SWG_NATIVE_APP` (`409` on open-time identity mismatch; supports `ETag` / `304`) |
 | `GET /native/terrain.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain profile (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1` if compatible; `404` `{ "error": "unavailable" }`) |
 | `GET /native/materials.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain + 23 material/lighting switches (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1`; `404` `{ "error": "unavailable" }`) |
 | `GET /native/cfg/<name>` | `200`, `206`, `403`, `404`, `405`, `409`, `416` | `text/plain; charset=utf-8` | Snapshot config file (≤ 1 MiB, single `Range`; `login.cfg` / `client.cfg` overridden in memory when a server is selected) |
-| `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot or post-artwork change `409`) | Pinned archive catalog with opaque 32-hex IDs (`R2-FILES-08` HMAC-SHA256 when key is configured; random fallback) |
+| `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot or post-artwork change `409`) | Pinned archive catalog with opaque 32-hex IDs (HMAC-SHA256 when key is configured; random fallback) |
 | `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
 | `GET /native/<other>` | `404` | `application/json` | `{ "error": "missing" }` |
 | `GET/POST /api/select-server` | `200`, `400`, `403`, `409` | `application/json` | Single-target server selection (disabled in `--preview-only`); `POST` requires one-time page `token` from root `GET /` |
 | `POST /api/allow-server` | `200`, `400`, `403`, `409` | `application/json` | Approves one blocked game-server IPv4 (`connectionIp`) for the active `selectedServer` (requires one-time page `token`) |
-| `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | UDPv4 datagram relay: loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`, `NET-01`), or pinned exclusively to `selectedServer` (+ approved `connectionIp`) |
+| `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | UDPv4 datagram relay: loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`), or pinned exclusively to `selectedServer` (+ approved `connectionIp`) |
 
 Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }` on duplicate `Host`, `X-SWG-Boot`, `X-SWG-Archive`, or `Range` headers and `500 { "error": "internal" }` on uncaught gateway errors (both with `nativeHeaders(port)`).
 
@@ -143,7 +143,7 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 | `udp` | `string` | Exact `"ws://127.0.0.1:<port>/udp"` |
 | `archives` | `boolean` | `true` if `indices.json` (or `pins` option) is loaded (when `false`, `boot.mjs` refuses to start with a plain-language message unless `globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES === true` is set by stub tests) |
 | `bootId` | `string` | 32 lowercase hex chars (`randomBytes(16)`) |
-| `udpAllow` | optional `string[]` | When `selectedServer` is active, narrowed to `["<ip>/32"]` (plus `"<connectionIp>/32"` when approved via `/api/allow-server`); otherwise normalized `SWG_UDP_ALLOW` entries (`"a.b.c.d/n"`, `NET-01`). Emitted on ready `config.json` responses (including `X-SWG-Boot` probes) when non-empty |
+| `udpAllow` | optional `string[]` | When `selectedServer` is active, narrowed to `["<ip>/32"]` (plus `"<connectionIp>/32"` when approved via `/api/allow-server`); otherwise normalized `SWG_UDP_ALLOW` entries (`"a.b.c.d/n"`). Emitted on ready `config.json` responses (including `X-SWG-Boot` probes) when non-empty |
 | `selectedServer` | optional `{ host, port }` | Pinned login target (`host` is the resolved IPv4 string, `port` is `1..65535`) from `POST /api/select-server`; emitted on committed ready responses and on matching `X-SWG-Boot` probes |
 | `memory64` | optional `true` | The default launcher’s companion binary imports shared 64-bit memory. |
 
@@ -185,7 +185,7 @@ Always returns `200` with exact 7 non-negative safe integer keys (`Number.isSafe
 
 Reading `udp-stats.json` never touches game selection or rotates `bootId`.
 
-### `POST /native/perf` (`PERF-REC`)
+### `POST /native/perf`
 
 Optional local frame-telemetry sink backed by [native-perf-log.js](../lib/native-perf-log.js) and used only when the page is opened with `?perf=1` (`public/native/perf.mjs`). Writes JSONL files under `SWG_NATIVE_PERF_DIR` (default `runtime/perf/`, directory mode `0700`, file mode `0600`) and never transmits data off-machine.
 
@@ -309,7 +309,7 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
 ```
 
 - `loose` is omitted when empty (and never emitted for `historical`).
-- **Stable opaque archive IDs (`R2-FILES-08`):** `archiveIdMinter()` derives each 32-hex ID as `HMAC-SHA256(secret, "swg-archive-id-v1\0" + realPath + "\0" + size + "\0" + mtimeNs).slice(0, 32)` using a 32-byte mode-`0600` local key loaded or created once at `SWG_NATIVE_ID_KEY` (default `runtime/native-archive-id.key`). Unchanged files keep the same ID across gateway restarts, edition switches, and catalog rebuilds without revealing host paths; modified files get a new ID so stale IDs never serve changed bytes. If the key is unavailable or invalid, the gateway falls back to per-process `randomBytes(16)` IDs.
+- **Stable opaque archive IDs:** `archiveIdMinter()` derives each 32-hex ID as `HMAC-SHA256(secret, "swg-archive-id-v1\0" + realPath + "\0" + size + "\0" + mtimeNs).slice(0, 32)` using a 32-byte mode-`0600` local key loaded or created once at `SWG_NATIVE_ID_KEY` (default `runtime/native-archive-id.key`). Unchanged files keep the same ID across gateway restarts, edition switches, and catalog rebuilds without revealing host paths; modified files get a new ID so stale IDs never serve changed bytes. If the key is unavailable or invalid, the gateway falls back to per-process `randomBytes(16)` IDs.
 - A matching `X-SWG-Boot` on an HD Memory64 launch also checks optional
   [artwork updates](NATIVE.md#pick-up-a-published-change-by-refreshing-the-game-tab).
   New uploads appear in `loose` with ordinary opaque IDs. Existing IDs stay
@@ -361,10 +361,10 @@ Reads one explicit byte slice from a cataloged archive or HD loose resource.
 - **Errors (all `application/octet-stream`, empty body):**
   - `403`: missing/wrong `X-SWG-Archive`.
   - `409`: no game folder selected, file changed/unreadable during read, or selection cleared/failed mid-read.
-  - `404`: `id` is not 32 lowercase hex chars or is absent from both the current and retired catalogs (`RETIRED_MAX = 16384`; with `R2-FILES-08` stable HMAC IDs, both editions are warmed once after restart, so a changed file or evicted/unknown ID returns `404`, while random-ID fallback also invalidates IDs across restart/switch).
+  - `404`: `id` is not 32 lowercase hex chars or is absent from both the current and retired catalogs (`RETIRED_MAX = 16384`; with stable HMAC IDs, both editions are warmed once after restart, so a changed file or evicted/unknown ID returns `404`, while random-ID fallback also invalidates IDs across restart/switch).
   - `416`: missing/invalid/oversized/out-of-bounds `Range`; includes `Content-Range: bytes */<entry.length>`.
 
-> **Helper wiring vs pinned-only contract:** `FILES-07` (`public/native/profile-import.mjs`) and `FILES-19` (`public/native/user-files.mjs`) are registered in `OWN` (15 entries) and dynamically imported by `boot.mjs` on `#files`. In `lib/native-app.js`, `FILES-28` (`createArchiveHandlePool` with `verifyPathOnRead: true`) is live-wired for `/native/archive/<id>` reads and shutdown cleanup; `FILES-04` (`normalizeArchiveRelPath`), `FILES-05` (`FIXED_LOOSE_SIZES`, `FIXED_LOOSE_ALT_SIZES`, `validateRelativePath`), and `FILES-06` (`discoverCfgIncludes` at `maxDepth: 0`) are live-wired as confined validation/seed-filter helpers. Unpinned `[SharedFile]` archive/loose discovery and recursive `.include` traversal (`maxDepth > 0`) remain intentionally unwired behind the pinned-only (`indices.json`, HD-only `loose.json`, `1024` rows / `32 MiB`) contract documented above.
+> **Helper wiring vs pinned-only contract:** `public/native/profile-import.mjs` and `public/native/user-files.mjs` are registered in `OWN` (15 entries) and dynamically imported by `boot.mjs` on `#files`. In `lib/native-app.js`, `createArchiveHandlePool` (with `verifyPathOnRead: true`) is live-wired for `/native/archive/<id>` reads and shutdown cleanup; `normalizeArchiveRelPath`, `FIXED_LOOSE_SIZES`, `FIXED_LOOSE_ALT_SIZES`, `validateRelativePath`, and `discoverCfgIncludes` (at `maxDepth: 0`) are live-wired as confined validation/seed-filter helpers. Unpinned `[SharedFile]` archive/loose discovery and recursive `.include` traversal (`maxDepth > 0`) remain intentionally unwired behind the pinned-only (`indices.json`, HD-only `loose.json`, `1024` rows / `32 MiB`) contract documented above.
 
 ## Single-Target Server Choice (`/api/select-server`, `/api/allow-server`)
 
@@ -403,12 +403,12 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 - **Client → Server:** destination IPv4 + port. Frames **must** be masked (unmasked closes the socket).
 - **Server → Client:** source IPv4 + port (`rinfo.address`, `rinfo.port`). Frames are unmasked.
 
-### Bounds, Opcodes & Error Semantics
+### Bounds, Opcodes and Error Semantics
 
 | Condition | Behavior | Counter effect |
 |---|---|---|
 | `MAX_DATAGRAM` payload | `65507` bytes (max WS message = `65513` bytes including 6-byte header) | — |
-| `RELAY_RECV_BUFFER` | `4194304` bytes (`4 MiB`) requested via `setRecvBufferSize()` on bound primary and per-peer UDP sockets (`R2-NET-03`); OS grant logged once per relay | — |
+| `RELAY_RECV_BUFFER` | `4194304` bytes (`4 MiB`) requested via `setRecvBufferSize()` on bound primary and per-peer UDP sockets; OS grant logged once per relay | — |
 | `DEFAULT_MAX_SESSIONS` | `64` concurrent `/udp` WebSocket sessions; excess upgrades return `503` | — |
 | `DEFAULT_IDLE_TIMEOUT_MS` | `5`-minute idle timeout; sends close frame `1000` (reset on open, datagrams, and pings) | None (`activeSessions--`) |
 | `MAX_PEERS` | `64` LRU-evicting known `ip:port` peers per session; inbound datagrams from unknown peers are dropped | `droppedPackets++` |
@@ -422,8 +422,8 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 | Opcode `2` with `length < 6` | Dropped (unstarted opcode `0` throws `FrameError('fragment', 1002)` and closes the session) | `droppedPackets++` |
 | Destination IP fails active relay policy (`effectiveRelayAllow` / `relayAllowed`) | Dropped (and records `lastBlocked` when a server is selected and IP passes `checkServerIp`) | `droppedPackets++` |
 | Destination `port === 0` | Dropped | `droppedPackets++` |
-| Control frame to `0.0.0.0:0`: `SWG-LIVE/1` (page shim, every open) or `SWG-ASK/1 <ip> <port>` (R2-NET-LIVE) | Not routed. The session then gets live verdicts: `SWG-VERDICT/1 allow\|deny <ip>` from `0.0.0.0:0` for each refused datagram and ask (repeat suppressed 1 s per address; refusals and asks also record `lastBlocked`), and again for every address whose verdict changes when the gateway calls `relay.policyChanged()` (server approved, server chosen or cleared). Pages that never send either get no verdict frames. Malformed asks are dropped | `droppedPackets++` only for malformed asks |
-| Control frame to `0.0.0.0:0`: `SWG-TERM/1` + IPv4 (4 B) + port (2 B) + datagram (≤ 512 B) (NET-06) | Not routed. Holds the finished SOE Terminate of that connection (empty datagram withdraws it; the client sending that exact datagram also clears it). When the WebSocket ends while one is held, the relay sends it from the connection's own UDP port before closing the port: at once after a close frame or a gateway-side close, after 2 s after an abnormal end, and not at all if the same page socket opens again within those 2 s, named by its `SWG-RESUME/1 <32 hex>` frame (the connection came back and remaps). Only that id resumes it: another tab, even one holding identical bytes, never suppresses a farewell. A session without the id is not resumed. Addresses the policy refuses are not registered. Counts: `relay.farewellStats()` | `droppedPackets++` for malformed or refused registrations and malformed resume ids |
+| Control frame to `0.0.0.0:0`: `SWG-LIVE/1` (page shim, every open) or `SWG-ASK/1 <ip> <port>` | Not routed. The session then gets live verdicts: `SWG-VERDICT/1 allow\|deny <ip>` from `0.0.0.0:0` for each refused datagram and ask (repeat suppressed 1 s per address; refusals and asks also record `lastBlocked`), and again for every address whose verdict changes when the gateway calls `relay.policyChanged()` (server approved, server chosen or cleared). Pages that never send either get no verdict frames. Malformed asks are dropped | `droppedPackets++` only for malformed asks |
+| Control frame to `0.0.0.0:0`: `SWG-TERM/1` + IPv4 (4 B) + port (2 B) + datagram (≤ 512 B) | Not routed. Holds the finished SOE Terminate of that connection (empty datagram withdraws it; the client sending that exact datagram also clears it). When the WebSocket ends while one is held, the relay sends it from the connection's own UDP port before closing the port: at once after a close frame or a gateway-side close, after 2 s after an abnormal end, and not at all if the same page socket opens again within those 2 s, named by its `SWG-RESUME/1 <32 hex>` frame (the connection came back and remaps). Only that id resumes it: another tab, even one holding identical bytes, never suppresses a farewell. A session without the id is not resumed. Addresses the policy refuses are not registered. Counts: `relay.farewellStats()` | `droppedPackets++` for malformed or refused registrations and malformed resume ids |
 | UDP → WS when `socket.writableLength > 4194304` or `writableLength + frameLen > 4194304` (4 MiB) | Dropped | `droppedPackets++` |
 | Outbound queue cap (`pendingUdp.length - pendingUdpHead >= 4096` or `pendingUdpBytes + payload.length > 4194304`) | Datagram dropped, rate-limited warning logged (`5 s` interval), TCP socket paused (`MAX_INFLIGHT_UDP = 64`, `UDP_LOW_WATER = 32`) | `droppedPackets++` |
 | `ECONNREFUSED` on connected peer | Emits synthetic binary WS frame with header `0.0.0.0:0` and payload `SWG-ICMP/1 unreach <ip> <port>` (rate-limited via LRU `unreachState` capped at `MAX_PEERS = 64`: burst `2`, cooldown `250 ms` per peer; dropped if `writableLength` would exceed 4 MiB) | `droppedPackets++` only if write-buffer full |
@@ -438,7 +438,7 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 - `172.16.0.0/12` (RFC 1918)
 - `192.168.0.0/16` (RFC 1918)
 
-Operator allow-list (`NET-01`) & single-target pinning. `SWG_UDP_ALLOW` adds the deployment's own login and game servers:
+Operator allow-list & single-target pinning. `SWG_UDP_ALLOW` adds the deployment's own login and game servers:
 a comma- or space-separated list of exact IPv4 addresses or CIDR blocks of `/16` or narrower
 (at most 32 entries). Entries must be canonical (no host bits set) and unicast; `0.0.0.0/8`,
 `169.254.0.0/16`, `224.0.0.0/4` and `240.0.0.0/4` are refused. Any invalid entry stops the

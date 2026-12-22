@@ -4,7 +4,7 @@
  * Concrete 64-bit (float64 / BigInt64) WebGL2 geometry & culling helper prototype.
  * Zero external dependencies; CPU/ESM runnable under Node.js and browsers.
  *
- * Designed for SWG WASM64 / WebGL2 parity (aligned with W4-10 roadmap):
+ * Designed for SWG WASM64 / WebGL2:
  * - WebGL2 GLSL ES 3.00 clip space: column-major matrices, NDC Z in [-1, 1].
  * - Float64 world/clip math avoids precision loss across ±8192m SWG zones.
  * - Conservative odd/NPOT Hi-Z mip pyramid (fragment-pass compatible in WebGL2).
