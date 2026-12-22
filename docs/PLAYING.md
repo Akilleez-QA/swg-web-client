@@ -127,16 +127,6 @@ Replace `starter` with `core` or `full` for the larger releases. Use `--to "path
 * `npm run hd -- detach` or **D** removes the selection and keeps the archives. Historical Preservation ignores the HD library. To reclaim space, detach and remove only your dedicated download folder.
 * Operators may supply `--mirror https://example.org/packs/` or `--links private.json` containing filename-to-HTTPS-URL pairs. Keep signed links private. The pinned sizes and digests are identical for all sources.
 
-### Optional HD rock materials
-
-The source checkout and the Windows package include an offline verifier for a specific ten-archive companion package. Run it on the same computer that hosts the gateway. It streams the archives once and records their local file identities. It also tests the four eligible mossy rock maps through the gateway reader. It requires the four matching JSON manifests and about 20 GiB of archive reads. No download occurs. Use the real absolute paths to the archives and a new private file outside the game and source folders.
-
-```sh
-node tools/seal-rock-trees.mjs "$COMPANION_DIR" "$LAB_DIR/rocks.json"
-```
-
-After a successful check, set `SWG_HD_ROCK_ORM_TRE_ROOT` to `$COMPANION_DIR` and `SWG_HD_ROCK_ORM_TRE_SEAL` to `$LAB_DIR/rocks.json` on the gateway. Generate a fresh receipt after moving or replacing files. Keep the receipt local. For a loose comparison, unset both variables and point `SWG_HD_ROCK_ORM_ROOT` at the directory containing `texture/pbr/orm`. Mixed inputs, mismatched geometry and missing media leave the ordinary material in place. Historical ignores these options. The companion stays separate from the general asset search path.
-
 ### HD packs built on your computer (not released yet)
 
 Behind `SWG_HD_RECIPES=1`, and only once a release publishes recipes, `/native/` first shows a page listing the HD

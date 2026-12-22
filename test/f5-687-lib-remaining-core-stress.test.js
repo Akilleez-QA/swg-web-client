@@ -39,23 +39,11 @@ import {
   originalActorBasis,
   originalActorInfo,
   originalEnvironmentNormals,
-  previewActorInfo,
 } from '../lib/original-actor.js';
-import { originalFieldSurface } from '../lib/original-field.js';
 import {
-  exteriorWindowSurface,
-  originalFixtureSurface,
   originalPunchout,
 } from '../lib/original-fixture.js';
-import { originalLayout, originalSubsets } from '../lib/original-props.js';
-import { bakedSubset, qualifyWalls } from '../lib/original-wall.js';
-import { portableSubset } from '../lib/portable-props.js';
-import {
-  furnitureMesh,
-  litLampParts,
-  originalOfficeMesh,
-  sectionalSurface,
-} from '../lib/sectional.js';
+import { bakedSubset } from '../lib/original-wall.js';
 
 function detachedUint8(size = 64) {
   const buf = new ArrayBuffer(size);
@@ -341,39 +329,15 @@ test('remaining lib binary helpers safely handle detached Uint8Array and Buffer 
     // original-actor.js
     assert.equal(monCalCornea(d, () => d), undefined);
     assert.equal(opaqueEye('shader/rod_m_eye.sht', d, () => d), undefined);
-    assert.equal(previewActorInfo(d, () => d, () => 'k', 'portal'), undefined);
     assert.equal(originalActorInfo(d, () => d, () => 'k'), undefined);
     assert.equal(originalEnvironmentNormals({ NORM: d }, { NIDX: d }, 1), undefined);
     assert.equal(originalActorBasis({ NORM: d, DOT3: d }, { NIDX: d, DOT3: d, TXCI: d }, 1), undefined);
 
-    // original-field.js
-    assert.equal(originalFieldSurface(d, d, 1, 0x1105, () => d, () => 'k'), undefined);
-
     // original-fixture.js
     assert.equal(originalPunchout(d, () => d, true), undefined);
-    assert.equal(exteriorWindowSurface('appearance/thm_nboo_thed_imprv_building_s10.apt', 'shader/thed_red_window_ae9.sht', d, 1, 0x1105, () => d, () => 'k'), undefined);
-    assert.equal(originalFixtureSurface(d, d, 1, 0x1105, () => d, () => 'k'), undefined);
-
-    // original-props.js
-    assert.equal(originalLayout(d, d), false);
-    assert.equal(originalSubsets('appearance/con_gen_energy_gas.apt', d, () => d, () => 'k'), undefined);
 
     // original-wall.js
     assert.equal(bakedSubset(d, d, 1, 0x110d, () => d, () => 'k'), undefined);
-    assert.doesNotThrow(() => qualifyWalls('appearance/mesh/poi_all_bunker_mad_bio_s01_r27_hall8_mesh_r27.msh', d, [d], [{}], () => 'x'));
-
-    // portable-props.js
-    assert.equal(portableSubset('portable:appearance/con_gen_energy_gas.apt', d, () => d, () => 'k', 'shader/x.sht', d, 1, 0x1105, d), undefined);
-
-    // sectional.js
-    assert.deepEqual(originalOfficeMesh('original-office:appearance/frn_tech_console_sectional_b.apt', () => d), {
-      path: 'appearance/frn_tech_console_sectional_b.apt',
-    });
-    assert.deepEqual(furnitureMesh('furnished:appearance/frn_tech_console_sectional_b.apt', () => d), {
-      path: 'appearance/frn_tech_console_sectional_b.apt',
-    });
-    assert.equal(sectionalSurface(25, () => d, () => 'k', 'shader/anim_frn_tech_console_sectional_asbe22.sht', d, 1, 0xd205), undefined);
-    assert.equal(litLampParts('furnished:appearance/frn_all_lamp_free_s1_lit.apt', () => d, () => d, () => 'k', () => []), undefined);
 
     // native-historical.js
     const out = historicalFiles(new Map([['client.cfg', d]]), []);

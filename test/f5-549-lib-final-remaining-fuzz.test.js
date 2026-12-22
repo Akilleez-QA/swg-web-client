@@ -4,21 +4,14 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 import { buildoutAreas, buildoutNodes } from '../lib/buildout.js';
-import { captivePath, captiveProps, captiveSurface } from '../lib/captive.js';
-import { standingRabbit } from '../lib/captive-pose.js';
 import { chaseData, readChase } from '../lib/chase.js';
-import { emitter, emitterProfile, flightActor, flockData } from '../lib/dragonfly.js';
-import { cornerFrames, droidShell } from '../lib/droid-shell.js';
 import { EntityIndex } from '../lib/entities.js';
 import { inheritedStatic, staticFields } from '../lib/inherited-static.js';
 import { Interactions, menuItems, ownedItems } from '../lib/interactions.js';
 import { Inventory, ItemTemplates } from '../lib/inventory.js';
-import { pillarCorners, pillarParts } from '../lib/pillar.js';
 import { previewInventory } from '../lib/preview-inventory.js';
-import { nativeRecord } from '../lib/rori-records.js';
-import { previewScene, previewSightline, Scene } from '../lib/scene.js';
+import { previewScene,  Scene } from '../lib/scene.js';
 import { StructurePlacement } from '../lib/structure-placement.js';
-import { correctTree } from '../lib/tree-subdivision.js';
 import { hasFloor, outsideFloor } from '../lib/world-floor.js';
 import { World } from '../lib/world.js';
 
@@ -162,34 +155,13 @@ test('asBuffer rejects fake objects, Buffer.prototype spoofs, DataView, detached
   setV(1, [1, 0, 0], [0, 0, 1], 1, 0);
   setV(2, [0, 1, 0], [0, 0, 1], 0, 1);
   const tris = Buffer.from(new Uint16Array([0, 1, 2]).buffer);
-  const cornerRes = pillarCorners(withOffset(verts, 5), withOffset(tris, 4));
-  assert.ok(cornerRes && cornerRes.count === 3);
-  for (const bad of hostileBuffers(verts)) {
-    assert.equal(pillarCorners(bad, tris), undefined);
-    assert.equal(pillarCorners(verts, bad), undefined);
-  }
-  assert.equal(pillarCorners(makeSpoofedU8(verts), tris), undefined);
-  assert.equal(pillarParts('sector:appearance/poi_all_impl_bunker_pillar_s01.apt',
-    'appearance/mesh/poi_all_impl_bunker_pillar_s01_l0.msh', fakeOrEmpty(), () => {}, () => [], () => {}), undefined);
 
   // staticFields rejects hostile views & accepts offset Uint8Array
   for (const bad of hostileBuffers(Buffer.alloc(32))) {
     assert.equal(staticFields(bad), undefined);
   }
 
-  // emitterProfile, correctTree, standingRabbit, captiveSurface, droidShell reject hostile views
-  for (const bad of hostileBuffers(Buffer.alloc(32))) {
-    assert.equal(emitterProfile(bad), undefined);
-    assert.equal(correctTree('appearance/mesh/decd_mkpodtree_l0.msh', bad, () => Buffer.alloc(1)), undefined);
-    assert.equal(standingRabbit(() => bad, bad, { sector: { family: 'h_color2_bump', basis: 'AAAA' }, v: 'AAAA', i: 'AAAA' }), undefined);
-    assert.equal(captiveSurface('appearance/durni_hue.sat', bad, [{ lit: true }], () => bad, () => 'tex'), undefined);
-    assert.equal(droidShell(bad, [{ sector: { family: 'a_simple', emission: [0, 0, 0], basis: '' }, texture: 't', i: '', v: '' }, { sector: { family: 'a_simple' }, texture: 't' }], () => bad, () => 'n'), undefined);
-  }
 });
-
-function fakeOrEmpty() {
-  return Object.create(Buffer.prototype);
-}
 
 test('buildout guards null/non-object, bad areaIndex/rect/sharedBaseId, float objid, and NaN/Inf transforms', () => {
   assert.deepEqual(buildoutAreas(null, 'corellia'), []);
@@ -320,32 +292,8 @@ test('ItemTemplates and Inventory guard non-string path, negative depth, hostile
 test('Scene, StructurePlacement, world-floor, World, rori-records, captive*, dragonfly*, tree-subdivision, droid-shell resist fuzz', () => {
   // previewInventory / rori-records
   assert.ok(previewInventory(null));
-  assert.equal(nativeRecord('__proto__', 'constructor'), undefined);
-  assert.equal(nativeRecord(Symbol('e'), null), undefined);
 
   return Promise.resolve().then(() => {
-    // captive*
-    assert.equal(captivePath(Symbol('s')), undefined);
-    assert.doesNotThrow(() => captiveProps(null, null, null));
-    assert.doesNotThrow(() => captiveProps({ index: 18, name: 'caveroom2', lights: [1], mesh: 'appearance/mesh/poi_all_bunker_mad_bio_s01_r18_caveroom2_mesh_r18.msh', props: 'bad' }, () => '', () => ''));
-
-    // dragonfly
-    assert.equal(flockData(null, null), undefined);
-    assert.equal(flockData({ edition: 'hd', file: () => null, sourceInfo: () => null, character: () => null }, Symbol('r')), undefined);
-    assert.equal(flightActor(null, null, null, null), undefined);
-
-    // droid-shell cornerFrames NaN/zero normal
-    assert.equal(cornerFrames(null), undefined);
-    assert.equal(cornerFrames([
-      { p: [0, 0, 0], n: [0, 0, 0], u: 0, v: 0 },
-      { p: [1, 0, 0], n: [0, 0, 0], u: 1, v: 0 },
-      { p: [0, 1, 0], n: [0, 0, 0], u: 0, v: 1 },
-    ]), undefined);
-    assert.equal(cornerFrames([
-      { p: [0, 0, NaN], n: [0, 0, 1], u: 0, v: 0 },
-      { p: [1, 0, 0], n: [0, 0, 1], u: 1, v: 0 },
-      { p: [0, 1, 0], n: [0, 0, 1], u: 0, v: 1 },
-    ]), undefined);
 
     // inheritedStatic
     assert.equal(inheritedStatic('object/static/structure/naboo/shared_planter_naboo_theed_style_1.iff', Buffer.alloc(16), null), undefined);
@@ -385,8 +333,6 @@ test('Scene, StructurePlacement, world-floor, World, rori-records, captive*, dra
     // Even if origin was invalid, it was cleared safely so finite check works
     assert.doesNotThrow(() => sp.check({ x: 0, z: 0, rotation: 0 }));
 
-    // Scene
-    assert.equal(previewSightline(null, null, 6), undefined);
     assert.throws(() => previewScene(null, 1), { code: 'noScene' });
     assert.throws(() => previewScene({ building: () => null }, 1), { code: 'noScene' });
     const sc = new Scene({ template: v => v }, { id: '1' }, () => {}, { stamp: 0, send: () => {} }, { scene: 't', position: [0, 0, 0], yaw: 0 }, () => 1);
@@ -412,10 +358,6 @@ test('Scene, StructurePlacement, world-floor, World, rori-records, captive*, dra
       for (let j = 0; j < len; j++) buf[j] = Math.floor(rng() * 256);
       assert.equal(readChase(buf), undefined);
       assert.equal(staticFields(buf), undefined);
-      assert.equal(emitterProfile(buf), undefined);
-      if (len % 32 === 0 && len % 6 === 0) pillarCorners(buf, buf);
-      else assert.equal(pillarCorners(buf, buf), undefined);
-      assert.equal(correctTree('appearance/mesh/decd_mkpodtree_l0.msh', buf, () => buf), undefined);
       let areas;
       try {
         areas = buildoutAreas(() => buf, 's');

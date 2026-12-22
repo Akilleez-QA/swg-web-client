@@ -4,8 +4,6 @@ import { readFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import * as THREE from 'three';
 import { landscapeGrid } from '../public/world-landscape.js';
-import { roomClearance, trimPortalArm } from '../public/navigation.js';
-import { floorQueue } from '../public/interior-floor.js';
 import { placementPanel } from '../public/placement.js';
 import { panels } from '../public/panels.js';
 import { hdActorMaterial } from '../public/hd-actor.js';
@@ -497,103 +495,6 @@ test('public/world.js getParity uses timeout signal and pollParity prevents over
   });
 });
 
-test('RT-14-04: worker catches exceptions and floorQueue does not latch local=true on single room error', async () => {
-  // 1) Worker wraps rasterFloor in try/catch and returns structured error.
-  const posted = [];
-  const origSelf = globalThis.self;
-  globalThis.self = { postMessage(msg, transfer) { posted.push({ msg, transfer }); } };
-  try {
-    await import('../public/interior-floor-worker.js');
-    globalThis.self.onmessage({ data: { id: 7, input: null } });
-  } finally {
-    if (origSelf === undefined) delete globalThis.self;
-    else globalThis.self = origSelf;
-  }
-  assert.equal(posted.length, 1);
-  assert.equal(posted[0].msg.id, 7);
-  assert.equal(posted[0].msg.error, true);
-  assert.equal(posted[0].msg.output, undefined);
-
-  // 2) floorQueue stays on worker after structured error message for one bad room.
-  const room = {
-    props: [{}],
-    triangles: [[-3, 0, -3, 3, 0, -3, 3, 0, 3], [-3, 0, -3, 3, 0, 3, -3, 0, 3]],
-    lights: [{ kind: 'parallel', diffuse: [1, 0.9, 0.8], direction: [0.6, 0.8, 0] }],
-  };
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
-  mesh.position.set(0.75, 0.5, -1.5);
-
-  const jobs = [];
-  let terminated = false;
-  let starts = 0;
-  const mockWorker = {
-    postMessage(msg) { jobs.push(msg); },
-    terminate() { terminated = true; },
-  };
-  const ctrl = new AbortController();
-  const enqueue = floorQueue(THREE, 5, ctrl.signal, () => { starts++; return mockWorker; });
-
-  let firstReceived = false;
-  let secondReceived = false;
-  enqueue(room, [mesh], () => true, () => { firstReceived = true; });
-  assert.equal(jobs.length, 1);
-
-  // Simulate worker reporting structured error on room 1
-  mockWorker.onmessage({ data: { id: jobs[0].id, output: undefined, error: true } });
-  assert.equal(terminated, false);
-  assert.equal(firstReceived, false);
-
-  // Room 2 MUST still go to the worker (not latched to local synchronous fallback)
-  enqueue(room, [mesh], () => true, data => { secondReceived = Boolean(data?.map?.isTexture); data?.map?.dispose?.(); });
-  assert.equal(starts, 1);
-  assert.equal(jobs.length, 2);
-  assert.equal(secondReceived, false);
-  ctrl.abort();
-});
-
-test('RT-14-05: roomClearance.attach preserves existing collision entry on invalid re-attach', () => {
-  const g = roomClearance(THREE);
-  const validGeo = new THREE.BufferGeometry();
-  validGeo.setAttribute('position', new THREE.Float32BufferAttribute([-2, 0, -0.35, 2, 0, -0.35, -2, 3, -0.35, 2, 3, -0.35], 3));
-  validGeo.setIndex([0, 1, 2, 1, 3, 2]);
-  const validWall = new THREE.Mesh(validGeo, { uniforms: { wallTexture: 1 }, depthWrite: true });
-
-  const refs = g.attach(1, new THREE.Group().add(validWall));
-  assert.ok(refs > 0);
-  assert.equal(g.clear(0, 1.5, -0.3), false);
-
-  // Re-attach same id with invalid bounds (NaN) -> must keep prior collision!
-  const badGeo = new THREE.BufferGeometry();
-  badGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, NaN, 0, 0, 0, 2, 0], 3));
-  badGeo.setIndex([0, 1, 2]);
-  const badWall = new THREE.Mesh(badGeo, { uniforms: { wallTexture: 1 }, depthWrite: true });
-
-  assert.equal(g.attach(1, new THREE.Group().add(badWall)), undefined);
-  assert.equal(g.clear(0, 1.5, -0.3), false);
-});
-
-test('RT-14-06: trimPortalArm rejects invalid axis and preserves >65535 indices in Uint32Array', () => {
-  const room = { index: 11, center: [0, 0, 0], arm: { axis: 0, sign: 1 } };
-  const badAxis = new THREE.BufferGeometry();
-  badAxis.setAttribute('position', new THREE.Float32BufferAttribute([1, 0, 0, 2, 0, 0, 3, 0, 0], 3));
-  badAxis.setIndex([0, 1, 2]);
-  assert.equal(trimPortalArm(THREE, badAxis, { ...room, arm: { axis: 1, sign: 1 } }), false);
-
-  // Geometry with >65535 vertices using Uint32 index
-  const count = 65540;
-  const positions = new Float32Array(count * 3);
-  positions[65536 * 3] = 1;
-  positions[65537 * 3] = 2;
-  positions[65538 * 3] = 3;
-  const highGeo = new THREE.BufferGeometry();
-  highGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  highGeo.setIndex(new THREE.BufferAttribute(new Uint32Array([65536, 65537, 65538]), 1));
-
-  assert.equal(trimPortalArm(THREE, highGeo, room), true);
-  assert.ok(highGeo.index.array instanceof Uint32Array);
-  assert.deepEqual(Array.from(highGeo.index.array), [65536, 65537, 65538]);
-});
-
 test('RT-14-08: hd-actor non-cell eye blends fog before colorspace_fragment', async () => {
   const part = {
     texture: 'iris', lit: true, color: 0, skin: 'fitted',
@@ -609,10 +510,9 @@ test('RT-14-08: hd-actor non-cell eye blends fog before colorspace_fragment', as
   g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(new Uint8Array(12), 4));
   g.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
   g.setIndex([0, 1, 2]);
-  const c = createOriginalActorLighting(THREE, true);
-  const m = await hdActorMaterial(THREE, c, part, g, async () => new THREE.DataTexture(new Uint8Array(4096), 32, 32), 1);
+  const m = await hdActorMaterial(THREE, part, g, async () => new THREE.DataTexture(new Uint8Array(4096), 32, 32), 1);
   const frag = m.fragmentShader;
-  const fogPos = frag.indexOf('defined(USE_FOG)');
+  const fogPos = frag.indexOf('#ifdef USE_FOG');
   const csPos = frag.indexOf('#include <colorspace_fragment>');
   assert.ok(fogPos >= 0 && csPos >= 0 && fogPos < csPos, `expected USE_FOG (${fogPos}) before colorspace_fragment (${csPos})`);
   m.dispose();

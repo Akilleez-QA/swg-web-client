@@ -13,7 +13,6 @@ const readUtf8 = (rel) => utf8Fatal.decode(readFileSync(join(REPO_ROOT, rel)));
 const WINDOWS_LAUNCHERS = [
   'Check Server.cmd',
   'Install HD.cmd',
-  'Preview Offline.cmd',
   'Set Game Folder.cmd',
   'Start Web Client.cmd',
   'Start Web Client Direct.cmd',

@@ -98,10 +98,10 @@ function fixture(t, { withPins = true } = {}) {
   return { root, app, game };
 }
 
-async function startGateway(t, { native, previewOnly = false, folder, edition = 'historical', ready = true } = {}) {
+async function startGateway(t, { native, folder, edition = 'historical', ready = true } = {}) {
   const state = { ready, folder, edition };
   const game = { requireAssets: async () => ({ edition: state.edition }), status: async () => state };
-  const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native, previewOnly });
+  const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -175,7 +175,7 @@ async function startCustomServer(t, handler) {
   return { server, port, origin: `http://127.0.0.1:${port}` };
 }
 
-test('full lifecycle: pre-boot -> edition switch -> cfg rotation -> previewOnly with bootId stability and zero leaks', async t => {
+test('full lifecycle: pre-boot -> edition switch -> cfg rotation -> no native client, with bootId stability and zero leaks', async t => {
   const f = fixture(t, { withPins: true });
   const { state, port, origin, get } = await startGateway(t, {
     native: { appDir: f.app, present: 'canvas' },
@@ -334,10 +334,8 @@ test('full lifecycle: pre-boot -> edition switch -> cfg rotation -> previewOnly 
   assert.deepEqual(backStatus.cfgs, ['client.cfg', 'user.cfg', 'historical.cfg']);
   assert.equal((await get('/native/cfg/client.cfg', { 'X-SWG-Boot': launchC.bootId })).status, 409);
 
-  // 5) PREVIEW-ONLY: both telemetry endpoints and config.json return 404, native-diag exits 1 with zero leaks.
+  // 5) No native client: both telemetry endpoints and config.json return 404, native-diag exits 1 with zero leaks.
   const preview = await startGateway(t, {
-    native: { appDir: f.app, present: 'draw' },
-    previewOnly: true,
     folder: f.game,
     edition: 'hd',
     ready: true,

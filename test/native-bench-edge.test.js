@@ -501,13 +501,6 @@ test('gateway() refuses non-loopback Host headers and handles disabled/404 nativ
   const servers = [
     { name: 'disabled', server: gateway({ host: '127.0.0.1', port: 41002 }, game) },
     {
-      name: 'previewOnly',
-      server: gateway({ host: '127.0.0.1', port: 41002 }, game, {
-        previewOnly: true,
-        native: { appDir: fixture.appDir },
-      }),
-    },
-    {
       name: 'enabled',
       server: gateway({ host: '127.0.0.1', port: 41002 }, game, {
         native: { appDir: fixture.appDir },
@@ -522,8 +515,8 @@ test('gateway() refuses non-loopback Host headers and handles disabled/404 nativ
       item.port = item.server.address().port;
     }
 
-    // Disabled and previewOnly gateways must cleanly return 404 for every native route.
-    for (const item of servers.slice(0, 2)) {
+    // A disabled gateway must cleanly return 404 for every native route.
+    for (const item of servers.slice(0, 1)) {
       const routes = [
         '/native/status.json',
         '/native/udp-stats.json',
@@ -544,7 +537,7 @@ test('gateway() refuses non-loopback Host headers and handles disabled/404 nativ
     }
 
     // Enabled gateway must refuse non-loopback Host headers with 403 and isolation headers.
-    const enabled = servers[2];
+    const enabled = servers[1];
     const badHosts = [
       `example.com:${enabled.port}`,
       `0.0.0.0:${enabled.port}`,

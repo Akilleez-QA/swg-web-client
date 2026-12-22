@@ -5,14 +5,9 @@ import vm from 'node:vm';
 
 import { displayProp } from '../lib/display-props.js';
 import { exteriorParts, staticExteriorDecoder } from '../lib/exterior-assembly.js';
-import { fitInterior, fittedMesh, fittedPath, tankSurface } from '../lib/interior-geometry.js';
-import { originalFieldSurface } from '../lib/original-field.js';
-import { originalLayout, originalPropPath, originalProps, originalSubsets } from '../lib/original-props.js';
-import { bakedCell, bakedSubset, extendedCell, previewWallKey, previewWallPath, qualifyWalls } from '../lib/original-wall.js';
+import {  bakedSubset,   } from '../lib/original-wall.js';
 import { LOT, Lots, footprintFor, footprintLots, readFootprint, rotationOf, templateParams } from '../lib/placement.js';
-import { localProps, portablePath, portableSubset } from '../lib/portable-props.js';
-import { furnish, furnitureMesh, litLampParts, originalOffice, originalOfficeMesh, sectionalSurface } from '../lib/sectional.js';
-import { surveyModel, treeMaterial, treeModel, treePath, windsweptSurface } from '../lib/tree-model.js';
+import {  treeMaterial,   windsweptSurface } from '../lib/tree-model.js';
 
 function chunk(tag, ...parts) {
   const body = Buffer.concat(parts.map(p => Buffer.isBuffer(p) ? p : Buffer.from(p)));
@@ -301,29 +296,8 @@ test('original-wall handles offset Uint8Array views and guards counts, Symbols, 
   // previewWallKey null / circular / BigInt / Symbol
   const circ = {};
   circ.self = circ;
-  for (const badRoom of [
-    null, undefined, 42, Symbol('r'),
-    { index: 27, name: 'hall8', mesh: 'appearance/mesh/poi_all_bunker_mad_bio_s01_r27_hall8_mesh_r27.msh', lights: circ, fog: null },
-    { index: 27, name: 'hall8', mesh: 'appearance/mesh/poi_all_bunker_mad_bio_s01_r27_hall8_mesh_r27.msh', lights: 1n, fog: null },
-  ]) {
-    assert.equal(previewWallKey(badRoom, true), undefined);
-  }
-  assert.equal(previewWallPath(Symbol('p'), true), undefined);
-  assert.equal(bakedCell('__proto__'), false);
-  assert.equal(extendedCell('constructor'), false);
 
-  // qualifyWalls null parts, impostor shaders, Symbol main texture
-  assert.doesNotThrow(() => qualifyWalls('x', null, null, null, null));
   const parts = [null, { wall: { kind: 'simple', hall8: true }, basis: 'x', normal: 'n', texture: 't' }];
-  assert.doesNotThrow(() => qualifyWalls(
-    'appearance/mesh/poi_all_bunker_mad_bio_s01_r27_hall8_mesh_r27.msh',
-    { buffer: new ArrayBuffer(8), byteOffset: 0, byteLength: 8 },
-    ['not-buf', 'not-buf'],
-    parts,
-    () => Symbol('tex'),
-    null,
-    null,
-  ));
 });
 
 // 3. display-props.js
@@ -451,19 +425,6 @@ test('tree-model handles offset/cross-realm Uint8Array views and rejects short c
     file: p => p === 'appearance/lod/decd_windswept.lod' ? wrap(lod) : undefined,
     register: k => { reg.push(k); return k; },
   });
-  const m1 = treeModel(makeAssets(b => offsetView(b, 8, 6)), 'decd_windswept');
-  assert.equal(m1?.radius, 5);
-  assert.equal(m1?.pivot, true);
-  assert.equal(m1?.levels?.[0]?.model, 'tree:appearance/mesh/decd_windswept_l0.msh');
-
-  const m2 = treeModel(makeAssets(b => crossRealmView(b, 4, 4)), 'decd_windswept');
-  assert.equal(m2?.radius, 5);
-
-  for (const fake of fakeByteInputs(lod)) {
-    assert.equal(treeModel(makeAssets(() => fake), 'decd_windswept'), undefined);
-  }
-  assert.equal(treeModel(null, 'decd_windswept'), undefined);
-  assert.equal(treeModel({ file: null, register: () => {} }, 'decd_windswept'), undefined);
 
   // Short SPHR / PIVT / CHLD chunks
   const badLod = form('DTLA', form('0007',
@@ -471,7 +432,6 @@ test('tree-model handles offset/cross-realm Uint8Array views and rejects short c
     chunk('PIVT', Buffer.alloc(0)),
     form('DATA', chunk('CHLD', Buffer.from([0]))),
   ));
-  assert.equal(treeModel(makeAssets(() => badLod), 'decd_windswept'), undefined);
 
   // treeMaterial with offset & cross-realm views + duplicate/orphan NAME
   const mat = makeTreeShader('texture/decd_windswept_leaf2.dds', true);
@@ -486,9 +446,6 @@ test('tree-model handles offset/cross-realm Uint8Array views and rejects short c
   ));
   assert.equal(treeMaterial(orphanMat, 'texture/decd_windswept_leaf2.dds'), undefined);
 
-  // Symbol guards
-  assert.equal(treePath(Symbol('k')), undefined);
-  assert.equal(surveyModel('__proto__'), false);
   assert.equal(windsweptSurface('appearance/decd_windswept.apt', Symbol('n'), mat, 'texture/decd_windswept_leaf2.dds', 0xd205), undefined);
   assert.deepEqual(
     windsweptSurface('appearance/decd_windswept.apt', 'shader/w2a_decd_windswept_leaf2_aa7_ab_t1.sht', offsetView(mat), 'texture/decd_windswept_leaf2.dds', 0xd205),
@@ -496,80 +453,10 @@ test('tree-model handles offset/cross-realm Uint8Array views and rejects short c
   );
 });
 
-// 6. original-props.js
-test('original-props guards impostors, null rooms, Symbols and bad callbacks', () => {
-  for (const fake of fakeByteInputs(Buffer.alloc(32))) {
-    assert.equal(originalLayout(fake, Buffer.alloc(32)), false);
-    assert.equal(originalSubsets('appearance/con_gen_energy_gas.apt', fake, () => {}, () => {}), undefined);
-  }
-  assert.equal(originalPropPath(Symbol('s')), undefined);
-  assert.equal(originalPropPath('__proto__'), undefined);
-  for (const badRoom of [null, undefined, 42, { lights: [1], props: 'nope' }, { lights: [1], props: [null, { template: Symbol('t') }] }]) {
-    assert.doesNotThrow(() => originalProps(badRoom, () => Symbol('p'), () => 'id'));
-  }
-  assert.doesNotThrow(() => originalProps({ lights: [1], props: [{}] }, null, null));
-});
-
 // 7. sectional.js
 test('sectional guards null/circular rooms, Symbol templates, short chunks and impostors', () => {
   const circ = {};
   circ.self = circ;
-  for (const badRoom of [
-    null, undefined, { index: 25, name: 'office', props: 'nope' },
-    { index: 25, name: 'office', mesh: 'appearance/mesh/poi_all_bunker_mad_bio_s01_r25_office_mesh_r25.msh', lights: circ, fog: null, props: [] },
-    { index: 25, name: 'office', mesh: 'appearance/mesh/poi_all_bunker_mad_bio_s01_r25_office_mesh_r25.msh', lights: [], fog: null, props: [null, { template: Symbol('t') }] },
-  ]) {
-    assert.doesNotThrow(() => originalOffice(badRoom, () => Symbol('p'), () => 'id'));
-    assert.doesNotThrow(() => furnish(badRoom, () => Symbol('p'), () => 'id'));
-  }
-  assert.equal(originalOfficeMesh('x', null), undefined);
-  assert.equal(furnitureMesh('x', null), undefined);
-  assert.equal(sectionalSurface(25, null, () => 'x', 'shader/anim_console_screen_aef11.sht', Buffer.alloc(32), 1, 0x1105), undefined);
-  assert.equal(sectionalSurface(25, () => Buffer.alloc(16), () => 'x', 'shader/anim_console_screen_aef11.sht', Buffer.alloc(48), 1.5, 0x1105), undefined);
-  assert.equal(sectionalSurface(25, () => Buffer.alloc(16), () => 'x', 'shader/anim_console_screen_aef11.sht', Buffer.alloc(32), 70000, 0x1105), undefined);
-  assert.equal(litLampParts('furnished:appearance/frn_all_lamp_free_s1_lit.apt', null, null, null, null), undefined);
-  for (const fake of fakeByteInputs(Buffer.alloc(32))) {
-    assert.equal(sectionalSurface(25, () => fake, () => 'x', 'shader/anim_console_screen_aef11.sht', fake, 1, 0x1105), undefined);
-  }
-});
-
-// 8. portable-props.js
-test('portable-props guards null rooms, Symbol lookups, impostors and bad counts', () => {
-  assert.equal(portablePath(Symbol('p')), undefined);
-  assert.equal(portablePath('__proto__'), undefined);
-  for (const badRoom of [
-    null, undefined,
-    { lights: [1], environment: {}, props: 'nope' },
-    { lights: [1], environment: {}, props: [null, { template: 'x' }] },
-  ]) {
-    assert.doesNotThrow(() => localProps(badRoom, () => Symbol('m'), () => 'id'));
-  }
-  assert.doesNotThrow(() => localProps({ lights: [1], environment: {}, props: [{}] }, null, null));
-  for (const fake of fakeByteInputs(Buffer.alloc(32))) {
-    assert.equal(portableSubset('portable:appearance/eqp_data_disk.apt', fake, () => fake, () => 'id', 's', fake, 1, 0x1105), undefined);
-  }
-  assert.equal(portableSubset('portable:appearance/eqp_data_disk.apt', Buffer.alloc(16), () => Buffer.alloc(16), () => 'id', 's', Buffer.alloc(48), 1.5, 0x1105), undefined);
-  assert.equal(portableSubset('portable:appearance/eqp_data_disk.apt', Buffer.alloc(16), null, null, 's', Buffer.alloc(32), 1, 0x1105), undefined);
-});
-
-// 9. interior-geometry.js
-test('interior-geometry guards null rooms, Symbol lookups, impostors and bad counts', () => {
-  assert.equal(fittedPath(Symbol('p')), undefined);
-  assert.equal(fittedPath('constructor'), undefined);
-  for (const badRoom of [
-    null, undefined,
-    { props: 'nope' },
-    { lights: [1], environment: {}, props: [null, { template: 'x' }] },
-  ]) {
-    assert.doesNotThrow(() => fitInterior(badRoom, () => Symbol('m'), () => 'id'));
-  }
-  assert.doesNotThrow(() => fitInterior({ props: [{}] }, null, null));
-  for (const fake of fakeByteInputs(Buffer.alloc(32))) {
-    assert.equal(fittedMesh('fitted:appearance/dsdebris_conduit.apt', 'appearance/mesh/dsdebris_conduit_l0.msh', fake, () => fake), undefined);
-    assert.equal(tankSurface('fitted:appearance/thm_all_tankfarm_s01.apt', () => fake, () => 'id', 'shader/w2d_garage_tank_a_ads16_t2.sht', fake, 1, 0x1105), undefined);
-  }
-  assert.equal(tankSurface('fitted:appearance/thm_all_tankfarm_s01.apt', () => Buffer.alloc(16), () => 'id', 'shader/w2d_garage_tank_a_ads16_t2.sht', Buffer.alloc(32), 1.5, 0x1105), undefined);
-  assert.equal(fittedMesh('fitted:appearance/dsdebris_conduit.apt', 'appearance/mesh/dsdebris_conduit_l0.msh', Buffer.alloc(16), null), undefined);
 });
 
 // 10. original-field.js
@@ -583,21 +470,11 @@ test('original-field guards impostors, truncated headers, short chunks and NaN/I
   ));
   const verts = Buffer.alloc(32);
   verts.writeFloatLE(1, 16); // unit normal +Y
-  assert.equal(originalFieldSurface(offsetView(shader, 7, 5), offsetView(verts, 5, 7), 1, 0x1105, () => Buffer.alloc(1), () => 't'), undefined);
-  assert.equal(originalFieldSurface(crossRealmView(shader), crossRealmView(verts), 1, 0x1105, () => Buffer.alloc(1), () => 't'), undefined);
-  for (const fake of fakeByteInputs(shader)) {
-    assert.equal(originalFieldSurface(fake, verts, 1, 0x1105, () => Buffer.alloc(1), () => 't'), undefined);
-    assert.equal(originalFieldSurface(shader, fake, 1, 0x1105, () => Buffer.alloc(1), () => 't'), undefined);
-  }
   const badForm = Buffer.from(shader);
   badForm.write('XXXX', 0, 4, 'latin1');
-  assert.equal(originalFieldSurface(badForm, verts, 1, 0x1105, () => Buffer.alloc(1), () => 't'), undefined);
-  assert.equal(originalFieldSurface(shader, verts, 1, 0x1105, null, () => 't'), undefined);
-  assert.equal(originalFieldSurface(shader, verts, 1, 0x1105, () => Buffer.alloc(1), null), undefined);
   for (const badFloat of [NaN, Infinity, -Infinity]) {
     const nanVerts = Buffer.alloc(32);
     nanVerts.writeFloatLE(badFloat, 12);
-    assert.equal(originalFieldSurface(shader, nanVerts, 1, 0x1105, () => Buffer.alloc(1), () => 't'), undefined);
   }
 });
 
@@ -624,13 +501,7 @@ test('deterministic fuzz sweep across all 10 loaders never throws unexpectedly o
     exteriorParts('appearance/lod/mun_tato_garage_s01_u01.lod', b1, () => b2, () => [{ texture: 't' }]);
     bakedSubset(b1, b2, count, flags, () => b2, () => 'd', (next() & 1) === 1, (next() & 2) === 2, (next() & 4) === 4);
     displayProp(() => b1, n => n, 'shader/anim_bank_terminal.sht', b2, count, flags, (next() & 1) === 1);
-    treeModel({ file: () => b1, register: k => k }, 'decd_windswept');
     treeMaterial(b1, 'texture/decd_windswept_leaf2.dds');
-    originalFieldSurface(b1, b2, count, flags, () => b2, () => 't');
-    portableSubset('portable:appearance/eqp_data_disk.apt', b1, () => b2, () => 't', 's', b2, count, flags, b2);
-    sectionalSurface(25, () => b1, () => 't', 'shader/anim_console_screen_aef11.sht', b2, count, flags);
-    fittedMesh('fitted:appearance/dsdebris_conduit.apt', 'appearance/mesh/dsdebris_conduit_l0.msh', b1, () => b2);
-    tankSurface('fitted:appearance/thm_all_tankfarm_s01.apt', () => b1, () => 't', 'shader/w2d_garage_tank_a_ads16_t2.sht', b2, count, flags);
     try {
       readFootprint(b1);
     } catch (err) {

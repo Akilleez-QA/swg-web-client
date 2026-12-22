@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { validHost, validPort } from '../public/endpoint.js';
-import { starVertices } from '../public/star-field.js';
 import { changePack, wornModel } from '../public/packing.js';
 import { inspector } from '../public/examine.js';
 import { panels } from '../public/panels.js';
@@ -129,34 +128,6 @@ test('endpoint validation enforces strict numeric IPv4 and UDP port bounds', () 
   }
 });
 
-test('starVertices validates bounds and produces deterministic unit-sphere positions', () => {
-  for (const bad of [
-    undefined,
-    {},
-    { count: 0, palette: [[255, 255, 255, 255]] },
-    { count: 65537, palette: [[255, 255, 255, 255]] },
-    { count: 1.5, palette: [[255, 255, 255, 255]] },
-    { count: 4, palette: [] },
-    { count: 4, palette: Array.from({ length: 257 }, () => [1, 2, 3, 4]) },
-    { count: 4, palette: [[256, 0, 0, 255]] },
-    { count: 4, palette: [[-1, 0, 0, 255]] },
-    { count: 4, palette: [[1, 2, 3]] },
-  ]) {
-    assert.equal(starVertices(bad), undefined);
-  }
-  const desc = { count: 8, palette: [[255, 200, 150, 255], [150, 200, 255, 180]] };
-  const a = starVertices(desc);
-  const b = starVertices(desc);
-  assert.deepEqual(a.position, b.position);
-  assert.deepEqual(a.color, b.color);
-  assert.equal(a.position.length, 24);
-  assert.equal(a.color.length, 32);
-  for (let i = 0; i < 8; i++) {
-    const r = Math.hypot(a.position[3 * i], a.position[3 * i + 1], a.position[3 * i + 2]);
-    assert.ok(Math.abs(r - 1) < 1e-5, `radius=${r}`);
-  }
-});
-
 test('packing rejects prototype keys in outfits lookup', () => {
   const base = {
     revision: 1,
@@ -273,6 +244,5 @@ test('public UI modules guard dictionary lookups with Object.hasOwn and avoid da
   assert.match(viewportSrc, /Object\.hasOwn\(errors,\s*error\.message\)/);
 
   const clientSrc = await readFile(new URL('../public/client.js', import.meta.url), 'utf8');
-  assert.match(clientSrc, /if \(startsWithPreview\(\)\) explore\(\);/);
   assert.doesNotMatch(clientSrc, /(?<!\? )errors\[error\.message\] \|\|/);
 });

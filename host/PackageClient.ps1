@@ -113,8 +113,8 @@ $files = [ordered]@{
 foreach ($name in @(
     'server.js','package.json','README.md','docs/PLAYING.md','THIRD-PARTY-NOTICES.txt','COPYING.LGPLv2.1','check.js','WebClient.ps1','ChooseGameFolder.ps1','Start Web Client.cmd',
     'Start Web Client Direct.cmd',
-    'Stop Web Client.cmd','Set Game Folder.cmd','Check Server.cmd','tools/seal-rock-trees.mjs',
-    'Install HD.cmd','Preview Offline.cmd','tools/launcher.mjs','tools/hd-library.mjs','tools/generate-native-pins.mjs',
+    'Stop Web Client.cmd','Set Game Folder.cmd','Check Server.cmd',
+    'Install HD.cmd','tools/launcher.mjs','tools/hd-library.mjs','tools/generate-native-pins.mjs',
     'tools/check-native-presentation.mjs',
     'node_modules/three/LICENSE','node_modules/three/build/three.core.js','node_modules/three/build/three.module.js'
 )) {

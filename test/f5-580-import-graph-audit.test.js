@@ -412,8 +412,7 @@ test('native/platform and native/replacement mirror pairs match byte-for-byte', 
 });
 
 test('public/viewport.js guards async placement rejections', async () => {
-  // Verify viewport.js guards per-prop placement promises and Promise.all(placements).
+  // Verify viewport.js guards per-prop placement promises.
   const vpSrc = fs.readFileSync(path.join(ROOT, 'public/viewport.js'), 'utf8');
   assert.match(vpSrc, /return item;\s*\}\)\.catch\(\(\)=>undefined\)\);/);
-  assert.match(vpSrc, /receiver\.setFloor\(map\);\s*dirty=true;\s*\}\);\s*\}\)\.catch\(\(\)=>\{\}\);/);
 });

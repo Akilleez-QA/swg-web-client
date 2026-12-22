@@ -1,6 +1,6 @@
 # `tools/*.mjs` CLI Reference
 
-Contributor-facing reference for all 27 scripts under `tools/` in `Akilleez-QA/swg-web-client`.
+Contributor-facing reference for all 26 scripts under `tools/` in `Akilleez-QA/swg-web-client`.
 Covers each script's purpose, `package.json` alias (when wired), CLI flags, exit codes, and
 read-only vs. mutation guarantee.
 
@@ -53,7 +53,6 @@ four variables into child processes they spawn.
 | `tools/native-modules-check.mjs` | `npm run native:modules` (`--strict`) | `0`, `1`, `2` | Read-only | Audit `public/native/*.mjs` against `OWN`, browser safety, imports, and graph checks. |
 | `tools/native-render-graph-summary.mjs` | `npm run native:graph` (`--check`) | `0`, `1`, `2` | Read-only | Deterministic summary and `validateGraphV4()` gate for `render-graph-v4.mjs`. |
 | `tools/native-repo-summary.mjs` | `npm run native:summary` (`--check`) | `0`, `1`, `2` | Read-only | Deterministic repository counts, doc link check, mirror parity, and `OWN` summary. |
-| `tools/seal-rock-trees.mjs` | *(none)* | `0`, `1` | Creates new receipt | Offline SHA-256 verification and `0400` receipt sealer for HD rock ORM archives. |
 | `tools/stage-release-artwork.mjs` | *(none)* | `0`, `1` | Mutating (`--app`) | Replace local artwork selection from installed HD release names. |
 
 **Alias count:** 11 of 27 scripts are wired in [package.json](../package.json). The remaining 16
@@ -309,14 +308,6 @@ oversized input. This check measures delivery only. Inspect the actual frames fo
 - **Mutation guarantee:** **Mixed.**
   - *Read-only:* `status`, `--help`, and no-arg usage.
   - *Mutating:* `starter`/`core`/`full` downloads write `.part` files, verified archives, and atomically update the settings JSON (corrupt downloads may be renamed to `.bad-<uuid>`). `--use` and `verify` only read archives and atomically rewrite the settings JSON. `detach` deletes the settings JSON only (keeps archives intact).
-
-### `tools/seal-rock-trees.mjs`
-
-- **Alias:** *(none — offline verification utility run directly with `node`)*
-- **Purpose:** Offline verification and sealing utility for the optional 10-shard HD PBR rock material archive set. Checks 4 manifest JSONs and 10 numbered `akilleez_hd_pbr_orm_01..10.tre` shards (`O_NOFOLLOW`, `lstat` inode/size/mtime/ctime stamp checks before, during, and after SHA-256 hashing) against a pinned release inventory digest, writes a brand-new private receipt JSON (`wx`, created `0600` then `chmod 0400`), and exercises `selectRockSource()` from `lib/rock-orm.js` across all 4 rock material IDs.
-- **Flags:** Positional only — `node tools/seal-rock-trees.mjs <ARCHIVE_DIRECTORY> <NEW_PRIVATE_RECEIPT>` (exactly 2 arguments required; no option flags).
-- **Exit codes:** `0` when all 10 shards, receipt creation, and 4 reader checks succeed; `1` (`process.exitCode = 1`) on wrong argument count, receipt path inside archive directory, existing receipt file, size/order/digest mismatch, concurrent input change, or reader rejection.
-- **Mutation guarantee:** **Read-only on archives; creates one new private receipt.** Never modifies archives or overwrites an existing receipt (`wx` exclusive create, separate existing parent directory required, sealed to `0400`).
 
 ---
 

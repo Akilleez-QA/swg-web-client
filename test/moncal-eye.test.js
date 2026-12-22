@@ -23,12 +23,10 @@ const read=async(key,rank,role)=>{
   assert.deepEqual([key,rank,role],['outer',4,'hdEncoded']);
   return new THREE.DataTexture(new Uint8Array(32*32*4),32,32);
 };
-const room={environment:'current',lights:[
-  {kind:'parallel',diffuse:[1,1,1],direction:[0,0,-1],specular:[.2,.3,.4]}]};
 
 test('HD eye shell preserves the iris and adds specular independently of coverage',async()=>{
-  const c=createOriginalActorLighting(THREE,true),g=mesh();
-  const m=await hdActorMaterial(THREE,c,eye(),g,read,4);
+  const g=mesh();
+  const m=await hdActorMaterial(THREE,eye(),g,read,4);
   assert(m.transparent && !m.depthWrite && m.depthTest && m.side===THREE.FrontSide);
   assert.equal(m.blending,THREE.CustomBlending);
   assert.equal(m.blendSrc,THREE.OneFactor);
@@ -36,48 +34,24 @@ test('HD eye shell preserves the iris and adds specular independently of coverag
   assert.deepEqual([...g.index.array],[0,2,1]);
   assert(m.lights && m.fog && !m.uniforms.cellEnvironment);
   assert.match(m.fragmentShader,/opacity=min\(1\.,mask\+mask\)/);
-  assert.match(m.fragmentShader,/base,transmittance\)\*opacity \+ spec\*transmittance/);
   assert.deepEqual(m.uniforms.shine.value.toArray(),[2,2,2]);
   assert.equal(m.uniforms.power.value,70);
 });
 
-test('HD shell follows only the active cell and survey environment',async()=>{
-  const c=createOriginalActorLighting(THREE,true);
-  assert(c.set(room));
-  const m=await hdActorMaterial(THREE,c,eye(),mesh(),read,4);
-  assert(!m.lights && !m.fog && m.defines.CELL_LIGHTS);
-  assert.deepEqual(m.uniforms.roomKeyShine.value.toArray(),[.2,.3,.4]);
-  const cube=new THREE.CubeTexture();cube.colorSpace=THREE.SRGBColorSpace;
-  assert(!c.setCellEnvironment(cube,'old'));
-  assert(!m.uniforms.hasEnvironment.value);
-  assert(c.setCellEnvironment(cube,'current'));
-  assert.equal(m.uniforms.cellEnvironment.value,cube);
-  c.set({...room,environment:'next'});
-  assert.equal(m.uniforms.cellEnvironment.value,null);
-  const noon={x:1,raw:.5,keyDirection:[0,0,1],fog:[.05,.05,.05]};
-  const field={sky:{planet:'rori',family:'mainswamp',phases:{noon}},
-    survey:{layers:{v:2,lights:{1:Array.from({length:7},()=>[.3,.3,.3])}}}};
-  assert(c.setExterior(field));
-  const outside=await hdActorMaterial(THREE,c,eye(),mesh(),read,4);
-  c.setEnvironment(cube,cube);
-  assert.equal(outside.uniforms.cellEnvironment.value,cube);
-  assert.equal(m.uniforms.cellEnvironment.value,null);
-});
-
 test('Historical, unknown shader, missing channels and bad normals stay unmodified',async()=>{
   assert(!monCalCornea(Buffer.from('mon_m_eyetrans'),()=>assert.fail()));
-  const c=createOriginalActorLighting(THREE,true),g=mesh();
+  const g=mesh();
   const noRead=()=>assert.fail('unexpected map request');
   assert(!await hdActorMaterial(THREE,createOriginalActorLighting(THREE),eye(),g,noRead,4));
   for(const patch of [{hd:false},{family:'unknown'},{specular:[0,0,0]},{power:0},{envmask:false}]){
     const p=eye();Object.assign(p.actor,patch);
-    assert(!await hdActorMaterial(THREE,c,p,g,noRead,4));
+    assert(!await hdActorMaterial(THREE,p,g,noRead,4));
   }
   const wrong=await read('outer',4,'hdEncoded');wrong.colorSpace=THREE.SRGBColorSpace;
   for(const map of [null,wrong,new THREE.DataTexture(new Uint8Array(16),2,2)]){
-    assert(!await hdActorMaterial(THREE,c,eye(),g,async()=>map,4));
+    assert(!await hdActorMaterial(THREE,eye(),g,async()=>map,4));
   }
-  assert(!await hdActorMaterial(THREE,c,{...eye(),basis:'AA=='},g,read,4));
+  assert(!await hdActorMaterial(THREE,{...eye(),basis:'AA=='},g,read,4));
   assert(!g.hasAttribute('normal'));
   assert.deepEqual([...g.index.array],[0,1,2]);
 });

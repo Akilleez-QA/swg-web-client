@@ -10,13 +10,9 @@ import { release } from '../lib/hd-release.js';
 import { chunks } from '../lib/iff.js';
 import { parseReleaseIndex } from '../lib/native-release-artwork.js';
 import {
-  actorBC3,
   decodeDDS,
   decodeDDSCube,
   decodeDDSMipmaps,
-  fixtureBC3,
-  foliageBC3,
-  roomBC1,
 } from '../public/dds.js';
 
 const cat = (...parts) => Buffer.concat(parts.map(p => (typeof p === 'string' ? Buffer.from(p) : p)));
@@ -152,10 +148,6 @@ test('W10 public/dds.js: throws clean Invalid DDS on detached ArrayBuffer and vi
     assert.throws(() => decodeDDS(input), { name: 'Error', message: 'Invalid DDS' });
     assert.throws(() => decodeDDSMipmaps(input), { name: 'Error', message: 'Invalid DDS' });
     assert.throws(() => decodeDDSCube(input), { name: 'Error', message: 'Invalid DDS' });
-    assert.throws(() => foliageBC3(input, 1024), { name: 'Error', message: 'Invalid DDS' });
-    assert.throws(() => actorBC3(input, 512), { name: 'Error', message: 'Invalid DDS' });
-    assert.throws(() => fixtureBC3(input, 512), { name: 'Error', message: 'Invalid DDS' });
-    assert.throws(() => roomBC1(input, 512), { name: 'Error', message: 'Invalid DDS' });
   }
 });
 

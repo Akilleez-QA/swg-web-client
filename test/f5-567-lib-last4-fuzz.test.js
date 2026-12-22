@@ -4,8 +4,6 @@ import vm from 'node:vm';
 
 import { decodeCellLights } from '../lib/cell-lights.js';
 import { readInteriorFog } from '../lib/interior-fog.js';
-import { recoverFrame } from '../lib/recover-frame.js';
-import { nativeRecord } from '../lib/rori-records.js';
 
 function makeRng(seed) {
   let s = seed >>> 0;
@@ -135,18 +133,6 @@ function fogTable(rows, { names = shippedCols, colsTrail = '\0', typeStr = valid
   const count = Buffer.alloc(4);
   count.writeUInt32LE(rows.length, 0);
   return form('DTII', form('0001', cols, type, chunk('ROWS', count, ...rows)));
-}
-
-function frameFixture(given = [1, 0, 0]) {
-  const vertices = Buffer.alloc(4 * 48);
-  const indices = Buffer.from([0, 0, 1, 0, 2, 0, 2, 0, 1, 0, 3, 0]);
-  for (let i = 0; i < 4; i++) {
-    const x = i % 2;
-    const y = i >> 1;
-    [x, y, 0, given[0], given[1], given[2], x, y, 0, 1, 0, 1]
-      .forEach((n, j) => vertices.writeFloatLE(n, i * 48 + j * 4));
-  }
-  return { vertices, indices };
 }
 
 test('cell-lights: intrinsic-slot acceptance, rejection, bounds, floats & proto safety', () => {
@@ -318,101 +304,5 @@ test('interior-fog: intrinsic-slot, bounds, header, key-isolation, proto & looku
     for (let j = 0; j < flips; j++) mut[Math.floor(rng() * mut.length)] = Math.floor(rng() * 256);
     const out = readInteriorFog(mut);
     assert.ok(out === undefined || typeof out === 'function');
-  }
-});
-
-test('recover-frame: intrinsic-slot, -Infinity bypass fix, triangle bound & fuzz', () => {
-  const { vertices, indices } = frameFixture();
-  const expected = recoverFrame(vertices, 4, indices);
-  assert.equal(typeof expected, 'string');
-
-  const vPlain = new Uint8Array(vertices.length + 13).subarray(5, 5 + vertices.length);
-  vPlain.set(vertices);
-  const iPlain = new Uint8Array(indices.length + 11).subarray(3, 3 + indices.length);
-  iPlain.set(indices);
-  for (const [v, idx] of [
-    [vPlain, iPlain],
-    [crossRealmSlice(vertices), crossRealmSlice(indices)],
-    [sharedSlice(vertices), sharedSlice(indices)],
-    [spoofedGetters(vertices), spoofedGetters(indices)],
-  ]) {
-    assert.equal(recoverFrame(v, 4, idx), expected);
-  }
-
-  for (const bad of badBinaryInputs(vertices)) {
-    assert.equal(recoverFrame(bad, 4, indices), undefined);
-  }
-  for (const bad of badBinaryInputs(indices)) {
-    assert.equal(recoverFrame(vertices, 4, bad), undefined);
-  }
-
-  for (const badCount of [-1, 0, 2, 3.5, 65536, NaN, Infinity, -Infinity, '4', Symbol('c'), null]) {
-    assert.equal(recoverFrame(vertices, badCount, indices), undefined);
-  }
-
-  // Bounded index buffer cap (131072 triangles max)
-  const overIndices = Buffer.alloc(131073 * 6);
-  assert.equal(recoverFrame(vertices, 4, overIndices), undefined);
-  assert.equal(recoverFrame(vertices, 4, indices.subarray(0, 5)), undefined);
-  assert.equal(recoverFrame(vertices, 4, Buffer.alloc(0)), undefined);
-
-  // Every float slot 0..7 rejects NaN / +Inf / -Inf (explicitly including given = [0, 0, -Infinity])
-  for (const f of [NaN, Infinity, -Infinity]) {
-    for (let slot = 0; slot < 8; slot++) {
-      const bad = Buffer.from(vertices);
-      bad.writeFloatLE(f, 0 * 48 + slot * 4);
-      assert.equal(recoverFrame(bad, 4, indices), undefined, `slot ${slot} with ${f}`);
-    }
-  }
-  const negInfGiven = frameFixture([0, 0, -Infinity]);
-  assert.equal(recoverFrame(negInfGiven.vertices, 4, negInfGiven.indices), undefined);
-
-  // Deterministic PRNG fuzz never throws
-  const rng = makeRng(0x56703);
-  for (let i = 0; i < 1500; i++) {
-    const mv = Buffer.from(vertices);
-    const mi = Buffer.from(indices);
-    const flips = 1 + Math.floor(rng() * 6);
-    for (let j = 0; j < flips; j++) {
-      if (rng() < 0.7) mv[Math.floor(rng() * mv.length)] = Math.floor(rng() * 256);
-      else mi[Math.floor(rng() * mi.length)] = Math.floor(rng() * 256);
-    }
-    const out = recoverFrame(mv, 4, mi);
-    assert.ok(out === undefined || typeof out === 'string');
-  }
-});
-
-test('rori-records: strict lookup, env gate, deep freeze & proto/symbol safety', () => {
-  const prev = process.env.SWG_RORI_MARSH;
-  try {
-    delete process.env.SWG_RORI_MARSH;
-    const hist = nativeRecord('historical', 'f3ac3162ead046a159dffd092ea25e85f03bb516a0cb4850bce83257bfd3d066');
-    assert.equal(hist.frame, 4699);
-    assert.ok(Object.isFrozen(hist));
-    assert.ok(Object.isFrozen(hist.hashes));
-    assert.ok(Object.isFrozen(hist.receipts));
-    assert.throws(() => { hist.frame = 0; }, TypeError);
-    assert.throws(() => { hist.hashes.push('x'); }, TypeError);
-    assert.throws(() => { hist.receipts.canopy = 'x'; }, TypeError);
-
-    const hd = nativeRecord('hd', '772b63f77c15ef1bda6b14c53368cf90024499db741da830588e75bb60540378');
-    assert.equal(hd.frame, 1592);
-    assert.equal(nativeRecord('hd', '865a686e93db00aa1e3931f2269f4e8a89af25aad9256bd9df542afaad4400d1').frame, 2841);
-
-    const marshDigest = '6843c70c45242f19e30c43a67f7f8ef95640e313cc011864b1956113de062b3e';
-    assert.equal(nativeRecord('hd', marshDigest), undefined);
-    process.env.SWG_RORI_MARSH = '1';
-    assert.equal(nativeRecord('hd', marshDigest).marshRoots, 160);
-    assert.equal(nativeRecord('historical', marshDigest), undefined);
-
-    for (const e of [null, undefined, '', 'HD', 'hd ', 'historical ', Symbol('e'), { toString() { return 'hd'; } }, '__proto__', 'constructor', 'prototype']) {
-      assert.equal(nativeRecord(e, '772b63f77c15ef1bda6b14c53368cf90024499db741da830588e75bb60540378'), undefined);
-    }
-    for (const d of [null, undefined, '', '772B63F77C15EF1BDA6B14C53368CF90024499DB741DA830588E75BB60540378', ' 772b63f77c15ef1bda6b14c53368cf90024499db741da830588e75bb60540378', Symbol('d'), { toString() { return marshDigest; } }, '__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
-      assert.equal(nativeRecord('hd', d), undefined);
-    }
-  } finally {
-    if (prev === undefined) delete process.env.SWG_RORI_MARSH;
-    else process.env.SWG_RORI_MARSH = prev;
   }
 });

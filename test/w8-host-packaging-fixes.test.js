@@ -124,7 +124,7 @@ test('W8: Windows .cmd wrappers avoid bare powershell.exe, avoid CWD node.exe hi
     assert.match(src, /exit\s+\/b\s+%RESULT%/i, `${rel} missing RESULT exit`);
   }
 
-  for (const rel of ['Check Server.cmd', 'Install HD.cmd', 'Preview Offline.cmd', 'Start Web Client Direct.cmd']) {
+  for (const rel of ['Check Server.cmd', 'Install HD.cmd',  'Start Web Client Direct.cmd']) {
     const src = readUtf8(rel);
     assert.match(src, /setlocal\s+DisableDelayedExpansion/i, `${rel} missing DisableDelayedExpansion`);
     assert.match(src, /set\s+"NoDefaultCurrentDirectoryInExePath=1"/i, `${rel} missing NoDefaultCurrentDirectoryInExePath=1`);

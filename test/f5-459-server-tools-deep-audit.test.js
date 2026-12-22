@@ -23,7 +23,6 @@ import { coverageCLI } from '../lib/native-coverage.js';
 import { controller } from '../tools/native-browser.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
-const SEAL_TOOL = join(REPO_ROOT, 'tools/seal-rock-trees.mjs');
 const PINS_TOOL = join(REPO_ROOT, 'tools/generate-native-pins.mjs');
 
 function makeTempDir(t, prefix = 'f5-459-') {
@@ -112,7 +111,7 @@ test('server.js rejects invalid UTF-8 JSON bodies and uses byteLength for /api/v
         key === 'view' ? { type: 'application/octet-stream', bytes: view } : null,
     },
   };
-  const server = gateway({ host: '', port: '' }, game, { previewOnly: true });
+  const server = gateway({ host: '', port: '' }, game);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -295,36 +294,6 @@ test('tools/native-browser.mjs controller handles malformed JSON, null/array fra
     outPipe.write(JSON.stringify({ id: req.id, result: { product: 'Headless' } }) + '\0');
     assert.deepEqual(await p, { product: 'Headless' });
   }
-});
-
-test('tools/seal-rock-trees.mjs rejects malformed shard entries and invalid UTF-8 cleanly', t => {
-  const root = makeTempDir(t, 'f5-459-seal-');
-  const input = join(root, 'archives');
-  mkdirSync(input);
-  const seal = join(root, 'receipt.json');
-
-  for (const name of [
-    'pbr_orm_sidecar_manifest.json',
-    'pbr_orm_manifest.json',
-    'pbr_eye_manifest.json',
-    'pbr_materials_measured_w11.json',
-  ]) {
-    writeFileSync(join(input, name), JSON.stringify({ shards: Array(10).fill(null) }));
-  }
-  const r1 = spawnSync(process.execPath, [SEAL_TOOL, input, seal], {
-    encoding: 'utf8',
-    timeout: 10000,
-  });
-  assert.equal(r1.status, 1);
-  assert.match(r1.stderr, /Invalid shard entry/);
-
-  writeFileSync(join(input, 'pbr_orm_sidecar_manifest.json'), Buffer.from([0x7b, 0xff, 0x7d]));
-  const r2 = spawnSync(process.execPath, [SEAL_TOOL, input, seal], {
-    encoding: 'utf8',
-    timeout: 10000,
-  });
-  assert.equal(r2.status, 1);
-  assert.doesNotMatch(r2.stderr, /TypeError:/);
 });
 
 test('tools/generate-native-pins.mjs rejects non-regular FIFO inputs cleanly', t => {

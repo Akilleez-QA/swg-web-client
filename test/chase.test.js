@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readChase,chaseData } from '../lib/chase.js';
-import { chasePoint,chaseZoom,nextChase } from '../public/visual-profile.js';
+import { chaseZoom,nextChase } from '../public/visual-profile.js';
 
 function part(name,data){
   const header=Buffer.alloc(8);
@@ -32,9 +32,6 @@ test('incomplete, non-increasing, corrupt or ambiguous lens files use fallback',
 });
 test('chase camera backs along the pitched axis and keeps the shoulder in local space',()=>{
   const pivot=[.4,1.7,0];
-  assert.deepEqual(chasePoint(0,0,1.25,pivot),[.4,1.7,1.25]);
-  const [x,y,z]=chasePoint(Math.PI/2,-Math.PI/6,2,pivot);
-  assert(Math.abs(x+Math.sqrt(3))<1e-8 && Math.abs(y-2.7)<1e-8 && Math.abs(z-.4)<1e-8);
   assert.equal(chaseZoom(0,2),.4);
   let d=0;
   for(let i=0;i<60;i++)d=chaseZoom(d,.5);

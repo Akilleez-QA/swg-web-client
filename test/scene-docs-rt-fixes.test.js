@@ -5,7 +5,6 @@ import { gzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { decodeDDS } from '../public/dds.js';
 import { textureCache } from '../public/materials.js';
-import { roriSkyProfile } from '../public/rori-sky.js';
 import { VisualAssets } from '../lib/visual-assets.js';
 import { Terrain } from '../lib/terrain/index.js';
 import { lodConfig, selectChunks, chunkMesh } from '../lib/terrain/lod.js';
@@ -89,53 +88,16 @@ test('RT-14-13: textureCache does not permanently cache transient load rejection
   assert.equal(await cubeCache.environment('retry-cube', 1), null);
   assert.equal(cubeCalls, 2);
 
-  // propTexture retries after transient failure
-  let propCalls = 0;
-  const owner = {};
-  const propCache = textureCache(
-    THREE,
-    async () => {
-      propCalls += 1;
-      if (propCalls === 1) throw Error('prop transient failure');
-      return valid;
-    },
-    true,
-    4,
-  );
-  assert.equal(await propCache.propTexture('retry-prop', 1, owner), null);
-  const propOk = await propCache.propTexture('retry-prop', 1, owner);
-  assert.ok(propOk?.isDataTexture);
-  assert.equal(propCalls, 2);
-
   cache.dispose();
   cubeCache.dispose();
-  propCache.dispose();
 });
 
-test('RT-25-13: rori-sky.js clamps color-ramp column index when raw === 1', () => {
-  const src = readFileSync(new URL('../public/rori-sky.js', import.meta.url), 'utf8');
-  assert.match(src, /const x\s*=\s*Math\.min\(\s*255\s*,\s*Math\.floor\(\s*n\s*\*\s*256\s*\)\s*\)/);
-  // Smoke-check roriSkyProfile still returns valid column indices <= 255
-  const ramp = Buffer.alloc(18 + 256 * 10 * 4);
-  ramp.set([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 10, 0, 32, 8]);
-  const prof = roriSkyProfile({
-    file(name) {
-      if (name === 'terrain/colorramp/rori_global0.tga') return ramp;
-      return null;
-    },
-  });
-  assert.ok(prof);
-  for (const p of Object.values(prof.phases)) {
-    assert.ok(p.x >= 0 && p.x <= 255);
-  }
-});
-
-test('RT-25-08: viewport.js attaches catch handlers to evicted and aborted model promises', () => {
+test('RT-25-08: viewport.js attaches catch handlers to aborted model promises', () => {
   const src = readFileSync(new URL('../public/viewport.js', import.meta.url), 'utf8');
   const bareThens = src.match(/value\.then\(source=>dispose\(source\?\.group\)\)(?!\.catch)/g) ?? [];
   assert.equal(bareThens.length, 0);
   const caughtThens = src.match(/value\.then\(source=>dispose\(source\?\.group\)\)\.catch\(\(\)=>\{\}\)/g) ?? [];
-  assert.equal(caughtThens.length, 2);
+  assert.equal(caughtThens.length, 1);
 });
 
 test('RT-25-09: VisualAssets.prepare() closes worker and returns reader issue on timeout', async (t) => {
@@ -205,5 +167,4 @@ test('RT-30-04: SECURITY-ISOLATION.md documents GET/POST /api/parity controls', 
   assert.match(sec, /X-World-Session/);
   assert.match(sec, /429 \{ error: 'busy' \}/);
   assert.match(sec, /hasForbiddenParityKey/);
-  assert.match(sec, /previewOnly/);
 });

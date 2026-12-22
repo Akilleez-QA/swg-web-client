@@ -218,9 +218,9 @@ function makeFixture(t, { withIndices = true, tag = 'fx' } = {}) {
   };
 }
 
-async function startGateway(t, { game, native, previewOnly = false, defaults } = {}) {
-  const target = defaults ?? (previewOnly ? { host: '', port: '' } : { host: '127.0.0.1', port: 41002 });
-  const server = gateway(target, game, { previewOnly, native });
+async function startGateway(t, { game, native, defaults } = {}) {
+  const target = defaults ?? { host: '127.0.0.1', port: 41002 };
+  const server = gateway(target, game, { native });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
@@ -477,13 +477,13 @@ test('HTTP 403 error responses sanitize origin/host/session/archive failures wit
     extraSecrets: f.secrets,
   });
 
-  // previewOnly disables nativeRoute, so bad Host on /native/ falls back to gateway baseline headers.
-  const preview = await startGateway(t, { game, previewOnly: true });
+  // Without a native client a bad Host on /native/ falls back to gateway baseline headers.
+  const preview = await startGateway(t, { game });
   const prev403 = await rawHttp(preview.port, '/native/', {
     headers: { Host: `${CANARY}.evil:${preview.port}` },
     setDefaultHost: false,
   });
-  assertJsonError(prev403, 403, 'origin', 'previewOnly 403 bad Host /native/', { extraSecrets: f.secrets });
+  assertJsonError(prev403, 403, 'origin', 'no native client 403 bad Host /native/', { extraSecrets: f.secrets });
 });
 
 test('HTTP 404 error responses sanitize missing/traversal/deleted paths with full nativeHeaders on /native/*', async t => {
@@ -512,13 +512,6 @@ test('HTTP 404 error responses sanitize missing/traversal/deleted paths with ful
       ? await apiPost(port, path, body)
       : await rawHttp(port, path, { method });
     assertJsonError(res, 404, 'missing', `gateway 404 ${label}`, { extraSecrets: f.secrets });
-  }
-
-  // Preview-only blocked endpoints return sanitized 404.
-  const preview = await startGateway(t, { game, previewOnly: true });
-  for (const blocked of ['/api/login', '/api/check', '/api/enter', '/api/action']) {
-    const res = await apiPost(preview.port, blocked, { leak: CANARY });
-    assertJsonError(res, 404, 'missing', `previewOnly 404 ${blocked}`, { extraSecrets: f.secrets });
   }
 
   // /native/* 404s via gateway() -> FULL nativeHeaders(port).

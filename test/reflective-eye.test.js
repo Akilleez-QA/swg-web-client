@@ -22,35 +22,9 @@ const texture=async(key,rank,role)=>{
   assert.deepEqual([key,rank,role],['iris',1,'hdEncoded']);
   return new THREE.DataTexture(new Uint8Array(4096),32,32);
 };
-const room={environment:'hall',lights:[
-  {kind:'parallel',diffuse:[1,1,1],direction:[0,0,-1],specular:[.25,.2,.1]}]};
-
-test('a black opaque eye retains its authored tint and independent reflected and specular terms',async()=>{
-  const c=createOriginalActorLighting(THREE,true);
-  assert(c.set(room));
-  const m=await hdActorMaterial(THREE,c,iris(),face(),texture,1);
-  assert(!m.transparent && m.depthWrite && m.depthTest && m.defines.AK_ENV_MASK);
-  assert.equal(m.defines.AK_SPEC,1);
-  assert.equal(m.uniforms.actorPower.value,100);
-  assert.deepEqual(m.uniforms.actorHue.value.toArray(),[0,0,0]);
-  assert.deepEqual(m.uniforms.actorShine.value.toArray(),[2,2,2]);
-  assert.deepEqual(m.uniforms.roomKeyShine.value.toArray(),[.25,.2,.1]);
-  assert(!m.uniforms.hasEnvironment.value);
-  const cube=new THREE.CubeTexture();cube.colorSpace=THREE.SRGBColorSpace;
-  assert(c.setCellEnvironment(cube,'hall'));
-  assert.equal(m.uniforms.cellEnvironment.value,cube);
-  c.set({...room,environment:'east'});
-  assert(!m.uniforms.hasEnvironment.value);
-  assert(!c.setCellEnvironment(cube,'hall'));
-  const p=iris();p.color=0x703142;p.actor.power=30;
-  const r=await hdActorMaterial(THREE,c,p,face(),texture,1);
-  assert.deepEqual(r.uniforms.actorHue.value.toArray(),[112/255,49/255,66/255]);
-  assert.equal(r.uniforms.actorPower.value,30);
-});
 
 test('ordinary HD uses actual scene lights and no placeholder cube or alpha clipping',async()=>{
-  const c=createOriginalActorLighting(THREE,true);
-  const m=await hdActorMaterial(THREE,c,iris(),face(),texture,1);
+  const m=await hdActorMaterial(THREE,iris(),face(),texture,1);
   assert(m.defines.LIT_IRIS && m.lights && m.fog);
   assert(m.depthWrite && m.depthTest && !m.transparent && m.alphaTest===0);
   assert.equal(m.uniforms.pigment.value.getHex(),0);
@@ -62,13 +36,11 @@ test('no implicit historical, other family, missing data or shell crossover',asy
   const fail=()=>assert.fail('unqualified texture read');
   assert(!opaqueEye('shader/sul_eye.sht',Buffer.from('untrusted'),fail));
   assert(!opaqueEye('shader/other.sht',Buffer.alloc(0),fail));
-  assert(!await hdActorMaterial(THREE,createOriginalActorLighting(THREE),iris(),face(),fail,1));
-  const c=createOriginalActorLighting(THREE,true);
   for(const wrong of [{mask:'normal'},{family:'h_envmask'},{shell:true},{specular:[]},{power:NaN}]){
     const p=iris();Object.assign(p.actor,wrong);
-    assert(!await hdActorMaterial(THREE,c,p,face(),fail,1));
+    assert(!await hdActorMaterial(THREE,p,face(),fail,1));
   }
   for(const wrong of [{color:undefined},{secondary:0},{normal:'n'},{blend:true},{cutout:true}]){
-    assert(!await hdActorMaterial(THREE,c,{...iris(),...wrong},face(),fail,1));
+    assert(!await hdActorMaterial(THREE,{...iris(),...wrong},face(),fail,1));
   }
 });

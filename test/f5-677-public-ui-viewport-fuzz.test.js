@@ -572,10 +572,9 @@ test('packing.js, inventory.js, controls.js, and preview-dialogues.js reject nul
   assert.throws(() => act(null), /invalidResponse/);
 });
 
-test('visual-profile.js, world-sky.js, and original-actor.js guard NaN/Infinity and null inputs', async () => {
-  const { projectView, applyBankView } = await import('../public/visual-profile.js');
+test('visual-profile.js and world-sky.js guard NaN/Infinity and null inputs', async () => {
+  const { projectView } = await import('../public/visual-profile.js');
   const { environmentFrame } = await import('../public/world-sky.js');
-  const { exteriorActorData } = await import('../public/original-actor.js');
 
   const cam = {
     fov: 71,
@@ -584,29 +583,15 @@ test('visual-profile.js, world-sky.js, and original-actor.js guard NaN/Infinity 
     rotation: { set(x, y) { this.x = x; this.y = y; } },
     updateProjectionMatrix() {},
   };
-  projectView(cam, 1.5, null, { horizontal: NaN });
+  projectView(cam, 1.5, null);
   assert.equal(cam.fov, 71);
-  applyBankView(cam, { position: [NaN, 0, 0], forward: [1, 0, 0] });
-  assert.deepEqual([cam.position.x, cam.position.y, cam.position.z], [1, 2, 3]);
+  projectView(cam, NaN, null);
+  assert.equal(cam.aspect, 1);
 
   // Huge elapsed time must not yield NaN via Infinity % cycle.
   const env = { cycle: 100, seconds: 1e308, locked: false };
   const rgba = new Uint8Array(10240);
   assert.equal(environmentFrame(env, rgba, 1e308), undefined);
-
-  // Negative finite fog components must not produce NaN via negative ** (1/2.4).
-  const field = {
-    sky: {
-      planet: 'rori',
-      family: 'mainswamp',
-      phases: { noon: { x: 0, raw: 0.5, keyDirection: [0, 1, 0], fog: [-0.2, 0.5, 1] } },
-    },
-    survey: { layers: { v: 1, lights: { 0: Array.from({ length: 7 }, () => [0, 0, 0]) } } },
-  };
-  const ext = exteriorActorData(field);
-  assert.ok(ext);
-  assert.ok(ext.fog.every(Number.isFinite));
-  assert.equal(ext.fog[0], 0);
 });
 
 test('world.js openLetter stale rejection does not clear a newer letter timeout, and client.js guards malformed roster', async () => {

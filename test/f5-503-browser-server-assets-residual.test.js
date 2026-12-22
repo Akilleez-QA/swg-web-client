@@ -169,7 +169,7 @@ test('server.js closes connection on oversized Content-Length/chunked body and r
       },
     },
   };
-  const server = gateway({ host: '', port: '' }, game, { previewOnly: true });
+  const server = gateway({ host: '', port: '' }, game);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {

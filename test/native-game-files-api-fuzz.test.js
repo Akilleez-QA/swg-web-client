@@ -609,10 +609,10 @@ function buildAdversarialPayloads(rng) {
   return cases;
 }
 
-test('GET and non-POST methods on /api/game-files return 404 in normal and previewOnly modes', async t => {
+test('GET and non-POST methods on /api/game-files return 404', async t => {
   const baseline = snapshotObjectPrototype();
-  for (const previewOnly of [false, true]) {
-    const { port, host, origin } = await startServer(t, {}, { previewOnly });
+  {
+    const { port, host, origin } = await startServer(t);
     const methods = ['GET', 'HEAD', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'TRACE'];
     const paths = [
       '/api/game-files',
@@ -634,7 +634,7 @@ test('GET and non-POST methods on /api/game-files return 404 in normal and previ
           },
           body: method === 'GET' || method === 'HEAD' ? undefined : '{"action":"status"}',
         });
-        const label = `preview=${previewOnly} ${method} ${path}`;
+        const label = `${method} ${path}`;
         assert.equal(res.status, 404, `${label}: status`);
         assertSecurityHeaders(res.headers, label);
         if (method !== 'HEAD') {
@@ -652,7 +652,7 @@ test('GET and non-POST methods on /api/game-files return 404 in normal and previ
         headers: { host, origin, 'content-type': 'application/json' },
         body: '{"action":"status"}',
       });
-      assert.equal(res.status, 404, `preview=${previewOnly} POST ${path}`);
+      assert.equal(res.status, 404, `POST ${path}`);
       assert.deepEqual(JSON.parse(res.text), { error: 'missing' });
     }
   }
@@ -732,26 +732,16 @@ test('260+ deterministic Mulberry32 adversarial JSON payloads fail safely withou
   const cases = buildAdversarialPayloads(rng);
   assert.ok(cases.length >= 260, `expected >= 260 fuzz cases, got ${cases.length}`);
 
-  for (const previewOnly of [false, true]) {
-    const { port, host, origin } = await startServer(t, {}, { previewOnly });
+  {
+    const { port, host, origin } = await startServer(t);
     const headers = { host, origin, 'content-type': 'application/json' };
-    // Run full corpus in normal mode and a representative slice + full proto/utf8 in previewOnly mode.
-    const subset = previewOnly
-      ? cases.filter(
-          (c, idx) =>
-            idx % 3 === 0 ||
-            c.label.startsWith('proto-') ||
-            c.label.startsWith('invalid-utf8-') ||
-            c.label.startsWith('dup-'),
-        )
-      : cases;
-    for (const c of subset) {
+    for (const c of cases) {
       const res = await sendHttp({
         port,
         headers: { ...headers, 'content-length': String(c.buf.length) },
         body: c.buf,
       });
-      const label = `preview=${previewOnly} case=${c.label}`;
+      const label = `case=${c.label}`;
       assert.ok(
         c.allowedStatuses.includes(res.status),
         `${label}: got status ${res.status}, allowed ${JSON.stringify(c.allowedStatuses)}, body=${res.text}`,
@@ -765,7 +755,7 @@ test('260+ deterministic Mulberry32 adversarial JSON payloads fail safely withou
         assert.equal(typeof parsed, 'object', `${label}: expected JSON object`);
       }
     }
-    assertPrototypeClean(baseline, `fuzz corpus preview=${previewOnly}`);
+    assertPrototypeClean(baseline, 'fuzz corpus');
   }
 });
 

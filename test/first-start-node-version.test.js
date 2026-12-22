@@ -9,7 +9,7 @@ test('an older Node.js stops the start and names both versions', () => {
   const old = needed - 1 + '.9.1';
   const hook = 'data:text/javascript,' + encodeURIComponent(
     `Object.defineProperty(process, 'versions', { value: { ...process.versions, node: '${old}' } })`);
-  const run = spawnSync(process.execPath, ['--import', hook, 'server.js', '--preview-only'],
+  const run = spawnSync(process.execPath, ['--import', hook, 'server.js'],
     { encoding: 'utf8', timeout: 10000, env: { ...process.env, SWG_WEB_PORT: '18931' } });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.ok(run.stderr.includes(`needs Node.js ${needed} or newer. This is Node.js ${old}.`), run.stderr);

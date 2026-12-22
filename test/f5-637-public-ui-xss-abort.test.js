@@ -495,7 +495,7 @@ test('client.js aborts in-flight login on reset and prevents stale finally from 
   await withFakeDom(async ({ doc }) => {
     globalThis.fetch = async (url, init) => {
       if (url === '/api/target') {
-        return new Response(JSON.stringify({ host: '', port: '', previewOnly: false }), {
+        return new Response(JSON.stringify({ host: '', port: '' }), {
           status: 200, headers: { 'Content-Type': 'application/json' },
         });
       }

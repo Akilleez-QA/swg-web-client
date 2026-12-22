@@ -4,35 +4,8 @@ import * as THREE from 'three';
 import {gunzipSync} from 'node:zlib';
 import {Assets} from '../lib/assets.js';
 import {previewScene} from '../lib/scene.js';
-import {originalLayout,originalPropPath,originalSubsets} from '../lib/original-props.js';
 import {createOriginalActorLighting} from '../public/original-actor.js';
 import {textureCache,applyBasis} from '../public/materials.js';
-
-test('original-only props require authenticated inputs and a local light set',()=>{
-  const bad=()=>{throw Error('unexpected read');};
-  for(const path of [null,'sku-static:appearance/unverified.apt','sku-static:appearance/../con_gen_energy_liquid.apt','portable:appearance/con_gen_energy_liquid.apt'])
-    assert(!originalPropPath(path));
-  assert(!originalLayout(Buffer.alloc(4),Buffer.alloc(0)));
-  assert(!originalSubsets('appearance/con_gen_energy_liquid.apt',Buffer.alloc(0),bad,bad));
-  const room=createOriginalActorLighting(THREE),hd=createOriginalActorLighting(THREE,true);
-  const map=new THREE.Texture(),detail=new THREE.Texture(),geo=new THREE.BufferGeometry();
-  geo.setAttribute('normal',new THREE.Float32BufferAttribute([0,0,1],3));
-  const plain={family:'a_spec',power:20,specular:[.5,.5,.5]};
-  assert.equal(hd.originalProp,undefined);
-  assert(!room.originalProp(plain,map,null,geo));
-  assert(room.set({lights:[{kind:'ambient',diffuse:[.2,.2,.2],specular:[0,0,0]}]}));
-  const mat=room.originalProp(plain,map,null,geo);
-  assert(mat.defines.AK_SKU_PROP && mat.defines.AK_UNMASKED_SHINE);
-  assert(!mat.defines.AK_CELL_LINEAR && !mat.defines.AK_PORTABLE);
-  assert(!room.originalProp({...plain,family:'a_alpha'},map,null,geo));
-  assert(!room.originalProp({...plain,family:'a_detail_specmap'},map,detail,geo));
-  map.colorSpace=THREE.SRGBColorSpace;
-  assert(!room.originalProp(plain,map,null,geo));
-  map.dispose();geo.dispose();mat.dispose();detail.dispose();
-  const managed=textureCache(THREE,bad,true,1);
-  assert.equal(managed.originalTexture('key',1,{}),null);
-  managed.dispose();
-});
 
 const game=process.env.RIVERBANK_TEST_GAME;
 test('previews bind the original material, room and UV. Other modes keep their own keys',

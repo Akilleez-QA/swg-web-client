@@ -11,11 +11,8 @@ import { validHost, validPort } from '../public/endpoint.js';
 import { MotionTrack } from '../public/motion.js';
 import { cellUniformData } from '../public/cell-lights.js';
 import { floorAt, walk } from '../public/navigation.js';
-import { socketMounts, addSockets } from '../public/console-sockets.js';
 import { prepareRig } from '../public/rig.js';
-import { roriHDFog, roriHDLights, surveyAir } from '../public/rori-sky.js';
-import { createStarField, starVertices } from '../public/star-field.js';
-import { nextChase, projectView, sceneContext } from '../public/visual-profile.js';
+import { nextChase, projectView } from '../public/visual-profile.js';
 import { landscapeGrid } from '../public/world-landscape.js';
 import { environmentFrame } from '../public/world-sky.js';
 
@@ -392,8 +389,6 @@ test('F5-554: motion, navigation, rig, world-sky, star-field, visual-profile, wo
   // world-sky.js
   assert.equal(environmentFrame({ cycle: 100, seconds: -5 }, new Uint8Array(10240), 0), undefined);
 
-  // visual-profile.js
-  assert.deepEqual(sceneContext(null, true), { antialias: false, alpha: false });
   const cam = { aspect: 1, fov: 60, updateProjectionMatrix() {} };
   projectView(cam, Infinity, { horizontalFov: 0 });
   assert.equal(cam.aspect, 1);
@@ -405,10 +400,6 @@ test('F5-554: motion, navigation, rig, world-sky, star-field, visual-profile, wo
   assert.throws(() => landscapeGrid(null), /Incomplete terrain data/);
   assert.throws(() => landscapeGrid({ chunkWidth: 8, tilesPerChunk: 2, size: 5, chunks: [null] }), /Incomplete terrain data/);
 
-  // console-sockets.js
-  assert.deepEqual(socketMounts({}, null, 1), []);
-  assert.equal(addSockets({}, null, 1), undefined);
-
   // star-field.js (stubbed THREE)
   const stubTHREE = {
     BufferGeometry: class { setAttribute() {} dispose() {} },
@@ -416,19 +407,10 @@ test('F5-554: motion, navigation, rig, world-sky, star-field, visual-profile, wo
     ShaderMaterial: class { dispose() {} },
     Points: class { constructor() { this.rotation = { z: 0 }; this.visible = false; } },
   };
-  const stars = createStarField(stubTHREE, { count: 4, palette: [[255, 255, 255, 255]] });
-  assert.doesNotThrow(() => stars.set(null));
-  stars.set({ stars: 255, raw: NaN });
-  assert.equal(stars.points.rotation.z, 0);
-  stars.dispose();
 
   // Pure helper sanity sweeps across remaining public/*.js files
   assert.equal(validHost('127.0.0.1'), true);
   assert.equal(validPort(44453), true);
   assert.equal(cellUniformData(null), undefined);
-  assert.equal(roriHDFog(NaN), undefined);
-  assert.equal(roriHDLights(null, 0.5), undefined);
-  assert.equal(surveyAir(null, null, null), 0);
-  assert.equal(starVertices(null), undefined);
   assert.equal(typeof portrait, 'function');
 });

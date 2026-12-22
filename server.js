@@ -28,7 +28,6 @@ const ROOT_NOTICES = new Map([
   ['/THIRD-PARTY-NOTICES.txt', 'THIRD-PARTY-NOTICES.txt'],
   ['/COPYING.LGPLv2.1', 'COPYING.LGPLv2.1'],
 ]);
-const PREVIEW_ROUTES = new Set(['/api/game-files', '/api/preview', '/api/visual']);
 const POST_ROUTES = new Set([
   '/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action',
   '/api/visual', '/api/preview', '/api/select-server', '/api/allow-server', '/api/native-sign-in',
@@ -58,23 +57,14 @@ const files = new Map([
   ['/radial.js', ['radial.js', 'text/javascript']],
   ['/placement.js', ['placement.js', 'text/javascript']],
   ['/interactions.css', ['interactions.css', 'text/css']],
-  ['/star-field.js', ['star-field.js', 'text/javascript']],
   ['/visual-profile.js', ['visual-profile.js', 'text/javascript']],
   ['/terrain-blend.js', ['terrain-blend.js', 'text/javascript']],
   ['/world-sky.js', ['world-sky.js', 'text/javascript']],
   ['/world-landscape.js', ['world-landscape.js', 'text/javascript']],
   ['/original-wall.js', ['original-wall.js', 'text/javascript']],
   ['/hd-actor.js', ['hd-actor.js','text/javascript']],
-  ['/hd-shadow.js', ['hd-shadow.js','text/javascript']],
-  ['/original-fixture.js', ['original-fixture.js','text/javascript']],
-  ['/original-field.js', ['original-field.js', 'text/javascript']],
-  ['/interior-floor-worker.js', ['interior-floor-worker.js','text/javascript']],
-  ['/interior-floor.js', ['interior-floor.js','text/javascript']],
-  ['/interior-occlusion.js', ['interior-occlusion.js','text/javascript']],
-  ['/console-sockets.js', ['console-sockets.js','text/javascript']],
   ['/original-actor.js', ['original-actor.js', 'text/javascript']],
   ['/cell-lights.js', ['cell-lights.js', 'text/javascript']],
-  ['/rori-sky.js', ['rori-sky.js', 'text/javascript']],
   ['/viewport.js', ['viewport.js', 'text/javascript']],
   ['/rig.js', ['rig.js', 'text/javascript']],
   ['/motion.js', ['motion.js', 'text/javascript']],
@@ -444,7 +434,7 @@ const ERROR_STATUS = new Map([
   ['offline', 504], ['incomplete', 504], ['internal', 500],
 ]);
 
-export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, native, udpAllow, relayLog, resolveHost = dnsLookup, namedGraceMs } = {}) {
+export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { native, udpAllow, relayLog, resolveHost = dnsLookup, namedGraceMs } = {}) {
   // Operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
   const udpAllowList = parseRelayAllowList(udpAllow);
   const baseRelayPolicy = relayPolicy(udpAllowList);
@@ -514,14 +504,14 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     }
     return serverNamed.has(ip);
   };
-  // The native WebAssembly client is opt-in (SWG_NATIVE_APP); offline previews never offer it.
+  // The native WebAssembly client is opt-in (SWG_NATIVE_APP).
   const activeRelaySessions = () => {
     const n = relay?.stats?.()?.activeSessions;
     return Number.isSafeInteger(n) && n > 0 ? n : 0;
   };
   const inGame = () => Boolean(active || activeRelaySessions() > 0);
   let nativeSignIn;
-  const nativeRoute = native && !previewOnly
+  const nativeRoute = native
     ? createNativeApp({
         ...native,
         game,
@@ -614,7 +604,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           ? await readConfinedFile(THREE_DIR, file.slice(THREE_PREFIX.length))
           : await readConfinedFile(PUBLIC_DIR, file);
         if (res.destroyed || res.headersSent || res.writableEnded) return;
-        if (req.url === '/' && !previewOnly && isRootDocumentNavigation(req, origin)) {
+        if (req.url === '/' && isRootDocumentNavigation(req, origin)) {
           data = injectSelectToken(data, mintSelectToken());
         }
         res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length });
@@ -630,11 +620,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         return res.end(data);
       }
       if (req.method === 'GET' && req.url === '/api/target') return json(200,
-        previewOnly ? { host: '', port: '', previewOnly: true } : nativeRoute ? { ...defaults, native: '/native/' } : defaults);
-      // Offline mode has no world, login, check or action endpoint. An empty
-      // hostname alone would still permit selecting a target in a POST.
-      if (previewOnly && !PREVIEW_ROUTES.has(req.url))
-        return json(404, { error: 'missing' });
+        nativeRoute ? { ...defaults, native: '/native/' } : defaults);
       if (req.method === 'GET' && req.url === '/api/select-server') {
         const site = req.headers['sec-fetch-site'];
         if (site !== undefined && site !== 'same-origin') return json(403, { error: 'origin' });
@@ -954,7 +940,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
     }
   });
-  relay = previewOnly ? null : attachUdpRelay(server, {
+  relay = attachUdpRelay(server, {
     allow: effectiveRelayAllow,
     log: relayLog,
     observe: () => serverNamed.observer(),
@@ -991,23 +977,21 @@ if (isMain) {
   const needed = Number(/\d+/.exec(manifest.engines.node)[0]);
   if (parseInt(process.versions.node) < needed)
     throw new Error(`This client needs Node.js ${needed} or newer. This is Node.js ${process.versions.node}. Install a newer version from https://nodejs.org/ and start again.`);
-  const previewOnly = process.argv.includes('--preview-only');
-  const target = previewOnly ? { host: '', port: '' } : await clientTarget();
+  const target = await clientTarget();
   const webPort = Number(process.env.SWG_WEB_PORT || manifest.config.webPort);
   if (!validPort(webPort)) throw new Error('Invalid SWG_WEB_PORT.');
   // Without Three.js the start page loads, but its script cannot run and no button works.
   if (!['three.module.js', 'three.core.js'].every(name => existsSync(join(THREE_DIR, name))))
     throw new Error('Three.js is missing. Run this command in the client folder, then start again: npm ci --ignore-scripts\n' +
       'If you use the Windows package, extract the whole archive again.');
-  game = previewOnly ? new GameFiles({file:process.env.SWG_PREVIEW_SETTINGS})
-    : new GameFiles({ native: Boolean(process.argv.includes('--native-app') || process.env.SWG_NATIVE_APP) });
+  game = new GameFiles({ native: Boolean(process.argv.includes('--native-app') || process.env.SWG_NATIVE_APP) });
   // Native WebAssembly client: --native-app <dir> or SWG_NATIVE_APP. Unset leaves /native off.
   const flag = process.argv.indexOf('--native-app');
   if (flag > 0 && flag !== process.argv.lastIndexOf('--native-app')) {
     throw Error('Duplicate --native-app flag. Give it only once.');
   }
   const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP;
-  if (nativeApp && !previewOnly) {
+  if (nativeApp) {
     let resolvedApp;
     try {
       resolvedApp = realpathSync.native(nativeApp);
@@ -1038,16 +1022,16 @@ if (isMain) {
     hdLibrary: () => libraryRoot(),
   } : undefined;
   // Without indices.json the client uses what the player's settings files name; only the HD packs need the list.
-  if (native && !previewOnly && !existsSync(join(native.appDir, 'indices.json')))
+  if (native && !existsSync(join(native.appDir, 'indices.json')))
     console.error('Native client: the native app folder has no indices.json. The game starts without HD packs.');
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {
-    if (!native || previewOnly || watch !== process.argv.lastIndexOf('--native-coverage'))
+    if (!native || watch !== process.argv.lastIndexOf('--native-coverage'))
       throw Error('--native-coverage requires a native app and one watch list.');
     const { coverageCLI } = await import('./lib/native-coverage.js');
     native.coverage = coverageCLI(process.argv[watch + 1]);
   }
-  const server = gateway(target,game,{previewOnly,native,udpAllow:process.env.SWG_UDP_ALLOW,relayLog:m=>console.log(m)});
+  const server = gateway(target,game,{native,udpAllow:process.env.SWG_UDP_ALLOW,relayLog:m=>console.log(m)});
   const hasCoverage = Boolean(native?.coverage);
   let shuttingDown = false;
   const shutdown = sig => {
@@ -1086,8 +1070,7 @@ if (isMain) {
   });
   server.listen(webPort, '127.0.0.1', () => {
     console.log('SWG Web Client   http://127.0.0.1:%d/', webPort);
-    if (previewOnly) console.log('Offline preview only. Login and server connections are disabled.');
-    else if (native) console.log('Native client   http://127.0.0.1:%d/native/', webPort);
+    if (native) console.log('Native client   http://127.0.0.1:%d/native/', webPort);
     if (target.host) console.log('LoginServer      %s:%d   (UDP)', target.host, target.port);
     if (target.gamePort) console.log('ConnectionServer %s:%d   (UDP)', target.host, target.gamePort);
     console.log('Press Ctrl+C to stop.');

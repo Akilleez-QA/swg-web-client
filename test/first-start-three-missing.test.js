@@ -10,7 +10,7 @@ test('a missing Three.js file stops the start and names the command', t => {
   const root = mkdtempSync(join(tmpdir(), 'swg-no-three-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const name of ['server.js', 'package.json', 'lib', 'public']) cpSync(name, join(root, name), { recursive: true });
-  const start = () => spawnSync(process.execPath, ['server.js', '--preview-only'],
+  const start = () => spawnSync(process.execPath, ['server.js'],
     { cwd: root, encoding: 'utf8', timeout: 10000, env: { ...process.env, SWG_WEB_PORT: '18932' } });
   const refused = run => {
     assert.equal(run.status, 1, run.stdout + run.stderr);

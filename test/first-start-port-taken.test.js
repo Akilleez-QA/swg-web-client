@@ -10,7 +10,7 @@ test('a taken port names the cause and SWG_WEB_PORT', async t => {
   t.after(() => other.close());
   await once(other, 'listening');
   const { port } = other.address();
-  const child = spawn(process.execPath, ['server.js', '--preview-only'],
+  const child = spawn(process.execPath, ['server.js'],
     { env: { ...process.env, SWG_WEB_PORT: String(port) }, stdio: ['ignore', 'ignore', 'pipe'], timeout: 10000 });
   let text = '';
   child.stderr.setEncoding('utf8').on('data', data => { text += data; });

@@ -281,13 +281,6 @@ test('controls.js handles non-Element event targets without throwing on keydown/
   });
 });
 
-test('interior-floor worker and queue ignore null/non-object messages', () => {
-  const workerSrc = readUtf8('public/interior-floor-worker.js');
-  const queueSrc = readUtf8('public/interior-floor.js');
-  assert.match(workerSrc, /if\(!data \|\| typeof data!=='object'\)return;/);
-  assert.match(queueSrc, /data && typeof data==='object' && data\.id===active\?\.id/);
-});
-
 test('targeting.js guards non-array result.entries', () => {
   const src = readUtf8('public/targeting.js');
   assert.match(src, /Array\.isArray\(result\?\.entries\)/);

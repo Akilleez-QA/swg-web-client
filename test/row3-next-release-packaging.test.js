@@ -78,22 +78,22 @@ test('Row 3: gateway serves THIRD-PARTY-NOTICES.txt and COPYING.LGPLv2.1 on / an
   t.after(() => { server.closeAllConnections(); server.close(); });
   const port = server.address().port;
 
-  const previewServer = gateway({ host: '', port: '' }, game, { previewOnly: true, native: { appDir } });
-  previewServer.listen(0, '127.0.0.1');
-  await once(previewServer, 'listening');
-  t.after(() => { previewServer.closeAllConnections(); previewServer.close(); });
-  const previewPort = previewServer.address().port;
+  const plainServer = gateway({ host: '', port: '' }, game, {});
+  plainServer.listen(0, '127.0.0.1');
+  await once(plainServer, 'listening');
+  t.after(() => { plainServer.closeAllConnections(); plainServer.close(); });
+  const plainPort = plainServer.address().port;
 
   const repoNotices = readFileSync('THIRD-PARTY-NOTICES.txt');
   const repoLgpl = readFileSync('COPYING.LGPLv2.1');
   const expectedNative = nativeHeaders(port);
 
-  // 1. Root / routes serve repo-root files in both normal and --preview-only modes.
+  // 1. Root / routes serve repo-root files in gateways with and without the native client.
   for (const [route, expected] of [
     ['/THIRD-PARTY-NOTICES.txt', repoNotices],
     ['/COPYING.LGPLv2.1', repoLgpl],
   ]) {
-    for (const p of [port, previewPort]) {
+    for (const p of [port, plainPort]) {
       const res = await rawHttp(p, route);
       assert.equal(res.status, 200, `${route} on port ${p}`);
       assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8');

@@ -5,7 +5,6 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
-import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -162,45 +161,6 @@ async function runServerExpectExit(args = [], env = {}, timeoutMs = 6000) {
     child.once('exit', code => { clearTimeout(timer); resolve(code); });
   });
   return { exitCode, stdout, stderr };
-}
-
-function probeUdpUpgrade(port) {
-  return new Promise((resolve, reject) => {
-    const req = httpRequest({
-      hostname: '127.0.0.1',
-      port,
-      path: '/udp',
-      method: 'GET',
-      headers: {
-        Host: `127.0.0.1:${port}`,
-        Origin: `http://127.0.0.1:${port}`,
-        Connection: 'Upgrade',
-        Upgrade: 'websocket',
-        'Sec-WebSocket-Version': '13',
-        'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
-      },
-    });
-    const timer = setTimeout(() => { req.destroy(new Error('upgrade probe timed out')); }, 3000);
-    req.once('upgrade', (res, socket) => {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve({ statusCode: res.statusCode, upgraded: true });
-    });
-    req.once('response', res => {
-      clearTimeout(timer);
-      res.resume();
-      resolve({ statusCode: res.statusCode, upgraded: false });
-    });
-    req.once('error', err => {
-      clearTimeout(timer);
-      if (err.code === 'ECONNRESET' || /socket hang up/i.test(err.message)) {
-        resolve({ statusCode: null, upgraded: false, error: err.code ?? err.message });
-      } else {
-        reject(err);
-      }
-    });
-    req.end();
-  });
 }
 
 test('createNativeApp accepts default, canvas, and draw present modes and rejects invalid values', async t => {
@@ -415,70 +375,8 @@ test('server.js CLI exits non-zero on invalid SWG_NATIVE_PRESENT, missing entry,
   assert.match(badPins.stderr, /SWG_NATIVE_APP indices\.json is invalid\./);
 
   for (const badPort of ['0', '65536', 'not-a-port']) {
-    const res = await runServerExpectExit(['--preview-only'], { SWG_WEB_PORT: badPort });
+    const res = await runServerExpectExit([], { SWG_WEB_PORT: badPort });
     assert.notEqual(res.exitCode, 0, badPort);
     assert.match(res.stderr, /Invalid SWG_WEB_PORT\./, badPort);
   }
-});
-
-test('server.js --preview-only disables /native/ and HTTP /udp even with native flags configured', async t => {
-  const app = makeTempApp(t, { indices: makeValidPins() });
-  const settingsFile = join(makeTempDir(t, 'swg-startup-settings-'), 'preview.json');
-  const srv = await spawnServer(t, {
-    args: ['--preview-only', '--native-app', app],
-    env: { SWG_NATIVE_APP: app, SWG_PREVIEW_SETTINGS: settingsFile },
-  });
-  assert.match(srv.stdout(), /Offline preview only\. Login and server connections are disabled\./);
-  assert.doesNotMatch(srv.stdout(), /Native client/);
-  assert.deepEqual(await (await srv.get('/api/target')).json(), {
-    host: '',
-    port: '',
-    previewOnly: true,
-  });
-  for (const path of ['/native', '/native/', '/native/status.json', '/native/config.json', '/native/udp-stats.json', '/native/SwgClient.mjs', '/udp']) {
-    const res = await srv.get(path);
-    assert.equal(res.status, 404, path);
-    assert.deepEqual(await res.json(), { error: 'missing' }, path);
-  }
-
-  // Invalid native options are ignored in --preview-only because createNativeApp is never called.
-  const brokenApp = makeTempApp(t, { createEntry: false, indices: '{broken' });
-  const srvBroken = await spawnServer(t, {
-    args: ['--preview-only', '--native-app', brokenApp],
-    env: { SWG_NATIVE_PRESENT: 'invalid', SWG_PREVIEW_SETTINGS: settingsFile },
-  });
-  assert.equal((await srvBroken.get('/native/')).status, 404);
-  assert.equal((await srvBroken.get('/udp')).status, 404);
-});
-
-test('gateway previewOnly skips createNativeApp and disables /native/* and HTTP /udp', async t => {
-  const brokenApp = makeTempApp(t, { createEntry: false, indices: '{broken' });
-  const { get } = await startGateway(t, {
-    previewOnly: true,
-    native: { appDir: brokenApp, present: 'invalid', entry: 'Missing.mjs' },
-  });
-  for (const path of ['/native/', '/native/status.json', '/native/config.json', '/native/udp-stats.json', '/udp']) {
-    const res = await get(path);
-    assert.equal(res.status, 404, path);
-    assert.deepEqual(await res.json(), { error: 'missing' }, path);
-  }
-});
-
-test('previewOnly disables WebSocket upgrade to /udp', async t => {
-  const { port } = await startGateway(t, { previewOnly: true });
-  const result = await probeUdpUpgrade(port);
-  assert.equal(result.upgraded, false);
-  assert.notEqual(result.statusCode, 101);
-});
-
-test('server.js CLI --preview-only also refuses WebSocket upgrade to /udp', async t => {
-  const app = makeTempApp(t, { indices: makeValidPins() });
-  const settingsFile = join(makeTempDir(t, 'swg-startup-settings-'), 'preview.json');
-  const srv = await spawnServer(t, {
-    args: ['--preview-only', '--native-app', app],
-    env: { SWG_NATIVE_APP: app, SWG_PREVIEW_SETTINGS: settingsFile },
-  });
-  const result = await probeUdpUpgrade(srv.port);
-  assert.equal(result.upgraded, false);
-  assert.notEqual(result.statusCode, 101);
 });

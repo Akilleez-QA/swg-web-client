@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {exteriorAlpha,exteriorWindowSurface} from '../lib/original-fixture.js';
-import {exteriorWindowMesh} from '../public/original-fixture.js';
+import {exteriorAlpha} from '../lib/original-fixture.js';
 import {meshParts} from '../lib/assets.js';
 
 test('Static exterior opacity requires a verified appearance, layout and authored pass',()=>{
@@ -13,52 +12,7 @@ test('Static exterior opacity requires a verified appearance, layout and authore
       [source,main,0x1105,true]]){
     assert.equal(exteriorAlpha(path,tex,flags,Buffer.from('a_alpha.eft'),read,hd),false);
   }
-  const window='appearance/thm_nboo_thed_imprv_building_s10.apt';
-  const name='shader/thed_red_window_ae9.sht';
-  assert.equal(exteriorWindowSurface(window,name,Buffer.alloc(32),1,0x110d,read,read),undefined);
-  assert.equal(exteriorWindowSurface(window,name,Buffer.alloc(32),1,0x1105,()=>Buffer.alloc(32),read),undefined);
 });
-
-function triangle(){
-  const geo=new THREE.BufferGeometry();
-  geo.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));
-  geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1],2));
-  geo.setIndex([0,1,2]);return geo;
-}
-for(const bump of [false,true]){
-  const family=bump?'a_emismap_bump':'a_emismap';
-  test('Static '+family+' keeps MAIN alpha for illumination and fails closed on malformed frames',async()=>{
-    const n=bump?[0,0,1,1,0,0,-1]:[0,0,1];
-    const frame=Buffer.from(new Float32Array([...n,...n,...n]).buffer).toString('base64');
-    const f={family,frame,normal:bump?'normal':undefined};
-    const part={exteriorWindow:f};
-    const main=new THREE.DataTexture(new Uint8Array([120,60,40,127]),1,1);
-    main.colorSpace=THREE.SRGBColorSpace;
-    const normal=new THREE.DataTexture(new Uint8Array([127,127,255,255]),1,1);
-    const lookup=(key,rank,raw)=>{
-      assert(bump&&key==='normal'&&rank===3&&raw===true);return normal;
-    };
-    const geo=triangle();
-    for(const change of [{cutout:true},{blend:true},{light:true},{lit:true},{skin:true},{prop:{}},
-        {exteriorWindow:{...f,frame:'bad'}},{exteriorWindow:{...f,family:'a_alpha'}}]){
-      assert.equal(await exteriorWindowMesh(THREE,{...part,...change},geo,main,lookup,3),undefined);
-    }
-    if(bump)for(const failed of [()=>main,()=>null,()=>{throw Error('missing');}]){
-      assert.equal(await exteriorWindowMesh(THREE,part,geo,main,failed,3),undefined);
-    }
-    assert.deepEqual([...geo.index.array],[0,1,2]);assert.equal(geo.attributes.normal,undefined);
-    const mesh=await exteriorWindowMesh(THREE,part,geo,main,lookup,3);
-    assert.deepEqual([...geo.index.array],[0,2,1]);
-    assert(mesh.material.depthWrite&&!mesh.material.transparent&&!mesh.material.vertexColors);
-    assert.equal(mesh.material.normalMap,bump?normal:null);
-    assert.equal(Boolean(geo.attributes.tangent),bump);
-    const shader={fragmentShader:THREE.ShaderLib.lambert.fragmentShader};
-    mesh.material.onBeforeCompile(shader);
-    assert(shader.fragmentShader.includes(bump?'illumination+diffuseColor.a':'mix(illumination,vec3(1.),diffuseColor.a)'));
-    assert(shader.fragmentShader.indexOf('illumination=')<shader.fragmentShader.indexOf('#include <opaque_fragment>'));
-    mesh.material.dispose();geo.dispose();main.dispose();normal.dispose();
-  });
-}
 
 function chunk(tag,...args){
   const body=Buffer.concat(args),header=Buffer.alloc(8);
@@ -137,20 +91,4 @@ test('A shared MAIN never propagates one exterior pass to another material or a 
   const approved=meshParts(file,texture);
   assert.deepEqual(approved,[{...plain[0],exteriorAlpha:true},plain[1],plain[2]]);
   assert.deepEqual(meshParts(file,()=>main),plain);
-});
-
-test('A well-formed replacement window shader cannot opt in by its filename',()=>{
-  const source='appearance/thm_nboo_thed_imprv_building_s10.apt';
-  const name='shader/thed_red_window_ae9.sht';
-  const main='texture/thed_red_window.dds';
-  const raw=shader('a_emismap',main);
-  const calls=[];
-  for(const [root,id,format] of [[source,name,0x1105],[source,name,0x110d],
-      ['fixture:'+source,name,0x1105],[source,'shader/copy.sht',0x1105]]){
-    const result=exteriorWindowSurface(root,id,Buffer.alloc(96),3,format,key=>{
-      calls.push(key);return raw;
-    },()=>assert.fail('invalid window registered'));
-    assert.equal(result,undefined);
-  }
-  assert.deepEqual(calls,[name]);
 });

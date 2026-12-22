@@ -276,30 +276,3 @@ test('export-native-artwork redacts lock directory path on EEXIST and rejects in
   assert.equal(res.stderr.trim(), 'Artwork export locked');
   assert.equal(res.stderr.includes(locked), false);
 });
-
-test('seal-rock-trees rejects symlink loops, FIFOs, and empty/invalid archive directory cleanly without leaking paths', (t) => {
-  const work = makeTempDir(t);
-  const loopA = join(work, 'loop-a');
-  const loopB = join(work, 'loop-b');
-  symlinkSync(loopB, loopA);
-  symlinkSync(loopA, loopB);
-  const receipt = join(work, 'receipt.json');
-
-  const loopRes = runCli('seal-rock-trees.mjs', [loopA, receipt]);
-  assert.equal(loopRes.status, 1);
-  assert.equal(loopRes.stderr.trim(), 'Archive directory is invalid or unavailable');
-  assert.equal(loopRes.stderr.includes(loopA), false);
-
-  const fifo = join(work, 'pipe');
-  if (spawnSync('mkfifo', [fifo]).status === 0) {
-    const fifoRes = runCli('seal-rock-trees.mjs', [fifo, receipt], CPU_ENV, 2000);
-    assert.equal(fifoRes.timedOut, false);
-    assert.equal(fifoRes.status, 1);
-    assert.equal(fifoRes.stderr.trim(), 'Archive directory is invalid or unavailable');
-    assert.equal(fifoRes.stderr.includes(fifo), false);
-  }
-
-  const emptyRes = runCli('seal-rock-trees.mjs', ['', receipt]);
-  assert.equal(emptyRes.status, 1);
-  assert.match(emptyRes.stderr, /Usage:/);
-});

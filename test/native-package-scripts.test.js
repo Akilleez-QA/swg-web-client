@@ -429,7 +429,7 @@ test('self-test catches invalid schema, missing targets, bad flags, and orphan t
   try {
     mkdirSync(join(dir, 'tools'), { recursive: true });
     mkdirSync(join(dir, 'docs'), { recursive: true });
-    writeFileSync(join(dir, 'server.js'), 'console.log(process.argv.includes("--preview-only"));\n');
+    writeFileSync(join(dir, 'server.js'), 'console.log(process.argv.includes("--example"));\n');
     writeFileSync(join(dir, 'tools', 'wired.mjs'), 'console.log(process.argv.includes("--strict"));\n');
     writeFileSync(join(dir, 'tools', 'documented.mjs'), 'export const ok = true;\n');
     writeFileSync(join(dir, 'tools', 'orphan.mjs'), 'export const orphan = true;\n');
@@ -444,12 +444,12 @@ test('self-test catches invalid schema, missing targets, bad flags, and orphan t
   "type": "commonjs",
   "engines": { "node": "" },
   "scripts": {
-    "a": "node server.js --preview-only --preview-only",
-    "a": "node server.js --preview-only",
+    "a": "node server.js --example --example",
+    "a": "node server.js --example",
     "missing": "node tools/does-not-exist.mjs",
     "brokenFlag": "node tools/wired.mjs --strict= --unknown-flag",
     "dangling": "node server.js &&",
-    "unquoted": "node server.js --preview-only 'oops"
+    "unquoted": "node server.js --example 'oops"
   }
 }`,
     );
@@ -462,14 +462,14 @@ test('self-test catches invalid schema, missing targets, bad flags, and orphan t
 
     const scriptsRes = validatePackageScripts(dir, {
       scripts: {
-        dup: 'node server.js --preview-only --preview-only',
+        dup: 'node server.js --example --example',
         missing: 'node tools/does-not-exist.mjs',
         brokenFlag: 'node tools/wired.mjs --strict= --unknown-flag',
         dangling: 'node server.js &&',
-        unquoted: "node server.js --preview-only 'oops",
+        unquoted: "node server.js --example 'oops",
       },
     });
-    assert.ok(scriptsRes.errors.some((e) => e.includes("duplicate flag '--preview-only'")));
+    assert.ok(scriptsRes.errors.some((e) => e.includes("duplicate flag '--example'")));
     assert.ok(scriptsRes.errors.some((e) => e.includes("missing target file 'tools/does-not-exist.mjs'")));
     assert.ok(scriptsRes.errors.some((e) => e.includes("flag '--strict' has empty value")));
     assert.ok(scriptsRes.errors.some((e) => e.includes("does not reference flag '--unknown-flag'")));

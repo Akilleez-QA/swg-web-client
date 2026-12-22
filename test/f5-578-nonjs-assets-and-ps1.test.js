@@ -80,7 +80,7 @@ test('host/PackageClient.ps1 packages lib/terrain, public/native, and .mjs files
 });
 
 test('Windows launcher .cmd wrappers disable delayed expansion and propagate exit codes', () => {
-  for (const rel of ['Start Web Client.cmd', 'Start Web Client Direct.cmd', 'Stop Web Client.cmd', 'Set Game Folder.cmd', 'Install HD.cmd', 'Preview Offline.cmd']) {
+  for (const rel of ['Start Web Client.cmd', 'Start Web Client Direct.cmd', 'Stop Web Client.cmd', 'Set Game Folder.cmd', 'Install HD.cmd']) {
     const src = readUtf8(rel);
     assert.match(src, /setlocal\s+DisableDelayedExpansion/i, `${rel} missing DisableDelayedExpansion`);
     assert.match(src, /exit\s+\/b\s+%RESULT%/i, `${rel} missing exit code propagation`);
@@ -194,7 +194,6 @@ test('all audited non-JS repo assets contain zero host paths, emails, or credent
     'host/Portable.txt',
     'Check Server.cmd',
     'Install HD.cmd',
-    'Preview Offline.cmd',
     'Set Game Folder.cmd',
     'Start Web Client.cmd',
     'Start Web Client Direct.cmd',

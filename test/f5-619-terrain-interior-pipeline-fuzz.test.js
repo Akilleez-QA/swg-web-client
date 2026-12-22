@@ -17,7 +17,6 @@ import { clearance } from '../lib/terrain/flora.js';
 import { worldEnvironment } from '../lib/terrain/environment.js';
 import { loadSurface, environmentShaderMap } from '../lib/terrain/surface.js';
 import { readInteriorFog } from '../lib/interior-fog.js';
-import { fitInterior, fittedMesh, tankSurface } from '../lib/interior-geometry.js';
 import { terrainBlend } from '../public/terrain-blend.js';
 
 function mulberry32(seed) {
@@ -81,53 +80,6 @@ function detachedUint8(size = 32) {
   ab.transfer(0);
   return view;
 }
-
-test('lib/interior-geometry rejects detached Uint8Array views cleanly without throwing TypeError', () => {
-  const detached = detachedUint8(64);
-  assert.equal(
-    fittedMesh('fitted:appearance/dsdebris_conduit.apt', 'appearance/mesh/dsdebris_conduit_l0.msh', detached, () => undefined),
-    undefined,
-  );
-  assert.equal(
-    tankSurface(
-      'fitted:appearance/thm_all_tankfarm_s01.apt',
-      () => detached,
-      () => 1,
-      'shader/w2a_thm_all_tankfarm_s01_details_ap10_pb_t1.sht',
-      new Uint8Array(32),
-      1,
-      0,
-    ),
-    undefined,
-  );
-  assert.equal(
-    tankSurface(
-      'fitted:appearance/thm_all_tankfarm_s01.apt',
-      () => Buffer.alloc(32),
-      () => 1,
-      'shader/w2a_thm_all_tankfarm_s01_details_ap10_pb_t1.sht',
-      detached,
-      1,
-      0,
-    ),
-    undefined,
-  );
-  // Forged Symbol.toStringTag must not impersonate Uint8Array.
-  assert.equal(
-    fittedMesh(
-      'fitted:appearance/dsdebris_conduit.apt',
-      'appearance/mesh/dsdebris_conduit_l0.msh',
-      { [Symbol.toStringTag]: 'Uint8Array' },
-      () => undefined,
-    ),
-    undefined,
-  );
-  // Prototype-keyed room/template inputs stay safe.
-  const room = JSON.parse('{"props":[{"template":"__proto__"}],"__proto__":{"polluted":1}}');
-  fitInterior(room, () => '__proto__', () => 'model');
-  assert.equal(({}).polluted, undefined);
-  assert.equal(readInteriorFog(detached), undefined);
-});
 
 test('lib/terrain/generator guards detached IFF, FBIT NaN gain, non-finite affectors, and OOB lo/hi', () => {
   assert.throws(() => iffTree(detachedUint8(32)), /Invalid terrain IFF/);

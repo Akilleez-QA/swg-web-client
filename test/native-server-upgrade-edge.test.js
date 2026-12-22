@@ -104,13 +104,13 @@ function trackProcessErrors() {
   };
 }
 
-async function startGateway({ previewOnly = false } = {}) {
-  const appDir = previewOnly ? null : makeNativeFixtureDir();
+async function startGateway() {
+  const appDir = makeNativeFixtureDir();
   const game = makeStubGame();
   const server = gateway(
     { host: '', port: '' },
     game,
-    previewOnly ? { previewOnly: true } : { native: { appDir } },
+    { native: { appDir } },
   );
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
@@ -696,89 +696,6 @@ test('Connection: keep-alive, Upgrade with empty Upgrade stays normal HTTP witho
   }
 });
 
-test('previewOnly mode never upgrades sockets and rejects /udp and non-relay upgrades cleanly', async () => {
-  const guard = trackProcessErrors();
-  const srv = await startGateway({ previewOnly: true });
-  try {
-    const paths = ['/udp', ...NON_RELAY_PATHS];
-    const upgrades = ['websocket', ...NON_WS_UPGRADES, ...EMPTY_UPGRADES];
-
-    for (const path of paths) {
-      for (const upgrade of upgrades) {
-        const canary = `preview-canary-${path}-${upgrade.trim() || 'empty'}`;
-        const res = await rawExchange(srv.port, 'GET', path, [
-          `Host: ${srv.local}`,
-          `Origin: http://${srv.local}`,
-          'Connection: close, Upgrade',
-          `Upgrade: ${upgrade}`,
-          `Sec-WebSocket-Key: ${VALID_WS_KEY}`,
-          'Sec-WebSocket-Version: 13',
-          `X-Probe-Canary: ${canary}`,
-        ]);
-        const label = `previewOnly ${path} [Upgrade: ${upgrade}]`;
-        assert.equal(res.timedOut, false, `${label}: hung`);
-        assert.equal(res.closed, true, `${label}: socket stayed open`);
-        assert.notEqual(res.status, 101, `${label}: must never upgrade in previewOnly`);
-        assert.equal(res.headers.has('sec-websocket-accept'), false, `${label}: leaked accept header`);
-        assert.equal(res.headers.has('cross-origin-opener-policy'), false, `${label}: leaked native COOP`);
-        assertNoLeakage(res, null, canary);
-
-        if (res.status !== null) {
-          assertLegacyHeaders(res);
-          if (path === '/api/target') {
-            assert.equal(res.status, 200, `${label}: expected 200 on /api/target`);
-            assert.deepEqual(JSON.parse(res.body.toString('utf8')), {
-              host: '',
-              port: '',
-              previewOnly: true,
-            });
-          } else if (path === '/') {
-            assert.equal(res.status, 200, `${label}: expected 200 on /`);
-          } else {
-            assert.equal(res.status, 404, `${label}: expected 404 on ${path}, got ${res.status}`);
-            assert.deepEqual(JSON.parse(res.body.toString('utf8')), { error: 'missing' });
-          }
-        } else {
-          // Accept a clean zero-byte close if a future runtime destroys unhandled upgrades.
-          assert.equal(res.raw.length, 0, `${label}: closed with unexpected bytes`);
-        }
-      }
-    }
-
-    // Keep-alive previewOnly socket must remain intact after /udp upgrade attempt.
-    const ka = openKeepAliveSocket(srv.port);
-    try {
-      const r1 = await ka.request('GET', '/udp', [
-        `Host: ${srv.local}`,
-        `Origin: http://${srv.local}`,
-        'Connection: keep-alive, Upgrade',
-        'Upgrade: websocket',
-        `Sec-WebSocket-Key: ${VALID_WS_KEY}`,
-        'Sec-WebSocket-Version: 13',
-      ]);
-      assert.equal(r1.timedOut, false);
-      assert.notEqual(r1.status, 101);
-      if (r1.status !== null) {
-        assert.equal(r1.status, 404);
-        const r2 = await ka.request('GET', '/api/target', [`Host: ${srv.local}`]);
-        assertServerAliveJson(r2, { host: '', port: '', previewOnly: true }, 'previewOnly follow-up');
-        assertLegacyHeaders(r2);
-      }
-    } finally {
-      await ka.close();
-    }
-
-    // Fresh liveness probe after previewOnly upgrade matrix.
-    const live = await rawExchange(srv.port, 'GET', '/api/target', [`Host: ${srv.local}`, 'Connection: close']);
-    assertServerAliveJson(live, { host: '', port: '', previewOnly: true }, 'previewOnly liveness');
-    assertLegacyHeaders(live);
-    guard.assertNone();
-  } finally {
-    await srv.close();
-    guard.dispose();
-  }
-});
-
 test('Mulberry32 interleaved GETs and rejected upgrades show zero header or socket bleed', async () => {
   const guard = trackProcessErrors();
   const rng = mulberry32(0xf5282a11);
@@ -921,60 +838,9 @@ test('Mulberry32 interleaved GETs and rejected upgrades show zero header or sock
     await srv.close();
   }
 
-  // Phase B: previewOnly gateway interleaved GETs and upgrade attempts.
-  const preview = await startGateway({ previewOnly: true });
   try {
-    const tasks = [];
-    for (let i = 0; i < 32; i++) {
-      const chunkSize = randInt(rng, 1, 11);
-      const canary = `bleed-prev-${i}-${randInt(rng, 1000, 9999)}`;
-      if (i % 2 === 0) {
-        tasks.push((async () => {
-          const res = await rawExchange(preview.port, 'GET', '/api/target', [
-            `Host: ${preview.local}`,
-            'Connection: close',
-            `X-Probe-Canary: ${canary}`,
-          ], { chunkSize });
-          assertServerAliveJson(
-            res,
-            { host: '', port: '', previewOnly: true },
-            `preview[${i}] /api/target`,
-          );
-          assertLegacyHeaders(res);
-          assertNoLeakage(res, null, canary);
-        })());
-      } else {
-        const path = pick(rng, ['/udp', ...NON_RELAY_PATHS]);
-        const upgrade = pick(rng, ['websocket', ...NON_WS_UPGRADES, ...EMPTY_UPGRADES]);
-        tasks.push((async () => {
-          const res = await rawExchange(preview.port, 'GET', path, [
-            `Host: ${preview.local}`,
-            `Origin: http://${preview.local}`,
-            'Connection: close, Upgrade',
-            `Upgrade: ${upgrade}`,
-            `Sec-WebSocket-Key: ${VALID_WS_KEY}`,
-            'Sec-WebSocket-Version: 13',
-            `X-Probe-Canary: ${canary}`,
-          ], { chunkSize });
-          assert.equal(res.timedOut, false, `preview[${i}] hung`);
-          assert.notEqual(res.status, 101);
-          assert.equal(res.headers.has('sec-websocket-accept'), false);
-          assert.equal(res.headers.has('cross-origin-opener-policy'), false);
-          if (res.status !== null) {
-            assertLegacyHeaders(res);
-            const expected = (path === '/' || path === '/api/target') ? 200 : 404;
-            assert.equal(res.status, expected, `preview[${i}] ${path} got ${res.status}`);
-          } else {
-            assert.equal(res.raw.length, 0);
-          }
-          assertNoLeakage(res, null, canary);
-        })());
-      }
-    }
-    await Promise.all(tasks);
     guard.assertNone();
   } finally {
-    await preview.close();
     guard.dispose();
   }
 });
@@ -1173,44 +1039,9 @@ test('post-rejection socket teardown and FD stability stay within after - before
     await srv.close();
   }
 
-  // previewOnly FD stability across 30 concurrent rejected upgrades.
-  const preview = await startGateway({ previewOnly: true });
   try {
-    await rawExchange(preview.port, 'GET', '/api/target', [`Host: ${preview.local}`, 'Connection: close']);
-    await waitForConnectionsZero(preview.server);
-    const fdBefore = countOpenFds();
-
-    for (let wave = 0; wave < 3; wave++) {
-      const batch = [];
-      for (let slot = 0; slot < 10; slot++) {
-        const path = slot % 2 === 0 ? '/udp' : NON_RELAY_PATHS[slot % NON_RELAY_PATHS.length];
-        const upgrade = slot % 3 === 0 ? 'websocket' : slot % 3 === 1 ? 'h2c' : 'TLS/1.2';
-        batch.push((async () => {
-          const res = await rawExchange(preview.port, 'GET', path, [
-            `Host: ${preview.local}`,
-            `Origin: http://${preview.local}`,
-            'Connection: close, Upgrade',
-            `Upgrade: ${upgrade}`,
-            `Sec-WebSocket-Key: ${VALID_WS_KEY}`,
-            'Sec-WebSocket-Version: 13',
-          ], { timeoutMs: 2000 });
-          assert.equal(res.timedOut, false);
-          assert.equal(res.closed, true);
-          assert.notEqual(res.status, 101);
-        })());
-      }
-      await Promise.all(batch);
-    }
-
-    const remaining = await waitForConnectionsZero(preview.server);
-    assert.equal(remaining, 0, `previewOnly expected 0 open connections, got ${remaining}`);
-    const fdAfter = countOpenFds();
-    if (fdBefore !== null && fdAfter !== null) {
-      assert.ok(fdAfter - fdBefore <= 2, `previewOnly FD leak: before=${fdBefore} after=${fdAfter}`);
-    }
     guard.assertNone();
   } finally {
-    await preview.close();
     guard.dispose();
   }
 });

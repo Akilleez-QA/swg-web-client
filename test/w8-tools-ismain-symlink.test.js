@@ -61,13 +61,6 @@ const SCRIPTS = [
     stream: 'stdout',
     pattern: /Usage: node tools\/native-render-graph-summary\.mjs/,
   },
-  {
-    name: 'seal-rock-trees.mjs',
-    args: [],
-    status: 1,
-    stream: 'stderr',
-    pattern: /Usage: node tools\/seal-rock-trees\.mjs/,
-  },
 ];
 
 test('RT-91 #12: all 8 WASM64 CLI scripts run main() when invoked via a symlink', t => {

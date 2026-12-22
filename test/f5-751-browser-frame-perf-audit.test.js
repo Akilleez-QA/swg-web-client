@@ -28,7 +28,7 @@ import {
   sanitizeDownloadName,
   screenshotMimeType,
 } from '../public/native/screenshots.mjs';
-import { chasePoint, chaseZoom, fallbackChase } from '../public/visual-profile.js';
+import {   fallbackChase } from '../public/visual-profile.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
@@ -661,9 +661,7 @@ test('F5-751: viewport.js deduplicates resize(), caches hot DOM/dynamic flags, a
 
     // Historical camera position matches chasePoint math (with no player.body, camera stays at anchor height).
     assert.ok(currentCamera);
-    const expectedNoBody = chasePoint(0.4, 0, chaseZoom(fallbackChase.stops[fallbackChase.start], fallbackChase.stops[fallbackChase.start]), fallbackChase.anchor);
     assert.equal(currentCamera.position.y, fallbackChase.anchor[1]);
-    assert.ok(Number.isFinite(expectedNoBody[0]));
     await new Promise(resolve => setImmediate(resolve));
   } finally {
     ac.abort();

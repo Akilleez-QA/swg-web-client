@@ -5,8 +5,6 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { screenTracks } from '../public/materials.js';
-import { portalShell, previewDoors } from '../public/navigation.js';
-import { createRoriSky } from '../public/rori-sky.js';
 import { landscapeGrid, worldLandscape } from '../public/world-landscape.js';
 import { placementPanel } from '../public/placement.js';
 import { bindControls, movementInput } from '../public/controls.js';
@@ -158,30 +156,6 @@ function makeMaterial(map = { id: 'f0' }) {
   };
 }
 
-function makeRoriProfile() {
-  const validPhase = {
-    x: 0.5,
-    raw: [1, 1, 1],
-    clear: [0.1, 0.2, 0.3],
-    fog: [0.2, 0.3, 0.4],
-    key: [1, 0.9, 0.8],
-    upper: [0.4, 0.5, 0.6],
-    lower: [0.2, 0.15, 0.1],
-    ambient: [0.1, 0.1, 0.1],
-    keyDirection: [0, 1, 0],
-    gradient: null,
-  };
-  return {
-    planet: 'rori',
-    phases: {
-      morning: validPhase,
-      noon: validPhase,
-      dusk: validPhase,
-      night: validPhase,
-    },
-  };
-}
-
 test('materials.screenTracks supports remove, removeGroup, dispose cleanup, and ignores late frames', async () => {
   const resolvers = [];
   const texture = key => new Promise(resolve => resolvers.push(() => resolve({ key })));
@@ -235,77 +209,6 @@ test('materials.screenTracks supports remove, removeGroup, dispose cleanup, and 
   assert.equal(m5.listenerCount('dispose'), 1);
   tracks.dispose();
   assert.equal(m5.listenerCount('dispose'), 0);
-});
-
-test('navigation.portalShell.defer handles missing entry matching attach()', () => {
-  const scene = new THREE.Scene();
-  const shell = portalShell(THREE, scene, { open: () => true });
-  let loaded = false;
-  assert.doesNotThrow(() => {
-    shell.defer(
-      { index: 7, center: [0, 0, 0], extent: [2, 2, 2], heldDoor: null },
-      () => { loaded = true; },
-    );
-  });
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
-  camera.position.set(0, 0, 5);
-  camera.lookAt(0, 0, 0);
-  camera.updateMatrixWorld();
-  camera.updateProjectionMatrix();
-  shell.update(camera);
-  assert.equal(loaded, true);
-});
-
-test('navigation.previewDoors validates matrix length and finiteness', async () => {
-  const scene = new THREE.Scene();
-  const loads = [];
-  const leafProto = () => {
-    const g = new THREE.Group();
-    const mesh = new THREE.Mesh(
-      new THREE.BufferGeometry(),
-      { defines: { AK_CELL_DETAIL: 1 } },
-    );
-    g.add(mesh);
-    return g;
-  };
-  const doors = previewDoors(scene, async () => {
-    loads.push(1);
-    return leafProto();
-  }, () => {});
-
-  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
-  doors.sync([{
-    index: 1,
-    doors: [
-      { id: 'short', other: 2, model: 'm', matrix: [1, 0, 0] },
-      { id: 'nan', other: 2, model: 'm', matrix: [NaN, ...identity.slice(1)] },
-      { id: 'inf', other: 2, model: 'm', matrix: [Infinity, ...identity.slice(1)] },
-      { id: 'nonarr', other: 2, model: 'm', matrix: null },
-      { id: 'valid', other: 2, model: 'm', matrix: identity },
-    ],
-  }], { room: 1, position: [0, 0, 0] });
-
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.equal(loads.length, 1);
-  assert.equal(scene.children.length, 2);
-  assert.doesNotThrow(() => doors.step({ room: 1, position: [0, 0, 0] }, 0.1));
-});
-
-test('rori-sky sanitizes invalid far for fog density and guards missing hemi.groundColor', () => {
-  const profile = makeRoriProfile();
-  for (const badFar of [0, -100, NaN, Infinity]) {
-    const scene = new THREE.Scene();
-    const sun = new THREE.DirectionalLight();
-    const hemi = { color: new THREE.Color(), position: new THREE.Vector3(), intensity: 1 };
-    const ambient = new THREE.AmbientLight();
-    const sky = createRoriSky(THREE, { scene, sun, hemi, ambient, far: badFar }, profile);
-    assert.equal(sky.set('noon'), true);
-    assert.ok(Number.isFinite(scene.fog?.density) && scene.fog.density > 0);
-    // Should match default far=280 fallback
-    assert.equal(scene.fog.density, 0.008);
-    sky.dispose();
-  }
 });
 
 test('world-landscape validates surface metadata and updates skyPosition only after refreshSky resolves', async () => {
@@ -618,9 +521,4 @@ test('viewport lifecycle hardening contracts are present', () => {
   assert.match(src, /if\(obj\.userData\?\.floorOnly\)dispose\(obj\);/);
   assert.match(src, /const settled=await Promise\.allSettled\(parts\.map/);
   assert.match(src, /const propMat=propMaterial\(THREE,part,map,detail,environment\);\s*if\(propMat\)return new THREE\.Mesh\(geo,propMat\);/);
-  assert.match(src, /function evictSection\(index,light\)/);
-  assert.match(src, /screens\.removeGroup\(source\?\.group\)/);
-  assert.match(src, /if\(sectionLights\)\{\s*for\(const \[index,light\] of sectionLights\)evictSection\(index,light\);\s*sectionLights\.clear\(\);\s*\}/);
-  assert.match(src, /\}\s*else if\(renderer\)\{\s*ui\(canvas,'webglcontextlost'/);
-  assert.match(src, /max\/\(Math\.max\(w,h\)\*ratio\)/);
 });

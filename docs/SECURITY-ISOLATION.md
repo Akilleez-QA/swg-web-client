@@ -2,7 +2,7 @@
 
 This reference summarizes every verified security and isolation guarantee enforced by
 `Akilleez-QA/swg-web-client` across the local HTTP gateway, the `/native/` WebAssembly client
-route, the `/udp` WebSocket-to-UDP bridge, archive/config loading, offline preview mode, and
+route, the `/udp` WebSocket-to-UDP bridge, archive/config loading, and
 repository push tooling.
 
 The gateway is a **local, loopback-only host** — never an internet-facing web server or an open
@@ -28,20 +28,16 @@ flowchart TD
     NatErr -- "No" --> BaseErr["403 { error: 'origin' } or 400 { error: 'invalid' }"]
     Loop -- "Pass" --> Dispatch{"Path starts with<br/>/native or /native/?"}
 
-    Dispatch -- "Yes (and !previewOnly)" --> NH["nativeHeaders(port)<br/>COOP / COEP / CORP / strict CSP"]
+    Dispatch -- "Yes" --> NH["nativeHeaders(port)<br/>COOP / COEP / CORP / strict CSP"]
     NH --> NOrigin["remote/local === 127.0.0.1, Host exact,<br/>optional Origin exact, Sec-Fetch-Site"]
     NOrigin -- "Fail" --> E403["403 { error: 'origin' }"]
     NOrigin -- "Pass" --> NMethod{"Method === GET?<br/>(or POST /native/perf)"}
     NMethod -- "No" --> E405["405 { error: 'method' }"]
     NMethod -- "Yes" --> NRoute["/native 308 | /native/ HTML | OWN map<br/>meta JSON | resolve | POST perf<br/>scanApp O_NOFOLLOW | cfg/ | archive/"]
 
-    Dispatch -- "No" --> Legacy{"previewOnly?"}
-    Legacy -- "Yes" --> PrevGate["Allow only static files, GET /api/target,<br/>POST /api/game-files, /api/preview, /api/visual<br/>(else 404 { error: 'missing' })"]
-    Legacy -- "No" --> LegPost["GET static / /api/target / /api/select-server,<br/>GET/POST /api/parity, or POST /api/* (Origin + JSON)<br/>Body limit (2 KiB; 12 KiB /api/action);<br/>/api/select-server &amp; /api/allow-server require page token"]
+    Dispatch -- "No" --> LegPost["GET static / /api/target / /api/select-server,<br/>GET/POST /api/parity, or POST /api/* (Origin + JSON)<br/>Body limit (2 KiB; 12 KiB /api/action);<br/>/api/select-server &amp; /api/allow-server require page token"]
 
-    WS["HTTP Upgrade"] --> WSEn{"previewOnly?"}
-    WSEn -- "Yes" --> WS404["No relay attached<br/>404 { error: 'missing' }"]
-    WSEn -- "No" --> WSPath{"pathname === /udp?"}
+    WS["HTTP Upgrade"] --> WSPath{"pathname === /udp?"}
     WSPath -- "No" --> WSRej404["404"]
     WSPath -- "Yes" --> WSAuth["Loopback + exact Host + required Origin<br/>else 403 & rejectedOrigins++"]
     WSAuth --> WSKey["sec-websocket-key & upgrade: websocket<br/>else 400"]
@@ -242,19 +238,7 @@ strictly validated display overrides, and strips from stock cfgs:
 
 ---
 
-## 6. Offline `previewOnly` Gate (`/native/`, `/udp` & Connection APIs)
-
-When `gateway(..., { previewOnly: true })` or `node server.js --preview-only` is active:
-
-| Surface | Normal mode | `previewOnly` mode |
-| --- | --- | --- |
-| `/native` & `/native/*` | Active when `SWG_NATIVE_APP` / `--native-app` is set | `nativeRoute` is `null` (`createNativeApp()` is never called; invalid `appDir` is skipped); returns `404 { error: 'missing' }` with legacy headers |
-| `/udp` WebSocket relay | `attachUdpRelay(server)` upgrades valid requests to `101` | `relay` is `null` (no `upgrade` listener attached); requests do not upgrade and return `404 { error: 'missing' }` |
-| `GET/POST /api/parity` | Enabled (requires active `X-World-Session`) | Blocked with `404 { error: 'missing' }` |
-| `POST /api/check`, `/api/login`, `/api/enter`, `/api/action`, `GET/POST /api/select-server`, `POST /api/allow-server` | Enabled (`GET /` injects page token) | Blocked with `404 { error: 'missing' }` (no token injected on `GET /`) |
-| `GET /api/target` | Configured target defaults | `{ host: '', port: '', previewOnly: true, survey, ... }` |
-| `POST /api/game-files`, `/api/preview`, `/api/visual` | Enabled | Enabled (unverified local surveys remain disabled and private) |
-| `--native-coverage` CLI flag | Allowed with `--native-app` | Throws at startup (`server.js`) |
+## 6. Legacy Route Boundary
 
 Legacy routes (`/`, `/client.js`, `/api/target`, `/api/visual`, and `404` responses) never leak
 `SWG_NATIVE_APP` files, `indices.json`, `loose.json`, `bootId`, `profileNamespace`, or local paths.
@@ -335,7 +319,7 @@ secret files:
 | Aborted `/native/*` app stream cleanup (`pipeline` + `close`) | `test/native-server-concurrency-stress.test.js` |
 | `parsePins`, `validateLoose`, `buildCatalog` & range bounds (`parseRange` length guard) | `test/native-pins-security.test.js`, `test/native-archive-ranges.test.js`, `test/native-archive-protocol-edge.test.js`, `test/generate-native-pins.test.js`, `test/native-app.test.js` |
 | Historical config stripping (`historicalFiles()`) | `test/native-historical.test.js` |
-| Legacy boundary & `previewOnly` `/native/` + `/udp` gate | `test/native-server-isolation.test.js`, `test/preview-only.test.js` |
+| Legacy boundary | `test/native-server-isolation.test.js` |
 | RFC 1918 / single-target UDP confinement, RFC 6455 fuzzing, perf sink & stats counters | `test/udp-relay.test.js`, `test/udp-relay-strict-ip.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-metrics.test.js`, `test/native-udp-stats.test.js`, `test/native-selected-server.test.js`, `test/perf-rec-frame-recorder.test.js` |
 | `origin=no_push` & tracked-file hygiene | `test/flywheel-remotes.test.js`, `test/flywheel-doctor.test.js`, `test/flywheel-ship.test.js`, `test/flywheel-summary.test.js` |
 
@@ -356,7 +340,6 @@ CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VEN
   test/native-pins-security.test.js \
   test/native-archive-protocol-edge.test.js \
   test/native-server-isolation.test.js \
-  test/preview-only.test.js \
   test/udp-relay.test.js \
   test/udp-relay-strict-ip.test.js \
   test/udp-relay-fuzz.test.js \

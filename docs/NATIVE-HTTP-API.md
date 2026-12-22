@@ -10,11 +10,11 @@ Source of truth: [server.js](../server.js), [native-app.js](../lib/native-app.js
 
 | Feature | Gate | When disabled |
 |---|---|---|
-| `/native`, `/native/*` | `--native-app <dir>` or `SWG_NATIVE_APP`, and **not** `--preview-only` | Standard gateway `404` JSON `{ "error": "missing" }` without COOP/COEP headers |
-| `/udp` WebSocket relay | Always attached unless `--preview-only` | Upgrade not handled by `attachUdpRelay` |
-| Coverage capture | `--native-coverage <watch.json>` (requires native app, not `--preview-only`) | Off; adds **no** HTTP or WebSocket fields |
+| `/native`, `/native/*` | `--native-app <dir>` or `SWG_NATIVE_APP` | Standard gateway `404` JSON `{ "error": "missing" }` without COOP/COEP headers |
+| `/udp` WebSocket relay | Always attached | N/A |
+| Coverage capture | `--native-coverage <watch.json>` (requires native app) | Off; adds **no** HTTP or WebSocket fields |
 | Artwork feed | `SWG_NATIVE_ARTWORK_URL` (requires native app, HD Memory64 launch, matching `X-SWG-Boot`) | Local staged updates only; `X-SWG-Artwork` / `X-SWG-Artwork-Count` headers emitted when `feed \|\| update.count` |
-| Perf frame log (`POST /native/perf`) | `SWG_NATIVE_PERF_DIR` (default `runtime/perf/` when native app is active and not `--preview-only`) | `404` JSON `{ "error": "missing" }` when `perfDir` is unset |
+| Perf frame log (`POST /native/perf`) | `SWG_NATIVE_PERF_DIR` (default `runtime/perf/` when native app is active) | `404` JSON `{ "error": "missing" }` when `perfDir` is unset |
 | Stable archive IDs | `SWG_NATIVE_ID_KEY` (default `runtime/native-archive-id.key`, created mode `0600`) | Falls back to per-process `randomBytes(16)` IDs |
 
 The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `config.webPort`). `SWG_NATIVE_PRESENT` selects `draw` (default) or `canvas`; any other value throws at startup.
@@ -68,7 +68,7 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot or post-artwork change `409`) | Pinned archive catalog with opaque 32-hex IDs (HMAC-SHA256 when key is configured; random fallback) |
 | `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
 | `GET /native/<other>` | `404` | `application/json` | `{ "error": "missing" }` |
-| `GET/POST /api/select-server` | `200`, `400`, `403`, `409` | `application/json` | Single-target server selection (disabled in `--preview-only`); `POST` requires one-time page `token` from root `GET /` |
+| `GET/POST /api/select-server` | `200`, `400`, `403`, `409` | `application/json` | Single-target server selection; `POST` requires one-time page `token` from root `GET /` |
 | `POST /api/allow-server` | `200`, `400`, `403`, `409` | `application/json` | Approves one blocked game-server IPv4 (`connectionIp`) for the active `selectedServer` (requires one-time page `token`) |
 | `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | UDPv4 datagram relay: loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`), or pinned exclusively to `selectedServer` (+ approved `connectionIp`) |
 
@@ -369,7 +369,7 @@ Reads one explicit byte slice from a cataloged archive or HD loose resource.
 
 ## Single-Target Server Choice (`/api/select-server`, `/api/allow-server`)
 
-Served by [server.js](../server.js) (disabled in `--preview-only`) so players can choose a server on `/` and apply it to both `/native/`'s in-memory `login.cfg` and the `/udp` relay policy without editing disk files or setting `SWG_UDP_ALLOW`.
+Served by [server.js](../server.js) so players can choose a server on `/` and apply it to both `/native/`'s in-memory `login.cfg` and the `/udp` relay policy without editing disk files or setting `SWG_UDP_ALLOW`.
 
 - **One-time page token:** `GET /` injects a 48-hex single-use token (`randomBytes(24)`, `SELECT_TOKEN_TTL_MS = 10 min`, `SELECT_TOKEN_MAX = 64`, checked with `timingSafeEqual`) only on browser document navigations (`Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Site` in `none | same-origin`, non-`/native` `Referer`). Every `POST` consumes its token and returns a fresh `nextToken`; missing, reused, or expired tokens return `403 { "error": "token" }`.
 - **`GET /api/select-server`:** requires `Sec-Fetch-Site` absent or `same-origin` (`403` otherwise); returns `200 { selected: { host, ip, port, connectionIp? } | null, blocked: { ip, port } | null }`.

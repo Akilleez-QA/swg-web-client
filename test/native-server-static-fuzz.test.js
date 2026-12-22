@@ -316,10 +316,9 @@ function makeGame(gameDir) {
   };
 }
 
-async function startServer(t, { gw = gateway, gameDir, appDir, previewOnly = false }) {
-  const target = previewOnly ? { host: '', port: '' } : { host: '127.0.0.1', port: 41002 };
+async function startServer(t, { gw = gateway, gameDir, appDir }) {
+  const target = { host: '127.0.0.1', port: 41002 };
   const server = gw(target, makeGame(gameDir), {
-    previewOnly,
     native: appDir ? { appDir } : undefined,
   });
   server.listen(0, '127.0.0.1');
@@ -720,24 +719,6 @@ test('dangling and directory symlinks inside temp public/ return sanitized 500 w
     assertLegacyBaselineHeaders(res.headers, path);
     assert.deepEqual(JSON.parse(res.bodyText), { error: 'internal' });
   }
-});
-
-test('previewOnly disables /native/* against 24 seeded traversal and method probes', async t => {
-  const uncaught = trackUncaught(t);
-  const fx = makeFixture(t, 'preview-fuzz');
-  const { port } = await startServer(t, { gameDir: fx.gameDir, appDir: fx.appDir, previewOnly: true });
-  const rng = createRng(SEED ^ 0x44444444);
-
-  for (let i = 0; i < 24; i++) {
-    const method = rng() < 0.4 ? pick(rng, NON_GET_METHODS) : 'GET';
-    const target = i === 0 ? '/native/' : `/native/${pick(rng, TRAVERSAL_TOKENS)}${pick(rng, TARGET_FILES)}`;
-    const res = await rawTcpRequest(port, buildRawRequest(method, target, [`Host: 127.0.0.1:${port}`]));
-    assertNoLeaks(res.raw, `preview-${i}`, fx.secrets);
-    assert.equal(res.status, 404, `preview-${i}: expected 404 for ${method} ${target}`);
-    assertSanitizedHeaders(res.headers, `preview-${i}`, fx.secrets);
-    assertLegacyBaselineHeaders(res.headers, `preview-${i}`);
-  }
-  assert.equal(uncaught.length, 0);
 });
 
 // Regression checks for the three bugs originally discovered by F5-238.

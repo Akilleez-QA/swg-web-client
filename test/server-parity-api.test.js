@@ -4,7 +4,7 @@ import http from 'node:http';
 import { gateway } from '../server.js';
 
 function startGateway(opts = {}) {
-  const srv = gateway(opts.defaults ?? { host: '', port: '' }, undefined, { previewOnly: Boolean(opts.previewOnly) });
+  const srv = gateway(opts.defaults ?? { host: '', port: '' }, undefined);
   return new Promise((resolve, reject) => {
     srv.once('error', reject);
     srv.listen(0, '127.0.0.1', () => {
@@ -36,29 +36,8 @@ function rawRequest(port, method, path, headers = {}, body = undefined) {
   });
 }
 
-test('GET and POST /api/parity return 404 in previewOnly mode', async () => {
-  const gw = await startGateway({ previewOnly: true });
-  try {
-    const getRes = await rawRequest(gw.port, 'GET', '/api/parity');
-    assert.equal(getRes.status, 404);
-    assert.deepEqual(JSON.parse(getRes.body), { error: 'missing' });
-
-    const postRes = await rawRequest(
-      gw.port,
-      'POST',
-      '/api/parity',
-      { Origin: gw.origin, 'Content-Type': 'application/json' },
-      JSON.stringify({ kind: 'snapshot' }),
-    );
-    assert.equal(postRes.status, 404);
-    assert.deepEqual(JSON.parse(postRes.body), { error: 'missing' });
-  } finally {
-    await gw.close();
-  }
-});
-
 test('/api/parity enforces session auth, origin, fetch-site, duplicate header, and method guards', async () => {
-  const gw = await startGateway({ previewOnly: false });
+  const gw = await startGateway();
   try {
     const unauth = await rawRequest(gw.port, 'GET', '/api/parity');
     assert.equal(unauth.status, 403);
@@ -109,7 +88,7 @@ test('server serves every /parity-*.js static route as text/javascript', async (
     '/parity-space.js',
     '/parity-world-env.js',
   ];
-  const gw = await startGateway({ previewOnly: true });
+  const gw = await startGateway();
   try {
     for (const route of routes) {
       const res = await rawRequest(gw.port, 'GET', route);

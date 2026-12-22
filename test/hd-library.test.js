@@ -321,9 +321,8 @@ test('managed asset keys follow the verified tier, including shared models, cost
   };
   const mesh='appearance/mesh/room.msh';
   const template='object/creature/player/shared_twilek_female.iff';
-  const keys=a=>[a.register(item),a.register(mesh),a.register('prelit:'+mesh),
-    a.character(template),a.character(template,[],null,'portal'),
-    a.character(template,[],null,'exterior'),a.character(template,['coat'],[1,2])];
+  const keys=a=>[a.register(item),a.register(mesh),
+    a.character(template),a.character(template,['coat'],[1,2])];
   const historical=new Assets(undefined,l.root,'historical');
   assert.equal(historical.register(mesh),sha(mesh).slice(0,24));
   const prior=[keys(historical)];

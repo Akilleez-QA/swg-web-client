@@ -5,9 +5,6 @@ import { registerHooks } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
-import { createRoriSky } from '../public/rori-sky.js';
-import { previewRatio, visualProfile } from '../public/visual-profile.js';
-import { createOriginalActorLighting } from '../public/original-actor.js';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -74,59 +71,6 @@ function makeElement(tag = 'div', id = '', opts = {}) {
   };
   return el;
 }
-
-test('original-actor GLSL guards pow(ridge, ...) against ridge == 0', () => {
-  const src = readFileSync(resolve(REPO_ROOT, 'public/original-actor.js'), 'utf8');
-  assert.doesNotMatch(src, /(?<!ridge>0\.\?)pow\(ridge,/);
-  assert.match(src, /\(ridge>0\.\?pow\(ridge,max\(\.15,\.15\*actorPower\)\):0\.\)/);
-  assert.match(src, /\(ridge>0\.\?pow\(ridge,\.15\*actorPower\):0\.\)/);
-
-  const rig = createOriginalActorLighting(THREE, true);
-  assert.ok(rig);
-});
-
-test('rori-sky update ignores non-finite timestamps without poisoning time uniform', () => {
-  const triple = [0, 0, 0];
-  const makePhase = x => ({
-    x, raw: 0.35, keyDirection: [0, 1, 0], key: [1, 1, 1], upper: triple, lower: triple,
-    ambient: triple, clear: triple, fog: triple, gradient: new Array(128).fill(0),
-  });
-  const scene = new THREE.Scene();
-  const sun = new THREE.DirectionalLight();
-  const hemi = new THREE.HemisphereLight();
-  const ambient = new THREE.AmbientLight();
-  const sky = createRoriSky(THREE, { scene, sun, hemi, ambient, profile: { hd: true } }, {
-    planet: 'rori', family: 'mainswamp', weather: 0,
-    phases: { morning: makePhase(0), noon: makePhase(1), dusk: makePhase(2), night: makePhase(3) },
-  });
-  const domeMesh = scene.children.find(c => c.isMesh);
-  assert.ok(domeMesh);
-
-  sky.update(NaN);
-  sky.update(Infinity);
-  sky.update(-Infinity);
-  assert.equal(domeMesh.material.uniforms.time.value, 0);
-
-  sky.update(1000);
-  assert.equal(domeMesh.material.uniforms.time.value, 0);
-  sky.update(2500);
-  assert.equal(domeMesh.material.uniforms.time.value, 1.5);
-  sky.update(NaN);
-  assert.equal(domeMesh.material.uniforms.time.value, 1.5);
-  sky.dispose();
-});
-
-test('previewRatio avoids 0 on Infinity and huge finite dimensions that overflow width*height', () => {
-  const balanced = visualProfile('hd', 'balanced');
-  assert.equal(previewRatio(balanced, Infinity, 1080, 2), 1.6);
-  assert.equal(previewRatio(balanced, 1920, Infinity, 2), 1.6);
-  assert.equal(previewRatio(balanced, NaN, 1080, 2), 1.6);
-  assert.equal(previewRatio(balanced, -100, 100, 2), 1.6);
-
-  const huge = previewRatio(balanced, 1e200, 1e200, 2);
-  assert.ok(huge > 0 && Number.isFinite(huge));
-  assert.equal(Math.floor(1e200 * huge), balanced.edgeLimit);
-});
 
 test('portrait handles huge resize cap, negative dt clamp, and webglcontextlost/restored', async () => {
   const rafQueue = [];
@@ -247,7 +191,7 @@ test('portrait handles huge resize cap, negative dt clamp, and webglcontextlost/
 test('viewport disposes multi-material arrays, failed multi-part model siblings, and caps resize', async () => {
   const src = readFileSync(resolve(REPO_ROOT, 'public/viewport.js'), 'utf8');
   assert.match(src, /Array\.isArray\(shape\.material\)\)for\(const mat of shape\.material\)mat\?\.dispose\(\);/);
-  assert.match(src, /if\(arm \? !meshes\.some\(Boolean\) : meshes\.some\(m=>!m\)\)\{\s*for\(const mesh of meshes\)dispose\(mesh\);\s*return;\s*\}/);
+  assert.match(src, /if\(meshes\.some\(m=>!m\)\)\{\s*for\(const mesh of meshes\)dispose\(mesh\);\s*return;\s*\}/);
   assert.match(src, /landscape\?\.dispose\(\);landscape=undefined;/);
   assert.match(src, /const max=renderer\.capabilities\?\.maxTextureSize;/);
 

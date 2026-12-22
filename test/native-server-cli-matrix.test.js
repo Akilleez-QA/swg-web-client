@@ -215,14 +215,12 @@ test('--help, -h, and unknown flags currently have no help mode and boot cleanly
     assert.match(cli.proc.stdout, new RegExp(`SWG Web Client\\s+http://127\\.0\\.0\\.1:${cli.port}/`), flag);
     assert.match(cli.proc.stdout, /Press Ctrl\+C to stop\./, flag);
     assert.doesNotMatch(cli.proc.stdout, /Usage:/i, `${flag} should not emit an undocumented usage block`);
-    assert.doesNotMatch(cli.proc.stdout, /Offline preview only\./, flag);
     assert.doesNotMatch(cli.proc.stdout, /Native client/, flag);
 
     const target = await rawHttp(cli.port, '/api/target');
     assert.equal(target.status, 200, flag);
     const body = JSON.parse(target.body.toString('utf8'));
     assert.equal(typeof body.host, 'string', flag);
-    assert.equal(body.previewOnly, undefined, flag);
 
     cli.proc.child.kill('SIGTERM');
     const exit = await waitForExit(cli.proc, flag);
@@ -231,44 +229,12 @@ test('--help, -h, and unknown flags currently have no help mode and boot cleanly
   }
 });
 
-test('--preview-only prints offline banner, ignores SWG_DEPLOYMENT, and skips invalid --native-app path', async t => {
-  const root = makeTempDir(t);
-  const settings = join(root, 'preview-settings.json');
-  const missingApp = join(root, 'missing-native-app');
-
-  const plain = await startCli(t, ['--preview-only'], {
-    SWG_PREVIEW_SETTINGS: settings,
-    SWG_DEPLOYMENT: join(root, 'missing-docker-deploy'),
-  });
-  assert.match(plain.proc.stdout, new RegExp(`SWG Web Client\\s+http://127\\.0\\.0\\.1:${plain.port}/`));
-  assert.match(plain.proc.stdout, /Offline preview only\. Login and server connections are disabled\./);
-  assert.doesNotMatch(plain.proc.stdout, /Native client/);
-  assert.doesNotMatch(plain.proc.stdout, /LoginServer/);
-  assert.doesNotMatch(plain.proc.stdout, /ConnectionServer/);
-  assert.doesNotMatch(plain.proc.stderr, /Local Docker preset unavailable/);
-  assert.equal((await rawHttp(plain.port, '/')).status, 200);
-
-  const withMissingApp = await startCli(t, ['--preview-only', '--native-app', missingApp], {
-    SWG_PREVIEW_SETTINGS: settings,
-  });
-  assert.match(withMissingApp.proc.stdout, /Offline preview only\./);
-  assert.doesNotMatch(withMissingApp.proc.stdout, /Native client/);
-  assert.equal((await rawHttp(withMissingApp.port, '/native/')).status, 404);
-  const status = await rawHttp(withMissingApp.port, '/api/game-files', {
-    method: 'POST',
-    headers: { Origin: withMissingApp.origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'status' }),
-  });
-  assert.equal(status.status, 200);
-});
-
 test('--native-app standalone CLI boots /native/ routes, /udp relay, and validates SWG_NATIVE_PRESENT', async t => {
   const root = makeTempDir(t);
   const appDir = makeValidApp(root, 'app-main', 'marker_main');
 
   const cli = await startCli(t, ['--native-app', appDir], { SWG_NATIVE_PRESENT: 'draw' });
   assert.match(cli.proc.stdout, new RegExp(`Native client\\s+http://127\\.0\\.0\\.1:${cli.port}/native/`));
-  assert.doesNotMatch(cli.proc.stdout, /Offline preview only\./);
 
   assert.equal((await rawHttp(cli.port, '/native/')).status, 200);
   assert.equal((await rawHttp(cli.port, '/native/config.json')).status, 200);
@@ -369,7 +335,7 @@ test('invalid SWG_WEB_PORT, --native-app, and --native-coverage arguments fail f
   const emptyWatch = makeWatchFile(root, 'empty-watch.json', []);
 
   for (const badPort of ['-1', '65536', '99999', '8787.5', 'abc', 'NaN', 'Infinity', '1e5', '80abc']) {
-    const res = await runFailingCli(t, ['--preview-only'], { SWG_WEB_PORT: badPort });
+    const res = await runFailingCli(t, [], { SWG_WEB_PORT: badPort });
     assert.notEqual(res.code, 0, `SWG_WEB_PORT=${badPort}`);
     assert.match(res.stderr, /Invalid SWG_WEB_PORT\./, `SWG_WEB_PORT=${badPort}`);
   }
@@ -389,10 +355,6 @@ test('invalid SWG_WEB_PORT, --native-app, and --native-coverage arguments fail f
   const covNoApp = await runFailingCli(t, ['--native-coverage', watch]);
   assert.notEqual(covNoApp.code, 0);
   assert.match(covNoApp.stderr, /--native-coverage requires a native app and one watch list\./);
-
-  const covPreview = await runFailingCli(t, ['--preview-only', '--native-app', appDir, '--native-coverage', watch]);
-  assert.notEqual(covPreview.code, 0);
-  assert.match(covPreview.stderr, /--native-coverage requires a native app and one watch list\./);
 
   const covDup = await runFailingCli(t, ['--native-app', appDir, '--native-coverage', watch, '--native-coverage', watch]);
   assert.notEqual(covDup.code, 0);
@@ -416,7 +378,7 @@ test('invalid SWG_WEB_PORT, --native-app, and --native-coverage arguments fail f
 test('port 0 handling, loopback-only bind, and EADDRINUSE exit code 1', async t => {
   // gateway() itself supports ephemeral port 0 strictly on 127.0.0.1.
   const game = { status: async () => ({ ready: false }), requireAssets: async () => ({ edition: 'historical' }) };
-  const server = gateway({ host: '', port: '' }, game, { previewOnly: true });
+  const server = gateway({ host: '', port: '' }, game);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const addr = server.address();
@@ -428,12 +390,12 @@ test('port 0 handling, loopback-only bind, and EADDRINUSE exit code 1', async t 
   await assertPortRebindable(addr.port, 'gateway ephemeral port 0');
 
   // CLI SWG_WEB_PORT=0 passes truthy string '0' to Number(), so validPort(0) rejects it.
-  const zeroRes = await runFailingCli(t, ['--preview-only'], { SWG_WEB_PORT: '0' });
+  const zeroRes = await runFailingCli(t, [], { SWG_WEB_PORT: '0' });
   assert.notEqual(zeroRes.code, 0);
   assert.match(zeroRes.stderr, /Invalid SWG_WEB_PORT\./);
 
   // Empty SWG_WEB_PORT="" is falsy and falls back to manifest.config.webPort (8787).
-  const emptyPortProc = spawnServer(t, ['--preview-only'], { SWG_WEB_PORT: '' });
+  const emptyPortProc = spawnServer(t, [], { SWG_WEB_PORT: '' });
   const emptyPortOutcome = await new Promise((resolve, reject) => {
     let settled = false;
     const cleanup = () => {
@@ -487,7 +449,7 @@ test('port 0 handling, loopback-only bind, and EADDRINUSE exit code 1', async t 
   }
 
   // CLI enforces exact 127.0.0.1:<port> Host header and fails with exit code 1 on EADDRINUSE.
-  const cli = await startCli(t, ['--preview-only']);
+  const cli = await startCli(t, []);
   for (const host of [`localhost:${cli.port}`, `0.0.0.0:${cli.port}`]) {
     const badHost = await rawHttp(cli.port, '/api/target', { headers: { Host: host } });
     assert.equal(badHost.status, 403, `Host: ${host}`);
@@ -495,7 +457,7 @@ test('port 0 handling, loopback-only bind, and EADDRINUSE exit code 1', async t 
   }
   assert.equal((await rawHttp(cli.port, '/api/target')).status, 200);
 
-  const conflict = spawnServer(t, ['--preview-only'], { SWG_WEB_PORT: String(cli.port) });
+  const conflict = spawnServer(t, [], { SWG_WEB_PORT: String(cli.port) });
   const conflictExit = await waitForExit(conflict, 'EADDRINUSE', START_TIMEOUT_MS);
   assert.equal(conflictExit.code, 1);
   assert.match(conflictExit.stderr, new RegExp(`Cannot open the local web client on port ${cli.port} \\(EADDRINUSE\\)\\.`));
@@ -507,8 +469,8 @@ test('SIGTERM and SIGINT shut down cleanly with active HTTP and /udp sockets and
   const watch = makeWatchFile(root, 'watch.json');
 
   for (const sig of ['SIGTERM', 'SIGINT']) {
-    // 1. --preview-only with active keep-alive HTTP request completed over persistent socket.
-    const preview = await startCli(t, ['--preview-only']);
+    // 1. Plain start with active keep-alive HTTP request completed over persistent socket.
+    const preview = await startCli(t, []);
     const httpAgent = new Agent({ keepAlive: true });
     t.after(() => httpAgent.destroy());
     const res = await rawHttp(preview.port, '/api/target', { agent: httpAgent, headers: { Connection: 'keep-alive' } });

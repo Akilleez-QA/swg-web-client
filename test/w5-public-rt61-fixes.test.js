@@ -2,8 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import * as THREE from 'three';
-import { rasterFloor, floorQueue } from '../public/interior-floor.js';
-import { punchedPlateMesh } from '../public/original-fixture.js';
 import { prepareRig, createActor } from '../public/rig.js';
 
 async function loadPublicModules() {
@@ -425,102 +423,8 @@ test('RT-61-02: client.js inerts galaxies on refresh, aborts pending auth/file r
     doc.getElementById('enter').onclick();
     assert.equal(refreshCall2.signal.aborted, true);
     assert.equal(doc.getElementById('galaxies').inert, false);
-
-    // explore() aborts in-flight checkRequest.
-    doc.getElementById('check').click();
-    const checkCall = calls.at(-1);
-    assert.equal(checkCall.url, '/api/check');
-    globalThis.location.hash = '#preview';
-    doc.getElementById('recheck-folder').click();
-    calls.at(-1).deferred.resolve(new Response(JSON.stringify({ ready: true, folder: 'C:\\SWG', edition: 'historical' }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }));
-    await flush();
-    assert.equal(checkCall.signal.aborted, true);
   }, { fetch: fetchMock });
   delete globalThis.__lastEnter;
-});
-
-test('RT-61-03: interior-floor.js guards non-array triangles and keeps pumping after upload/receive throw', async () => {
-  assert.equal(rasterFloor({
-    quality: 5,
-    meshes: [],
-    room: { triangles: [[0, 0, 0, 1, 0, 0, 0, 0, 1], null, { length: 9 }] },
-  }), undefined);
-
-  const controller = new AbortController();
-  const received = [];
-  let workerInstance;
-  const mockWorker = () => {
-    workerInstance = {
-      postMessage(msg) {
-        queueMicrotask(() => {
-          try {
-            this.onmessage({
-              data: {
-                id: msg.id,
-                output: { pixels: new Uint8Array(4), width: 2, height: 2, y: 0, range: 0, rect: [0, 0, 1, 1] },
-              },
-            });
-          } catch (err) {
-            caught = err;
-          }
-        });
-      },
-      terminate() {},
-    };
-    return workerInstance;
-  };
-  const fakeT = {
-    DataTexture: class { constructor() {} },
-    RGBAFormat: 1,
-    RedFormat: 2,
-    LinearFilter: 3,
-    LinearMipmapLinearFilter: 4,
-    Vector4: class { constructor() {} },
-  };
-  const mesh = {
-    isMesh: true,
-    visible: true,
-    matrixWorld: { elements: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) },
-    geometry: {
-      getAttribute: () => ({ array: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]), itemSize: 3, count: 3 }),
-      index: { array: new Uint16Array([0, 1, 2]) },
-    },
-    material: { transparent: false, alphaTest: 0, depthWrite: true },
-  };
-  const prop = { updateWorldMatrix() {}, traverseVisible: fn => fn(mesh) };
-  const room = { props: [{}], triangles: [[0, 0, 0, 2, 0, 0, 0, 0, 2]] };
-
-  const enqueue = floorQueue(fakeT, 5, controller.signal, mockWorker);
-  const done = deferred();
-  let caught;
-  try {
-    enqueue(room, [prop], () => true, () => { throw new Error('receive boom'); });
-    enqueue(room, [prop], () => true, tex => { received.push(tex); done.resolve(); });
-    await done.promise;
-    assert.equal(received.length, 1);
-  } finally {
-    controller.abort();
-  }
-  assert.match(caught?.message ?? '', /receive boom/);
-});
-
-test('RT-61-04: original-fixture.js punchedPlateMesh catches rejected texture loads', async () => {
-  const part = {
-    cutout: true,
-    blend: false,
-    light: false,
-    texture: 'a'.repeat(24),
-    punchout: { alpha: 128, clamp: 'clampUV' },
-    plate: { family: 'a_punchout_bump', bump: true, detail: false, layer: null, normal: 'b'.repeat(24) },
-  };
-  const lights = { wardrobeLighting: () => true, portable: () => ({}) };
-  const result = await punchedPlateMesh(THREE, lights, part, new THREE.BufferGeometry(), async () => {
-    throw new Error('decode failed');
-  }, 0);
-  assert.equal(result, undefined);
 });
 
 test('RT-61-05: targeting.js handles non-finite distances, null names, and cached zero labelWidth', async () => {

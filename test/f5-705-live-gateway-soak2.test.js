@@ -1,5 +1,5 @@
 // F5-705: Deep post-Batches-AL-AT live loopback gateway + UDP relay +
-// archive Range + edition-switch + --preview-only soak test.
+// archive Range + edition-switch soak test.
 //
 // Deterministic (Mulberry32 PRNG), port 0 only, strict t.after cleanup,
 // zero leaked sockets/timers/FDs, obeys f5-542 hygiene invariants.
@@ -325,10 +325,9 @@ async function startGateway(t, opts = {}) {
   const {
     defaults = DEFAULT_TARGET,
     game,
-    previewOnly = false,
     native,
   } = opts;
-  const server = gateway(defaults, game, { previewOnly, native });
+  const server = gateway(defaults, game, { native });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -583,56 +582,33 @@ function assertNativeHeaders(headers, label) {
   assert.match(String(headers['content-security-policy']), /'wasm-unsafe-eval'/, `${label}: CSP`);
 }
 
-test('F5-705: --preview-only loopback gateway enforces offline isolation and rejects invalid CLI flags', async (t) => {
+test('F5-705: a gateway without the native client keeps /native/* off, checks requests and rejects invalid CLI flags', async (t) => {
   const f = makeArchiveFixture(t, { withLoose: false, tocBytes: 8192, wasmBytes: 8192 });
   const ctrl = makeGameController(f.game, 'historical');
   const srv = await startGateway(t, {
     defaults: DEFAULT_TARGET,
     game: ctrl.game,
-    previewOnly: true,
-    // Even if native is passed, previewOnly must leave /native/* and /udp completely disabled.
-    native: { appDir: f.app },
   });
 
   const targetRes = await httpReq(srv.port, '/api/target');
   assert.equal(targetRes.status, 200);
-  assert.deepEqual(JSON.parse(targetRes.body.toString('utf8')), {
-    host: '',
-    port: '',
-    previewOnly: true,
-  });
+  assert.deepEqual(JSON.parse(targetRes.body.toString('utf8')), DEFAULT_TARGET);
 
-  // Disabled live and native endpoints must return 404.
-  for (const [method, path] of [
-    ['GET', '/native'],
-    ['GET', '/native/'],
-    ['GET', '/native/config.json'],
-    ['GET', '/native/status.json'],
-    ['GET', '/native/archive/manifest'],
-    ['GET', '/native/udp-stats.json'],
-    ['POST', '/api/check'],
-    ['POST', '/api/login'],
-    ['POST', '/api/enter'],
-    ['POST', '/api/action'],
+  // Native endpoints must return 404.
+  for (const path of [
+    '/native',
+    '/native/',
+    '/native/config.json',
+    '/native/status.json',
+    '/native/archive/manifest',
+    '/native/udp-stats.json',
   ]) {
-    const r = method === 'GET' ? await httpReq(srv.port, path) : await postJson(srv.port, path, {});
-    assert.equal(r.status, 404, `${method} ${path} must be 404 in previewOnly`);
+    const r = await httpReq(srv.port, path);
+    assert.equal(r.status, 404, `${path} must be 404 without a native client`);
     assert.deepEqual(JSON.parse(r.body.toString('utf8')), { error: 'missing' });
     assert.equal(r.headers['cross-origin-opener-policy'], undefined);
   }
 
-  // /udp WS upgrade must NOT succeed in previewOnly.
-  const wsKey = makeWsKey(9);
-  const rawWs = await rawExchange(
-    srv.port,
-    `GET /udp HTTP/1.1\r\nHost: ${srv.host}\r\nOrigin: ${srv.origin}\r\n` +
-      `Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${wsKey}\r\n` +
-      `Sec-WebSocket-Version: 13\r\n\r\n`,
-    { waitMs: 250 },
-  );
-  assert.equal(rawWs.toString('latin1').startsWith('HTTP/1.1 101'), false);
-
-  // Allowed previewOnly endpoints: /api/game-files, /api/preview, /api/visual.
   const statusRes = await postJson(srv.port, '/api/game-files', { action: 'status' });
   assert.equal(statusRes.status, 200);
   assert.equal(JSON.parse(statusRes.body.toString('utf8')).ready, true);
@@ -644,7 +620,7 @@ test('F5-705: --preview-only loopback gateway enforces offline isolation and rej
   const visualMiss = await postJson(srv.port, '/api/visual', { key: 'missing-key' });
   assert.equal(visualMiss.status, 404);
 
-  // Edition switch works in previewOnly and enforces x-visual-edition mismatch.
+  // Edition switch works and enforces x-visual-edition mismatch.
   const toHd = await postJson(srv.port, '/api/game-files', { action: 'edition', edition: 'hd' });
   assert.equal(toHd.status, 200);
   assert.equal(JSON.parse(toHd.body.toString('utf8')).edition, 'hd');
@@ -665,7 +641,7 @@ test('F5-705: --preview-only loopback gateway enforces offline isolation and rej
   const protoAttempt = await postJson(srv.port, '/api/game-files', '{"action":"edition","edition":"historical","__proto__":{}}');
   assert.equal(protoAttempt.status, 400);
 
-  // Origin / CSRF / header hardening in previewOnly.
+  // Origin / CSRF / header hardening.
   const badSite = await postJson(srv.port, '/api/game-files', { action: 'status' }, { 'Sec-Fetch-Site': 'cross-site' });
   assert.equal(badSite.status, 403);
 
@@ -697,13 +673,12 @@ test('F5-705: --preview-only loopback gateway enforces offline isolation and rej
   assert.equal(nonObject.status, 400);
 
   // CLI flag validation without binding any fixed port.
-  const badPort = await runServerCli(['--preview-only'], { SWG_WEB_PORT: '0' });
+  const badPort = await runServerCli([], { SWG_WEB_PORT: '0' });
   assert.notEqual(badPort.code, 0);
   assert.match(badPort.stderr, /Invalid SWG_WEB_PORT/);
 
-  const badCoverage = await runServerCli(['--preview-only', '--native-coverage', 'watch.json'], {
+  const badCoverage = await runServerCli(['--native-coverage', 'watch.json'], {
     SWG_WEB_PORT: '41099',
-    SWG_NATIVE_APP: f.app,
   });
   assert.notEqual(badCoverage.code, 0);
   assert.match(badCoverage.stderr, /--native-coverage requires a native app/);

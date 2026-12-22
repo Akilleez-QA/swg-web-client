@@ -22,7 +22,7 @@ Status key: **Done**: live-tested. **Partial**: some packets or paths are missin
 | Baked water map, water surfaces | ProceduralTerrainAppearanceTemplate WMAP, water tables | Partial: WMAP lots only |
 | World snapshot statics | WorldSnapshotReaderWriter, ClientWorld | Partial: nearby objects are drawn outdoors in live play (`public/world-landscape.js`); not verified live |
 | Client buildout areas | ClientBuildoutAreaManager, buildout tables | Missing |
-| Flora (radial, far, collidable) | ClientProceduralTerrainAppearance flora | Missing for live; offline Rori preview only |
+| Flora (radial, far, collidable) | ClientProceduralTerrainAppearance flora | Missing |
 | Sky, sun, moons, time of day | ServerTimeMessage, ClientWorld environment | Partial: server time drives the outdoor light and sky (`public/world-sky.js`); not verified live |
 | Weather | ServerWeatherMessage | Partial: the message changes the outdoor light and sky; no rain or other effects; not verified live |
 | Outdoor movement (UpdateTransform 113) | PlayerCreatureController | Partial: walking on the terrain is implemented (`Scene.setTerrain`); not verified live |

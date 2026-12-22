@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { activityGraphic } from '../tools/activity-graphic.mjs';
 import { sanitizeFailureReason } from '../tools/check-release-artwork.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
-const SEAL_URL = pathToFileURL(join(REPO_ROOT, 'tools/seal-rock-trees.mjs')).href;
-const SEAL_PATH = join(REPO_ROOT, 'tools/seal-rock-trees.mjs');
 
 function baseActivityReport() {
   const bin = {
@@ -122,21 +119,6 @@ test('activityGraphic enforces per-bin invariants and reconciles bin sums agains
   };
   const svg2 = activityGraphic({ ...valid, totals: okTotals, bins: [b1, b2] });
   assert.match(svg2, /2 commits/);
-});
-
-test('seal-rock-trees.mjs is safe to import without running main()', () => {
-  const imp = spawnSync(
-    process.execPath,
-    ['--input-type=module', '-e', `await import(${JSON.stringify(SEAL_URL)});`],
-    { encoding: 'utf8', timeout: 10000 },
-  );
-  assert.equal(imp.status, 0, imp.stderr);
-  assert.equal(imp.stdout, '');
-  assert.equal(imp.stderr, '');
-
-  const cli = spawnSync(process.execPath, [SEAL_PATH], { encoding: 'utf8', timeout: 10000 });
-  assert.equal(cli.status, 1);
-  assert.match(cli.stderr, /Usage: node tools\/seal-rock-trees\.mjs/);
 });
 
 test('check-release-artwork sanitizeFailureReason preserves safe reason without leaking paths/secrets', () => {

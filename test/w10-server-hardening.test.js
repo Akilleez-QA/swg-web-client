@@ -443,7 +443,7 @@ test('W10 fix 2: SIGTERM/SIGINT graceful shutdown preserves signal exit without 
   const watch = makeWatchFile(root);
 
   for (const sig of ['SIGTERM', 'SIGINT']) {
-    const preview = await startCli(t, SERVER_PATH, ['--preview-only']);
+    const preview = await startCli(t, SERVER_PATH, []);
     const agent = new Agent({ keepAlive: true });
     t.after(() => agent.destroy());
     const res = await rawHttp(preview.port, '/api/target', { agent, headers: { Connection: 'keep-alive' } });
@@ -500,7 +500,7 @@ test('W10 fix 2: SIGTERM/SIGINT graceful shutdown preserves signal exit without 
     });
   `);
   const conflict = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', pathToFileURL(hookPath).href, SERVER_PATH, '--preview-only'], {
+    const child = spawn(process.execPath, ['--import', pathToFileURL(hookPath).href, SERVER_PATH], {
       env: cleanEnv({ SWG_WEB_PORT: String(busyPort) }),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -787,7 +787,7 @@ test('W10 fix 7: symlinked CLI entrypoint starts cleanly, duplicate --native-app
   // 1. Symlinked entrypoint starts and shuts down cleanly.
   const linkPath = join(root, 'server-link.js');
   symlinkSync(SERVER_PATH, linkPath);
-  const viaLink = await startCli(t, linkPath, ['--preview-only']);
+  const viaLink = await startCli(t, linkPath, []);
   assert.equal((await rawHttp(viaLink.port, '/api/target')).status, 200);
   viaLink.proc.child.kill('SIGTERM');
   const exit = await waitForExit(viaLink.proc);

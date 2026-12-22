@@ -1,50 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as THREE from 'three';
-import {originalOffice, originalOfficeMesh} from '../lib/sectional.js';
-import {createOriginalActorLighting} from '../public/original-actor.js';
-import {screenTracks} from '../public/materials.js';
-
-test('other cells, unknown keys and missing Original Office mesh leave ordinary models in place',()=>{
-  const key='original-office:appearance/frn_tech_console_sectional_b.apt';
-  const reject=()=>{throw Error('unexpected access');};
-  for(const index of [10,25,27])originalOffice({index,name:'office',props:[{}]},reject,reject);
-  for(const path of [key+'x',key.slice(16),key.replace('original-office','furnished')])
-    assert.equal(originalOfficeMesh(path,reject),undefined);
-  assert.deepEqual(originalOfficeMesh(key,()=>undefined),{path:'appearance/frn_tech_console_sectional_b.apt'});
-});
-
-test('original console uses raw animated MAIN and NRML, never HD socket geometry or light transfer',async()=>{
-  const room=createOriginalActorLighting(THREE);
-  const hd=createOriginalActorLighting(THREE,true);
-  const a=new THREE.Texture(),b=new THREE.Texture(),n=new THREE.Texture();
-  const geo=new THREE.BufferGeometry();
-  geo.setAttribute('normal',new THREE.Float32BufferAttribute([0,0,1],3));
-  geo.setAttribute('tangent',new THREE.Float32BufferAttribute([1,0,0,1],4));
-  const body={cell:25,power:32,specular:[1,1,1],keys:['a','b'],seconds:1};
-  const draw=part=>room.originalSectional(part,a,n,geo);
-  assert.equal(draw({originalSectional:body}),undefined);
-  const state={lights:[{kind:'ambient',diffuse:[.2,.2,.2],specular:[0,0,0]}]};
-  assert(room.set(state) && hd.set(state));
-  assert.equal(draw({sectional:body}),undefined);
-  assert.equal(hd.sectional({originalSectional:body},a,n,geo),undefined);
-  assert.equal(draw({originalSectional:{...body,cell:27}}),undefined);
-  const mat=draw({originalSectional:body});
-  assert.equal(mat.defines.AK_SECTIONAL,1);
-  for(const key of ['AK_CELL_LINEAR','AK_PROBE_BORE','AK_SOCKET'])assert.equal(mat.defines[key],undefined);
-  assert.equal(mat.uniforms.normalSheet.value,n);
-  assert.match(mat.fragmentShader,/fillLight\+vec3\(data.a\)/);
-  const requests=[];
-  const tracks=screenTracks((key,rank,role)=>{requests.push([key,rank,role]);return {a,b}[key];});
-  tracks.add(mat,body,8,mat.uniforms.mainSheet,'encoded');
-  await new Promise(r=>setImmediate(r));
-  assert.deepEqual(requests,[['a',8,'encoded'],['b',8,'encoded']]);
-  assert(!tracks.advance(.99));
-  assert(tracks.advance(.02));
-  assert.equal(mat.uniforms.mainSheet.value,b);
-  tracks.dispose();assert(!tracks.advance(3));
-  mat.dispose();geo.dispose();a.dispose();b.dispose();n.dispose();
-});
 
 import {gunzipSync} from 'node:zlib';
 import {Assets} from '../lib/assets.js';

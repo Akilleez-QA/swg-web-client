@@ -1,6 +1,6 @@
 # SWG browser client implementation plan
 
-> **Early plan, kept for reference.** Written on 11 December 2026 for the WebGL 2 client on `/`. It does not cover the native WebAssembly client on `/native/`. Work since then, such as outdoor ground and sky, live item menus and slash commands, is not reflected here. The time estimates were never revised. See the [README](README.md) for how to use the client and [docs/PARITY.md](docs/PARITY.md) for what is missing.
+> **Early plan, kept for reference.** Written on 11 December 2026 for the WebGL 2 client on `/`. It does not cover the native WebAssembly client on `/native/`. Work since then, such as outdoor ground and sky, live item menus and slash commands, is not reflected here. The offline walkthrough and preview it describes have been removed. The time estimates were never revised. See the [README](README.md) for how to use the client and [docs/PARITY.md](docs/PARITY.md) for what is missing.
 
 **Baseline** · v0.7.0-preview.1 · 11 December 2026 · Compatible test deployment
 

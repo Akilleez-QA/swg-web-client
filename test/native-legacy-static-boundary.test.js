@@ -589,11 +589,6 @@ test('SWG_NATIVE_APP internals and bootId never leak on legacy routes, and legac
     game: makeGame(f.game),
     options: { native: undefined },
   });
-  const previewNative = await startGateway(t, {
-    game: makeGame(f.game),
-    options: { previewOnly: true, native: { appDir: f.app } },
-  });
-
   // Obtain real bootId and profileNamespace from the native route to verify zero leakage onto legacy routes.
   const cfgRes = await rawHttp(withNative.port, '/native/config.json');
   assert.equal(cfgRes.status, 200);
@@ -611,22 +606,17 @@ test('SWG_NATIVE_APP internals and bootId never leak on legacy routes, and legac
     }
   }
 
-  // Legacy static responses and 404s must be byte-for-byte and header-for-header identical across all three modes.
+  // Legacy static responses and 404s must be byte-for-byte and header-for-header identical in both modes.
   const comparablePaths = ['/', '/client.js', '/style.css', '/mark.svg', '/spaceport.png', '/nonexistent'];
   for (const path of comparablePaths) {
     const rOn = await rawHttp(withNative.port, path);
     const rOff = await rawHttp(withoutNative.port, path);
-    const rPrev = await rawHttp(previewNative.port, path);
 
     assert.equal(rOn.status, rOff.status, `${path} status (native on vs off)`);
-    assert.equal(rOn.status, rPrev.status, `${path} status (native on vs previewOnly)`);
     assert.equal(rOn.headers['content-type'], rOff.headers['content-type'], `${path} Content-Type (on vs off)`);
-    assert.equal(rOn.headers['content-type'], rPrev.headers['content-type'], `${path} Content-Type (on vs previewOnly)`);
     assert.ok(rOn.body.equals(rOff.body), `${path} body must match with native on vs off`);
-    assert.ok(rOn.body.equals(rPrev.body), `${path} body must match with native on vs previewOnly`);
     assertLegacyHeaders(rOn.headers, `native-on ${path}`);
     assertLegacyHeaders(rOff.headers, `native-off ${path}`);
-    assertLegacyHeaders(rPrev.headers, `previewOnly ${path}`);
     if (!String(rOn.headers['content-type']).startsWith('image/')) {
       assertNoLeaks(rOn.body, rOn.headers, `native-on ${path}`, extraSecrets);
     }

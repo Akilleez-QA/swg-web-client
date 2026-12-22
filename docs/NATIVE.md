@@ -19,8 +19,7 @@ node server.js --native-app /path/to/app
 
 The app directory holds the Emscripten output (`SwgClient.mjs`, `SwgClient.wasm` and any other `.mjs`/`.js`/`.wasm`
 files it loads) and the archive pin list `indices.json`, which you [create from your game folder](#create-the-archive-list). Without the
-variable or flag, `/native` returns the gateway's normal 404 and nothing else changes. Duplicate `--native-app` flags are rejected at startup. `--preview-only` never
-offers it. `SWG_NATIVE_PRESENT` selects the display contract:
+variable or flag, `/native` returns the gateway's normal 404 and nothing else changes. Duplicate `--native-app` flags are rejected at startup. `SWG_NATIVE_PRESENT` selects the display contract:
 
 - `canvas`, as in the boot harness: Module `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is set.
 - `draw` (default), for the present bridge (explicit draw-canvas display contract). The shipped graphics
@@ -457,8 +456,7 @@ SWG_NATIVE_APP=./native-app SWG_NATIVE_ARTWORK_URL=https://updates.example.org/a
 At a **fresh 64-bit HD launch**, the gateway checks the index, downloads
 only missing digests (up to four at a time) and verifies each file before
 switching the selection. A refresh restarts that tab and ends its current
-session. Nothing changes mid-session. Historical Preservation and the
-standard offline preview never request updates. Leave the variable unset
+session. Nothing changes mid-session. Historical Preservation never requests updates. Leave the variable unset
 to use the local staging command.
 
 Each address gets a separate cache in `.swg-feeds` under the native app.

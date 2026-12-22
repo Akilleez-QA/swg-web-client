@@ -16,15 +16,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { gateway } from '../server.js';
 import { coverageCLI, nativeCoverage } from '../lib/native-coverage.js';
 
 const COVERAGE_URL = new URL('../lib/native-coverage.js', import.meta.url).href;
-const SERVER_PATH = fileURLToPath(new URL('../server.js', import.meta.url));
 const KEY_ERR = 'Expected 1–512 distinct lower-case virtual asset keys.';
 const CLI_ERR = '--native-coverage requires a local JSON watch list (up to 256 KiB).';
-const SERVER_GUARD_ERR = '--native-coverage requires a native app and one watch list.';
 const INDEX_ERR = 'Coverage unavailable: incomplete or changed archive index';
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
@@ -198,7 +195,6 @@ async function startGatewayFixture(t, {
   hdArchiveName = 'top.tre',
   sourceArchiveName = 'middle.tre',
   payloadCanary = '',
-  previewOnly = false,
   dirPrefix = 'cov-gw-',
 } = {}) {
   const folder = makeTempDir(t, dirPrefix);
@@ -241,7 +237,6 @@ async function startGatewayFixture(t, {
   const game = { status: () => ({ folder, edition, ready: true }) };
   const coverage = nativeCoverage([key, looseKey, 'shader/unknown.sht']);
   const server = gateway({ host: '', port: '' }, game, {
-    previewOnly,
     native: { appDir: folder, pins, coverage },
   });
   server.listen(0, '127.0.0.1');
@@ -260,15 +255,6 @@ function runCoverageCliScript(cwd, script) {
     encoding: 'utf8',
     timeout: 5000,
   });
-}
-
-function cleanEnv() {
-  const env = { ...process.env };
-  delete env.SWG_DEPLOYMENT;
-  delete env.SWG_NATIVE_APP;
-  delete env.SWG_WEB_PORT;
-  delete env.SWG_PREVIEW_SETTINGS;
-  return env;
 }
 
 test('nativeCoverage enforces exact count/length bounds, rejects traversal/injection, and leaks no keys', () => {
@@ -781,58 +767,6 @@ test('coverageCLI rejects malformed JSON, symlinks, non-files, >256 KiB, and BOM
   // UTF-8 BOM prefixed JSON must be rejected under strict ignoreBOM decoding.
   writeFileSync(join(dir, 'bom.json'), '\uFEFF' + baseJson, 'utf8');
   assert.throws(() => coverageCLI(join(dir, 'bom.json')), { message: CLI_ERR });
-});
-
-test('previewOnly disables /native routes and coverage; server CLI guards --native-coverage without leaks', async t => {
-  const dirCanary = 'cov-preview-canary-664';
-  const payloadCanary = 'CANARY_PAYLOAD_PREVIEW_664';
-  const fx = await startGatewayFixture(t, {
-    previewOnly: true,
-    dirPrefix: dirCanary + '-',
-    payloadCanary,
-  });
-
-  const paths = [
-    '/native/',
-    '/native/status.json',
-    '/native/udp-stats.json',
-    '/native/coverage.json',
-    '/native/archive/manifest',
-    '/native/archive/' + '0'.repeat(32),
-  ];
-  for (const p of paths) {
-    const res = await fx.getRaw(p, { 'X-SWG-Archive': 'range-v1' });
-    const body = await res.text();
-    assert.equal(res.status, 404, p);
-    assert.ok(!body.includes(fx.folder), `${p} leaked appDir`);
-    assert.ok(!body.includes(dirCanary), `${p} leaked dir canary`);
-    assert.ok(!body.includes(payloadCanary), `${p} leaked payload`);
-    assert.ok(!body.includes('Native coverage'), `${p} leaked coverage report`);
-  }
-  assert.equal(fx.report(), 'Coverage unavailable: no manifest');
-
-  // server.js CLI guards (spawned with sanitized env).
-  const dir = makeTempDir(t);
-  const watchCanary = join(dir, 'secret_watch_cli_883.json');
-  const guardCases = [
-    ['previewOnly + native-app + native-coverage', ['--preview-only', '--native-app', dir, '--native-coverage', watchCanary], SERVER_GUARD_ERR],
-    ['native-coverage without native-app', ['--native-coverage', watchCanary], SERVER_GUARD_ERR],
-    ['duplicate native-coverage flags', ['--native-app', dir, '--native-coverage', watchCanary, '--native-coverage', watchCanary], SERVER_GUARD_ERR],
-    ['missing native-coverage value', ['--native-app', dir, '--native-coverage'], CLI_ERR],
-  ];
-  for (const [label, args, expected] of guardCases) {
-    const res = spawnSync(process.execPath, [SERVER_PATH, ...args], {
-      cwd: dir,
-      env: cleanEnv(),
-      encoding: 'utf8',
-      timeout: 5000,
-    });
-    assert.notEqual(res.status, 0, label);
-    assert.ok(res.stderr.includes(expected), `${label}: got ${res.stderr}`);
-    assert.ok(!res.stderr.includes('secret_watch_cli_883'), `${label} leaked watch path`);
-    assert.ok(!res.stderr.includes(dir), `${label} leaked dir path`);
-    assert.equal(res.stdout, '', `${label} wrote stdout`);
-  }
 });
 
 test('positive and failure reports never leak watch keys, archive names, paths, manifest IDs, or payloads', async t => {

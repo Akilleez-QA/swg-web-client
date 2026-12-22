@@ -346,9 +346,6 @@ test('an app directory needs the entry module and valid pins', async t => {
   assert.throws(() => gateway({ host: '', port: '' }, { status: async () => ({}) }, { native: { appDir: f.app } }), /indices/);
   assert.throws(() => parsePins('[]'));
   assert.throws(() => parsePins(JSON.stringify([{ name: 'a.tre', role: 'stock', priority: 100, bytes: 40, head: 36, sha256: '0'.repeat(64) }])));
-  // A preview-only gateway never offers the native client.
-  const server = gateway({ host: '', port: '' }, { status: async () => ({}) }, { previewOnly: true, native: { appDir: f.app } });
-  assert.ok(server);
 });
 
 test('parseRange handles explicit, open and suffix ranges', () => {

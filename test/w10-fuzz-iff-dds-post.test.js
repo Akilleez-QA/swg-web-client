@@ -10,13 +10,9 @@ import { release } from '../lib/hd-release.js';
 import { chunks } from '../lib/iff.js';
 import { parseReleaseIndex } from '../lib/native-release-artwork.js';
 import {
-  actorBC3,
   decodeDDS,
   decodeDDSCube,
   decodeDDSMipmaps,
-  fixtureBC3,
-  foliageBC3,
-  roomBC1,
 } from '../public/dds.js';
 
 // Deterministic Mulberry32 PRNG (no Math.random anywhere).
@@ -509,10 +505,6 @@ describe('W10 fuzz: public/dds.js', () => {
     ['decodeDDS', x => decodeDDS(x)],
     ['decodeDDSMipmaps', x => decodeDDSMipmaps(x)],
     ['decodeDDSCube', x => decodeDDSCube(x)],
-    ['foliageBC3', x => foliageBC3(x, 1024)],
-    ['actorBC3', x => actorBC3(x, 512)],
-    ['fixtureBC3', x => fixtureBC3(x, 512)],
-    ['roomBC1', x => roomBC1(x, 512)],
   ];
 
   const DDS_ALLOWED_ERRORS = /^(?:Invalid DDS|Invalid texture size|Invalid DDS cubemap|Expected a 2D texture|Unsupported texture|Invalid DDS pitch|Invalid mip count|Unexpected DDS mip chain size|Invalid starting mip|Unsupported DDS cubemap|Unexpected DDS cubemap size|Truncated DDS)$/;

@@ -1,23 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import {
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { clientTarget, dockerTarget } from '../lib/deployment.js';
 import { openLibrary, sameRealPath, selection, verifyArchive } from '../lib/hd-library.js';
-import { addRockSheet, selectRockSource } from '../lib/rock-orm.js';
-import { rockArchiveReader } from '../lib/rock-trees.js';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const u32 = (...vals) => {
@@ -243,68 +232,6 @@ test('W10 hd-library: verifyArchive own-property checks, string alias values, an
   }
 });
 
-test('W10 rock-orm: Object.hasOwn env gating, realpathSync.native post-read check, wrapped fs errors, and rockBytes reuse', t => {
-  const canary = 'SYN_W10_ROCK_HOST_CANARY';
-  const root = makeTemp(t, `w10-rock-${canary}-`);
-
-  // Prototype-inherited env variables must be ignored by selectRockSource.
-  const inheritedRoot = Object.create({ SWG_HD_ROCK_ORM_ROOT: root });
-  assert.equal(selectRockSource(inheritedRoot), undefined);
-  const inheritedPair = Object.create({
-    SWG_HD_ROCK_ORM_TRE_ROOT: root,
-    SWG_HD_ROCK_ORM_TRE_SEAL: join(root, 'seal.json'),
-  });
-  assert.equal(selectRockSource(inheritedPair), undefined);
-
-  // Source uses rockBytes (no duplicated 5592560 literal in addRockSheet) and realpathSync.native.
-  const ormSrc = readFileSync(new URL('../lib/rock-orm.js', import.meta.url), 'utf8');
-  assert.equal((ormSrc.match(/5592560/g) ?? []).length, 1);
-  assert.match(ormSrc, /bytes\?\.length!==rockBytes/);
-  assert.match(ormSrc, /realpathSync\.native\(name\)/);
-  assert.doesNotMatch(ormSrc, /\brealpathSync\(/);
-
-  // Missing loose file still never throws out of addRockSheet and wrapped errors leak no path.
-  const parts = [{ fixture: { family: 'a_simple_bump' } }];
-  const images = new Map();
-  assert.doesNotThrow(() =>
-    addRockSheet(root, 'tree:appearance/mesh/rock_endr_mossyrock_lg_l0.msh', parts, () => Buffer.alloc(0), images));
-  assert.equal(images.size, 0);
-
-  // Verify wrapped error format inside looseSheet via error wrapping helper check.
-  assert.match(ormSrc, /catch\(error\)\{throw fileError\(error\);\}/);
-  assert.match(ormSrc, /Unable to read optional HD rock sheet\./);
-});
-
-test('W10 rock-trees: realpathSync.native post-read, inflateSync info bytesWritten check, isAbsolute(root), and exact seal/pin schema', t => {
-  const root = makeTemp(t, 'w10-trees-');
-  const seal = join(root, 'seal.json');
-
-  // Relative root rejected cleanly.
-  assert.equal(rockArchiveReader('relative/rock', seal, [])('w4_rock_endr_mossyrock_lg_l0'), undefined);
-
-  // Extra top-level field on seal JSON rejected by exact().
-  writeFileSync(seal, JSON.stringify({
-    version: 1,
-    root,
-    files: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [
-      `akilleez_hd_pbr_orm_${String(i + 1).padStart(2, '0')}.tre`,
-      { stamp: '1:2:3:4:5', sha: '0'.repeat(64) },
-    ])),
-    extra: true,
-  }));
-  assert.equal(rockArchiveReader(root, seal, [])('w4_rock_endr_mossyrock_lg_l0'), undefined);
-
-  // Verify source invariants: realpathSync.native pre & post read, inflateSync info:true bytesWritten check, exact() on seal & pin.
-  const treesSrc = readFileSync(new URL('../lib/rock-trees.js', import.meta.url), 'utf8');
-  assert.equal((treesSrc.match(/sameRealPath\(path,realpathSync\.native\(path\)\)/g) ?? []).length, 2);
-  assert.doesNotMatch(treesSrc, /\brealpathSync\(/);
-  assert.match(treesSrc, /inflateSync\(data,\{maxOutputLength:5592560,info:true\}\)/);
-  assert.match(treesSrc, /inflated\.engine\.bytesWritten===row\.packed/);
-  assert.match(treesSrc, /isAbsolute\(root\)/);
-  assert.match(treesSrc, /exact\(checked,\['version','root','files'\]\)/);
-  assert.match(treesSrc, /exact\(pin,\['stamp','sha'\]\)&&typeof pin\.stamp==='string'/);
-});
-
 test('W10 sameRealPath: POSIX exact match and win32 NTFS case-safe non-symlink verification across deployment and hd-library', async t => {
   const root = makeTemp(t, 'w10-same-rp-');
   const realSub = join(root, 'realSub');
@@ -430,15 +357,4 @@ test('deployment: rejects runtime.cfg preamble spoofing [LoginServer] and saniti
     err => err.constructor === Error && err.message === 'Invalid local deployment file.' &&
       err.code === undefined && !err.message.includes(canary),
   );
-});
-
-test('13023414: generate-native-pins and seal-rock-trees use sameRealPath and case-insensitive .tre scan', () => {
-  const pinsSrc = readFileSync(join(import.meta.dirname, '..', 'tools', 'generate-native-pins.mjs'), 'utf8');
-  assert.match(pinsSrc, /import \{ sameRealPath \} from '\.\.\/lib\/native-cfg-includes\.js'/);
-  assert.match(pinsSrc, /e\.name\.toLowerCase\(\)\.endsWith\('\.tre'\)/);
-  assert.match(pinsSrc, /const targetKey = process\.platform === 'win32' \? target\.toLowerCase\(\) : target/);
-
-  const sealSrc = readFileSync(join(import.meta.dirname, '..', 'tools', 'seal-rock-trees.mjs'), 'utf8');
-  assert.match(sealSrc, /import \{ sameRealPath \} from '\.\.\/lib\/native-cfg-includes\.js'/);
-  assert.match(sealSrc, /sameRealPath\(dirname\(output\), parent\)/);
 });

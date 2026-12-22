@@ -116,7 +116,7 @@ let selectMutationEpoch = 0;
 let serverBusy = false;
 
 function syncSelectButtons() {
-  const disabled = selectingServer || serverBusy || !preset || Boolean(preset.previewOnly);
+  const disabled = selectingServer || serverBusy || !preset;
   $('select-server').disabled = disabled;
   $('allow-blocked-server').disabled = disabled || !blockedServerIp;
 }
@@ -150,7 +150,7 @@ function renderServerChoice() {
 }
 
 async function syncServerChoice() {
-  if (selectingServer || !preset || preset.previewOnly) return;
+  if (selectingServer || !preset) return;
   const myEpoch = selectMutationEpoch;
   try {
     const state = await api('select-server');
@@ -164,7 +164,7 @@ async function syncServerChoice() {
 }
 
 async function pollServerChoice() {
-  if (selectingServer || !selectedServer || !preset || preset.previewOnly || document.hidden) return;
+  if (selectingServer || !selectedServer || !preset || document.hidden) return;
   const myEpoch = selectMutationEpoch;
   try {
     const state = await api('select-server');
@@ -184,12 +184,12 @@ function stopSelectPoll() {
 
 function startSelectPoll() {
   stopSelectPoll();
-  if (!selectedServer || preset?.previewOnly) return;
+  if (!selectedServer) return;
   selectPollTimer = setInterval(pollServerChoice, 3000);
 }
 
 async function chooseServerForPlay() {
-  if (selectingServer || serverBusy || !preset || preset.previewOnly) return;
+  if (selectingServer || serverBusy || !preset) return;
   const target = formTarget();
   const note = $('server-selected-note');
   if (!target.host || !validPort(target.port)) {
@@ -227,7 +227,7 @@ async function chooseServerForPlay() {
 }
 
 async function approveBlockedServer() {
-  if (selectingServer || serverBusy || !blockedServerIp || !preset || preset.previewOnly) return;
+  if (selectingServer || serverBusy || !blockedServerIp || !preset) return;
   const token = selectToken;
   selectToken = '';
   selectMutationEpoch += 1;
@@ -261,7 +261,7 @@ $('allow-blocked-server').onclick = approveBlockedServer;
 if (typeof window.addEventListener === 'function') window.addEventListener('pagehide', stopSelectPoll);
 if (typeof document.addEventListener === 'function') {
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && preset && !preset.previewOnly) syncServerChoice();
+    if (!document.hidden && preset) syncServerChoice();
   });
 }
 
@@ -315,8 +315,8 @@ function displayFiles(result) {
   $('choose-folder').querySelector('span').textContent = filesReady ? 'Change folder' : 'Choose client folder';
   $('recheck-folder').hidden = filesReady;
   if (preset?.native) showNativeSignIn();
-  $('sign-in-fields').hidden = $('sign-in-fields').disabled = !filesReady || Boolean(preset?.previewOnly);
-  submit.disabled = !filesReady || checking || !preset || preset.previewOnly;
+  $('sign-in-fields').hidden = $('sign-in-fields').disabled = !filesReady;
+  submit.disabled = !filesReady || checking || !preset;
 }
 
 // With the native client installed, signing in here opens it and signs in to the game, with the
@@ -373,7 +373,6 @@ async function setupFiles(action) {
     }
   }
   if (controller.signal.aborted || epoch !== sessionEpoch) return;
-  if (filesReady && startsWithPreview()) explore();
   else if (action !== 'status') {
     setupFocus();
   }
@@ -457,8 +456,7 @@ async function openFolder(folder, verify = false) {
     } else {
       displayFiles(result);
       folderDialog.close();
-      if (startsWithPreview()) explore();
-      else setupFocus();
+      setupFocus();
       return;
     }
   } catch (error) {
@@ -586,7 +584,7 @@ function serverChanged() {
 function setServerBusy(busy) {
   serverBusy = Boolean(busy);
   for (const control of [host, port, useLocal, $('refresh'), $('check')]) control.disabled = busy;
-  submit.disabled = busy || !filesReady || selectingFolder || Boolean(preset?.previewOnly);
+  submit.disabled = busy || !filesReady || selectingFolder;
   syncSelectButtons();
 }
 
@@ -641,11 +639,10 @@ $('check').onclick = checkConnection;
 $('about').onclick = () => dialog('SWG Source  /  v0.7 preview', 'About this client', [
   element('p', 'WASD moves relative to the camera and activates mouse look. Move the mouse to turn and hold Shift to walk. Alt switches between mouse look and the cursor. With the cursor visible, drag to look or right-drag to turn. Esc stops movement and releases the mouse. V switches cameras.'),
   element('p', 'Click a character or terminal to select it. Right-click or press R to open its menu. Tab cycles visible targets, E examines and N toggles names. Escape closes a panel or clears the selection.'),
-  element('p', 'Press I for your inventory, equipment and status. In the offline preview, try on a jacket and use Restore outfit. Live inventory is read only.'),
-  element('p', 'Choose Converse on a friendly speaker or Use on a supported terminal. Click a reply beside the speaker or press its number. Esc ends the conversation. Try the visitor pass in the offline preview. Live choices can affect your character.'),
+  element('p', 'Press I for your inventory, equipment and status. Live inventory is read only.'),
+  element('p', 'Choose Converse on a friendly speaker or Use on a supported terminal. Click a reply beside the speaker or press its number. Esc ends the conversation. Live choices can affect your character.'),
   element('p', 'The client uses local models and animations for you and nearby characters. Missing outfits and unsupported appearances use substitutes from the same installation.'),
   element('p', 'Use Leave world to log out before closing the tab. The client waits for the game server to confirm logout.'),
-  element('p', 'Preview mode uses fictional characters. Preview messages stay in this tab.'),
 ]);
 
 const full = $('fullscreen');
@@ -807,7 +804,7 @@ function reset() {
   login.hidden = false;
 }
 function setupFocus() {
-  const target = !filesReady || preset?.previewOnly ? $('choose-folder') : account;
+  const target = !filesReady ? $('choose-folder') : account;
   target?.focus({ preventScroll:true });
 }
 $('back').onclick = () => {
@@ -816,10 +813,7 @@ $('back').onclick = () => {
   window.scrollTo(0, 0);
 };
 window.addEventListener('pagehide', reset);
-// The offline walkthrough has no button. It opens with Preview Offline.cmd or #preview.
-function startsWithPreview() {
-  return Boolean(preset?.previewOnly) || location.hash === '#preview';
-}
+// Sample session with local data. Nothing on the page opens it.
 function explore() {
   if (!filesReady || selectingFolder) return;
   abortAuthRequests();
@@ -883,19 +877,14 @@ try {
   if (preset.host && !preset.gamePort) useLocal.textContent = 'Use saved server';
   host.value = preset.host;
   port.value = preset.port;
-  if (preset.previewOnly) {
-    server.hidden = $('server-fields').hidden = true;
-    document.querySelector('.brand .edition').textContent = 'Offline preview';
-  } else {
-    serverChanged();
-    server.disabled = host.disabled = port.disabled = false;
-    $('server-choice').hidden = false;
-    syncSelectButtons();
-    await syncServerChoice();
-  }
+  serverChanged();
+  server.disabled = host.disabled = port.disabled = false;
+  $('server-choice').hidden = false;
+  syncSelectButtons();
+  await syncServerChoice();
   await setupFiles('status');
   if (preset.host && !login.hidden) await checkConnection();
-  else if (!login.hidden) { if (preset.previewOnly) setupFocus(); else host.focus(); }
+  else if (!login.hidden) host.focus();
 } catch {
   displayFiles({ ready: false, issue: 'internal' });
 }

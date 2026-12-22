@@ -71,7 +71,7 @@ test('a native app without indices.json is refused at packaging and named at gat
   const guard = pkg.indexOf("throw 'NativeAppDir has no indices.json.");
   assert.ok(guard > 0 && guard < pkg.indexOf("foreach ($opt in 'indices.json','loose.json')"), 'refused before the optional files');
   const server = readFileSync('server.js', 'utf8');
-  assert.match(server, /if \(native && !previewOnly && !existsSync\(join\(native\.appDir, 'indices\.json'\)\)\)/);
+  assert.match(server, /if \(native && !existsSync\(join\(native\.appDir, 'indices\.json'\)\)\)/);
   assert.match(server, /has no indices\.json\. The game starts without HD packs/);
 });
 

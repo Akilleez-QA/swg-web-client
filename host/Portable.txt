@@ -1,57 +1,55 @@
 SWG Web Client for Windows x64
 
 1. Extract the whole package to a writable folder. Run Start Web Client.cmd.
-   Use a WebGL 2 browser on the computer running the launcher.
-2. Select Choose client folder and open your game installation.
-   Select Use folder and wait for Game files ready. Use Change folder
-   to switch installations or Check again after reconnecting a drive.
-   The folder must contain sku0_client.toc and the .tre archives.
-3. To look around offline without a server, run Preview Offline.cmd instead.
-4. For connected play, ask a trusted test server operator for the current
-   settings. Review the fields at sign-in and select Check server, then
-   Check connection. A reply confirms only the login service is available.
-5. Sign in, select a character on an online galaxy and choose Enter world.
-   Use Leave world and wait for logout before closing the tab.
+   Your browser opens the start page. No game files are included: you need
+   your own game folder.
+2. Select Choose client folder, open your game folder and select Use folder.
+   Wait for Game files ready. Use Change folder to switch to another one, or
+   Check again after reconnecting a drive.
+3. Enter the server address and login port you got from the server's operator.
+   Check server, then Check connection, shows whether its login service
+   answers.
+4. Enter your account name and select Sign in.
    Run Stop Web Client.cmd when finished.
 
-Optional server and seasonal archives (what you see without them):
-- Neither swgsource_3.0.tre nor disable_wayfar_dearic_snow.tre is part of the
-  clean Akilleez HD Remaster packs (and Historical Preservation ignores
-  non-stock archives to keep the original retail catalogs unchanged).
-- Without swgsource_3.0.tre, connecting to a server that relies on SWG Source
-  additions will be missing server-specific strings, objects, and datatables
-  (those come from that server's own files, not the HD pack).
-- Without disable_wayfar_dearic_snow.tre, Wayfar and Dearic show the default
-  Life Day / winter snow ground textures rather than their normal non-snow
-  ground (desert sand in Wayfar).
+If this package has a native-app folder, Sign in opens the original game
+client. If not, it opens the web client.
 
 Optional native WASM client:
-Play on /native/:
-- Start Web Client.cmd and Start Web Client Direct.cmd (no PowerShell scripts;
-  Start, Stop and Set Game Folder work on a fresh Windows without changing settings)
-  pass --native-app automatically when this package includes a native-app folder
-  (containing SwgClient.mjs). To launch with a custom build folder instead, run:
+This is the original game client, running in your browser on /native/.
+- It is included when this package has a native-app folder. Start Web
+  Client.cmd and Start Web Client Direct.cmd find that folder by themselves.
+  To use another folder, run:
   runtime\node.exe server.js --native-app <folder>
-  Open http://127.0.0.1:8787/native/ (or your SWG_WEB_PORT) after starting.
-  Offline preview does not include /native/.
-- Requires 64-bit WebAssembly memory (memory64): Chrome or Edge 133 or newer
-  (137 or newer recommended). Safari cannot run it; Firefox is untested.
-- Server address comes from your choice on / ("Use server for play", applied
-  in memory to the served login.cfg snapshot without changing files on disk),
-  or falls back to login.cfg in your selected game folder when none is chosen.
-- You do not need to set SWG_UDP_ALLOW for normal play: choose a public
-  server on / with "Use server for play" to pin that address. If a galaxy
-  uses a separate game server address, / shows the blocked address so you
-  can allow that one address. SWG_UDP_ALLOW remains an optional hard
-  ceiling / override for local or private servers (invalid entries stop
-  startup).
+- It needs Chrome or Edge 133 or newer (137 or newer recommended). Safari
+  cannot run it; Firefox is untested.
+- Choose the folder your game starts from. It must have a client.cfg. No
+  archive is required by name: the client uses the ones your game's settings
+  files list, and separate game files in the folder too.
+- Sign in once, on the start page. Leave the password blank if the server does
+  not use one. If the sign-in fails, the game shows its own sign-in screen.
+- If you leave the server fields empty, it uses login.cfg from your game folder.
+  Your files are only read, never changed.
+
+Web client:
+- The game folder must contain sku0_client.toc and the .tre archives it names.
+- It works only with accounts that have no password.
+- Select a character on an online galaxy and choose Enter world. To finish, use
+  Leave world and wait for the logout before closing the tab.
+
+Files from your server:
+- Some servers add their own archives, such as swgsource_3.0.tre. Without them,
+  the texts, objects and tables that server added are missing. They are not part
+  of the HD packs.
+- Without disable_wayfar_dearic_snow.tre, Wayfar and Dearic show snow instead
+  of their normal ground.
 
 Optional HD artwork
 
-The web client needs your game installation. No base game files are included.
+You can play without it.
 
 1. Close the gateway. Run Install HD.cmd and choose one artwork pack.
-   1   Starter   376 MiB     A small sample for the previews
+   1   Starter   376 MiB     A small sample
    2   Core       52.88 GiB  Expanded textures and models
    3   Full       72.44 GiB  Core and the complete material archive set
 
@@ -63,15 +61,12 @@ The web client needs your game installation. No base game files are included.
 2. If you already have the TRE files, put them in one folder, choose the
    matching pack, then U to use that folder without downloading. I shows
    status and V verifies files.
-3. Run Preview Offline.cmd and open the link it prints. Choose your game
-   folder and wait for Game files ready. The interior opens by itself.
-   No sign-in is required. The client uses the HD artwork when a pack is installed and the original artwork otherwise.
-   Press Esc to free the mouse.
-4. Press Ctrl+C in the command window to stop the offline gateway.
-   If Start Web Client.cmd is unavailable, Start Web Client Direct.cmd runs the
-   full gateway (including /native/ when native-app is present) directly with
-   the bundled Node runtime, and Preview Offline.cmd runs offline previews.
-   Neither needs PowerShell scripts.
+3. Run Start Web Client.cmd, open the link and choose your game folder.
+   The client uses the HD artwork when a pack is installed and the
+   original artwork otherwise.
+   If Start Web Client.cmd is unavailable, Start Web Client Direct.cmd runs
+   the same gateway directly with the bundled Node runtime. Press Ctrl+C in
+   its command window to stop it.
 
 The installer checks the archives and saves a local selection. Run it
 again to resume a transfer or D to detach and keep the downloaded files.

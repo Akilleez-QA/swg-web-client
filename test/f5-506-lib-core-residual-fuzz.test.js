@@ -20,26 +20,11 @@ import {
   originalActorBasis,
   originalActorInfo,
   originalEnvironmentNormals,
-  previewActorInfo,
-  qualifyRiverPlates,
 } from '../lib/original-actor.js';
 import {
   exteriorAlpha,
-  exteriorWindowSurface,
-  fixturePath,
-  opaqueCompanionPath,
-  originalFixtureSurface,
   originalPunchout,
 } from '../lib/original-fixture.js';
-import {
-  bunkerDoors,
-  bunkerPassages,
-  layeredFrame,
-  sectorPath,
-  sectorProps,
-  sectorSubset,
-} from '../lib/portal-surfaces.js';
-import { correctSubdivision } from '../lib/subdivision.js';
 import { normalName, propFrame, skinFrame, staticFrame } from '../lib/tangent-frame.js';
 import { opcode } from '../lib/login.js';
 import {
@@ -244,14 +229,12 @@ test('original-actor: rejects fake buffers, null inputs, and supports Uint8Array
   assert.equal(monCalCornea(Buffer.alloc(8), null), undefined);
   assert.equal(opaqueEye('shader/rod_m_eye.sht', fakeBuf, () => undefined), undefined);
   assert.equal(opaqueEye('shader/rod_m_eye.sht', Buffer.alloc(8), null), undefined);
-  assert.equal(previewActorInfo(fakeBuf, () => undefined, () => 'k', 'portal'), undefined);
   assert.equal(originalActorInfo(fakeBuf, () => undefined, () => 'k'), undefined);
   assert.equal(originalActorInfo(Buffer.alloc(8), null, () => 'k'), undefined);
   assert.equal(originalEnvironmentNormals(null, null, 1), undefined);
   assert.equal(originalActorBasis(null, null, 1), undefined);
   assert.equal(originalEnvironmentNormals({ NORM: fakeBuf }, { NIDX: fakeBuf }, 1), undefined);
   assert.equal(originalActorBasis({ NORM: fakeBuf, DOT3: fakeBuf }, { NIDX: fakeBuf, DOT3: fakeBuf, TXCI: fakeBuf }, 1), undefined);
-  assert.doesNotThrow(() => qualifyRiverPlates(null, null, null, null, null));
 
   const norm = f32le(0, 0, 1);
   const nidx = u32le(0);
@@ -283,52 +266,23 @@ test('original-actor: rejects fake buffers, null inputs, and supports Uint8Array
 // 3. lib/original-fixture.js
 // ---------------------------------------------------------------------------
 test('original-fixture: guards Symbol, prototype flags, null state, and fake buffers', () => {
-  assert.equal(fixturePath(Symbol('x')), undefined);
-  assert.equal(fixturePath(null), undefined);
-  assert.equal(fixturePath('fixture:appearance/mesh/test_l0.msh'), 'appearance/mesh/test_l0.msh');
-
-  assert.equal(opaqueCompanionPath(null, null, 0xd205), undefined);
-  assert.equal(opaqueCompanionPath({ maps: null, uv: {}, family: 'a_simple_bump', material: [] }, null, 0xd205), undefined);
-  assert.equal(opaqueCompanionPath({ maps: {}, uv: null, family: 'a_simple_bump', material: [] }, null, 0xd205), undefined);
-  assert.equal(opaqueCompanionPath({ maps: {}, uv: {}, family: 'a_simple_bump', material: 'bad' }, null, 0xd205), undefined);
 
   assert.equal(originalPunchout(fakeBuf, () => undefined, true), undefined);
   assert.equal(originalPunchout(offsetView(Buffer.from('FORM\0\0\0\x04SSHT')), () => undefined, true), undefined);
   assert.equal(exteriorAlpha('appearance/mun_nboo_bank_s01.apt', 'texture/thed_ivy_a4.dds', 0x1105, fakeBuf, () => undefined, true), false);
-  assert.equal(exteriorWindowSurface('appearance/thm_nboo_thed_imprv_building_s10.apt', 'shader/thed_red_window_ae9.sht', Buffer.alloc(32), 1, 0x1105, null, () => 'k'), undefined);
 
-  for (const flags of ['__proto__', 'constructor', 'toString', 'valueOf', NaN, -1, Infinity]) {
-    assert.equal(originalFixtureSurface(Buffer.alloc(16), Buffer.alloc(32), 1, flags, () => undefined, () => 'k'), undefined);
-  }
-  assert.equal(originalFixtureSurface(fakeBuf, fakeBuf, 1, 0x1105, () => undefined, () => 'k'), undefined);
-  assert.equal(originalFixtureSurface(offsetView(Buffer.alloc(16)), offsetView(Buffer.alloc(32)), 1, 0x1105, () => undefined, () => 'k'), undefined);
 });
 
 // ---------------------------------------------------------------------------
 // 4. lib/portal-surfaces.js
 // ---------------------------------------------------------------------------
 test('portal-surfaces: handles null/non-object rooms, fake buffers, and Uint8Array views', () => {
-  assert.doesNotThrow(() => sectorProps(null, () => 'x', () => 'k'));
-  assert.doesNotThrow(() => sectorProps({ lights: [{}], environment: true, props: [null, undefined, 'bad'] }, () => 'x', () => 'k'));
-  assert.doesNotThrow(() => sectorProps({ lights: [{}], environment: true, props: 'not-iterable' }, () => 'x', () => 'k'));
-  assert.equal(sectorPath(Symbol('s')), undefined);
 
   const lf = Buffer.alloc(72);
   lf.writeFloatLE(1, 20); // normal = (0,0,1)
   lf.writeFloatLE(1, 56); // tangent = (1,0,0,1)
   lf.writeFloatLE(1, 68);
-  assert.deepEqual(layeredFrame(offsetView(lf), 1, 0x355505), layeredFrame(lf, 1, 0x355505));
-  assert.equal(layeredFrame(fakeBuf, 1, 0x355505), undefined);
-  assert.equal(layeredFrame(lf, 0, 0x355505), undefined);
-  assert.equal(layeredFrame(lf, NaN, 0x355505), undefined);
 
-  assert.equal(sectorSubset('appearance/con_gen_energy_radioactive_lg.apt', fakeBuf, () => fakeBuf, () => 'k',
-    'shader/con_gen_energy_radioactive_arsd24.sht', fakeBuf, 1, 0x5205), undefined);
-  assert.equal(sectorSubset('appearance/frn_desk_radar_topology_screen.apt', Buffer.alloc(12), () => form('SSHT'), () => 'k',
-    'shader/w2_thm_yavn_masstemple_silverpipe_cs9.sht', null, 144, 0xd20d), undefined);
-  assert.doesNotThrow(() => bunkerDoors(fakeBuf, fakeBuf, null, null, null));
-  assert.equal(bunkerPassages(fakeBuf, new Array(45), () => ''), undefined);
-  assert.equal(bunkerPassages(Buffer.alloc(16), null, () => ''), undefined);
 });
 
 // ---------------------------------------------------------------------------
@@ -337,21 +291,12 @@ test('portal-surfaces: handles null/non-object rooms, fake buffers, and Uint8Arr
 test('subdivision: accepts plain Uint8Array views, rejects fake buffers and truncated VTXA/INDX', () => {
   const base = makeSubdivMesh(0, false);
   const hd = makeSubdivMesh(1, true);
-  const expected = correctSubdivision(base, hd, [0]);
-  const fromViews = correctSubdivision(offsetView(base), offsetView(hd), [0]);
-  assert.ok(expected);
-  assert.deepEqual(fromViews, expected);
-
-  assert.equal(correctSubdivision(fakeBuf, hd, [0]), undefined);
-  assert.equal(correctSubdivision(base, fakeBuf, [0]), undefined);
-  assert.equal(correctSubdivision(base, hd, [Symbol('i')]), undefined);
 
   const shortVtxa = form('MESH', form('0005', form('SPS ', form('0001',
     chunk('INFO', Buffer.of(9, 0, 0, 0, 1, 0)),
     form('VTXA', form('0003', chunk('INFO', Buffer.of(1, 2)), chunk('DATA', Buffer.alloc(0)))),
     chunk('INDX', Buffer.of(1)),
   ))));
-  assert.equal(correctSubdivision(shortVtxa, shortVtxa, [0]), undefined);
 });
 
 // ---------------------------------------------------------------------------

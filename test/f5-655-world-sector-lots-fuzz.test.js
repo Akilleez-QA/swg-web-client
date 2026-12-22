@@ -3,10 +3,9 @@ import test from 'node:test';
 
 import { chunks } from '../lib/iff.js';
 import { Lots, footprintLots, footprintFor, readFootprint, rotationOf, templateParams } from '../lib/placement.js';
-import { layeredFrame, sectorPath, sectorProps, sectorSubset } from '../lib/portal-surfaces.js';
 import { StructurePlacement } from '../lib/structure-placement.js';
 import { Terrain, waterLots } from '../lib/terrain/index.js';
-import { treeMaterial, treeModel } from '../lib/tree-model.js';
+import { treeMaterial } from '../lib/tree-model.js';
 import { outsideFloor } from '../lib/world-floor.js';
 
 function detachedUint8(size = 32) {
@@ -67,9 +66,6 @@ test('lib/iff, lib/placement, lib/portal-surfaces, lib/tree-model reject detache
   assert.throws(() => readFootprint(detached), /Invalid structure footprint/);
   assert.deepEqual(templateParams(() => detached, 'object/building/test.iff'), {});
   assert.equal(footprintFor(() => detached, 'object/building/test.iff'), undefined);
-  assert.equal(layeredFrame(detached, 1, 0x355505), undefined);
-  assert.equal(sectorSubset('appearance/eqp_comp_drink.apt', detached, () => detached, () => 'k', 'shader/x.sht', detached, 1, 0x1105), undefined);
-  assert.equal(treeModel({ file: () => detached, register: () => 'k' }, 'decd_mkpodtree'), undefined);
   assert.equal(treeMaterial(detached, 'texture/x.dds'), undefined);
 });
 
@@ -224,8 +220,6 @@ test('deterministic Mulberry32 fuzz sweep stays free of TypeError/OOM/prototype 
       for (let k = 0; k < len; k++) buf[k] = Math.floor(rng() * 256);
       try { chunks(buf, () => {}); } catch (e) { assert.ok(e instanceof Error && !(e instanceof TypeError)); }
     } else if (mode === 3) {
-      assert.equal(sectorPath('sector:appearance/' + (rng() < 0.5 ? '__proto__' : '../x') + '.apt'), undefined);
-      sectorProps({ index: 1, lights: [{}], environment: 'sky', props: [null, { template: '__proto__' }] }, () => undefined, () => 'k');
     } else {
       assert.equal(typeof rotationOf([num(), num(), num(), num()]), 'number');
     }

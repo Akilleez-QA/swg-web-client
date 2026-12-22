@@ -25,8 +25,6 @@ import { GamePeer } from '../lib/game-peer.js';
 import { selection, verifyArchive } from '../lib/hd-library.js';
 import { buildCatalog, parsePins, validateLoose } from '../lib/native-app.js';
 import { historicalFiles } from '../lib/native-historical.js';
-import { addRockSheet, selectRockSource } from '../lib/rock-orm.js';
-import { rockArchiveReader } from '../lib/rock-trees.js';
 import { mergePool, readPool, statusOf } from '../lib/status.js';
 import { Strings } from '../lib/strings.js';
 import { buildPage, pageValues } from '../lib/sui.js';
@@ -37,7 +35,6 @@ import { checkConfiguredFeed, checkReleaseArtwork } from '../tools/check-release
 import { measure, parseChanges, summarize } from '../tools/flywheel-activity.mjs';
 import { stageReleaseArtwork } from '../tools/stage-release-artwork.mjs';
 
-const sealTool = fileURLToPath(new URL('../tools/seal-rock-trees.mjs', import.meta.url));
 const artworkTool = fileURLToPath(new URL('../tools/native-artwork.mjs', import.meta.url));
 const stockModulePath = fileURLToPath(new URL('../public/native/stock.mjs', import.meta.url));
 const hasMkfifo = process.platform !== 'win32';
@@ -168,23 +165,12 @@ test('F5-597 deployment: rejects bad dirs, duplicate LoginServer sections, overr
 
 test('F5-597 rock-orm and rock-trees: guard invalid env, Symbol inputs, NUL paths, and FIFOs', t => {
   const dir = makeTmp(t, 'f5-597-rock-');
-  assert.equal(selectRockSource(null), undefined);
-  assert.equal(selectRockSource([]), undefined);
-  assert.equal(selectRockSource({ SWG_HD_ROCK_ORM_TRE_ROOT: Symbol('r'), SWG_HD_ROCK_ORM_TRE_SEAL: dir }), undefined);
-  assert.equal(selectRockSource({ SWG_HD_ROCK_ORM_TRE_ROOT: dir + '\0x', SWG_HD_ROCK_ORM_TRE_SEAL: dir }), undefined);
-  assert.equal(selectRockSource({ SWG_HD_ROCK_ORM_ROOT: 123 }), undefined);
 
   const images = new Map();
-  assert.doesNotThrow(() => addRockSheet(dir, Symbol('s'), null, null, null));
-  assert.doesNotThrow(() => addRockSheet(dir, 'tree:appearance/mesh/x.msh', [], () => {}, images, 'alt:', null));
 
   if (hasMkfifo) {
     const fifoSeal = join(dir, 'seal.json');
     makeFifo(fifoSeal);
-    const read = rockArchiveReader(dir, fifoSeal, []);
-    assert.equal(read('w4_rock_endr_mossyrock_lg_l0'), undefined);
-    assert.equal(read(Symbol('stem')), undefined);
-    assert.equal(read(''), undefined);
   }
 });
 
@@ -275,7 +261,7 @@ test('F5-597 status, dialogue-text, dialogues, and sui: handle null shapes, bad 
   assert.throws(() => pageValues(page, []), { code: 'invalidResponse' });
 });
 
-test('F5-597 tools: check-release-artwork, stage-release-artwork, seal-rock-trees, native-artwork, flywheel-activity, and activity-graphic', async t => {
+test('F5-597 tools: check-release-artwork, stage-release-artwork, native-artwork, flywheel-activity, and activity-graphic', async t => {
   await assert.rejects(() => checkReleaseArtwork(null), /handler/);
   await assert.rejects(() => checkReleaseArtwork(async () => new Response(), null), /handler/);
   await assert.rejects(() => checkConfiguredFeed('https://publisher.example.test/', null), /handler/);
@@ -320,10 +306,6 @@ test('F5-597 tools: check-release-artwork, stage-release-artwork, seal-rock-tree
   }
   const ok = await stageReleaseArtwork({ app, library, names: ['texture/panel.dds'] }, catalog);
   assert.equal(ok.files.length, 1);
-
-  const badSeal = spawnSync(process.execPath, [sealTool, dir], { encoding: 'utf8', timeout: 10000 });
-  assert.equal(badSeal.status, 1);
-  assert.match(badSeal.stderr, /Usage/);
 
   const badAction = spawnSync(process.execPath, [artworkTool, '__proto__', '--app', dir], { encoding: 'utf8', timeout: 10000 });
   assert.equal(badAction.status, 1);

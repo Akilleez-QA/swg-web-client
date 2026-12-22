@@ -37,7 +37,6 @@ const AUDITED_TOOLS = [
   'native-modules-check.mjs',
   'native-render-graph-summary.mjs',
   'native-repo-summary.mjs',
-  'seal-rock-trees.mjs',
 ];
 
 const F5_723_TOOLS = [

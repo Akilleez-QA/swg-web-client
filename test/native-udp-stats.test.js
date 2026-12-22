@@ -61,10 +61,10 @@ function fixture(t) {
   return { root, app, game };
 }
 
-async function start(t, { native, previewOnly = false, folder, edition = 'historical', ready = true } = {}) {
+async function start(t, { native, folder, edition = 'historical', ready = true } = {}) {
   const state = { ready, folder, edition };
   const game = { requireAssets: async () => ({ edition }), status: async () => state };
-  const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native, previewOnly });
+  const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -110,17 +110,12 @@ async function closeWs(ws) {
   });
 }
 
-test('without SWG_NATIVE_APP or in previewOnly mode /native/udp-stats.json is 404', async t => {
+test('without SWG_NATIVE_APP /native/udp-stats.json is 404', async t => {
   const f = fixture(t);
   const off = await start(t);
   const r1 = await off.get('/native/udp-stats.json');
   assert.equal(r1.status, 404);
   assert.deepEqual(await r1.json(), { error: 'missing' });
-
-  const preview = await start(t, { native: { appDir: f.app }, previewOnly: true, folder: f.game });
-  const r2 = await preview.get('/native/udp-stats.json');
-  assert.equal(r2.status, 404);
-  assert.deepEqual(await r2.json(), { error: 'missing' });
 });
 
 test('loopback same-origin GET /native/udp-stats.json returns 200 zeroed counters and security headers', async t => {

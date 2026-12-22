@@ -82,10 +82,10 @@ function fixture(t) {
   return { root, app, game };
 }
 
-async function startGateway(t, { native, previewOnly = false, folder, edition = 'historical', ready = true } = {}) {
+async function startGateway(t, { native, folder, edition = 'historical', ready = true } = {}) {
   const state = { ready, folder, edition };
   const game = { requireAssets: async () => ({ edition }), status: async () => state };
-  const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native, previewOnly });
+  const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });

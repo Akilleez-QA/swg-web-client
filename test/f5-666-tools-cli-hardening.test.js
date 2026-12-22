@@ -117,27 +117,6 @@ test('generate-native-pins redacts unknown/duplicate options, sanitizes TRE magi
   assert.doesNotMatch(missRes.stderr, /\n\s+at\s+/);
 });
 
-test('seal-rock-trees hides receipt parent path and JSON parse snippets on error', (t) => {
-  const work = makeTempDir(t, 'f5-666-seal-');
-  const archives = join(work, 'archives');
-  mkdirSync(archives);
-  const missingParent = join(work, 'private-missing-parent', 'receipt.json');
-
-  const parentRes = runCli('seal-rock-trees.mjs', [archives, missingParent]);
-  assert.equal(parentRes.status, 1);
-  assert.equal(parentRes.stderr.trim(), 'Use a separate, existing directory for the private receipt');
-  assert.equal(parentRes.stderr.includes('private-missing-parent'), false);
-
-  // Corrupt JSON in manifest must not echo secret-looking content from the file.
-  const secretManifest = '{"shards":"https://bob:pw999@example.org/secret?token=tok999"';
-  writeFileSync(join(archives, 'pbr_orm_sidecar_manifest.json'), secretManifest);
-  const receipt = join(work, 'receipt.json');
-  const jsonRes = runCli('seal-rock-trees.mjs', [archives, receipt]);
-  assert.equal(jsonRes.status, 1);
-  assert.equal(jsonRes.stderr.trim(), 'Unrecognized HD archive set');
-  assert.doesNotMatch(jsonRes.stderr, /pw999|tok999|example\.org/);
-});
-
 test('hd-library rejects NUL bytes in SWG_HD_LIBRARY and settings root, and redacts error messages', (t) => {
   const work = makeTempDir(t, 'f5-666-hd-');
   const hdSrc = readFileSync(TOOL('hd-library.mjs'), 'utf8');

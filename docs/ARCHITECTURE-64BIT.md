@@ -52,7 +52,7 @@ The HTTP gateway lives in `server.js` and mounts `createNativeApp()` from `lib/n
 alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 
 - **Opt-in enablement:** `/native/` is disabled (returns `404`) unless `--native-app <dir>` or
-  `SWG_NATIVE_APP` is set. `--preview-only` always disables `/native/` and `/udp`.
+  `SWG_NATIVE_APP` is set.
 - **Optional archive coverage check:** `--native-coverage <watch.json>` enables `lib/native-coverage.js`
   to summarize whether watched virtual keys transferred as `bounded`, `overlap`, `partial`,
   `none`, `unobserved`, or `unindexed` on process exit without adding browser endpoints or UDP fields.
@@ -324,7 +324,6 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | Command | Script | Mode | Purpose |
 | --- | --- | --- | --- |
 | `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
-| `npm run preview` | `node server.js --preview-only` | Offline server | Run the offline preview UI with `/native/` and `/udp` disabled. |
 | `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
 | `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Synthetic tests | Run all unit and integration tests. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests` via `--test-isolation=process` and `--test-concurrency=12`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
@@ -338,7 +337,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
 | `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only | Report counts across `public/native/*.mjs`, `test/*.test.js`, `docs/*.md`, `tools/*.mjs`, mirror pairs, and `OWN` routes. |
 
-Additional standalone and library utilities in `tools/` (15 non-aliased scripts; see
+Additional standalone and library utilities in `tools/` (14 non-aliased scripts; see
 [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) for all 26 `tools/*.mjs` scripts, flags, and exit codes):
 
 - `tools/activity-graphic.mjs`, `tools/flywheel-activity.mjs` — commit-activity report and SVG infographic helpers.
@@ -347,7 +346,6 @@ Additional standalone and library utilities in `tools/` (15 non-aliased scripts;
 - `tools/check-release-artwork.mjs`, `tools/export-native-artwork.mjs`, `tools/index-release-artwork.mjs`, `tools/native-artwork.mjs`, `tools/stage-release-artwork.mjs` — release artwork indexing, verification, export, and staging helpers.
 - `tools/flywheel-remotes.mjs` — shared remote push-URL safety gate imported by the evaluator and doctor.
 - `tools/native-browser.mjs`, `tools/native-environment-fixture.mjs` — browser harness and synthetic environment fixture helpers.
-- `tools/seal-rock-trees.mjs` — asset-sealing helper script for rock/tree preview assets.
 
 ---
 
