@@ -48,22 +48,21 @@ Proprietary or unlicensed vendor SDKs are not published; see README.md "Third-pa
 - `external/3rd/application/UiFontBuilder`
 - `external/3rd/application/UnicodeTester`
 
-## Files held (752)
+## Files held (751)
 
 | Path | Why held |
 |---|---|
 | `graphics/webgl/translator/Assembly.inc` | generated translation of shader programs; held |
 | `graphics/webgl/translator/Layouts.inc` | generated translation of shader programs; held |
 | `graphics/webgl/draw/GradeCatalog.inc` | generated catalogue of compiled shader programs; held |
-| `graphics/webgl/source/ProfileBytes.inc` | byte copies of compiled remaster shader programs; to be replaced by length plus SHA-256 (PERF-CPU, later graphics set) |
-| `graphics/webgl/draw/ContactBytes.inc` | byte copies of compiled remaster shader programs; to be replaced by length plus SHA-256 (PERF-CPU, later graphics set) |
+| `graphics/webgl/source/ProfileBytes.inc` | byte copies of compiled remaster shader programs; to be replaced by length plus SHA-256 |
+| `graphics/webgl/draw/ContactBytes.inc` | byte copies of compiled remaster shader programs; to be replaced by length plus SHA-256 |
 | `graphics/webgl/draw/GradeShader.inc` | contains hash12 in the form of "Hash without Sine" (attributed to Dave Hoskins); its licence is not confirmed |
 | `graphics/webgl/draw/Published.frag` | contains hash12 in the form of "Hash without Sine" (attributed to Dave Hoskins); its licence is not confirmed |
-| `graphics/webgl/draw/Reference.frag` | remaster shader program; held by the coordinator until its release review is done |
-| `graphics/webgl/draw/Fullscreen.vert` | remaster shader program; held by the coordinator until its release review is done |
+| `graphics/webgl/draw/Reference.frag` | remaster shader program; held until its release review is done |
+| `graphics/webgl/draw/Fullscreen.vert` | remaster shader program; held until its release review is done |
 | `graphics/webgl/THIRD-PARTY-NOTICES.md` | notices file; held with the programs it describes until their release review is done |
 | `source/engine/shared/application/AddressToLine/Dbghelp.h` | Microsoft SDK header (Debugging Tools for Windows); SDK files are not published |
-| `replacement/clientGraphics/src/Bink/MoviePlayer.cpp` | the fork keeps its reviewed AV-09/R2-AV-02 copy; master has the older one until AUDIO2 settles which version is right for native and browser |
 | `app/tests/skin_abyssin_m_body_l0.bin` | asset/data/binary type .bin |
 | `app/tests/skin_hum_f_body_l0.bin` | asset/data/binary type .bin |
 | `app/tests/skin_hum_m_body_l0.bin` | asset/data/binary type .bin |
