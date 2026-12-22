@@ -4,6 +4,7 @@
 param(
     [string]$Address,
     [ValidateRange(1,65535)][int]$LoginPort,
+    [string]$NativeAppDir,
     [string]$OutputPath = (Join-Path $PSScriptRoot '..\..\SWG-Web-Client-Windows-x64.zip')
 )
 $ErrorActionPreference = 'Stop'
@@ -112,7 +113,8 @@ $files = [ordered]@{
 foreach ($name in @(
     'server.js','package.json','README.md','check.js','WebClient.ps1','ChooseGameFolder.ps1','Start Web Client.cmd',
     'Stop Web Client.cmd','Set Game Folder.cmd','Check Server.cmd','tools/seal-rock-trees.mjs',
-    'Install HD.cmd','Preview Offline.cmd','tools/hd-library.mjs',
+    'Install HD.cmd','Preview Offline.cmd','tools/hd-library.mjs','tools/generate-native-pins.mjs',
+    'tools/check-native-presentation.mjs',
     'node_modules/three/LICENSE','node_modules/three/build/three.core.js','node_modules/three/build/three.module.js'
 )) {
     $files[$name] = Assert-ConfinedPath $root (Join-Path $root $name) $name
@@ -122,6 +124,34 @@ foreach ($folder in 'lib','lib/parity','lib/terrain','public','public/native') {
     foreach ($item in (Get-ChildItem -LiteralPath $folderPath -File | Sort-Object -Property Name)) {
         if ($item.Extension -cin '.js','.mjs','.css','.html','.png','.svg') {
             $files["$folder/$($item.Name)"] = Assert-ConfinedPath $root $item.FullName "$folder/$($item.Name)"
+        }
+    }
+}
+if ($PSBoundParameters.ContainsKey('NativeAppDir')) {
+    if ([string]::IsNullOrWhiteSpace($NativeAppDir) -or -not (Test-Path -LiteralPath $NativeAppDir -PathType Container)) {
+        throw "Missing NativeAppDir directory: $NativeAppDir"
+    }
+    Assert-NotReparsePoint $NativeAppDir 'NativeAppDir'
+    $nativeRoot = [IO.Path]::GetFullPath((Get-Item -LiteralPath $NativeAppDir -Force).FullName)
+    foreach ($req in 'SwgClient.mjs','SwgClient.wasm') {
+        $reqPath = Join-Path $nativeRoot $req
+        if (-not (Test-Path -LiteralPath $reqPath -PathType Leaf)) { throw "Missing native app file: $req" }
+        Assert-NotReparsePoint $reqPath "native-app/$req"
+        $files["native-app/$req"] = $reqPath
+    }
+    foreach ($nativeItem in (Get-ChildItem -LiteralPath $nativeRoot -File | Sort-Object -Property Name)) {
+        if ($nativeItem.Name -cmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(?:mjs|js|wasm)\z' -and
+            -not $nativeItem.Name.Contains('..') -and
+            $nativeItem.Name -cnotmatch '\Anative-.*\.mjs\z' -and
+            $nativeItem.Name -cne 'native.css' -and
+            -not $files.Contains("native-app/$($nativeItem.Name)")) {
+            $files["native-app/$($nativeItem.Name)"] = Assert-ConfinedPath $nativeRoot $nativeItem.FullName "native-app/$($nativeItem.Name)"
+        }
+    }
+    foreach ($opt in 'indices.json','loose.json') {
+        $optPath = Join-Path $nativeRoot $opt
+        if (Test-Path -LiteralPath $optPath -PathType Leaf) {
+            $files["native-app/$opt"] = Assert-ConfinedPath $nativeRoot $optPath "native-app/$opt"
         }
     }
 }
