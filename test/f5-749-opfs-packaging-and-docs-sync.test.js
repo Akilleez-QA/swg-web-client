@@ -88,7 +88,12 @@ test('F5-749: native-modules-check and native-repo-summary dynamically match dis
   assert.equal(opfsAudit.bytes, statSync(join(REPO_ROOT, 'public/native/opfs-import.mjs')).size);
 
   const summary = summarizeRepo(REPO_ROOT);
-  assert.equal(summary.checkOk, true);
+  // Check non-mirror summary invariants; native/ C++ mirror parity is owned by
+  // test/native-audio-mirror-parity.test.js and test/native-repo-summary.test.js.
+  assert.equal(summary.docs.present, true);
+  assert.equal(summary.docs.symlinkCount ?? 0, 0);
+  assert.equal(summary.ownRoutes.present, true);
+  assert.ok(summary.ownRoutes.count > 0);
   assert.equal(summary.counts.publicNativeModules, diskMjs.length);
   assert.equal(summary.counts.ownRoutes, ownMap.entries.length);
   assert.equal(summary.counts.brokenDocLinks, 0);

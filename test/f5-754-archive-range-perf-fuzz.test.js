@@ -294,7 +294,7 @@ test('F5-754: HTTP Range header edge matrix, duplicate Range headers, and determ
     assertRange416(res, treLen, label);
   }
 
-  // Duplicate Range headers must fail with 416 (Node joins them with ", ").
+  // Duplicate Range headers are rejected early with 400 (d796f48c hasDuplicateHeader).
   const dupCases = [
     ['dup-disjoint', ['Range: bytes=0-3', 'Range: bytes=4-7']],
     ['dup-identical', ['Range: bytes=0-3', 'Range: bytes=0-3']],
@@ -306,13 +306,14 @@ test('F5-754: HTTP Range header edge matrix, duplicate Range headers, and determ
       'X-SWG-Archive: range-v1',
       ...rangeLines,
     ]));
-    assertRange416(res, treLen, label);
+    assert.equal(res.status, 400, `${label}: expected 400`);
+    assert.equal(res.headers['content-type'], 'application/json', `${label}: expected json`);
   }
 
   // Missing Range header on archive yields 416 with Content-Range.
   assertRange416(await httpGet(port, `/native/archive/${treId}`, ARCHIVE_HDR, agent), treLen, 'missing-range');
 
-  // Manifest rejects non-empty Range headers with 416; empty Range preserves documented 200 quirk.
+  // Manifest rejects all Range headers (including empty Range) with 416 (a4842265 W10-FUZZ/2c).
   for (const bad of ['bytes=0-0', 'bytes=-0', 'bytes=0-1,2-3', 'bytes=9007199254740993-']) {
     const res = await httpGet(port, '/native/archive/manifest', { ...ARCHIVE_HDR, Range: bad }, agent);
     assert.equal(res.status, 416, `manifest Range=${bad}`);
@@ -323,8 +324,8 @@ test('F5-754: HTTP Range header edge matrix, duplicate Range headers, and determ
     'X-SWG-Archive: range-v1',
     'Range: ',
   ]));
-  assert.equal(emptyManifestRange.status, 200);
-  assert.equal(emptyManifestRange.headers['content-type'], 'application/json');
+  assert.equal(emptyManifestRange.status, 416);
+  assert.equal(emptyManifestRange.headers['content-type'], 'application/octet-stream');
 
   // Deterministic seeded PRNG fuzz (120 live archive requests + 180 parseRange checks).
   const rng = makeRng(0xf575401);

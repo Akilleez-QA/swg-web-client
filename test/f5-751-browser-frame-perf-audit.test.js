@@ -316,10 +316,11 @@ test('F5-751: boot.mjs hoists regexes/stage Set, avoids JSON.stringify in checkL
   assert.match(src, /const BOOT_STAGE_SET = new Set\(BOOT_STAGE_KEYS\);/);
   assert.doesNotMatch(src, /new RegExp\('\^swg-v1-'/);
   assert.match(src, /!sameStringList\(args, expected\)/);
-  // Locked F5-743 contract: onExit must call stopHaptics(), save(), and say(...).
+  // Locked F5-743 contract: onExit must call stopHaptics(), save(), and say(...)
+  // (allowing upstream perf?.stop() and unwatchCrash() hooks before stopHaptics()).
   assert.match(
     src,
-    /onExit:\s*code\s*=>\s*\{\s*stopHaptics\(\);\s*save\(\);\s*say\('The native client exited \(' \+ safeText\(code\) \+ '\)\.'\);\s*\}/,
+    /onExit:\s*code\s*=>\s*\{\s*(?:perf\?\.stop\(\);\s*)?(?:unwatchCrash\(\);\s*)?stopHaptics\(\);\s*save\(\);\s*say\('The native client exited \(' \+ safeText\(code\) \+ '\)\.'\);\s*\}/,
   );
 
   // checkLaunch behavior checks.
