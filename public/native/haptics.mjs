@@ -31,10 +31,8 @@ function hasDualRumble(actuator) {
   try {
     if (!actuator || typeof actuator.playEffect !== 'function') return false;
     // Modern spec exposes actuator.effects[]; legacy Chrome exposes actuator.type.
-    const fx = Array.isArray(actuator.effects)
-      ? actuator.effects
-      : (typeof actuator.type === 'string' && actuator.type ? [actuator.type] : []);
-    return fx.includes('dual-rumble');
+    if (Array.isArray(actuator.effects)) return actuator.effects.includes('dual-rumble');
+    return actuator.type === 'dual-rumble';
   } catch {
     return false;
   }
@@ -101,10 +99,18 @@ function readProp(obj, key, fallback) {
 export function createHapticsController(options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
   const getGamepads = typeof opts.getGamepads === 'function' ? opts.getGamepads : defaultGetGamepads;
-  const now = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const now = typeof opts.now === 'function' ? opts.now : Date.now;
   /** @type {Map<number, number>} padIndex -> expiry timestamp (ms) */
   const activePads = new Map();
   let stopEpoch = 0;
+
+  function trackPad(idx, expiresAt) {
+    if (!activePads.has(idx) && activePads.size >= MAX_GAMEPADS) {
+      const oldest = activePads.keys().next().value;
+      activePads.delete(oldest);
+    }
+    activePads.set(idx, expiresAt);
+  }
 
   function readPads() {
     try {
@@ -241,14 +247,6 @@ export function createHapticsController(options = {}) {
       return { ok: true, reason: 'ok' };
     }
 
-    const trackPad = (idx, expiresAt) => {
-      if (!activePads.has(idx) && activePads.size >= MAX_GAMEPADS) {
-        const oldest = activePads.keys().next().value;
-        activePads.delete(oldest);
-      }
-      activePads.set(idx, expiresAt);
-    };
-
     const currentNow = readNow();
     if (currentNow !== null) {
       pruneExpired(currentNow);
@@ -268,12 +266,12 @@ export function createHapticsController(options = {}) {
 
   function stopAll() {
     stopEpoch++;
+    if (activePads.size === 0) return { ok: true, stopped: 0 };
     const currentNow = readNow();
     if (currentNow !== null) pruneExpired(currentNow);
+    if (activePads.size === 0) return { ok: true, stopped: 0 };
     const targets = [...activePads.keys()];
     activePads.clear();
-
-    if (targets.length === 0) return { ok: true, stopped: 0 };
 
     const pads = readPads();
     let stopped = 0;

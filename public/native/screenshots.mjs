@@ -10,25 +10,32 @@ export const SCREENSHOT_MIME_TYPES = Object.freeze({
   jpeg: 'image/jpeg',
 });
 
+const SCREENSHOT_PREFIX = '/swg/screenshots/';
 const SCREENSHOT_PATH_RE = /^\/swg\/screenshots\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.(tga|bmp|jpe?g)$/i;
 const SAFE_BASENAME_RE = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.(tga|bmp|jpe?g)$/i;
 
-export function isScreenshotPath(path) {
-  if (typeof path !== 'string' || path.includes('\0') || path.includes('..') || path.includes('\\')) {
-    return false;
+function matchScreenshotPath(path) {
+  if (typeof path !== 'string' || path.length < 22 ||
+      path.slice(0, SCREENSHOT_PREFIX.length).toLowerCase() !== SCREENSHOT_PREFIX ||
+      path.includes('\0') || path.includes('..') || path.includes('\\')) {
+    return null;
   }
-  return SCREENSHOT_PATH_RE.test(path);
+  return SCREENSHOT_PATH_RE.exec(path);
+}
+
+export function isScreenshotPath(path) {
+  return matchScreenshotPath(path) !== null;
 }
 
 export function screenshotMimeType(path) {
-  if (!isScreenshotPath(path)) return null;
-  const match = SCREENSHOT_PATH_RE.exec(path);
+  const match = matchScreenshotPath(path);
   return match ? (SCREENSHOT_MIME_TYPES[match[2].toLowerCase()] ?? null) : null;
 }
 
 export function sanitizeDownloadName(path) {
   if (typeof path !== 'string' || path.includes('\0')) return null;
-  const base = path.split(/[\\/]/).pop() ?? '';
+  const sep = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const base = sep >= 0 ? path.slice(sep + 1) : path;
   if (SAFE_BASENAME_RE.test(base) && !base.includes('..')) {
     return base;
   }
@@ -132,12 +139,13 @@ export function createScreenshotExporter(options = {}) {
   const attached = new WeakMap();
 
   function capture(path, data) {
-    if (!isScreenshotPath(path)) return null;
+    const match = matchScreenshotPath(path);
+    if (!match) return null;
     const view = toBytes(data);
     if (!view || view.byteLength === 0) return null;
-    const filename = sanitizeDownloadName(path);
-    const mimeType = screenshotMimeType(path);
-    if (!filename || !mimeType) return null;
+    const filename = `${match[1]}.${match[2]}`;
+    const mimeType = SCREENSHOT_MIME_TYPES[match[2].toLowerCase()] ?? null;
+    if (!mimeType) return null;
 
     let downloaded = false;
     if (autoDownload) {
@@ -190,9 +198,9 @@ export function createScreenshotExporter(options = {}) {
     const previous = typeof prevRaw === 'function' ? prevRaw : null;
 
     let detached = false;
-    const wrapped = function onFileWritten(path, data, ...rest) {
+    const wrapped = function onFileWritten(path, data) {
       try {
-        if (previous) return previous.call(this, path, data, ...rest);
+        if (previous) return previous.apply(this, arguments);
       } finally {
         if (!detached) {
           try {

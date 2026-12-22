@@ -118,8 +118,9 @@ function contactShadow(selected=false) {
   return shadow;
 }
 
-function radar(rooms, pose, heading, objects, selected) {
-  const ctx=$('radar').getContext('2d');
+const RADAR_RINGS = [70, 136];
+
+function radar(rooms, pose, heading, objects, selected, ctx) {
   if(!ctx || !Array.isArray(pose?.position) || !Number.isFinite(pose.position[0]) || !Number.isFinite(pose.position[2]) || !Number.isFinite(heading))return;
   const [x,,z]=pose.position;
   ctx.clearRect(0,0,288,288);
@@ -156,7 +157,8 @@ function radar(rooms, pose, heading, objects, selected) {
     ctx.fillStyle=item===selected?'#ffcf78':'#9ee9c8'; ctx.beginPath();ctx.arc(item.position[0],-item.position[2],0.88,0,tau);ctx.fill();
   }
   ctx.restore();
-  for(const radius of [70,136]){
+  for(let r=0;r<RADAR_RINGS.length;r++){
+    const radius=RADAR_RINGS[r];
     ctx.beginPath();ctx.arc(0,0,radius,0,tau);ctx.strokeStyle=radius===70?'#bcecff29':'#f8dfacb5';ctx.lineWidth=2;ctx.stroke();
   }
   ctx.fillStyle='#f8d48d';ctx.beginPath();ctx.moveTo(0,-17);ctx.lineTo(-13,13);ctx.lineTo(0,8);ctx.lineTo(13,13);ctx.closePath();ctx.fill();
@@ -195,6 +197,8 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   const queueShadows=preview && remastered && profile.contactRays
     ? floorQueue(THREE,profile.contactRays,signal) : null;
   const stage=$('stage'), notice=$('scene-notice'), toggle=$('camera-mode');
+  const radarEl=$('radar'), coordinatesEl=$('coordinates'), stopMoving=$('stop-moving');
+  let radarCtx=null, lastCoordsText='';
   const canvas=document.createElement('canvas');
   canvas.setAttribute('aria-label','3D scene. WASD moves relative to the camera. Shift walks. Move the mouse to turn. Alt toggles the cursor. Click to target, right-click for actions. Tab cycles targets. E examines. I opens inventory. Escape stops movement and releases the mouse.');
   canvas.tabIndex=0;
@@ -229,7 +233,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   let zoom=cameraDistance;
   const maxPitch=Math.PI/2-Math.PI/64;
   const tiltRange=value=>remastered ? clamp(value,-1.29,1.29) : clamp(value,-maxPitch,third?1:maxPitch);
-  let rooms=[], walkRooms=[], objects=[], target=new THREE.Vector3(), here=new THREE.Vector3();
+  let rooms=[], walkRooms=[], objects=[], hasDynamicObjects=false, target=new THREE.Vector3(), here=new THREE.Vector3();
   const keys=new Set(), loaded=new Map(), models=new Map(), actors=new Map();
   const subjects=preview && remastered && !outdoorPreview
     ? previewSubjects(signal,$('coordinates'),player,actors) : undefined;
@@ -255,14 +259,18 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
   let contact=preview && createInteriorOcclusion(THREE,renderer,profile);
   let paused='',lastNotice='';
   let contactActive=false;
-  function resize() {
+  let lastResizeW=-1,lastResizeH=-1,lastResizeDpr=-1,lastResizeLock;
+  function resize(force=false) {
     if(paused||signal.aborted)return;
-    dirty=true;
     const {clientWidth:w,clientHeight:h}=stage;
+    const dpr=profile.pixelLimit ? devicePixelRatio : -1;
+    if(force!==true && w===lastResizeW && h===lastResizeH && dpr===lastResizeDpr && lock===lastResizeLock)return;
+    lastResizeW=w;lastResizeH=h;lastResizeDpr=dpr;lastResizeLock=lock;
+    dirty=true;
     const valid=Number.isFinite(w)&&Number.isFinite(h)&&w>0&&h>0;
     projectView(camera,valid?w/h:1,profile,lock);
     if(profile.pixelLimit){
-      if(valid)renderer?.setDrawingBufferSize(w,h,previewRatio(profile,w,h,devicePixelRatio));
+      if(valid)renderer?.setDrawingBufferSize(w,h,previewRatio(profile,w,h,dpr));
     }else if(valid && renderer){
       const max=renderer.capabilities?.maxTextureSize;
       const scale=Number.isFinite(max)&&max>0?Math.min(1,max/Math.max(w,h)):1;
@@ -628,6 +636,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     dress(player,previewKey || playerKey);
     const valid=items.filter(o=>o && typeof o==='object');
     objects=valid;
+    hasDynamicObjects=valid.some(o=>o.kind!=='prop');
     landscape?.sync(valid);
     const seen=new Map(valid.map(o=>[o.id,o.life]));
     for(const [id,obj] of actors)if(!seen.has(id) || seen.get(id)!==obj.entity.life){
@@ -715,7 +724,8 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     pose=held ? value : {...value,speed:0};
     target.copy(point(pose.position));
     const position=Array.isArray(world) ? world : (origin ? pose.position.map((v,i)=>v+origin[i]) : pose.position);
-    $('coordinates').textContent=position.map(n=>Number.isFinite(n)?n.toFixed(1):'—').join(' / ');
+    const coordsText=position.map(n=>Number.isFinite(n)?n.toFixed(1):'—').join(' / ');
+    if(coordsText!==lastCoordsText){lastCoordsText=coordsText;coordinatesEl.textContent=coordsText;}
     showDistance();
   }
   async function view(event) {
@@ -1073,7 +1083,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       try{contact=createInteriorOcclusion(THREE,renderer,profile);}catch{contact=undefined;}
       paused='';
       status(lastNotice);
-      resize();
+      resize(true);
     });
   }
 
@@ -1084,7 +1094,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     targets.interrupt();
     facing=input.yaw;
     held=true;
-    $('stop-moving').hidden=false;
+    if(stopMoving.hidden)stopMoving.hidden=false;
     if(preview){
       const next=walk(walkRooms,pose,input,dt,field?undefined:clearance);
       if(next.room!==pose.room){
@@ -1148,7 +1158,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     if(phase==='ready'&&walking)controls(now,dt);
     if(doors && doors.step(pose,dt))dirty=true;
     const speed=Number.isFinite(pose.speed)?pose.speed:0;
-    if(!field&&!third&&!targets.active&&!objects.some(item=>item?.kind!=='prop')&&!dirty&&!keys.size&&!speed&&stride<0.001&&here.distanceToSquared(target)<0.000001)return;
+    if(!field&&!third&&!targets.active&&!hasDynamicObjects&&!dirty&&!keys.size&&!speed&&stride<0.001&&here.distanceToSquared(target)<0.000001)return;
     dirty=false;
     here.lerp(target,preview || !held ? 1 : 1-Math.exp(-dt*15));
     stride+=(speed>0 ? 1-stride : -stride)*Math.min(1,dt*10);
@@ -1165,43 +1175,65 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     camera.rotation.set(pitch,-yaw,0,'YXZ');
     if(!remastered && !lock){
       zoom=third?chaseZoom(zoom,Math.max(pitch,cameraDistance)):0;
-      const position=d=>chasePoint(yaw,pitch,d,lens.anchor);
+      const cosYaw=Math.cos(yaw), sinYaw=Math.sin(yaw);
+      const cosPitch=Math.cos(pitch), sinPitch=Math.sin(pitch);
+      const anchorR=lens.anchor[0], anchorH=lens.anchor[1], anchorF=lens.anchor[2];
       // The browser exposes walkable floors in this cell, so shorten the
       // boom before leaving a floor or passing beneath it. Preserve the
       // final partial step when the whole boom is clear.
       if(third && rooms.length){
         let safe=0;
         for(let step=.15;safe<zoom;step+=.15){
-          const d=Math.min(step,zoom),[dx,dy,dz]=position(d);
-          const aboveFloor=rooms.some(r=>{
-            if(!r?.triangles)return false;
-            const h=floorAt(r.triangles,here.x+dx,here.y,-here.z-dz,d*.8+.5);
-            return h!=null && here.y+dy>h+.25;
-          });
+          const d=Math.min(step,zoom);
+          const back=d*cosPitch-anchorF;
+          const dx=anchorR*cosYaw-back*sinYaw;
+          const dy=anchorH-d*sinPitch;
+          const dz=anchorR*sinYaw+back*cosYaw;
+          const search=d*.8+.5;
+          let aboveFloor=false;
+          for(let i=0;i<rooms.length;i++){
+            const r=rooms[i];
+            if(!r?.triangles)continue;
+            const h=floorAt(r.triangles,here.x+dx,here.y,-here.z-dz,search);
+            if(h!=null && here.y+dy>h+.25){aboveFloor=true;break;}
+          }
           if(!aboveFloor)break;
           safe=d;
         }
         zoom=safe;
       }
       player.visible=third&&zoom>=lens.first&&Boolean(player.body);
-      const [x,y,z]=player.visible ? position(zoom) : [0,lens.anchor[1],0];
-      camera.position.x+=x;camera.position.y+=y;camera.position.z+=z;
+      if(player.visible){
+        const back=zoom*cosPitch-anchorF;
+        camera.position.x+=anchorR*cosYaw-back*sinYaw;
+        camera.position.y+=anchorH-zoom*sinPitch;
+        camera.position.z+=anchorR*sinYaw+back*cosYaw;
+      }else{
+        camera.position.y+=anchorH;
+      }
     }else if(third && !lock){
       let follow=rooms.length?0:cameraDistance;
       const lift=clamp(0.26-pitch*0.7,0,0.48);
       const guard=!field && clearance;
+      const sinYaw=Math.sin(yaw), cosYaw=Math.cos(yaw);
       // A 0.22 m shell clearance encloses the 0.045 m near plane
       // and the intervals sampled by the existing chase boom.
       const free=!guard || guard.clear(camera.position.x,camera.position.y,camera.position.z);
       for(let d=0.2;free && rooms.length && d<cameraDistance;d+=0.15){
-        const x=here.x-Math.sin(yaw)*d, z=-here.z-Math.cos(yaw)*d;
-        if(!rooms.some(r=>r?.triangles && floorAt(r.triangles,x,here.y,z,d*0.8+0.5)!=null))break;
+        const x=here.x-sinYaw*d, z=-here.z-cosYaw*d;
+        const search=d*0.8+0.5;
+        let hasFloor=false;
+        for(let i=0;i<rooms.length;i++){
+          const r=rooms[i];
+          if(r?.triangles && floorAt(r.triangles,x,here.y,z,search)!=null){hasFloor=true;break;}
+        }
+        if(!hasFloor)break;
         if(guard && !guard.clear(x,camera.position.y+lift*d,-z))break;
         follow=d;
       }
       player.visible=follow>0.6&&Boolean(player.body);
-      camera.position.x-=Math.sin(yaw)*follow;
-      camera.position.z+=Math.cos(yaw)*follow;
+      camera.position.x-=sinYaw*follow;
+      camera.position.z+=cosYaw*follow;
       camera.position.y+=lift*follow;
       camera.rotation.x=clamp(pitch-0.26,-1.2,1.2);
     }
@@ -1213,7 +1245,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       shadow.visible=player.visible;
       if(shadow.visible)shadow.userData.place(here,walkRooms[pose.room]);
     }
-    if(now>nextRadar){radar(rooms,pose,yaw,objects,targets.selected?.entity);nextRadar=now+65;}
+    if(now>nextRadar){radarCtx??=radarEl?.getContext('2d')??null;radar(rooms,pose,yaw,objects,targets.selected?.entity,radarCtx);nextRadar=now+65;}
     // Use the actual horizontal follow distance after camera collision.
     // Built-in riverbank views share solid cattail clearance only.
     // Never change coverage in an operator-specified comparison pose.

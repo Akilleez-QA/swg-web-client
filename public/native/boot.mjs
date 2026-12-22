@@ -50,6 +50,11 @@ function validateLoose(rows, edition) {
   }
   return rows;
 }
+const ARCHIVE_NAME_RE = /^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre|toc)$/;
+const HEX32_RE = /^[0-9a-f]{32}$/;
+const PROFILE_NS_HD_RE = /^swg-v1-hd-[0-9a-f]{12}$/;
+const PROFILE_NS_HISTORICAL_RE = /^swg-v1-historical-[0-9a-f]{12}$/;
+
 // Same checks as the archive adapter's install.mjs: one sealed, immutable table
 // per module. Returns the mount summary sorted by priority.
 export function bindArchives(m, catalog, onTelemetry) {
@@ -60,8 +65,8 @@ export function bindArchives(m, catalog, onTelemetry) {
   const paths = new Set(), ids = new Set(), mounts = [];
   for (const row of catalog.files) {
     const { name, id, bytes, priority } = row ?? {};
-    if (typeof name !== 'string' || !/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre|toc)$/.test(name) || name.includes('..') ||
-        typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id) || !Number.isInteger(bytes) || bytes < 36 || bytes > 2147483647 ||
+    if (typeof name !== 'string' || !ARCHIVE_NAME_RE.test(name) || name.includes('..') ||
+        typeof id !== 'string' || !HEX32_RE.test(id) || !Number.isInteger(bytes) || bytes < 36 || bytes > 2147483647 ||
         paths.has(name) || ids.has(id)) throw Error('invalid native archive record');
     paths.add(name); ids.add(id);
     if (priority !== null) {
@@ -71,7 +76,7 @@ export function bindArchives(m, catalog, onTelemetry) {
   }
   const loose = validateLoose(catalog.loose, catalog.edition);
   for (const { name, id } of loose) {
-    if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id) || paths.has(name) || ids.has(id))
+    if (typeof id !== 'string' || !HEX32_RE.test(id) || paths.has(name) || ids.has(id))
       throw Error('invalid loose resource identity');
     paths.add(name);
     ids.add(id);
@@ -293,13 +298,13 @@ export function checkLaunch(config) {
     }
     return true;
   };
-  if (!config?.ready || typeof config.bootId !== 'string' || !/^[0-9a-f]{32}$/.test(config.bootId) ||
+  if (!config?.ready || typeof config.bootId !== 'string' || !HEX32_RE.test(config.bootId) ||
       (!hd && edition !== 'historical') || typeof profileNamespace !== 'string' ||
-      !new RegExp('^swg-v1-' + edition + '-[0-9a-f]{12}$').test(profileNamespace) ||
+      !(hd ? PROFILE_NS_HD_RE : PROFILE_NS_HISTORICAL_RE).test(profileNamespace) ||
       (entry !== undefined && (typeof entry !== 'string' || !SAFE_ENTRY.test(entry) || entry.includes('..'))) ||
       (present !== undefined && !SAFE_PRESENT.has(present)) ||
       !denseStrings(cfgs, n => allowed.includes(n)) || cfgs.length !== new Set(cfgs).size ||
-      !denseStrings(args) || JSON.stringify(args) !== JSON.stringify(expected))
+      !denseStrings(args) || !sameStringList(args, expected))
     throw Error('Invalid native selection. Reload the page.');
 }
 
@@ -327,6 +332,7 @@ const BOOT_STAGE_KEYS = [
   'profileMs',
   'archiveBindMs',
 ];
+const BOOT_STAGE_SET = new Set(BOOT_STAGE_KEYS);
 const SAFE_EDITIONS = new Set(['historical', 'source', 'hd']);
 const SAFE_PRESENT = new Set(['canvas', 'draw']);
 const SAFE_PROFILE_MODES = new Set(['userfs+idbfs', 'userfs', 'idbfs']);
@@ -376,7 +382,6 @@ export function createBootTelemetry(now = defaultTelemetryNow) {
     }
   }
   const startedAt = readClock();
-  const stageSet = new Set(BOOT_STAGE_KEYS);
   const stages = {
     configMs: null,
     manifestMs: null,
@@ -407,7 +412,7 @@ export function createBootTelemetry(now = defaultTelemetryNow) {
   }
 
   function record(stage, ms) {
-    if (!stageSet.has(stage)) return snapshot();
+    if (!BOOT_STAGE_SET.has(stage)) return snapshot();
     stages[stage] = roundTelemetryMs(ms);
     return snapshot();
   }
