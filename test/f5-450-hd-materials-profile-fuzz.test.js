@@ -214,7 +214,7 @@ test('F5-450-3: transient wasm read failure must not poison launch.environment f
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../lib/native-app.js', import.meta.url), 'utf8')
     .replaceAll("'./", `'${new URL('../lib/', import.meta.url).href}`)
-    .replace("'../public/'", `'${new URL('../public/', import.meta.url).href}'`);
+    .replaceAll("'../public/", `'${new URL('../public/', import.meta.url).href}`);
   writeFileSync(tmpApp, src);
   const { createNativeApp: patchedFactory } = await import(new URL('file://' + tmpApp).href);
 

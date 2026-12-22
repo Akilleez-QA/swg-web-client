@@ -329,7 +329,7 @@ test('native-render-graph-summary.mjs: blocks __proto__ pollution/drop, guards n
   mkdirSync(join(rgRoot, 'public', 'native'), { recursive: true });
   symlinkSync(outsideMod, join(rgRoot, 'public', 'native', 'render-graph-v4.mjs'));
 
-  await assert.rejects(() => summarizeRenderGraph({ root: rgRoot }), /escapes repository root/);
+  await assert.rejects(() => summarizeRenderGraph({ root: rgRoot }), /must not traverse symlinks/);
   assert.throws(() => readFileSync(marker), { code: 'ENOENT' });
 
   // Non-JSON-serializable BigInt in validateGraphV4().stats must exit 1 cleanly (no unhandled rejection).

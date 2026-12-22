@@ -270,7 +270,9 @@ async function acquire(root, row, options, seen) {
             const partial = await stat(path);
             if (regular(partial,row.bytes) && partial.size < BigInt(row.bytes)) await unlink(path);
           }
-        } catch {}
+        } catch (cleanupError) {
+          if (cleanupError?.name === 'ReferenceError' || cleanupError?.name === 'TypeError') throw cleanupError;
+        }
       }
       throw copyError;
     }
@@ -280,7 +282,14 @@ async function acquire(root, row, options, seen) {
     let copyStamp;
     try { copyStamp = verifyArchive(path,row); }
     catch (verifyError) {
-      await unlink(path).catch(() => {});
+      try {
+        if (assertRealParent(path, 'Unexpected file at archive path.')) {
+          const corrupt = await stat(path);
+          if (regular(corrupt,row.bytes)) await unlink(path);
+        }
+      } catch (cleanupError) {
+        if (cleanupError?.name === 'ReferenceError' || cleanupError?.name === 'TypeError') throw cleanupError;
+      }
       throw verifyError;
     }
     await unlink(temp);

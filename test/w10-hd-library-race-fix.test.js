@@ -69,7 +69,7 @@ test('W10 hd-library acquire COPYFILE_EXCL cleanup uses post-create error allowl
     isFile: () => isFile,
   });
 
-  const runAcquire = async ({ beforeCopy, copyErrorCode, afterStat }) => {
+  const runAcquire = async ({ beforeCopy, copyErrorCode, afterStat, assertRealParent = () => true }) => {
     let unlinked = 0;
     let statCalls = 0;
     const targetPath = join('/lib', row.name);
@@ -84,6 +84,7 @@ test('W10 hd-library acquire COPYFILE_EXCL cleanup uses post-create error allowl
       verifyArchive: () => '1:2:3:4:5',
       rename: async () => {},
       stamp: () => '1:2:3:4:5',
+      assertRealParent,
       stat: async (p) => {
         if (p === tempPath) return makeFileStat(BigInt(row.bytes), 1n, true);
         if (p === targetPath) {
@@ -115,7 +116,7 @@ test('W10 hd-library acquire COPYFILE_EXCL cleanup uses post-create error allowl
     assert.equal(unlinked, 0, `expected no unlink for ${String(code)}`);
   }
 
-  // Allowlisted post-create write errors unlink only a freshly created regular file with nlink===1n and size<=row.bytes.
+  // Allowlisted post-create write errors unlink only a freshly created strictly partial regular file (nlink===1n, size<row.bytes).
   for (const code of ['ENOSPC', 'EDQUOT', 'EIO', 'EFBIG', 'EPIPE', 'EREMOTEIO']) {
     const unlinked = await runAcquire({
       beforeCopy: undefined,
@@ -125,13 +126,13 @@ test('W10 hd-library acquire COPYFILE_EXCL cleanup uses post-create error allowl
     assert.equal(unlinked, 1, `expected unlink for ${code}`);
   }
 
-  // Full-size post-create failure (e.g. ENOSPC on close) also cleans up regular nlink===1n file.
+  // Full-size file (size===row.bytes) is preserved to avoid unlinking a concurrently published archive (Wave 10c-2c).
   assert.equal(
     await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: makeFileStat(BigInt(row.bytes), 1n, true) }),
-    1,
+    0,
   );
 
-  // Guard refuses to unlink pre-existing, hardlinked, non-regular, or oversized entries.
+  // Guard refuses to unlink pre-existing, hardlinked, non-regular, oversized, or non-real-parent entries.
   assert.equal(
     await runAcquire({ beforeCopy: makeFileStat(10n, 1n, true), copyErrorCode: 'ENOSPC', afterStat: makeFileStat(10n, 1n, true) }),
     0,
@@ -150,6 +151,19 @@ test('W10 hd-library acquire COPYFILE_EXCL cleanup uses post-create error allowl
   );
   assert.equal(
     await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: undefined }),
+    0,
+  );
+  assert.equal(
+    await runAcquire({
+      beforeCopy: undefined,
+      copyErrorCode: 'ENOSPC',
+      afterStat: makeFileStat(42n, 1n, true),
+      assertRealParent: () => { throw new Error('Unexpected file at archive path.'); },
+    }),
+    0,
+  );
+  assert.equal(
+    await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: makeFileStat(42n, 1n, true), assertRealParent: () => false }),
     0,
   );
 });

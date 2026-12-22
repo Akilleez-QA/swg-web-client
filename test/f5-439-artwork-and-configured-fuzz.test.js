@@ -373,7 +373,7 @@ test('F5-439: cacheArtwork non-canonical key order, relative-vs-abs supersede, s
   // Plain Uint8Array (not Buffer) returned by download is rejected.
   await assert.rejects(
     cacheArtwork(withTemp(t), async () => ({ version: 1, files: [row] }), async () => new Uint8Array(d)),
-    /Invalid native artwork update/,
+    /Artwork does not match the update index/,
   );
 
   // Synchronous falsy throw in download preserves original value and stops remaining workers.

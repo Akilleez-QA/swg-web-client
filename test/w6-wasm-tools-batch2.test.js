@@ -213,9 +213,12 @@ test('check-native-refresh and check-native-viewport unref killTimer, avoid serv
 
     const killMatches = [...src.matchAll(/browser\.kill\(/g)];
     assert.ok(killMatches.length >= 3, `${file} expected guarded browser.kill calls`);
+    const hasGuardedHelper = /const sendBrowserSignal\s*=\s*\([^)]*\)\s*=>\s*\{[\s\S]*?try\s*\{\s*fallback\(\);\s*\}\s*catch\s*\{\s*\}/.test(src);
     for (const m of killMatches) {
-      const before = src.slice(Math.max(0, m.index - 16), m.index);
-      assert.match(before, /try\s*\{\s*$/, `${file} has unguarded browser.kill call`);
+      const before = src.slice(Math.max(0, m.index - 48), m.index);
+      const directTry = /try\s*\{\s*$/.test(before);
+      const viaHelper = hasGuardedHelper && /sendBrowserSignal\([^)]+,\s*\(\)\s*=>\s*$/.test(before);
+      assert.ok(directTry || viaHelper, `${file} has unguarded browser.kill call`);
     }
   }
 });

@@ -830,15 +830,16 @@ test('F5-705: multi-cycle historical<->hd edition switch, invisible-byte cfg fil
       );
     }
 
-    // Cross-edition opaque ID revocation: all previous edition IDs must return 404.
+    // R2-FILES-08: retired cross-edition archive IDs remain readable (206) while unchanged,
+    // so a running client in another tab does not fatal on an edition switch.
     const currentIds = new Set([...man.files.map((x) => x.id), ...(man.loose ?? []).map((x) => x.id)]);
     for (const oldId of previousIds) {
       assert.equal(currentIds.has(oldId), false, 'opaque IDs must not repeat across editions');
-      const revoked = await httpReq(srv.port, `/native/archive/${oldId}`, {
+      const retired = await httpReq(srv.port, `/native/archive/${oldId}`, {
         agent,
         headers: { ...ARCHIVE_HDR, Range: 'bytes=0-15' },
       });
-      assert.equal(revoked.status, 404, 'revoked cross-edition archive ID must 404');
+      assert.equal(retired.status, 206, 'retired cross-edition archive ID must remain readable while unchanged');
     }
     previousIds = currentIds;
     previousBootId = cfg.bootId;

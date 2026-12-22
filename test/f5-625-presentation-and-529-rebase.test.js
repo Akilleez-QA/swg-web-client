@@ -172,8 +172,9 @@ test('F5-625: check-native-presentation rejects duplicate JSON keys, invalid UTF
   // Deeply nested JSON bomb within 1 MiB exits cleanly without crashing or hanging.
   const depth = 100_000;
   const bomb = invoke('['.repeat(depth) + ']'.repeat(depth));
-  assert.equal(bomb.status, 1);
-  assert.deepEqual(JSON.parse(bomb.stdout), { ok: false, reason: 'shape' });
+  assert.equal(bomb.status, 2);
+  assert.equal(bomb.stdout, '');
+  assert.match(bomb.stderr, /Expected a JSON array/);
 });
 
 test('F5-625: evaluatePresentation normalizes -0, rejects pre-epoch ISO dates, and ignores Array.prototype pollution', () => {
