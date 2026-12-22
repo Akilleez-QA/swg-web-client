@@ -33,8 +33,8 @@ function safeText(value) {
 
 function redactSecrets(text) {
   return safeText(text)
-    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
-    .replace(/(?:\x1b[P_]|\x90)[^\x1b\x9c]*(?:\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b[P_]|\x90)[^\x1b\x90\x9c]*(?:\x1b\\|\x9c)/g, '')
     .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b[@-Z\\-_]/g, '')
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')

@@ -486,6 +486,8 @@ test('w10 fuzz native-bench: 50k adversarial redactSecrets timing, ANSI strippin
     ['dcs-unterminated-pairs', '\x1bP'.repeat(25000)],
     ['dcs-unterminated-body', '\x1bP' + 'a'.repeat(49998)],
     ['dcs-c1-unterminated', '\x90' + 'secret'.repeat(8333)],
+    ['osc-c1-repeat-50k', '\x9d'.repeat(50000)],
+    ['dcs-c1-repeat-50k', '\x90'.repeat(50000)],
     ['apc-unterminated-pairs', '\x1b_'.repeat(25000)],
     ['apc-unterminated-body', '\x1b_' + 'a'.repeat(49998)],
     ['unc-long-server', '\\\\' + 'a'.repeat(49998)],
@@ -533,7 +535,24 @@ test('w10 fuzz native-bench: 50k adversarial redactSecrets timing, ANSI strippin
     assert.equal(fn('pre\x90secret-c1-dcs\x9cpost'), 'prepost', `${label}: C1 DCS`);
     assert.equal(fn('pre\x1b_G=1;secret-apc\x1b\\post'), 'prepost', `${label}: APC`);
     assert.equal(fn('/native'), '/native', `${label}: single-segment /native preserved`);
+    assert.equal(fn('session=sessSecret123'), 'session=[REDACTED]', `${label}: bare session secret`);
+    assert.equal(fn('--security_token=secTok456'), '--security_token=[REDACTED]', `${label}: cli security_token secret`);
+    assert.equal(fn('{session=s1} <security_token=s2>'), '{session=[REDACTED]} <security_token=[REDACTED]>', `${label}: wrapped session/security_token`);
+    assert.equal(fn(Object.create(null)), '[unserializable]', `${label}: null-proto safeText`);
+    const t0 = performance.now();
+    fn('\x9d'.repeat(50000));
+    fn('\x90'.repeat(50000));
+    assert.ok(performance.now() - t0 < 50, `${label}: 50k C1 OSC/DCS repeat must stay linear`);
   }
+  const diagSrc = readFileSync(DIAG_SCRIPT, 'utf8');
+  assert.ok(
+    diagSrc.indexOf("res.on('error',") > 0 && diagSrc.indexOf("res.on('error',") < diagSrc.indexOf('httpStatus >= 300 && httpStatus < 400'),
+    'native-diag must register res.on(error) before 3xx redirect early return',
+  );
+  assert.match(diagSrc, /typeof err\?\.code === 'string' && SAFE_ERROR_RE\.test\(err\.code\) \? err\.code : 'response error'/);
+  assert.match(diagSrc, /typeof err\?\.code === 'string' && SAFE_ERROR_RE\.test\(err\.code\) \? err\.code : 'request error'/);
+  assert.match(diagSrc, /redactSecrets\(err instanceof Error \? err\.message : err\)/);
+  assert.doesNotMatch(diagSrc, /redactSecrets\(err instanceof Error \? err\.message : String\(err\)\)/);
 });
 
 // --- 3. tools/native-diag.mjs & tools/check-native-presentation.mjs ---

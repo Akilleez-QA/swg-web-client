@@ -73,12 +73,18 @@ const onSignal = signal => {
   cleanup(true, !first).catch(() => {}).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
 };
 const server = createServer(async (req, res) => {
-  if (req.url === '/favicon.ico') return res.writeHead(204).end();
+  if (req.url?.split('?')[0] === '/favicon.ico') return res.writeHead(204).end();
   try {
     if (!await route(req, res)) res.writeHead(404).end();
   } catch { res.destroy(); }
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, onSignal);
+
+function isTransientContextError(error) {
+  const msg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
+  const idx = msg.indexOf('context');
+  return idx !== -1 && (msg.includes('destroyed', idx + 7) || msg.includes('found', idx + 7));
+}
 
 async function check(present, dpr) {
   route = createNativeApp({ appDir, game, present });
@@ -93,7 +99,9 @@ async function check(present, dpr) {
   async function until(expression) {
     const deadline = Date.now() + 15_000;
     for (let i = 0; i < 100 && Date.now() < deadline; i++) {
-      if (await evaluate(expression)) return;
+      const ready = await evaluate(expression)
+        .catch(error => { if (!isTransientContextError(error)) throw error; return false; });
+      if (ready) return;
       await wait(50);
     }
     throw Error('No response to ' + expression);

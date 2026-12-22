@@ -284,6 +284,14 @@ test('w10 check-native-refresh and check-native-viewport: ReDoS-safe OSC strip, 
   const dt = performance.now() - t0;
   assert.equal(stripped.length, 50_000);
   assert.ok(dt < 15, `OSC regex took ${dt.toFixed(2)} ms on 50k \\x9d`);
+
+  // Linear context-error helper replaces quadratic /context.*(destroyed|found)/i ReDoS.
+  for (const [name, src] of [['refresh', refreshSrc], ['viewport', viewportSrc]]) {
+    assert.doesNotMatch(src, /\/context\.\*\(destroyed\|found\)\/i/, `${name} must not use quadratic context regex`);
+    assert.match(src, /function isTransientContextError\(error\)/, `${name} must define isTransientContextError`);
+  }
+  assert.match(viewportSrc, /req\.url\?\.split\('\?'\)\[0\] === '\/favicon\.ico'/);
+  assert.match(viewportSrc, /isTransientContextError\(error\)/);
 });
 
 // --- 3. tools/check-native-presentation.mjs ---

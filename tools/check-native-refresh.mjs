@@ -97,6 +97,12 @@ async function publish(value) {
   stageArtwork({ app, from });
 }
 
+function isTransientContextError(error) {
+  const msg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
+  const idx = msg.indexOf('context');
+  return idx !== -1 && (msg.includes('destroyed', idx + 7) || msg.includes('found', idx + 7));
+}
+
 async function open(graphics = false) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
@@ -112,7 +118,7 @@ async function open(graphics = false) {
     for (let i = 0; i < 200 && Date.now() < deadline; i++) {
       await wait(50);
       const value = await evaluate('globalThis.probe ? probe().then(data => [performance.timeOrigin, data]) : null')
-        .catch(error => { if (!/context.*(destroyed|found)/i.test(error.message)) throw error; });
+        .catch(error => { if (!isTransientContextError(error)) throw error; });
       if (!value || value[0] === last) continue;
       assert.deepEqual(value[1], expected);
       last = value[0];
@@ -133,7 +139,7 @@ async function open(graphics = false) {
     const openDeadline = Date.now() + 15_000;
     for (let i = 0; i < 200 && Date.now() < openDeadline; i++) {
       const open = await evaluate("document.querySelector('#graphics')?.open")
-        .catch(error => { if (!/context.*(destroyed|found)/i.test(error.message)) throw error; });
+        .catch(error => { if (!isTransientContextError(error)) throw error; });
       if (open) break;
       await wait(50);
     }
