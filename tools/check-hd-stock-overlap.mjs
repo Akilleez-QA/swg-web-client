@@ -15,11 +15,11 @@ import {
   realpathSync,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, extname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInflate, inflateSync } from 'node:zlib';
 
-const MAX_TRE_BYTES = 2_147_483_647;
+const MAX_TRE_BYTES = 0xffff_ffff;
 const MAX_TRE_RECORDS = 500_000;
 const MAX_SECTION_BYTES = 32 * 1024 * 1024;
 const MAX_MEMBER_BYTES = 256 * 1024 * 1024;
@@ -184,6 +184,30 @@ export function parseArgs(argv = []) {
   return out;
 }
 
+function sameRealPath(expected, actual) {
+  if (typeof expected !== 'string' || typeof actual !== 'string' || !expected || !actual ||
+      expected.includes('\0') || actual.includes('\0')) return false;
+  if (expected === actual) return true;
+  if (process.platform !== 'win32') return false;
+  if (expected.length !== actual.length || expected.toLowerCase() !== actual.toLowerCase()) return false;
+  if (!isAbsolute(expected)) return false;
+  const { root } = parse(expected);
+  if (!root || !expected.startsWith(root)) return false;
+  const rest = expected.slice(root.length);
+  if (rest) {
+    let cur = root;
+    for (const seg of rest.split(sep)) {
+      if (!seg || seg === '.' || seg === '..' || seg.includes('/') || seg.includes('\\')) return false;
+      cur = join(cur, seg);
+      let st;
+      try { st = lstatSync(cur, { bigint: true }); }
+      catch { return false; }
+      if (st.isSymbolicLink()) return false;
+    }
+  }
+  return true;
+}
+
 function assertRealDirectory(dirPath, label) {
   const abs = resolve(dirPath);
   const st = lstatSync(abs, { bigint: true });
@@ -191,7 +215,7 @@ function assertRealDirectory(dirPath, label) {
     throw new Error(`${label} must be a real directory without symlinks`);
   }
   const real = realpathSync.native(abs);
-  if (real !== abs) {
+  if (!sameRealPath(abs, real)) {
     throw new Error(`${label} must not traverse symlinks`);
   }
   return abs;
@@ -207,7 +231,7 @@ function assertRealFile(filePath, label) {
     throw new Error(`${label} must not have multiple hard links`);
   }
   const real = realpathSync.native(abs);
-  if (real !== abs) {
+  if (!sameRealPath(abs, real)) {
     throw new Error(`${label} must not traverse symlinks`);
   }
   return { abs, st, stamp: fileStamp(st) };
@@ -227,6 +251,7 @@ function readExact(fd, offset, length) {
 function withConfinedFile(filePath, label, fn) {
   const { abs, st: before, stamp } = assertRealFile(filePath, label);
   const fd = openSync(abs, OPEN_READ_FLAGS);
+  let hasError = false;
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (!opened.isFile() || fileStamp(opened) !== stamp) {
@@ -238,22 +263,25 @@ function withConfinedFile(filePath, label, fn) {
     if (
       fileStamp(afterFd) !== stamp ||
       fileStamp(afterPath) !== stamp ||
-      realpathSync.native(abs) !== abs
+      !sameRealPath(abs, realpathSync.native(abs))
     ) {
       throw new Error(`${label} changed while reading`);
     }
     return result;
+  } catch (err) {
+    hasError = true;
+    throw err;
   } finally {
-    closeSync(fd);
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
   }
 }
 
-export function readTre5Entries(filePath, { allowTre6 = false } = {}) {
+export function readTre5Entries(filePath, { allowTre6 = false, pathFilter = null } = {}) {
   const name = basename(filePath);
   return withConfinedFile(filePath, name, (fd, st, abs, stamp) => {
     const size = Number(st.size);
     if (!Number.isSafeInteger(size) || size < 36 || size > MAX_TRE_BYTES) {
-      throw new Error(`Invalid TRE5 size for ${name}`);
+      throw new Error(`Invalid TRE size for ${name}`);
     }
     const hdr = readExact(fd, 0, 36);
     const magic = hdr.toString('latin1', 0, 8);
@@ -374,7 +402,9 @@ export function readTre5Entries(filePath, { allowTre6 = false } = {}) {
         throw new Error(`Invalid member name in ${name}`);
       }
       if (length === 0) {
-        entryMap.set(virtualPath, { path: virtualPath, deleted: true, length: 0, offset: 0, method: 0, packed: 0 });
+        if (!pathFilter || pathFilter.has(virtualPath)) {
+          entryMap.set(virtualPath, { path: virtualPath, deleted: true, length: 0, offset: 0, method: 0, packed: 0 });
+        }
         continue;
       }
       if (method !== 0 && method !== 2) {
@@ -387,7 +417,9 @@ export function readTre5Entries(filePath, { allowTre6 = false } = {}) {
       if (BigInt(offset) + BigInt(packed) > BigInt(tableOffset)) {
         throw new Error(`Member overlaps TRE5 table in ${name}`);
       }
-      entryMap.set(virtualPath, { path: virtualPath, deleted: false, length, offset, method, packed });
+      if (!pathFilter || pathFilter.has(virtualPath)) {
+        entryMap.set(virtualPath, { path: virtualPath, deleted: false, length, offset, method, packed });
+      }
     }
 
     return {
@@ -409,6 +441,7 @@ async function hashMember(archiveInfo, entry) {
 
   const fh = await open(absPath, OPEN_READ_FLAGS);
   let inflate = null;
+  let hashErr = null;
   try {
     const opened = fstatSync(fh.fd, { bigint: true });
     if (!opened.isFile() || fileStamp(opened) !== stamp) {
@@ -518,14 +551,17 @@ async function hashMember(archiveInfo, entry) {
     if (
       fileStamp(afterFd) !== stamp ||
       fileStamp(afterPath) !== stamp ||
-      realpathSync.native(absPath) !== absPath
+      !sameRealPath(absPath, realpathSync.native(absPath))
     ) {
       throw new Error(`${archive} changed during member read`);
     }
     return hash.digest('hex');
+  } catch (err) {
+    hashErr = err;
+    throw err;
   } finally {
     inflate?.destroy();
-    await fh.close();
+    try { await fh.close(); } catch (closeErr) { if (!hashErr) throw closeErr; }
   }
 }
 
@@ -622,7 +658,7 @@ function parseTocFile(tocPath, tocName) {
   for (let i = 0; i < count; i++) {
     const at = start + i * 24;
     const end = buf.indexOf(0, nameAt);
-    if (end < 0) break;
+    if (end < 0) return null;
     const nameLen = end - nameAt;
     const rawName = buf.toString('latin1', nameAt, end);
     nameAt = end + 1;
@@ -756,6 +792,19 @@ export async function checkHdStockOverlap(options) {
     return true;
   });
 
+  const hdPathLens = new Map();
+  for (const hd of hdArchives) {
+    for (const entry of hd.entries) {
+      if (entry.deleted) continue;
+      let lens = hdPathLens.get(entry.path);
+      if (!lens) {
+        lens = new Set();
+        hdPathLens.set(entry.path, lens);
+      }
+      lens.add(entry.length);
+    }
+  }
+
   const stockIndex = new Map();
   const stockArchives = [];
   const stockArchivesByName = new Map();
@@ -763,13 +812,15 @@ export async function checkHdStockOverlap(options) {
   for (const p of stockPaths) {
     const { st } = assertRealFile(p, basename(p));
     if (hdNodes.has(nodeKey(st))) continue; // never self-match when --stock-dir === --hd-dir
-    const info = readTre5Entries(p, { allowTre6: true });
+    const info = readTre5Entries(p, { allowTre6: true, pathFilter: hdPathLens });
     stockArchivesScanned++;
     stockArchives.push(info);
     stockArchivesByName.set(info.archive.toLowerCase(), info);
     if (info.format !== 'tre5') continue;
     for (const entry of info.entries) {
       if (entry.deleted) continue;
+      const lens = hdPathLens.get(entry.path);
+      if (!lens || !lens.has(entry.length)) continue;
       let list = stockIndex.get(entry.path);
       if (!list) {
         list = [];
@@ -791,6 +842,8 @@ export async function checkHdStockOverlap(options) {
   for (const { entries } of parsedTocs) {
     for (const e of entries) {
       if (e.deleted) continue;
+      const lens = hdPathLens.get(e.path);
+      if (!lens || !lens.has(e.length)) continue;
       const info = stockArchivesByName.get(e.archiveName);
       if (!info || info.format !== 'tre6') continue;
       if (e.offset < 36 || BigInt(e.offset) + BigInt(e.packed) > BigInt(info.bytes)) continue;

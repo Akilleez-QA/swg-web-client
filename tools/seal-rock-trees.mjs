@@ -6,6 +6,7 @@ import { lstat, open, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseUniqueJson } from '../lib/native-artwork.js';
+import { sameRealPath } from '../lib/native-cfg-includes.js';
 import { selectRockSource } from '../lib/rock-orm.js';
 
 const release = '7f1e8f516ecc676cdf575e646a2b7326dd5546e56283e27b3518612cb8320c5f';
@@ -57,6 +58,7 @@ async function inspect(file, expectedLength) {
     : before.size === BigInt(expectedLength);
   check(before.isFile() && before.nlink === 1n && valid, 'Unexpected input ' + basename(file));
   const fd = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  let hasError = false;
   try {
     const id = stamp(before);
     const openedStat = await fd.stat({ bigint: true });
@@ -94,8 +96,11 @@ async function inspect(file, expectedLength) {
       afterPath.isFile() && afterPath.nlink === 1n && stamp(afterPath) === id,
       'Input changed during verification');
     return { data, sha, stamp: id };
+  } catch (err) {
+    hasError = true;
+    throw err;
   } finally {
-    await fd.close();
+    try { await fd.close(); } catch (closeErr) { if (!hasError) throw closeErr; }
   }
 }
 
@@ -112,7 +117,7 @@ async function main(args) {
   try { parent = await realpath(dirname(output)); }
   catch { throw new Error('Use a separate, existing directory for the private receipt'); }
   const rel = relative(root, join(parent, basename(output)));
-  check(parent === dirname(output) && (isAbsolute(rel) || rel.startsWith('..' + sep)),
+  check(sameRealPath(dirname(output), parent) && (isAbsolute(rel) || rel.startsWith('..' + sep)),
     'Use a separate, existing directory for the private receipt');
   check(await stat(output).then(() => false, err => err?.code === 'ENOENT'),
     'Choose a new receipt path. Existing files are never replaced.');

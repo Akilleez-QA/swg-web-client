@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -583,4 +583,13 @@ test('deduplicates --pack flags, disambiguates duplicate HD basenames, rejects s
     2,
   );
   assert.doesNotMatch(errCap.stderr, /bob|private|share|AUTH9|KEY9|SESS9|TOK9/);
+});
+
+test('13023414: check-hd-stock-overlap uses inline sameRealPath, uint32 MAX_TRE_BYTES, and hasError close guards', () => {
+  const src = readFileSync(TOOL, 'utf8');
+  assert.match(src, /const MAX_TRE_BYTES = 0xffff_ffff;/);
+  assert.match(src, /function sameRealPath\(expected, actual\)/);
+  assert.match(src, /if \(end < 0\) return null;/);
+  assert.match(src, /if \(!hasError\) throw closeErr;/);
+  assert.match(src, /if \(!hashErr\) throw closeErr;/);
 });

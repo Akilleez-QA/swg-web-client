@@ -181,6 +181,7 @@ async function supportsLinks(root, tempFiles) {
   const source = join(root,'.swg-link-'+randomUUID());
   const target = source+'.tmp';
   let linked = false;
+  let hasError = false;
   tempFiles?.add(source);
   await writeFile(source,'',{flag:'wx',mode:0o600});
   try {
@@ -194,10 +195,13 @@ async function supportsLinks(root, tempFiles) {
     tempFiles?.delete(target);
     linked = false;
     return true;
+  } catch (error) {
+    hasError = true;
+    throw error;
   } finally {
-    if (linked) await unlink(target).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (linked) await unlink(target).catch(error => { if (error.code !== 'ENOENT' && !hasError) throw error; });
     tempFiles?.delete(target);
-    await unlink(source).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await unlink(source).catch(error => { if (error.code !== 'ENOENT' && !hasError) throw error; });
     tempFiles?.delete(source);
   }
 }
@@ -239,8 +243,8 @@ async function acquire(root, row, options, seen) {
       break;
     } catch (error) {
       // Redact all system/fetch errors, which may contain private URLs.
-      const status = /^Server returned HTTP \d+\.$/.test(error.message) ? error.message : '';
-      if (attempt === 3 || /HTTP (?:40[0134]|410)\./.test(status) || error.code === 'ENOSPC')
+      const status = /^Server returned HTTP \d+\.$/.test(error?.message ?? '') ? error.message : '';
+      if (attempt === 3 || /HTTP (?:40[0134]|410)\./.test(status) || error?.code === 'ENOSPC')
         throw Error('Could not finish '+row.name+'. '+status+' Check the source and disk space, then rerun to resume.');
       options.log('Retrying '+row.name+'…');
       await options.retry(1000 * attempt);
@@ -419,7 +423,7 @@ async function activate(file,receipt,catalog,previous,tempFiles) {
       try { await handle.close(); }
       catch (error) { closeError = error; }
     }
-    try { await unlink(temp).catch(error=>{if(error.code!=='ENOENT')throw error;}); }
+    try { await unlink(temp).catch(error=>{if(error.code!=='ENOENT'&&!hasError)throw error;}); }
     finally { tempFiles?.delete(temp); }
     if (closeError && !hasError) throw closeError;
   }
@@ -449,10 +453,14 @@ export async function install(options) {
   const previous = (await readSettings(file))?.identity;
   const probe = file+'.'+randomUUID()+'.tmp';
   tempFiles.add(probe);
+  let probeError = false;
   try {
     await writeFile(probe,'',{flag:'wx',mode:0o600});
+  } catch (error) {
+    probeError = true;
+    throw error;
   } finally {
-    await unlink(probe).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await unlink(probe).catch(error => { if (error.code !== 'ENOENT' && !probeError) throw error; });
     tempFiles.delete(probe);
   }
   if (!local && !await stat(root)) await mkdir(root,{recursive:true,mode:0o700});

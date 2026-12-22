@@ -431,3 +431,14 @@ test('deployment: rejects runtime.cfg preamble spoofing [LoginServer] and saniti
       err.code === undefined && !err.message.includes(canary),
   );
 });
+
+test('13023414: generate-native-pins and seal-rock-trees use sameRealPath and case-insensitive .tre scan', () => {
+  const pinsSrc = readFileSync(join(import.meta.dirname, '..', 'tools', 'generate-native-pins.mjs'), 'utf8');
+  assert.match(pinsSrc, /import \{ sameRealPath \} from '\.\.\/lib\/native-cfg-includes\.js'/);
+  assert.match(pinsSrc, /e\.name\.toLowerCase\(\)\.endsWith\('\.tre'\)/);
+  assert.match(pinsSrc, /const targetKey = process\.platform === 'win32' \? target\.toLowerCase\(\) : target/);
+
+  const sealSrc = readFileSync(join(import.meta.dirname, '..', 'tools', 'seal-rock-trees.mjs'), 'utf8');
+  assert.match(sealSrc, /import \{ sameRealPath \} from '\.\.\/lib\/native-cfg-includes\.js'/);
+  assert.match(sealSrc, /sameRealPath\(dirname\(output\), parent\)/);
+});

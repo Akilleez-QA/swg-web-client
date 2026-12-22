@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLooseProgram, looseProgramAltSizes, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 import { parseUniqueJson } from '../lib/native-artwork.js';
+import { sameRealPath } from '../lib/native-cfg-includes.js';
 
 const INT_MAX = 2147483647;
 const MAX_INDEX = 8 * 1024 * 1024;
@@ -71,11 +72,12 @@ function parseArgs(argv) {
 function readRegularText(path, maxBytes, label) {
   const abs = resolve(path);
   const before = lstatSync(abs, { bigint: true });
-  if (!before.isFile() || before.nlink !== 1n || realpathSync.native(abs) !== abs) {
+  if (!before.isFile() || before.nlink !== 1n || !sameRealPath(abs, realpathSync.native(abs))) {
     throw Error(`${label} is not a regular file: ${basename(path)}`);
   }
   if (before.size > BigInt(maxBytes)) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${basename(path)}`);
   const fd = openSync(abs, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  let hasError = false;
   try {
     const st = fstatSync(fd, { bigint: true });
     if (!st.isFile() || st.nlink !== 1n) throw Error(`${label} is not a regular file: ${basename(path)}`);
@@ -92,12 +94,15 @@ function readRegularText(path, maxBytes, label) {
     const afterFd = fstatSync(fd, { bigint: true });
     const afterPath = lstatSync(abs, { bigint: true });
     if (stamp(afterFd) !== stamp(before) || stamp(afterPath) !== stamp(before) ||
-        BigInt(total) !== before.size || realpathSync.native(abs) !== abs) {
+        BigInt(total) !== before.size || !sameRealPath(abs, realpathSync.native(abs))) {
       throw Error(`${label} changed during read: ${basename(path)}`);
     }
     return UTF8_FATAL.decode(buf.subarray(0, total));
+  } catch (err) {
+    hasError = true;
+    throw err;
   } finally {
-    closeSync(fd);
+    try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
   }
 }
 
@@ -126,11 +131,12 @@ function pinFiles(dir, rows, inputs) {
   for (const row of rows) {
     const file = join(root, row.name);
     const before = lstatSync(file, { bigint: true });
-    if (!before.isFile() || before.nlink !== 1n || before.size !== BigInt(row.bytes) || realpathSync.native(file) !== file)
+    if (!before.isFile() || before.nlink !== 1n || before.size !== BigInt(row.bytes) || !sameRealPath(file, realpathSync.native(file)))
       throw Error('Invalid archive for whole-file pin: ' + row.name);
-    inputs.add(file);
+    inputs.add(process.platform === 'win32' ? file.toLowerCase() : file);
     inputs.add(`${before.dev}:${before.ino}`);
     const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    let hasError = false;
     try {
       const changed = () => Error('Archive changed during whole-file pinning: ' + row.name);
       if (stamp(fstatSync(fd, { bigint: true })) !== stamp(before)) throw changed();
@@ -161,14 +167,17 @@ function pinFiles(dir, rows, inputs) {
         pos += n;
       }
       if (stamp(fstatSync(fd, { bigint: true })) !== stamp(before) ||
-          stamp(lstatSync(file, { bigint: true })) !== stamp(before) || realpathSync.native(file) !== file) throw changed();
+          stamp(lstatSync(file, { bigint: true })) !== stamp(before) || !sameRealPath(file, realpathSync.native(file))) throw changed();
       const digest = whole.digest('hex');
       if ((head ? head.digest('hex') : digest) !== row.sha256 || (index && index.digest('hex') !== row.indexHash) ||
           (Object.hasOwn(row, 'fileSha256') && row.fileSha256 !== undefined && row.fileSha256 !== digest))
         throw Error('Archive differs from existing pin: ' + row.name);
       row.fileSha256 = digest;
+    } catch (err) {
+      hasError = true;
+      throw err;
     } finally {
-      closeSync(fd);
+      try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
     }
   }
 }
@@ -230,7 +239,7 @@ function isHdArchiveName(name, pbr, mounts) {
 function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {}, inputs = null) {
   const abs = realpathSync.native(resolve(dir));
   const files = readdirSync(abs, { withFileTypes: true })
-    .filter(e => e.name.endsWith('.tre'))
+    .filter(e => e.name.toLowerCase().endsWith('.tre'))
     .map(e => e.name)
     .sort();
   const rows = [];
@@ -245,14 +254,15 @@ function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {},
     }
     const full = join(abs, name);
     const stat = lstatSync(full, { bigint: true });
-    if (!stat.isFile() || realpathSync.native(full) !== full || stat.nlink !== 1n) throw Error(`Not a regular file: ${basename(full)}`);
-    inputs?.add(full);
+    if (!stat.isFile() || !sameRealPath(full, realpathSync.native(full)) || stat.nlink !== 1n) throw Error(`Not a regular file: ${basename(full)}`);
+    inputs?.add(process.platform === 'win32' ? full.toLowerCase() : full);
     inputs?.add(`${stat.dev}:${stat.ino}`);
     const bytes = Number(stat.size);
     if (stat.size !== BigInt(bytes) || bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
     const beforeStamp = stamp(stat);
     const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     let head, indexBuf;
+    let hasError = false;
     try {
       const fdBefore = fstatSync(fd, { bigint: true });
       if (!fdBefore.isFile() || fdBefore.nlink !== 1n || stamp(fdBefore) !== beforeStamp) {
@@ -268,11 +278,14 @@ function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {},
       indexBuf = readSliceFd(fd, name, indexOffset, indexSize, fdBefore.size);
       const fdAfter = fstatSync(fd, { bigint: true });
       const pathAfter = lstatSync(full, { bigint: true });
-      if (stamp(fdAfter) !== beforeStamp || stamp(pathAfter) !== beforeStamp || realpathSync.native(full) !== full) {
+      if (stamp(fdAfter) !== beforeStamp || stamp(pathAfter) !== beforeStamp || !sameRealPath(full, realpathSync.native(full))) {
         throw Error(`TRE changed during read: ${name}`);
       }
+    } catch (err) {
+      hasError = true;
+      throw err;
     } finally {
-      closeSync(fd);
+      try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
     }
     rows.push({
       name,
@@ -436,8 +449,8 @@ function main() {
       const full = join(baseDir, name);
       const stat = programStats.get(name) ?? lstatSync(full, { bigint: true, throwIfNoEntry: false });
       if (!stat) throw Error(`ENOENT: missing loose root file: ${basename(full)}`);
-      if (!stat.isFile() || stat.nlink !== 1n || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
-      archiveInputs.add(full);
+      if (!stat.isFile() || stat.nlink !== 1n || !sameRealPath(full, realpathSync.native(full))) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
+      archiveInputs.add(process.platform === 'win32' ? full.toLowerCase() : full);
       archiveInputs.add(`${stat.dev}:${stat.ino}`);
       const bytes = Number(stat.size);
       if (stat.size !== BigInt(bytes)) throw Error(`Loose root file size out of bounds for ${name}`);
@@ -448,6 +461,7 @@ function main() {
       const beforeStamp = stamp(stat);
       const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       let data;
+      let hasError = false;
       try {
         const fdBefore = fstatSync(fd, { bigint: true });
         if (!fdBefore.isFile() || fdBefore.nlink !== 1n || fdBefore.size !== BigInt(bytes) || stamp(fdBefore) !== beforeStamp) {
@@ -456,11 +470,14 @@ function main() {
         data = readSliceFd(fd, name, 0, bytes, fdBefore.size);
         const fdAfter = fstatSync(fd, { bigint: true });
         const pathAfter = lstatSync(full, { bigint: true });
-        if (stamp(fdAfter) !== beforeStamp || stamp(pathAfter) !== beforeStamp || realpathSync.native(full) !== full) {
+        if (stamp(fdAfter) !== beforeStamp || stamp(pathAfter) !== beforeStamp || !sameRealPath(full, realpathSync.native(full))) {
           throw Error(`Loose root file changed during read: ${name}`);
         }
+      } catch (err) {
+        hasError = true;
+        throw err;
       } finally {
-        closeSync(fd);
+        try { closeSync(fd); } catch (closeErr) { if (!hasError) throw closeErr; }
       }
       checkLooseProgram(name, data);
       looseRows.push({ name, bytes, sha256: sha256(data) });
@@ -485,9 +502,10 @@ function main() {
       throw Error(`Output directory is invalid or unavailable for --out-${kind}`);
     }
     const target = join(realParent, basename(abs));
-    if (archiveInputs.has(target)) throw Error('Refusing to overwrite a pinned archive');
-    if (canonicalPaths.has(target)) throw Error('Use separate paths for each pin list');
-    canonicalPaths.add(target);
+    const targetKey = process.platform === 'win32' ? target.toLowerCase() : target;
+    if (archiveInputs.has(targetKey)) throw Error('Refusing to overwrite a pinned archive');
+    if (canonicalPaths.has(targetKey)) throw Error('Use separate paths for each pin list');
+    canonicalPaths.add(targetKey);
     const existing = lstatSync(target, { bigint: true, throwIfNoEntry: false });
     if (existing?.isSymbolicLink()) throw Error(`Refusing to write through symlink: ${basename(path)}`);
     if (existing && !existing.isFile()) throw Error(`Refusing to write to non-regular file: ${basename(path)}`);
