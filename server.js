@@ -1,7 +1,7 @@
 import manifest from './package.json' with { type: 'json' };
 import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { clientTarget } from './lib/deployment.js';
 import { connectionHost, destination, resolveDestination } from './lib/destination.js';
 import { lookup as dnsLookup } from 'node:dns/promises';
@@ -255,6 +255,119 @@ function hasDuplicateHeader(req, targetName) {
   return false;
 }
 
+const SELECT_TOKEN_TTL_MS = 10 * 60 * 1000;
+const SELECT_TOKEN_MAX = 64;
+const SELECT_TOKEN_RE = /^[0-9a-f]{48}$/;
+
+function isRootDocumentNavigation(req, origin) {
+  if (hasDuplicateHeader(req, 'sec-fetch-dest') ||
+      hasDuplicateHeader(req, 'sec-fetch-mode') ||
+      hasDuplicateHeader(req, 'sec-fetch-site') ||
+      hasDuplicateHeader(req, 'origin')) return false;
+  const dest = req.headers['sec-fetch-dest'];
+  const mode = req.headers['sec-fetch-mode'];
+  const site = req.headers['sec-fetch-site'];
+  const ref = req.headers.referer;
+  if (typeof ref === 'string' && (ref === origin + '/native' || ref.startsWith(origin + '/native/'))) return false;
+  if (req.headers.origin !== undefined && req.headers.origin !== origin) return false;
+  return dest === 'document' && mode === 'navigate' && (site === 'none' || site === 'same-origin');
+}
+
+function parseStrictIpv4IntLocal(ip) {
+  if (typeof ip !== 'string' || ip.length < 7 || ip.length > 15) return -1;
+  let addr = 0;
+  let i = 0;
+  for (let octet = 0; octet < 4; octet++) {
+    if (i >= ip.length) return -1;
+    const c0 = ip.charCodeAt(i);
+    if (c0 < 48 || c0 > 57) return -1;
+    let val = c0 - 48;
+    i++;
+    if (c0 !== 48) {
+      let digits = 1;
+      while (i < ip.length) {
+        const c = ip.charCodeAt(i);
+        if (c < 48 || c > 57) break;
+        if (++digits > 3) return -1;
+        val = val * 10 + (c - 48);
+        i++;
+      }
+      if (val > 255) return -1;
+    }
+    if (octet < 3) {
+      if (i >= ip.length || ip.charCodeAt(i) !== 46) return -1;
+      i++;
+    } else if (i !== ip.length) {
+      return -1;
+    }
+    addr = ((addr << 8) | val) >>> 0;
+  }
+  return addr;
+}
+
+function classifyIpv4Local(ip) {
+  const addr = parseStrictIpv4IntLocal(ip);
+  if (addr < 0) return 'invalid';
+  const a = addr >>> 24;
+  const b = (addr >>> 16) & 0xff;
+  const d = addr & 0xff;
+  if (a === 0) return 'reserved';
+  if (a === 127) return 'loopback';
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return 'private';
+  if (a === 169 && b === 254) return 'link-local';
+  if (a >= 224 && a <= 239) return 'multicast';
+  if (addr === 0xffffffff || d === 255) return 'broadcast';
+  if (a >= 240) return 'reserved';
+  return 'public';
+}
+
+function compileExplicitAllow(normalizedList) {
+  const rules = normalizedList.map(entry => {
+    const slash = entry.indexOf('/');
+    const net = parseStrictIpv4IntLocal(entry.slice(0, slash));
+    const bits = Number(entry.slice(slash + 1));
+    const mask = bits === 32 ? 0xffffffff : (~(0xffffffff >>> bits)) >>> 0;
+    return [net, mask];
+  });
+  if (!rules.length) return () => false;
+  return ip => {
+    const addr = parseStrictIpv4IntLocal(ip);
+    if (addr < 0) return false;
+    for (let i = 0; i < rules.length; i++) {
+      if (((addr & rules[i][1]) >>> 0) === rules[i][0]) return true;
+    }
+    return false;
+  };
+}
+
+function makeServerChoiceChecker(normalizedList, defaultHost) {
+  const inAllowList = compileExplicitAllow(normalizedList);
+  return ip => {
+    const kind = classifyIpv4Local(ip);
+    if (kind === 'invalid') return { ok: false, reason: 'invalid', message: 'Invalid IPv4 address.' };
+    if (kind === 'reserved' || kind === 'link-local' || kind === 'multicast' || kind === 'broadcast') {
+      return { ok: false, reason: kind, message: `Refused ${kind} address (${ip}).` };
+    }
+    if (normalizedList.length > 0) {
+      if (!inAllowList(ip)) {
+        return { ok: false, reason: 'not-in-allow-list', message: `Refused address (${ip}): not permitted by SWG_UDP_ALLOW.` };
+      }
+      return { ok: true, reason: 'allow-list' };
+    }
+    if (kind === 'public') return { ok: true, reason: 'public' };
+    if (defaultHost && ip === defaultHost) return { ok: true, reason: 'default' };
+    return { ok: false, reason: kind, message: `Refused ${kind} address (${ip}). Set SWG_UDP_ALLOW to allow ${kind} servers.` };
+  };
+}
+
+function injectSelectToken(htmlBuf, token) {
+  const html = htmlBuf.toString('utf8');
+  const idx = html.indexOf('</head>');
+  if (idx === -1) return htmlBuf;
+  const meta = `<meta name="swg-select-token" content="${token}">\n`;
+  return Buffer.from(html.slice(0, idx) + meta + html.slice(idx), 'utf8');
+}
+
 const PARITY_RATE_MAX_KEYS = 64;
 
 function allowParityRequest(sessionKey) {
@@ -420,15 +533,77 @@ const ERROR_STATUS = new Map([
 export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow, relayLog, resolveHost = dnsLookup } = {}) {
   // NET-01: operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
   const udpAllowList = parseRelayAllowList(udpAllow);
+  const baseRelayPolicy = relayPolicy(udpAllowList);
   const surveyEditions=previewOnly?['historical','hd'].filter(e=>studyFor(survey,e)):[];
   const fixtureEditions=surveyEditions.filter(e=>fixturesFor(fixtures,e,studyFor(survey,e)));
   const manual = defaults.host === '' && defaults.port === '' && defaults.gamePort == null;
   if (!manual && (!validHost(defaults.host) || !validPort(defaults.port) ||
       (defaults.gamePort != null && !validPort(defaults.gamePort)))) throw new Error('Invalid SWG login target.');
+  const checkServerIp = makeServerChoiceChecker(udpAllowList, manual ? '' : defaults.host);
+  const selectTokens = new Map();
+  let selectedServer = null;
+  let lastBlocked = null;
+  let selectionEpoch = 0;
+  const mintSelectToken = () => {
+    const now = Date.now();
+    for (const [k, exp] of selectTokens) {
+      if (exp < now) selectTokens.delete(k);
+    }
+    while (selectTokens.size >= SELECT_TOKEN_MAX) {
+      selectTokens.delete(selectTokens.keys().next().value);
+    }
+    const token = randomBytes(24).toString('hex');
+    selectTokens.set(token, now + SELECT_TOKEN_TTL_MS);
+    return token;
+  };
+  const consumeSelectToken = candidate => {
+    if (typeof candidate !== 'string' || !SELECT_TOKEN_RE.test(candidate)) return false;
+    const candBuf = Buffer.from(candidate, 'ascii');
+    let matchedKey = null;
+    let matchedExp = 0;
+    for (const [k, exp] of selectTokens) {
+      const keyBuf = Buffer.from(k, 'ascii');
+      if (keyBuf.length === candBuf.length && timingSafeEqual(keyBuf, candBuf)) {
+        matchedKey = k;
+        matchedExp = exp;
+      }
+    }
+    if (matchedKey === null) return false;
+    selectTokens.delete(matchedKey);
+    return matchedExp >= Date.now();
+  };
+  const recordBlocked = (ip, port) => {
+    if (!selectedServer || typeof ip !== 'string') return;
+    if (ip === selectedServer.ip || ip === selectedServer.connectionIp) return;
+    if (classifyIpv4Local(ip) === 'invalid') return;
+    lastBlocked = { ip, port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0, at: Date.now() };
+  };
+  const effectiveRelayAllow = ip => {
+    if (!selectedServer) return baseRelayPolicy(ip);
+    if (ip === selectedServer.ip || ip === selectedServer.connectionIp) {
+      return checkServerIp(ip).ok;
+    }
+    recordBlocked(ip, 0);
+    return false;
+  };
   // The native WebAssembly client is opt-in (SWG_NATIVE_APP); offline previews never offer it.
   let relay;
+  const activeRelaySessions = () => {
+    const n = relay?.stats?.()?.activeSessions;
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  };
+  const inGame = () => Boolean(active || activeRelaySessions() > 0);
   const nativeRoute = native && !previewOnly
-    ? createNativeApp({ ...native, game, udpAllow: udpAllowList, udpStats: () => relay?.stats?.() ?? null })
+    ? createNativeApp({
+        ...native,
+        game,
+        udpAllow: udpAllowList,
+        udpStats: () => relay?.stats?.() ?? null,
+        resolveHost: native.resolveHost ?? resolveHost,
+        selectedServer: () => selectedServer,
+        relayAllow: effectiveRelayAllow,
+        onBlockedResolve: ip => recordBlocked(ip, 0),
+      })
     : null;
   let pending;
   let choosing = false;
@@ -506,10 +681,13 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       applyBaselineHeaders();
       if (req.method === 'GET' && files.has(req.url)) {
         const [file, type] = files.get(req.url);
-        const data = file.startsWith(THREE_PREFIX)
+        let data = file.startsWith(THREE_PREFIX)
           ? await readConfinedFile(THREE_DIR, file.slice(THREE_PREFIX.length))
           : await readConfinedFile(PUBLIC_DIR, file);
         if (res.destroyed || res.headersSent || res.writableEnded) return;
+        if (req.url === '/' && !previewOnly && isRootDocumentNavigation(req, origin)) {
+          data = injectSelectToken(data, mintSelectToken());
+        }
         res.writeHead(200, { 'Content-Type': type });
         return res.end(data);
       }
@@ -520,6 +698,23 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       // hostname alone would still permit selecting a target in a POST.
       if (previewOnly && !['/api/game-files', '/api/preview', '/api/visual'].includes(req.url))
         return json(404, { error: 'missing' });
+      if (req.method === 'GET' && req.url === '/api/select-server') {
+        const site = req.headers['sec-fetch-site'];
+        if (site !== undefined && site !== 'same-origin') return json(403, { error: 'origin' });
+        const relayBlocked = relay?.lastBlocked?.();
+        const blocked = lastBlocked && relayBlocked && relayBlocked.ip === lastBlocked.ip && relayBlocked.port > 0
+          ? { ip: lastBlocked.ip, port: relayBlocked.port }
+          : (lastBlocked ? { ip: lastBlocked.ip, port: lastBlocked.port } : null);
+        return json(200, {
+          selected: selectedServer ? {
+            host: selectedServer.host,
+            ip: selectedServer.ip,
+            port: selectedServer.port,
+            ...(selectedServer.connectionIp && { connectionIp: selectedServer.connectionIp }),
+          } : null,
+          blocked,
+        });
+      }
       if (req.url === '/api/parity') {
         if (req.method !== 'GET' && req.method !== 'POST') return json(404, { error: 'missing' });
         if (hasDuplicateHeader(req, 'x-world-session') || hasDuplicateContentType(req)) return json(400, { error: 'invalid' });
@@ -575,7 +770,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         }
         throw new LoginError('invalid');
       }
-      if (req.method !== 'POST' || !['/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action', '/api/visual', '/api/preview'].includes(req.url)) {
+      if (req.method !== 'POST' || !['/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action', '/api/visual', '/api/preview', '/api/select-server', '/api/allow-server'].includes(req.url)) {
         return json(404, { error: 'missing' });
       }
       const site = req.headers['sec-fetch-site'];
@@ -587,6 +782,104 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         return json(403, { error: 'origin' });
       }
       const data = await readBody(req, req.url === '/api/action' ? 12288 : 2048, controller.signal);
+      if (req.url === '/api/select-server' || req.url === '/api/allow-server') {
+        if (hasDuplicateHeader(req, 'origin') || hasDuplicateHeader(req, 'sec-fetch-site')) {
+          return json(403, { error: 'origin' });
+        }
+        if (hasForbiddenParityKey(data) || !consumeSelectToken(data.token)) {
+          return json(403, { error: 'token', message: 'Invalid or expired page token. Reload the page.' });
+        }
+        const nextToken = () => mintSelectToken();
+        const keys = Object.keys(data);
+        if (req.url === '/api/allow-server') {
+          if (keys.length !== 2 || !Object.hasOwn(data, 'host') || typeof data.host !== 'string') {
+            return json(400, { error: 'invalid', message: 'Invalid server approval request.', nextToken: nextToken() });
+          }
+          if (!selectedServer || !lastBlocked || data.host !== lastBlocked.ip) {
+            return json(409, { error: 'noBlockedServer', message: 'No matching blocked game server to allow.', nextToken: nextToken() });
+          }
+          const verdict = checkServerIp(data.host);
+          if (!verdict.ok) {
+            return json(403, { error: 'blockedAddress', reason: verdict.reason, message: verdict.message, nextToken: nextToken() });
+          }
+          selectedServer = Object.freeze({ ...selectedServer, connectionIp: data.host });
+          lastBlocked = null;
+          relay?.clearLastBlocked?.();
+          nativeRoute?.invalidateSelection?.();
+          return json(200, {
+            selected: {
+              host: selectedServer.host,
+              ip: selectedServer.ip,
+              port: selectedServer.port,
+              connectionIp: selectedServer.connectionIp,
+            },
+            allowedHosts: [selectedServer.ip, selectedServer.connectionIp],
+            blocked: null,
+            nextToken: nextToken(),
+          });
+        }
+        // POST /api/select-server
+        if (keys.length === 2 && Object.hasOwn(data, 'clear') && data.clear === true) {
+          if (inGame()) return json(409, { error: 'inWorld', message: 'Leave the game first', nextToken: nextToken() });
+          if (pending || choosing) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
+          selectionEpoch += 1;
+          selectedServer = null;
+          lastBlocked = null;
+          relay?.clearLastBlocked?.();
+          nativeRoute?.invalidateSelection?.();
+          return json(200, { selected: null, blocked: null, nextToken: nextToken() });
+        }
+        if (keys.length !== 2 || !Object.hasOwn(data, 'target')) {
+          return json(400, { error: 'invalid', message: 'Enter an IPv4 address or host name and a UDP port from 1 to 65535.', nextToken: nextToken() });
+        }
+        if (inGame()) return json(409, { error: 'inWorld', message: 'Leave the game first', nextToken: nextToken() });
+        if (pending || choosing) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
+        const rawTarget = data.target;
+        if (rawTarget && typeof rawTarget === 'object' && !Array.isArray(rawTarget) &&
+            Object.keys(rawTarget).length === 2 && Object.hasOwn(rawTarget, 'host') && Object.hasOwn(rawTarget, 'port') &&
+            typeof rawTarget.host === 'string' && validPort(rawTarget.port) &&
+            parseStrictIpv4IntLocal(rawTarget.host) >= 0) {
+          const directVerdict = checkServerIp(rawTarget.host);
+          if (!directVerdict.ok) {
+            return json(403, { error: 'blockedAddress', reason: directVerdict.reason, message: directVerdict.message, nextToken: nextToken() });
+          }
+        }
+        let named;
+        try { named = destination(null, rawTarget); }
+        catch {
+          return json(400, { error: 'invalidServer', message: 'Enter an IPv4 address or host name and a UDP port from 1 to 65535.', nextToken: nextToken() });
+        }
+        const myEpoch = ++selectionEpoch;
+        pending = req.url;
+        let blockedVerdict = null;
+        let resolved;
+        try {
+          resolved = await resolveDestination(named, resolveHost, 3000, ip => {
+            const verdict = checkServerIp(ip);
+            if (!verdict.ok && !blockedVerdict) blockedVerdict = verdict;
+            return verdict.ok;
+          });
+        } catch {
+          if (blockedVerdict) {
+            return json(403, { error: 'blockedAddress', reason: blockedVerdict.reason, message: blockedVerdict.message, nextToken: nextToken() });
+          }
+          return json(400, { error: 'invalidServer', message: 'Could not resolve that server address to an IPv4 address.', nextToken: nextToken() });
+        } finally {
+          pending = undefined;
+        }
+        if (inGame()) return json(409, { error: 'inWorld', message: 'Leave the game first', nextToken: nextToken() });
+        if (myEpoch !== selectionEpoch) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
+        selectedServer = Object.freeze({ host: named.host, ip: resolved.host, port: resolved.port, connectionIp: null });
+        lastBlocked = null;
+        relay?.clearLastBlocked?.();
+        nativeRoute?.invalidateSelection?.();
+        return json(200, {
+          selected: { host: selectedServer.host, ip: selectedServer.ip, port: selectedServer.port },
+          allowedHosts: [selectedServer.ip],
+          blocked: null,
+          nextToken: nextToken(),
+        });
+      }
       if (req.url === '/api/game-files') {
         let folder;
         if (data.action === 'edition') {
@@ -703,7 +996,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       }
     }
   });
-  relay = previewOnly ? null : attachUdpRelay(server, { allow: relayPolicy(udpAllowList), log: relayLog });
+  relay = previewOnly ? null : attachUdpRelay(server, {
+    allow: effectiveRelayAllow,
+    log: relayLog,
+    onBlocked: (ip, port) => recordBlocked(ip, port),
+  });
   const nativeClose = server.close.bind(server);
   server.close = callback => {
     if (!closing) {

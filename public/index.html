@@ -82,9 +82,9 @@
       <form id="credentials" method="post" action="/api/login">
         <div class="server-fields" id="server-fields">
           <div>
-            <label for="login-host">Server IP</label>
+            <label for="login-host">Server address</label>
             <div class="field"><svg><use href="#signal"/></svg>
-              <input id="login-host" required maxlength="15" spellcheck="false" autocomplete="off" inputmode="decimal" placeholder="IPv4 address" disabled>
+              <input id="login-host" required maxlength="253" spellcheck="false" autocomplete="off" placeholder="IPv4 address or host name" disabled>
             </div>
           </div>
           <div>
@@ -95,6 +95,14 @@
           </div>
         </div>
         <button type="button" class="link" id="use-local" hidden>Use local Docker server</button>
+        <div id="server-choice" hidden>
+          <button type="button" class="link" id="select-server" disabled>Use server for play</button>
+          <p id="server-selected-note" role="status" hidden></p>
+          <div id="blocked-server-bar" role="alert" hidden>
+            <p id="blocked-server-text"></p>
+            <button type="button" class="link" id="allow-blocked-server">Allow game server</button>
+          </div>
+        </div>
         <section id="client-files" aria-labelledby="files-label" aria-busy="true">
           <div class="folder-heading" role="status">
             <svg aria-hidden="true"><use href="#verified-icon"/></svg>

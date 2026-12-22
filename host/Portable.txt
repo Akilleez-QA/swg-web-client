@@ -26,11 +26,12 @@ Play on /native/:
   (137 or newer recommended). Safari cannot run it; Firefox is untested.
 - Server address comes from login.cfg in your selected game folder (served
   through the gateway with the other stock .cfg files).
-- By default the UDP relay reaches only loopback (127.0.0.0/8) and private
-  RFC 1918 addresses. For a public login or game server, set SWG_UDP_ALLOW
-  before launch to its IPv4 address or /16-or-narrower CIDR block (comma- or
-  space-separated, up to 32 canonical unicast entries; invalid entries stop
-  the gateway at startup).
+- You do not need to set SWG_UDP_ALLOW for normal play: choose a public
+  server on / with "Use server for play" to pin that address. If a galaxy
+  uses a separate game server address, / shows the blocked address so you
+  can allow that one address. SWG_UDP_ALLOW remains an optional hard
+  ceiling / override for local or private servers (invalid entries stop
+  startup).
 
 Optional HD artwork
 

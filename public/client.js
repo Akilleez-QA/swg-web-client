@@ -19,6 +19,17 @@ let checkRequest;
 let loginRequest;
 let fileRequest;
 let checking = false;
+let selectToken = '';
+let selectedServer = null;
+let blockedServerIp = null;
+let selectPollTimer = null;
+let selectingServer = false;
+{
+  const meta = document.querySelector?.('meta[name="swg-select-token"]');
+  const raw = typeof meta?.getAttribute === 'function' ? meta.getAttribute('content') : '';
+  if (typeof raw === 'string' && /^[0-9a-f]{48}$/.test(raw)) selectToken = raw;
+  if (typeof meta?.remove === 'function') meta.remove();
+}
 
 const errors = {
   offline: 'No reply from LoginServer. Check the server IP, UDP login port and server status.',
@@ -72,6 +83,144 @@ async function api(path, data, signal) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('internal');
   return result;
 }
+
+const selectErrors = {
+  inWorld: 'Leave the game first',
+  token: 'Invalid or expired page token. Reload the page.',
+  busy: 'Another check is in progress. Try again in a moment.',
+  invalidServer: 'Enter an IPv4 address or host name and a UDP port from 1 to 65535.',
+  noBlockedServer: 'No matching blocked game server to allow.',
+  blockedAddress: 'That server address is not allowed.',
+  internal: 'The local gateway is unavailable. Start the web client and refresh the page.',
+};
+
+async function postSelectApi(path, data) {
+  const response = await fetch('/api/' + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+    mode: 'same-origin',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  });
+  let result;
+  try { result = await response.json(); } catch { result = null; }
+  if (result && typeof result.nextToken === 'string' && /^[0-9a-f]{48}$/.test(result.nextToken)) {
+    selectToken = result.nextToken;
+  }
+  return { ok: response.ok, status: response.status, data: result && typeof result === 'object' ? result : {} };
+}
+
+function renderServerChoice() {
+  const note = $('server-selected-note');
+  const bar = $('blocked-server-bar');
+  const text = $('blocked-server-text');
+  if (selectedServer && typeof selectedServer.ip === 'string') {
+    const extra = selectedServer.connectionIp ? ' · Game: ' + selectedServer.connectionIp : '';
+    note.textContent = 'Selected: ' + selectedServer.ip + ':' + selectedServer.port + extra;
+    note.hidden = false;
+  } else if (!note.textContent) {
+    note.hidden = true;
+  }
+  if (blockedServerIp) {
+    text.textContent = 'Blocked game server address: ' + blockedServerIp;
+    bar.hidden = false;
+  } else {
+    text.textContent = '';
+    bar.hidden = true;
+  }
+}
+
+async function pollServerChoice() {
+  if (!selectedServer || preset?.previewOnly || document.hidden) return;
+  try {
+    const state = await api('select-server');
+    selectedServer = state.selected ?? null;
+    blockedServerIp = typeof state.blocked?.ip === 'string' ? state.blocked.ip : null;
+    renderServerChoice();
+  } catch {}
+}
+
+function stopSelectPoll() {
+  if (selectPollTimer !== null) {
+    clearInterval(selectPollTimer);
+    selectPollTimer = null;
+  }
+}
+
+function startSelectPoll() {
+  stopSelectPoll();
+  if (!selectedServer || preset?.previewOnly) return;
+  selectPollTimer = setInterval(pollServerChoice, 3000);
+}
+
+async function chooseServerForPlay() {
+  if (selectingServer || preset?.previewOnly) return;
+  const target = formTarget();
+  const note = $('server-selected-note');
+  if (!target.host || !validPort(target.port)) {
+    note.textContent = selectErrors.invalidServer;
+    note.hidden = false;
+    return;
+  }
+  const token = selectToken;
+  selectToken = '';
+  selectingServer = true;
+  $('select-server').disabled = true;
+  try {
+    const res = await postSelectApi('select-server', { token, target });
+    if (res.ok && res.data.selected) {
+      selectedServer = res.data.selected;
+      blockedServerIp = null;
+      renderServerChoice();
+      startSelectPoll();
+    } else {
+      const msg = Object.hasOwn(selectErrors, res.data?.error) ? selectErrors[res.data.error]
+        : (res.data?.error === 'blockedAddress' && typeof res.data?.message === 'string' ? res.data.message : selectErrors.internal);
+      note.textContent = res.data?.error === 'blockedAddress' && typeof res.data?.message === 'string'
+        ? res.data.message : msg;
+      note.hidden = false;
+    }
+  } catch {
+    note.textContent = selectErrors.internal;
+    note.hidden = false;
+  } finally {
+    selectingServer = false;
+    $('select-server').disabled = false;
+  }
+}
+
+async function approveBlockedServer() {
+  if (selectingServer || !blockedServerIp || preset?.previewOnly) return;
+  const token = selectToken;
+  selectToken = '';
+  selectingServer = true;
+  $('allow-blocked-server').disabled = true;
+  const note = $('server-selected-note');
+  try {
+    const res = await postSelectApi('allow-server', { token, host: blockedServerIp });
+    if (res.ok && res.data.selected) {
+      selectedServer = res.data.selected;
+      blockedServerIp = null;
+      renderServerChoice();
+    } else {
+      note.textContent = Object.hasOwn(selectErrors, res.data?.error) ? selectErrors[res.data.error] : selectErrors.internal;
+      note.hidden = false;
+    }
+  } catch {
+    note.textContent = selectErrors.internal;
+    note.hidden = false;
+  } finally {
+    selectingServer = false;
+    $('allow-blocked-server').disabled = false;
+  }
+}
+
+$('select-server').onclick = chooseServerForPlay;
+$('allow-blocked-server').onclick = approveBlockedServer;
+if (typeof window.addEventListener === 'function') window.addEventListener('pagehide', stopSelectPoll);
 
 let filesReady = false;
 let selectingFolder = false;
@@ -756,6 +905,8 @@ try {
   } else {
     serverChanged();
     server.disabled = host.disabled = port.disabled = false;
+    $('server-choice').hidden = false;
+    $('select-server').disabled = false;
   }
   await setupFiles('status');
   if (preset.host && !login.hidden) await checkConnection();

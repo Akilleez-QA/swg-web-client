@@ -281,6 +281,13 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
         }
       }
     }
+    if (hasSelectedServer(config)) {
+      if (Array.isArray(options.ignoredRootNames)) {
+        if (!options.ignoredRootNames.includes(LOGIN_CFG)) options.ignoredRootNames.push(LOGIN_CFG);
+      } else {
+        options.ignoredRootNames = [LOGIN_CFG];
+      }
+    }
     await Module.SWGUSERFS.attach(options);
     if (typeof screenshots?.attachToUserFs === 'function') {
       detachScreenshots = screenshots.attachToUserFs(Module.SWGUSERFS);
@@ -353,11 +360,47 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
 }
 
 const SAFE_ENTRY = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(?:mjs|js)$/;
+const LOGIN_CFG = 'login.cfg';
+const SERVER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const SERVER_HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+
+function hasSelectedServer(config) {
+  return config?.selectedServer !== undefined && config?.selectedServer !== null;
+}
+
+function validSelectedServer(value) {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const host = Object.hasOwn(value, 'host') ? value.host : undefined;
+  const port = Object.hasOwn(value, 'port') ? value.port : undefined;
+  const id = Object.hasOwn(value, 'id') ? value.id : undefined;
+  const name = Object.hasOwn(value, 'name') ? value.name : undefined;
+  if (typeof host !== 'string' || !host.length || host.length > 253 ||
+      !(IPV4_RE.test(host)
+        ? host.split('.').every(o => /^(?:0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)
+        : SERVER_HOST_RE.test(host.toLowerCase())))
+    return false;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  if (id !== undefined && (typeof id !== 'string' || !SERVER_ID_RE.test(id))) return false;
+  if (name !== undefined && (typeof name !== 'string' || !name.length || name.length > 128 || CONTROL_CHARS_RE.test(name)))
+    return false;
+  return true;
+}
+
+function sameSelectedServer(a, b) {
+  const hasA = a !== undefined && a !== null;
+  const hasB = b !== undefined && b !== null;
+  if (!hasA && !hasB) return true;
+  if (!hasA || !hasB) return false;
+  return validSelectedServer(a) && validSelectedServer(b) &&
+    a.host === b.host && a.port === b.port && a.id === b.id && a.name === b.name;
+}
 
 // The profile namespace selects both persistent filesystems. A missing or
 // mismatched value must never silently mount the shared fallback profile.
 export function checkLaunch(config) {
-  const { edition, profileNamespace, cfgs, args, entry, present } = config ?? {};
+  const { edition, profileNamespace, cfgs, args, entry, present, selectedServer } = config ?? {};
   const hd = edition === 'hd';
   const allowed = ['client.cfg', 'login.cfg', 'live.cfg', 'preload.cfg', 'options.cfg', 'user.cfg'];
   if (hd) allowed.push('custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg');
@@ -376,7 +419,9 @@ export function checkLaunch(config) {
       !(hd ? PROFILE_NS_HD_RE : PROFILE_NS_HISTORICAL_RE).test(profileNamespace) ||
       (entry !== undefined && (typeof entry !== 'string' || !SAFE_ENTRY.test(entry) || entry.includes('..'))) ||
       (present !== undefined && !SAFE_PRESENT.has(present)) ||
+      !validSelectedServer(selectedServer) ||
       !denseStrings(cfgs, n => allowed.includes(n)) || cfgs.length !== new Set(cfgs).size ||
+      (selectedServer !== undefined && selectedServer !== null && !cfgs.includes(LOGIN_CFG)) ||
       !denseStrings(args) || !sameStringList(args, expected))
     throw Error('Invalid native selection. Reload the page.');
 }
@@ -421,6 +466,7 @@ export function sameLaunch(a, b) {
     a.entry === b.entry && a.present === b.present && a.udp === b.udp && a.archives === b.archives &&
     sameStringList(udpAllowList(a), udpAllowList(b)) &&
     (a.memory64 === true) === (b.memory64 === true) &&
+    sameSelectedServer(a.selectedServer, b.selectedServer) &&
     sameStringList(a.args, b.args) && sameStringList(a.cfgs, b.cfgs);
 }
 
@@ -1544,6 +1590,14 @@ export async function boot(doc = document) {
       const staged = FS.readFile('/swg/' + DISPLAY_CFG), want = inputs[DISPLAY_CFG];
       if (staged.length !== want.length || want.some((b, i) => b !== staged[i]))
         throw Error('Cannot confirm the render size settings. Reload the page.');
+    }
+    if (hasSelectedServer(config)) {
+      const want = inputs[LOGIN_CFG];
+      let staged;
+      try { staged = FS.readFile('/swg/' + LOGIN_CFG); } catch { staged = null; }
+      if (!(want instanceof Uint8Array) || !want.length || !(staged instanceof Uint8Array) ||
+          staged.length !== want.length || want.some((b, i) => b !== staged[i]))
+        throw Error('Cannot confirm the selected server login settings. Reload the page.');
     }
     telemetry.setProfileMode(userProfile?.mode);
     const hapticsLoaded = await hapticsPromise;
