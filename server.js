@@ -1182,6 +1182,8 @@ if (isMain) {
   process.on('SIGTERM', shutdown);
   server.on('error', error => {
     console.error('Cannot open the local web client on port %d (%s).', webPort, error.code);
+    if (error.code === 'EADDRINUSE')
+      console.error('Another program, or another copy of this client, is using that port. Close it, or set SWG_WEB_PORT to another number.');
     game.close?.();
     process.exitCode = 1;
   });
