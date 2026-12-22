@@ -1,6 +1,6 @@
 # `tools/*.mjs` CLI Reference
 
-Contributor-facing reference for all 26 scripts under `tools/` in `Akilleez-QA/swg-web-client`.
+Contributor-facing reference for all 27 scripts under `tools/` in `Akilleez-QA/swg-web-client`.
 Covers each script's purpose, `package.json` alias (when wired), CLI flags, exit codes, and
 read-only vs. mutation guarantee.
 
@@ -43,6 +43,7 @@ four variables into child processes they spawn.
 | `tools/flywheel-summary.mjs` | `npm run flywheel:summary` | `0`, `1` | Read-only | Markdown summary table of `history.jsonl` and `origin=no_push` guard status. |
 | `tools/generate-native-pins.mjs` | `npm run pins` | `0`, `1` | Writes `--out-*` only | Generate and validate `indices.json` and `loose.json` pin sidecars. |
 | `tools/hd-library.mjs` | `npm run hd` | `0`, `1` | Mixed (see details) | Offline/HTTPS installer, verifier, status, and detach CLI for HD packs. |
+| `tools/launcher.mjs` | *(none — Windows .cmd files)* | `0`, `1`, `2` | Mixed (see details) | Start, stop and game-folder shortcuts for the Windows package without PowerShell scripts. |
 | `tools/index-release-artwork.mjs` | *(none)* | `0`, `1` | Read-only | Print metadata-only selection from an installed HD release. |
 | `tools/native-artwork.mjs` | *(none)* | `0`, `1` | Mutating (`--app`) | Local artwork publisher (`stage`, `status`, `clear`). |
 | `tools/native-bench.mjs` | `npm run native:bench` | `0`, `1`, `2` | Temp-only | Synthetic loopback micro-benchmark for `/native/` routes and range reads. |
@@ -55,8 +56,8 @@ four variables into child processes they spawn.
 | `tools/seal-rock-trees.mjs` | *(none)* | `0`, `1` | Creates new receipt | Offline SHA-256 verification and `0400` receipt sealer for HD rock ORM archives. |
 | `tools/stage-release-artwork.mjs` | *(none)* | `0`, `1` | Mutating (`--app`) | Replace local artwork selection from installed HD release names. |
 
-**Alias count:** 11 of 26 scripts are wired in [package.json](../package.json). The remaining 15
-are standalone artwork/activity/overlap CLIs, opt-in browser checks, and imported library helpers listed
+**Alias count:** 11 of 27 scripts are wired in [package.json](../package.json). The remaining 16
+are the Windows launcher, standalone artwork/activity/overlap CLIs, opt-in browser checks, and imported library helpers listed
 above.
 
 ### Exit Code Conventions
@@ -276,6 +277,16 @@ oversized input. This check measures delivery only. Inspect the actual frames fo
   - `--out-loose <file>` — Output path for validated `loose.json`.
 - **Exit codes:** `0` after validating and writing selected manifest(s); `1` (uncaught error) on invalid arguments, missing/symlinked/oversized inputs, bad magic or index bounds, priority conflicts, size/program mismatches, or schema validation failures.
 - **Mutation guarantee:** **Writes explicit `--out-*` file(s) only.** Opens source files read-only (`O_NOFOLLOW`), rejects symlinked `.tre`/loose inputs and HD priority collisions with retained non-HD pins, refuses to overwrite any pinned input archive/loose file or symlinked output target, and writes only `--out-indices` and/or `--out-loose` after validation succeeds.
+
+### `tools/launcher.mjs`
+
+- **Alias:** none. Run by `Start Web Client.cmd` (`start`), `Stop Web Client.cmd` (`stop`) and `Set Game Folder.cmd` (`folder`) with the package's `runtime\node.exe` (or `node.exe` on `PATH`). A fresh Windows runs no `.ps1` file under its default execution policy, so these shortcuts no longer go through `WebClient.ps1`; nothing here changes a system setting.
+- **Subcommands:**
+  - `start` — Reuses a gateway already answering `GET /api/target` on `127.0.0.1:<SWG_WEB_PORT or package.json config.webPort>`, otherwise starts `server.js` hidden in the background (adding `--native-app native-app` when that folder, `SwgClient.mjs` and `SwgClient.wasm` are real files, not links), records `{pid, port}` in `runtime/launcher.json`, waits up to 10 s for the gateway and opens the browser.
+  - `stop` — Stops only the gateway this launcher recorded, after `netstat -ano` shows that pid owns the listening port and `tasklist` names it `node.exe`; otherwise prints that the launcher has no running web client.
+  - `folder` — Refuses while a gateway is running. Asks for a pasted folder path (Explorer's *Copy as path*, validated by `installationFolder`) or, on Enter, opens the folder window; then validates and saves it like the browser does.
+- **Exit codes:** `0` on success; `1` when the gateway does not start, the folder is refused or a step fails; `2` on another platform or an unknown subcommand.
+- **Mutation guarantee:** **Mixed.** `start` writes `runtime/launcher.json` and starts a process; `stop` ends that process and removes the file; `folder` saves the game-folder setting.
 
 ### `tools/hd-library.mjs`
 

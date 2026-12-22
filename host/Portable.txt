@@ -27,7 +27,8 @@ Optional server and seasonal archives (what you see without them):
 
 Optional native WASM client:
 Play on /native/:
-- Start Web Client.cmd and Start Web Client Direct.cmd (no PowerShell scripts)
+- Start Web Client.cmd and Start Web Client Direct.cmd (no PowerShell scripts;
+  Start, Stop and Set Game Folder work on a fresh Windows without changing settings)
   pass --native-app automatically when this package includes a native-app folder
   (containing SwgClient.mjs). To launch with a custom build folder instead, run:
   runtime\node.exe server.js --native-app <folder>

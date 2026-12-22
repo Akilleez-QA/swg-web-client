@@ -101,10 +101,12 @@ test('W8: WebClient.ps1 null-checks and rejects reparse-point node.exe and -Clie
 });
 
 test('W8: Windows .cmd wrappers avoid bare powershell.exe, avoid CWD node.exe hijack, and propagate exit codes', () => {
+  // A fresh Windows runs no .ps1 file (default execution policy): the shortcuts run tools/launcher.mjs
+  // with the bundled node.exe and never change a policy.
   const psWrapperExpect = [
-    ['Start Web Client.cmd', /"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe"\s+-NoProfile\s+-File\s+"%~dp0WebClient\.ps1"$/m],
-    ['Stop Web Client.cmd', /"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe"\s+-NoProfile\s+-File\s+"%~dp0WebClient\.ps1"\s+-Stop$/m],
-    ['Set Game Folder.cmd', /"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe"\s+-NoProfile\s+-STA\s+-File\s+"%~dp0WebClient\.ps1"\s+-ChooseFolder$/m],
+    ['Start Web Client.cmd', /^"%NODE_EXE%" "%~dp0tools\\launcher\.mjs" start$/m],
+    ['Stop Web Client.cmd', /^"%NODE_EXE%" "%~dp0tools\\launcher\.mjs" stop$/m],
+    ['Set Game Folder.cmd', /^"%NODE_EXE%" "%~dp0tools\\launcher\.mjs" folder$/m],
   ];
   for (const [rel, re] of psWrapperExpect) {
     const src = readUtf8(rel);
@@ -115,8 +117,9 @@ test('W8: Windows .cmd wrappers avoid bare powershell.exe, avoid CWD node.exe hi
       src.search(/if\s+not\s+defined\s+SystemRoot\s+exit\s+\/b\s+1/i) < src.search(/%SystemRoot%\\System32\\/i),
       `${rel} must guard SystemRoot before invoking System32`,
     );
-    assert.match(src, re, `${rel} should invoke System32 powershell.exe explicitly`);
-    assert.doesNotMatch(src, /^\s*powershell\.exe\b/im, `${rel} must not invoke bare powershell.exe`);
+    assert.match(src, re, `${rel} should run tools/launcher.mjs with the found node.exe`);
+    assert.doesNotMatch(src, /powershell\.exe|ExecutionPolicy|Bypass|\.ps1\b/i, `${rel} must not need PowerShell scripts`);
+    assert.match(src, /Refusing reparse-point runtime\\node\.exe/, `${rel} must refuse a linked node.exe`);
     assert.match(src, /set\s+"RESULT=%ERRORLEVEL%"/i, `${rel} missing RESULT capture`);
     assert.match(src, /exit\s+\/b\s+%RESULT%/i, `${rel} missing RESULT exit`);
   }
