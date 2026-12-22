@@ -86,7 +86,6 @@ export function mountCharacterPanel(container, runtime, opts = {}) {
 
   const header = makeEl(doc, 'header', 'pc-header');
   header.appendChild(makeEl(doc, 'h2', 'pc-title', options.title ?? 'Character & Equipment'));
-  header.appendChild(makeEl(doc, 'span', 'pc-tier-badge', 'Tier 4'));
   const identityEl = makeEl(doc, 'span', 'pc-identity', '—');
   header.appendChild(identityEl);
   el.appendChild(header);

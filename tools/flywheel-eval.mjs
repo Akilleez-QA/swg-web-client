@@ -632,7 +632,7 @@ async function runGateNativeProbe() {
     checks.cfg200 = cfgRes.status === 200;
     checks.editionHd = cfg?.edition === 'hd';
     checks.hasProfileNs = /^swg-v1-hd-[0-9a-f]{12}$/.test(cfg?.profileNamespace ?? '');
-    // R2-HDNG-02: like the native launchers, HD never passes @nextgen.cfg.
+    // Like the native launchers, HD never passes @nextgen.cfg.
     checks.noNextgenArg = Array.isArray(cfg?.args) && !cfg.args.includes('@nextgen.cfg');
 
     const manifest = launch => launch?.bootId
@@ -667,7 +667,7 @@ async function runGateNativeProbe() {
     const stockFiles = Array.isArray(stockMan?.files) ? stockMan.files : [];
     checks.stockOnly = stockMan?.edition === 'historical' && !stockMan.loose &&
       stockFiles.length === 1 && stockFiles[0]?.name === 'sku0_client.toc';
-    // R2-FILES-08: a running HD client keeps its unchanged overlay after another tab switches.
+    // A running HD client keeps its unchanged overlay after another tab switches.
     checks.retiredOverlay = !!overlay && (await readFirst(overlay)).status === 206;
     const mounts = await cfgRead(stock, 'historical.cfg');
     checks.stockMounts = mounts.status === 200 && mounts.body.toString() ===

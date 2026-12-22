@@ -222,7 +222,7 @@ export function createParityShell(container, opts) {
   const titleText =
     typeof options.title === 'string' && options.title.length > 0
       ? options.title
-      : 'Parity Live Shell';
+      : 'Live game data';
 
   const initialTierObj =
     options.initialTier !== undefined ? resolveTier(options.initialTier) : PARITY_TIERS[0];
@@ -292,7 +292,7 @@ export function createParityShell(container, opts) {
 
   const tablist = createEl(doc, 'div', 'parity-shell-tablist');
   setAttr(tablist, 'role', 'tablist');
-  setAttr(tablist, 'aria-label', 'Parity tiers');
+  setAttr(tablist, 'aria-label', 'Game panels');
 
   const panelHost = createEl(doc, 'div', 'parity-shell-panels');
 

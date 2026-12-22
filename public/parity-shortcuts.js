@@ -17,15 +17,15 @@ export const SWG_DEFAULT_KEYMAP = Object.freeze({
   O: freezeBinding({ action: 'tier', tierId: 6, tierKey: 'galaxy', label: 'Community & Social' }),
   B: freezeBinding({ action: 'tier', tierId: 5, tierKey: 'economy', label: 'Bazaar & Economy' }),
   T: freezeBinding({ action: 'tier', tierId: 2, tierKey: 'interaction', label: 'Trade & Interaction' }),
-  'Alt+P': freezeBinding({ action: 'toggle', tierId: null, tierKey: null, label: 'Toggle Parity Shell' }),
-  'Alt+0': freezeBinding({ action: 'tier', tierId: 0, tierKey: 'worldEnv', label: 'Tier 0: World & Env' }),
-  'Alt+1': freezeBinding({ action: 'tier', tierId: 1, tierKey: 'hud', label: 'Tier 1: HUD' }),
-  'Alt+2': freezeBinding({ action: 'tier', tierId: 2, tierKey: 'interaction', label: 'Tier 2: Interaction' }),
-  'Alt+3': freezeBinding({ action: 'tier', tierId: 3, tierKey: 'combat', label: 'Tier 3: Combat' }),
-  'Alt+4': freezeBinding({ action: 'tier', tierId: 4, tierKey: 'character', label: 'Tier 4: Character' }),
-  'Alt+5': freezeBinding({ action: 'tier', tierId: 5, tierKey: 'economy', label: 'Tier 5: Economy' }),
-  'Alt+6': freezeBinding({ action: 'tier', tierId: 6, tierKey: 'galaxy', label: 'Tier 6: Galaxy' }),
-  'Alt+7': freezeBinding({ action: 'tier', tierId: 7, tierKey: 'space', label: 'Tier 7: Space' }),
+  'Alt+P': freezeBinding({ action: 'toggle', tierId: null, tierKey: null, label: 'Show or hide live game data' }),
+  'Alt+0': freezeBinding({ action: 'tier', tierId: 0, tierKey: 'worldEnv', label: 'World & Env' }),
+  'Alt+1': freezeBinding({ action: 'tier', tierId: 1, tierKey: 'hud', label: 'HUD' }),
+  'Alt+2': freezeBinding({ action: 'tier', tierId: 2, tierKey: 'interaction', label: 'Interaction' }),
+  'Alt+3': freezeBinding({ action: 'tier', tierId: 3, tierKey: 'combat', label: 'Combat' }),
+  'Alt+4': freezeBinding({ action: 'tier', tierId: 4, tierKey: 'character', label: 'Character' }),
+  'Alt+5': freezeBinding({ action: 'tier', tierId: 5, tierKey: 'economy', label: 'Economy' }),
+  'Alt+6': freezeBinding({ action: 'tier', tierId: 6, tierKey: 'galaxy', label: 'Galaxy' }),
+  'Alt+7': freezeBinding({ action: 'tier', tierId: 7, tierKey: 'space', label: 'Space' }),
 });
 
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
@@ -133,10 +133,10 @@ function normalizeComboString(combo) {
 
 function normalizeBinding(value) {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 7) {
-    return freezeBinding({ action: 'tier', tierId: value, tierKey: null, label: `Tier ${value}` });
+    return freezeBinding({ action: 'tier', tierId: value, tierKey: null, label: `Panel ${value}` });
   }
   if (value === 'toggle') {
-    return freezeBinding({ action: 'toggle', tierId: null, tierKey: null, label: 'Toggle Parity Shell' });
+    return freezeBinding({ action: 'toggle', tierId: null, tierKey: null, label: 'Show or hide live game data' });
   }
   const obj = asObject(value);
   if (!obj) return null;
@@ -145,7 +145,7 @@ function normalizeBinding(value) {
       action: 'toggle',
       tierId: null,
       tierKey: null,
-      label: typeof obj.label === 'string' && obj.label.length > 0 ? obj.label : 'Toggle Parity Shell',
+      label: typeof obj.label === 'string' && obj.label.length > 0 ? obj.label : 'Show or hide live game data',
     });
   }
   const tierId = obj.tierId;
@@ -160,7 +160,7 @@ function normalizeBinding(value) {
       action: 'tier',
       tierId,
       tierKey: typeof obj.tierKey === 'string' ? obj.tierKey : null,
-      label: typeof obj.label === 'string' && obj.label.length > 0 ? obj.label : `Tier ${tierId}`,
+      label: typeof obj.label === 'string' && obj.label.length > 0 ? obj.label : `Panel ${tierId}`,
     });
   }
   return null;

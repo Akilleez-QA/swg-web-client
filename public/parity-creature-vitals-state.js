@@ -1,4 +1,4 @@
-// Pure-DOM R33 Creature Vitals, Posture & Wave-6/7 State Sync panel.
+// Pure-DOM Creature Vitals, Posture & State Sync panel.
 // Zero external dependencies, zero Node-only APIs, zero HTML/eval sinks.
 // All dynamic values are rendered strictly via textContent.
 

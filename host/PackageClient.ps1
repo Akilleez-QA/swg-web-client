@@ -120,7 +120,7 @@ foreach ($name in @(
 )) {
     $files[$name] = Assert-ConfinedPath $root (Join-Path $root $name) $name
 }
-foreach ($folder in 'lib','lib/parity','lib/terrain','public','public/native') {
+foreach ($folder in 'lib','lib/parity','lib/terrain','public','public/hd-packs','public/native') {
     $folderPath = Assert-ConfinedPath $root (Join-Path $root $folder) $folder
     foreach ($item in (Get-ChildItem -LiteralPath $folderPath -File | Sort-Object -Property Name)) {
         if ($item.Extension -cin '.js','.mjs','.css','.html','.png','.svg') {

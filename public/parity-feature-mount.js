@@ -1,4 +1,4 @@
-// Opt-in pure-DOM mounter for Wave 9C parity feature panels (SWG Source).
+// Opt-in pure-DOM mounter for parity feature panels (SWG Source).
 //
 // Zero external dependencies, zero unsafe HTML sinks, zero dynamic eval,
 // zero node:* / Buffer globals. Strict textContent rendering throughout.
@@ -474,7 +474,7 @@ function createTextNotice(doc, className, text) {
 }
 
 /**
- * Synchronously mount opted-in Wave 9C parity feature panels into `container`.
+ * Synchronously mount opted-in parity feature panels into `container`.
  * Headless features (such as `terrainStream`) are recorded without creating a
  * panel element. All dynamic text uses `textContent` exclusively.
  *

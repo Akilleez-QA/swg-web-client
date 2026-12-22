@@ -20,7 +20,7 @@ const ERRORS = join(ROOT, 'runtime', 'launcher-errors.log');
 export function webPort(env = process.env, root = ROOT) {
   const raw = env.SWG_WEB_PORT || JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).config.webPort;
   const port = Number(raw);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid SWG_WEB_PORT.');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid SWG_WEB_PORT. Set it to a port from 1 to 65535, or leave it unset to use the default.');
   return port;
 }
 

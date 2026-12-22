@@ -7,7 +7,7 @@ export function validHost(host) {
     && !host.startsWith('169.254.') && parts[3] !== '255';
 }
 
-// NET-25: native also accepts a DNS host name. The form and gateway accept a conventional name
+// Native also accepts a DNS host name. The form and gateway accept a conventional name
 // (letters, digits and hyphens, at least one dot, an alphabetic top label); the gateway resolves
 // it to IPv4 and applies validHost to the answer, so a name reaches nothing a typed address could not.
 export function validHostName(name) {

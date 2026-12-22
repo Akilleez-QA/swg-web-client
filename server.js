@@ -563,7 +563,7 @@ const ERROR_STATUS = new Map([
 ]);
 
 export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow, relayLog, resolveHost = dnsLookup, namedGraceMs } = {}) {
-  // NET-01: operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
+  // Operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
   const udpAllowList = parseRelayAllowList(udpAllow);
   const baseRelayPolicy = relayPolicy(udpAllowList);
   const surveyEditions=previewOnly?['historical','hd'].filter(e=>studyFor(survey,e)):[];
@@ -1146,7 +1146,7 @@ if (isMain) {
   // Native WebAssembly client: --native-app <dir> or SWG_NATIVE_APP. Unset leaves /native off.
   const flag = process.argv.indexOf('--native-app');
   if (flag > 0 && flag !== process.argv.lastIndexOf('--native-app')) {
-    throw Error('Duplicate --native-app flag.');
+    throw Error('Duplicate --native-app flag. Give it only once.');
   }
   const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP;
   if (nativeApp && !previewOnly) {
@@ -1158,16 +1158,16 @@ if (isMain) {
       }
     } catch (error) {
       const code = typeof error?.code === 'string' ? error.code : 'ERROR';
-      throw Object.assign(new Error(`Invalid --native-app directory (${code}).`), { code });
+      throw Object.assign(new Error(`Invalid --native-app directory (${code}). Check --native-app or SWG_NATIVE_APP: it must be the folder that contains SwgClient.mjs and SwgClient.wasm.`), { code });
     }
   }
   const native = nativeApp ? {
     requiredArchives: NATIVE_REQUIRED_ARCHIVES, appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
     artworkUrl: process.env.SWG_NATIVE_ARTWORK_URL,
-    // R2-FILES-08: archive ids stay valid across gateway restarts while their files are unchanged.
+    // Archive ids stay valid across gateway restarts while their files are unchanged.
     archiveIdSecret: loadArchiveIdSecret(process.env.SWG_NATIVE_ID_KEY ||
       fileURLToPath(new URL('./runtime/native-archive-id.key', import.meta.url))),
-    // PERF-REC: ?perf=1 frame records stay on this machine, in a folder git never tracks.
+    // ?perf=1 frame records stay on this machine, in a folder git never tracks.
     perfDir: process.env.SWG_NATIVE_PERF_DIR || fileURLToPath(new URL('./runtime/perf/', import.meta.url)),
     // HD packs built from recipes: only with SWG_HD_RECIPES=1 and a published catalog. Otherwise nothing changes.
     hdPacks: process.env.SWG_HD_RECIPES === '1' && recipeCatalog?.published && recipeCatalog.packs?.length
@@ -1237,7 +1237,8 @@ if (isMain) {
   });
   } catch (error) {
     try { game?.close?.(); } catch {}
-    console.error(error?.message || String(error));
+    console.error(error?.code === 'invalidServer' ? 'The server in server-address.json is not valid. ' +
+      'Correct it, or delete the file and enter the server in the browser.' : error?.message || String(error));
     process.exitCode = 1;
   }
 }

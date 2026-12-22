@@ -43,7 +43,7 @@ export function mountHudPanel(container, runtime, opts = {}) {
 
   const root = makeEl(doc, 'section', 'parity-hud');
   setData(root, 'parityTier', '1');
-  root.setAttribute('aria-label', 'Tier-1 HUD');
+  root.setAttribute('aria-label', 'HUD');
 
   // --- Vitals section ---
   const hamSection = makeEl(doc, 'div', 'parity-hud-ham');

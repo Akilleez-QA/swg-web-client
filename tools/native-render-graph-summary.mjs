@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Zero-dependency, strictly read-only CLI that inspects
-// public/native/render-graph-v4.mjs (F5-101) and emits deterministic Markdown
+// public/native/render-graph-v4.mjs and emits deterministic Markdown
 // or JSON summaries of passes, texture units, UBO slots, VRAM tiers
 // (1080p/1440p/4k), and validateGraphV4() status.
 import { createHash } from 'node:crypto';

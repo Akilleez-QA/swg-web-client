@@ -116,7 +116,7 @@ export function mountWorldEnvPanel(container, runtime, opts = {}) {
   // Header
   const header = doc.createElement('h2');
   header.className = 'parity-world-env-title';
-  header.textContent = 'Tier-0 World Environment & Effects';
+  header.textContent = 'World Environment & Effects';
   el.appendChild(header);
 
   // Scene & Time

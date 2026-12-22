@@ -44,7 +44,7 @@ test('host/PackageClient.ps1 packages lib/terrain, public/native, and .mjs files
   const src = readUtf8('host/PackageClient.ps1');
   const folderMatch = /foreach\s*\(\s*\$folder\s+in\s+([^)]+)\)/.exec(src);
   assert.ok(folderMatch, 'expected folder loop in PackageClient.ps1');
-  for (const required of ["'lib'", "'lib/terrain'", "'public'", "'public/native'"]) {
+  for (const required of ["'lib'", "'lib/terrain'", "'public'", "'public/hd-packs'", "'public/native'"]) {
     assert.ok(folderMatch[1].includes(required), `PackageClient.ps1 missing folder ${required}`);
   }
   assert.match(src, /\$item\.Extension\s+-c?in\s+[^\n]*'\.mjs'/);
@@ -55,7 +55,7 @@ test('host/PackageClient.ps1 packages lib/terrain, public/native, and .mjs files
   assert.doesNotMatch(src, /\bInvoke-Expression\b|\biex\b/i);
 
   // Confirm all static subdir imports from top-level server/lib/public files are covered.
-  const packagedDirs = new Set(['lib', 'lib/parity', 'lib/terrain', 'public', 'public/native']);
+  const packagedDirs = new Set(['lib', 'lib/parity', 'lib/terrain', 'public', 'public/hd-packs', 'public/native']);
   const topFiles = [
     'server.js',
     'check.js',
