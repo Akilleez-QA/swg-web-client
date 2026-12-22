@@ -100,12 +100,12 @@ test('generate-native-pins redacts unknown/duplicate options, sanitizes TRE magi
   assert.doesNotMatch(magicRes.stderr, /\x1b|\x07|\n\s+at\s+/);
   assert.match(magicRes.stderr, /Invalid TRE magic in full_hd_esc\.tre: \?\[31mX\?\?/);
 
-  // Missing loose root file matches ENOENT.*defaultLights.iff without leaking the directory path.
+  // The root files are optional now; with no loose file at all the tool refuses plainly, without the path.
   const looseDir = join(work, 'loose-secret-dir');
   mkdirSync(looseDir);
   const looseRes = runCli('generate-native-pins.mjs', ['--loose-dir', looseDir, '--out-loose', join(work, 'loose.json')]);
   assert.equal(looseRes.status, 1);
-  assert.match(looseRes.stderr, /ENOENT.*defaultLights\.iff/);
+  assert.match(looseRes.stderr, /No loose files to pin/);
   assert.equal(looseRes.stderr.includes('loose-secret-dir'), false);
   assert.doesNotMatch(looseRes.stderr, /\n\s+at\s+/);
 

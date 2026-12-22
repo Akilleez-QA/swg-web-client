@@ -313,9 +313,10 @@ test('rejects loose root file size mismatch, missing file, and missing --loose-d
   const missingDir = join(root, 'missing');
   mkdirSync(missingDir);
   writeLooseFixture(missingDir, { 'defaultLights.iff': null });
+  // The reviewed root files are optional (not published): a missing one is left out, not an error.
   const missingRes = runTool(['--loose-dir', missingDir, '--out-loose', join(root, 'miss.json')]);
-  assert.notEqual(missingRes.status, 0);
-  assert.match(missingRes.stderr, /ENOENT.*defaultLights\.iff/);
+  assert.equal(missingRes.status, 0, missingRes.stderr);
+  assert.equal(JSON.parse(readFileSync(join(root, 'miss.json'), 'utf8')).some(r => r.name === 'defaultLights.iff'), false);
 
   const noDirRes = runTool(['--out-loose', join(root, 'nodir.json')]);
   assert.notEqual(noDirRes.status, 0);
@@ -375,7 +376,7 @@ test('a mistyped selection or invalid loose list cannot replace previously valid
   const dir = join(root, 'hd');
   mkdirSync(dir);
   writeFileSync(join(dir, 'akilleez_hd_core_tex_01.tre'), makeTre5({}).buf);
-  rmSync(join(root, 'defaultLights.iff'));
+  writeFileSync(join(root, 'defaultLights.iff'), Buffer.alloc(25));   // wrong size: the loose list is invalid
   const failed = runTool([...args, '--hd-dir', dir, '--out-indices', indices]);
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /defaultLights/);

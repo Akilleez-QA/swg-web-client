@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **400** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **401** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -27,7 +27,7 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | Area | Suites | Primary Focus |
 | --- | ---: | --- |
 | [Gateway & Security](#gateway-security) | 28 | Loopback `/native/` gateway, headers, CLI matrix, schemas, `OWN` assets, static/upgrade fuzzing |
-| [Archive & Config](#archive-config) | 36 | TOC/TRE archives, Range serving, pins, HD tiers, artwork updates, optional profiles, config matrices |
+| [Archive & Config](#archive-config) | 37 | TOC/TRE archives, Range serving, pins, HD tiers, artwork updates, optional profiles, config matrices |
 | [Boot & Profile](#boot-profile) | 17 | Boot lifecycle, Memory64 prefix detection, `SWGUSERFS`/`IDBFS`, telemetry, editions |
 | [Native Modules & Render Graph v4](#native-modules-render-graph-v4) | 33 | `public/native/*.mjs`, API locks, v2/v3/v4 render graphs, culling, haptics, PBR, VRAM budgets |
 | [Audio & Mirror Parity](#audio-mirror-parity) | 5 | EFX-to-WebAudio zones, route parity, `GameAudio` contract, 21 normalized mirror pairs |
@@ -36,7 +36,7 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 54 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
 | [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 89 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
-| **Total** | **400** | **All `test/*.test.js` suites verified present** |
+| **Total** | **401** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway & Security
 
@@ -75,7 +75,7 @@ Loopback HTTP gateway routing, strict security/isolation headers, CLI flags/shut
 
 ## Archive & Config
 
-TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, managed HD tiers, artwork updates, optional HD environment profiles, and historical/preview cfg boundaries. (**36** suites)
+TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, managed HD tiers, artwork updates, optional HD environment profiles, and historical/preview cfg boundaries. (**37** suites)
 
 | Suite | Coverage |
 | --- | --- |
@@ -90,6 +90,7 @@ TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, ma
 | `test/generate-native-pins.test.js` | Deterministic `indices.json` pin generation and base-row preservation |
 | `test/hd-library.test.js` | Managed HD library tier totals, verification, and CLI helpers |
 | `test/hd-model-packs.test.js` | HD model packs wave2_geom 01-04: release pins, all-or-none mounting, plain missing/changed notices |
+| `test/hd-loose-optional.test.js` | The seven fixed HD loose files are optional: absent ones are skipped, changed ones refused, the pin tool does not demand them |
 | `test/historical.test.js` | Historical edition gating to archival scene data and artwork |
 | `test/index-release-artwork.test.js` | Release artwork indexing CLI (`tools/index-release-artwork.mjs`) |
 | `test/native-archive-manifest-fuzz.test.js` | Archive manifest schema, pin, and loose-entry fuzzing |

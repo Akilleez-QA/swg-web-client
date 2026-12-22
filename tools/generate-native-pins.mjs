@@ -451,6 +451,8 @@ function main() {
     for (const [name, expectedBytes] of [...sizes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const full = join(baseDir, name);
       const stat = programStats.get(name) ?? lstatSync(full, { bigint: true, throwIfNoEntry: false });
+      // The reviewed root files are optional (not published; the client runs without them).
+      if (!stat && looseRootSizes.has(name)) continue;
       if (!stat) throw Error(`ENOENT: missing loose root file: ${basename(full)}`);
       if (!stat.isFile() || stat.nlink !== 1n || !sameRealPath(full, realpathSync.native(full))) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
       archiveInputs.add(process.platform === 'win32' ? full.toLowerCase() : full);
@@ -485,6 +487,7 @@ function main() {
       checkLooseProgram(name, data);
       looseRows.push({ name, bytes, sha256: sha256(data) });
     }
+    if (!looseRows.length) throw Error('No loose files to pin: leave out --out-loose (the gateway runs without loose.json).');
     validateLoose(looseRows, 'hd');
     const looseSerialized = JSON.stringify(looseRows, null, 2) + '\n';
     if (Buffer.byteLength(looseSerialized) > MAX_PIN_FILE) throw Error('Loose catalog exceeds the size limit');
