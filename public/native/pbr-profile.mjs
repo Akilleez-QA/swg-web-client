@@ -519,6 +519,39 @@ function readRepeatableQuantifier(pattern, idx) {
   return -1;
 }
 
+function readOptionalQuantifier(pattern, idx) {
+  if (idx >= pattern.length) return -1;
+  const ch = pattern[idx];
+  if (ch === '?') {
+    return pattern[idx + 1] === '?' ? idx + 2 : idx + 1;
+  }
+  if (ch === '{') {
+    const close = pattern.indexOf('}', idx + 1);
+    if (close < 0) return -1;
+    const body = pattern.slice(idx + 1, close);
+    const match = /^(\d+),(\d*)$/.exec(body);
+    if (!match) return -1;
+    const min = Number(match[1]);
+    const max = match[2] === '' ? Infinity : Number(match[2]);
+    if (min === 0 && max >= 1) {
+      return pattern[close + 1] === '?' ? close + 2 : close + 1;
+    }
+  }
+  return -1;
+}
+
+function isWildcardAtom(atom) {
+  return (
+    atom === '.' ||
+    atom === '[\\s\\S]' ||
+    atom === '[\\S\\s]' ||
+    atom === '[\\d\\D]' ||
+    atom === '[\\D\\d]' ||
+    atom === '[\\w\\W]' ||
+    atom === '[\\W\\w]'
+  );
+}
+
 function clampProfileScalars(profile, clampedFields) {
   clampField(profile, 'roughness', PBR_ROUGHNESS_MIN, PBR_ROUGHNESS_MAX, clampedFields);
   clampField(profile, 'metallic', 0.0, 1.0, clampedFields);
@@ -555,6 +588,10 @@ function hasNestedQuantifier(pattern) {
     hasAlternation: false,
     branchQuantifiers: 0,
     maxBranchQuantifiers: 0,
+    branchWildcardQuantifiers: 0,
+    maxBranchWildcardQuantifiers: 0,
+    optionalQuantifiers: 0,
+    maxBranchOptionalQuantifiers: 0,
     prevRepeatableAtom: null,
   }];
   let inClass = false;
@@ -597,6 +634,10 @@ function hasNestedQuantifier(pattern) {
         hasAlternation: false,
         branchQuantifiers: 0,
         maxBranchQuantifiers: 0,
+        branchWildcardQuantifiers: 0,
+        maxBranchWildcardQuantifiers: 0,
+        optionalQuantifiers: 0,
+        maxBranchOptionalQuantifiers: 0,
         prevRepeatableAtom: null,
       });
       lastAtom = null;
@@ -610,6 +651,14 @@ function hasNestedQuantifier(pattern) {
         top.maxBranchQuantifiers = top.branchQuantifiers;
       }
       top.branchQuantifiers = 0;
+      if (top.branchWildcardQuantifiers > top.maxBranchWildcardQuantifiers) {
+        top.maxBranchWildcardQuantifiers = top.branchWildcardQuantifiers;
+      }
+      top.branchWildcardQuantifiers = 0;
+      if (top.optionalQuantifiers > top.maxBranchOptionalQuantifiers) {
+        top.maxBranchOptionalQuantifiers = top.optionalQuantifiers;
+      }
+      top.optionalQuantifiers = 0;
       top.prevRepeatableAtom = null;
       lastAtom = null;
       sawAtomSinceRepeatable = false;
@@ -620,19 +669,33 @@ function hasNestedQuantifier(pattern) {
       const top = stack[stack.length - 1];
       const qEnd = readRepeatableQuantifier(pattern, i + 1);
       if (qEnd > 0) {
-        if (frame && (frame.hasQuantifier || frame.hasAlternation)) return true;
+        if (frame && (frame.hasQuantifier || frame.hasAlternation || frame.optionalQuantifiers >= 2)) {
+          return true;
+        }
         top.hasQuantifier = true;
         top.branchQuantifiers += 1;
         if (top.branchQuantifiers >= 4) return true;
         top.prevRepeatableAtom = null;
         i = qEnd - 1;
-      } else if (frame) {
-        if (frame.hasQuantifier) top.hasQuantifier = true;
-        if (frame.hasAlternation) top.hasAlternation = true;
-        const groupQ = Math.max(frame.maxBranchQuantifiers, frame.branchQuantifiers);
-        top.branchQuantifiers += groupQ;
-        if (top.branchQuantifiers >= 4) return true;
-        top.prevRepeatableAtom = null;
+      } else {
+        if (frame) {
+          if (frame.hasQuantifier) top.hasQuantifier = true;
+          if (frame.hasAlternation) top.hasAlternation = true;
+          const groupQ = Math.max(frame.maxBranchQuantifiers, frame.branchQuantifiers);
+          top.branchQuantifiers += groupQ;
+          if (top.branchQuantifiers >= 4) return true;
+          const groupW = Math.max(frame.maxBranchWildcardQuantifiers, frame.branchWildcardQuantifiers);
+          top.branchWildcardQuantifiers += groupW;
+          if (top.branchWildcardQuantifiers >= 3) return true;
+          const groupOpt = Math.max(frame.maxBranchOptionalQuantifiers, frame.optionalQuantifiers);
+          top.optionalQuantifiers += groupOpt;
+          top.prevRepeatableAtom = null;
+        }
+        const optEnd = readOptionalQuantifier(pattern, i + 1);
+        if (optEnd > 0) {
+          top.optionalQuantifiers += 1;
+          i = optEnd - 1;
+        }
       }
       lastAtom = null;
       sawAtomSinceRepeatable = false;
@@ -649,6 +712,10 @@ function hasNestedQuantifier(pattern) {
       top.hasQuantifier = true;
       top.branchQuantifiers += 1;
       if (top.branchQuantifiers >= 4) return true;
+      if (isWildcardAtom(lastAtom)) {
+        top.branchWildcardQuantifiers += 1;
+        if (top.branchWildcardQuantifiers >= 3) return true;
+      }
       top.prevRepeatableAtom = lastAtom;
       lastAtom = null;
       sawAtomSinceRepeatable = false;
@@ -661,13 +728,18 @@ function hasNestedQuantifier(pattern) {
       sawAtomSinceRepeatable = false;
       continue;
     }
-    if (ch === '?') {
-      // Non-repeatable '?' (optional or group prefix like '(?:') breaks strict atom equality
-      // only after a standalone atom; keep prevRepeatableAtom cleared when preceded by another atom.
+    const optEnd = readOptionalQuantifier(pattern, i);
+    if (optEnd > 0) {
+      // Optional quantifier ('?' or '{0,1}') breaks strict atom equality and contributes
+      // to exponential ambiguity when multiple appear inside a repeated group.
+      // Group prefixes like '(?:' arrive with sawAtomSinceRepeatable === false.
       if (sawAtomSinceRepeatable) {
-        stack[stack.length - 1].prevRepeatableAtom = null;
+        const top = stack[stack.length - 1];
+        top.optionalQuantifiers += 1;
+        top.prevRepeatableAtom = null;
         lastAtom = null;
         sawAtomSinceRepeatable = false;
+        i = optEnd - 1;
       }
       continue;
     }

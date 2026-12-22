@@ -796,8 +796,15 @@ export function validateGraphV4(
       }
       if (aliasingMode === 'stage_disjoint') {
         const entryPasses = ownProp(entry, 'passes');
-        const hasValidPasses = Array.isArray(entryPasses) && entryPasses.length > 0 &&
-          entryPasses.every((p, pi) => Object.hasOwn(entryPasses, pi) && typeof p === 'string' && p.length > 0);
+        let hasValidPasses = Array.isArray(entryPasses) && entryPasses.length > 0;
+        if (hasValidPasses) {
+          for (let pi = 0; pi < entryPasses.length; pi++) {
+            if (!Object.hasOwn(entryPasses, pi) || typeof entryPasses[pi] !== 'string' || entryPasses[pi].length === 0) {
+              hasValidPasses = false;
+              break;
+            }
+          }
+        }
         if (!hasValidPasses) {
           errors.push({
             code: 'ubo-stage-disjoint-invalid-passes',

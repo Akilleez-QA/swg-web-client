@@ -657,7 +657,7 @@ export function projectAabbToScreenRect(
         const z = zs[iz];
         transformPoint4(tmp, viewProj, x, y, z, 1.0);
         const w = tmp[3];
-        if (!(w > nearWEps)) {
+        if (!Number.isFinite(w) || !(w > nearWEps)) {
           return { valid: false, behindNear: true, offscreen: false };
         }
         const invW = 1.0 / w;
