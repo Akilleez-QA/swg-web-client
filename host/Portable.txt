@@ -14,6 +14,11 @@ SWG Web Client for Windows x64
    Use Leave world and wait for logout before closing the tab.
    Run Stop Web Client.cmd when finished.
 
+Optional native WASM client:
+If this package includes a native-app folder, Start Web Client.cmd enables
+/native/ automatically. Open http://127.0.0.1:8787/native/ in your browser
+(or your SWG_WEB_PORT) after starting; offline preview does not include it.
+
 Optional HD artwork
 
 The web client needs your game installation. No base game files are included.

@@ -3,6 +3,49 @@
 param([switch]$Stop, [switch]$NoBrowser, [switch]$ChooseFolder, [string]$ClientPath)
 $ErrorActionPreference = 'Stop'
 $entry = Join-Path $PSScriptRoot 'server.js'
+
+function Test-ReparsePoint([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    return ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0
+}
+
+function Assert-NotReparsePoint([string]$Path, [string]$Label) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+        throw "Refusing reparse point for ${Label}: $Path"
+    }
+}
+
+function Assert-ConfinedPath([string]$RootDir, [string]$Candidate, [string]$Label) {
+    $rawRoot = [IO.Path]::GetFullPath($RootDir)
+    $rootBase = [IO.Path]::GetPathRoot($rawRoot)
+    $fullRoot = if ($rawRoot.Length -gt $rootBase.Length) {
+        $rawRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    } else {
+        $rootBase
+    }
+    $rootPrefix = if ($fullRoot.EndsWith([IO.Path]::DirectorySeparatorChar) -or $fullRoot.EndsWith([IO.Path]::AltDirectorySeparatorChar)) {
+        $fullRoot
+    } else {
+        $fullRoot + [IO.Path]::DirectorySeparatorChar
+    }
+    $fullCandidate = [IO.Path]::GetFullPath($Candidate)
+    if (-not $fullCandidate.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Path escapes launcher root for ${Label}: $fullCandidate"
+    }
+    $rel = $fullCandidate.Substring($rootPrefix.Length)
+    $cursor = $fullRoot
+    foreach ($segment in ($rel -split '[\\/]')) {
+        if (-not $segment) { continue }
+        $cursor = Join-Path $cursor $segment
+        Assert-NotReparsePoint $cursor $Label
+        if (-not (Test-Path -LiteralPath $cursor)) {
+            throw "Missing path for ${Label}: $Candidate"
+        }
+    }
+    return $fullCandidate
+}
+
 $port = if ($env:SWG_WEB_PORT) { [int]$env:SWG_WEB_PORT } else {
     $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'package.json') -Raw | ConvertFrom-Json
     [int]$manifest.config.webPort
@@ -25,7 +68,25 @@ $nodeItem = Get-Item -LiteralPath $node -Force
 if (($nodeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
     throw "Refusing reparse-point node.exe at $node"
 }
-$commandLine = '"' + $node + '" "' + $entry + '"'
+$nativeAppDir = $null
+$nativeDirCandidate = Join-Path $PSScriptRoot 'native-app'
+Assert-NotReparsePoint $nativeDirCandidate 'native-app'
+$nativeEntryCandidate = Join-Path $nativeDirCandidate 'SwgClient.mjs'
+Assert-NotReparsePoint $nativeEntryCandidate 'native-app/SwgClient.mjs'
+if ((Test-Path -LiteralPath $nativeDirCandidate -PathType Container) -and (Test-Path -LiteralPath $nativeEntryCandidate -PathType Leaf)) {
+    $resolvedNativeEntry = Assert-ConfinedPath $PSScriptRoot $nativeEntryCandidate 'native-app/SwgClient.mjs'
+    $nativeAppDir = Split-Path -Parent $resolvedNativeEntry
+    $nativeDriveRoot = [IO.Path]::GetPathRoot($nativeAppDir)
+    if ($nativeAppDir.Length -gt $nativeDriveRoot.Length) {
+        $nativeAppDir = $nativeAppDir.TrimEnd('\', '/')
+    }
+}
+$serverArgs = if ($nativeAppDir) {
+    '"' + $entry + '" --native-app "' + $nativeAppDir + '"'
+} else {
+    '"' + $entry + '"'
+}
+$commandLine = '"' + $node + '" ' + $serverArgs
 $ours = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'node.exe'" |
     Where-Object { $_.CommandLine -and $_.CommandLine.Trim() -eq $commandLine })
 if ($ours) {
@@ -63,7 +124,7 @@ if ($ChooseFolder -or $ClientPath) {
     if ($ChooseFolder) { return }
 }
 if (-not $ours) {
-    $started = Start-Process -FilePath $node -ArgumentList ('"' + $entry + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
+    $started = Start-Process -FilePath $node -ArgumentList $serverArgs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
 }
 for ($attempt = 0; $attempt -lt 50; $attempt++) {
     Start-Sleep -Milliseconds 200
