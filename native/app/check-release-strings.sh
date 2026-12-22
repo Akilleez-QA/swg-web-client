@@ -7,7 +7,8 @@ set -uo pipefail
 w=$1; bad=0
 # 22 Dec (coordinator c): also the Rori terrain lab and material trace code that five stripped clientTerrain files and
 # RenderWorldCommander removed. Red case: app/web64-trialF-terrain-E2 (built from the unstripped tree) fails; E2 passes.
-for s in rori-lab roriMaterialLab previewPortrait rori- roriTerrain materialTrace material.log; do
+# 22 Dec (PERF-CPU): its test-only plant objects and test clock (private apps only).
+for s in rori-lab roriMaterialLab previewPortrait rori- roriTerrain materialTrace material.log SWG_PIXEL_TEST_PLANTS "SWG WebGL test clock" "[plantcheck]" ClientRadialFloraManagerAkhdCheck; do
   n=$(grep -caF "$s" "$w"); echo "release strings: $s=$n"; [ "$n" = 0 ] || bad=1
 done
 # Release check (22 Dec): no lab or home paths compiled in (flags.sh SWG_PREFIX_MAP strips the tree/master roots).

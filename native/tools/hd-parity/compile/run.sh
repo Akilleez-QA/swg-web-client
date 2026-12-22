@@ -75,6 +75,9 @@ case "$GFX" in
   # set6e4 (integrator, 22 Dec, build E): set6pb2 + PERF-CPU 01-04 rebased (graphics/gfx-claude-perf/patches/set6pb2); screen1/
   # libswg_webgl.a 1d5ed6b2 and shader1/libswg_shader.a 4507ad06 rebuilt from logs/integrator-staged/buildE/set6e4-src; rest = set6.
   "$(realpath "${SET6E4:-$M/logs/integrator-staged/buildE/gfxset-set6e4}" 2>/dev/null)") GKIND=set6; GPIN=ea706719a74a49bb97a81a087c8562e01becdd4536abd7fabd6fa973cc1ff00a; RENDERER=${RENDERER_SET6E4:-$M/logs/integrator-staged/buildE/set6e4-src} ;;
+  # setF (integrator, 22 Dec, build F): set6e4 renderer unchanged (webgl/shader/dpvs byte-identical); the 5 engine archives
+  # rebuilt from F's tree (strip + Graphics.cpp; only Movie_BinkVideo differs from set6e4). build/sets64/20261222-101342/gfx.
+  "$(realpath "${SETF:-$M/build/sets64/20261222-101342/gfx}" 2>/dev/null)") GKIND=set6; GPIN=d18edaf62bf8db5ab1d929adfac72435981852e760c84b948d2dafd995931fdb; RENDERER=${RENDERER_SETF:-$M/logs/integrator-staged/buildE/set6e4-src} ;;
   *) echo "compile census: graphics set $GFX is not a known set (live133/set1, freeze44/p11/set3, texture185/set4, gfx-claude-render/sets/set5, set6); refusing" >&2; exit 3 ;;
 esac
 STUBS=${STUBS:-$([ -f "$GFX/required" ] && echo "$GFX/required" || echo "$M/app/graphics-stub64/symbols.txt")}
