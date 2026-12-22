@@ -707,6 +707,36 @@ function installScreenReader(module, epoch = ++screenReaderEpoch) {
 
 const DEFAULT_TITLE = 'SWG native client';
 const bootSetTitles = new WeakMap();
+// The native mouse code measures the rectangle of #canvas. Size that element
+// itself to the backbuffer ratio. object-fit alone would leave the letterbox
+// inside the hit region. Observe buffer changes only, never the CSS layout.
+function fitNativeFrame(canvas) {
+  const empty = () => {};
+  if (typeof MutationObserver !== 'function' || !canvas?.style?.setProperty || !canvas.classList) return empty;
+  let last = 0, active = true;
+  const update = () => {
+    if (!active) return;
+    const { width, height } = canvas;
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) return;
+    const ratio = width / height;
+    if (ratio === last) return;
+    last = ratio;
+    canvas.style.setProperty('--frame-ratio', String(ratio));
+    canvas.classList.add('fit-frame');
+  };
+  const observer = new MutationObserver(update);
+  observer.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+  update();
+  return () => {
+    if (!active) return;
+    active = false;
+    observer.disconnect();
+    canvas.classList.remove('fit-frame');
+    canvas.style.removeProperty('--frame-ratio');
+  };
+}
+
+let activeFrameDetach;
 let activePagehide;
 let activeProfileDetach;
 let activeBootAbort;
@@ -733,6 +763,10 @@ export async function boot(doc = document) {
   activeBootAbort = bootAbort;
   const bootSignal = bootAbort?.signal ?? null;
   installScreenReader(null, screenEpoch);
+  if (activeFrameDetach) {
+    activeFrameDetach();
+    activeFrameDetach = undefined;
+  }
   if (activePagehide) {
     globalThis.removeEventListener?.('pagehide', activePagehide);
     activePagehide = undefined;
@@ -811,7 +845,11 @@ export async function boot(doc = document) {
   assertCurrent();
   status.hidden = true;
   input.focus({ preventScroll: true });
-  let userProfile, haptics;
+  let userProfile, haptics, frameDetach;
+  const detachFrame = () => {
+    frameDetach?.();
+    if (activeFrameDetach === frameDetach) activeFrameDetach = undefined;
+  };
   const save = () => { try { userProfile?.flush(); } catch {} };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch {} };
   const safeText = safeErrorText;
@@ -946,7 +984,7 @@ export async function boot(doc = document) {
       }
     }
     await confirmSelection();
-    onPagehide = () => { stopHaptics(); save(); };
+    onPagehide = () => { detachFrame(); stopHaptics(); save(); };
     if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
     activePagehide = onPagehide;
     globalThis.addEventListener?.('pagehide', onPagehide);
@@ -958,7 +996,11 @@ export async function boot(doc = document) {
     FS.chdir('/swg');
     say('Running (' + config.edition + ').', 'running');
     publishTelemetry();
-    if (config.present === 'draw') installScreenReader(Module, screenEpoch);
+    if (config.present === 'draw') {
+      installScreenReader(Module, screenEpoch);
+      frameDetach = fitNativeFrame(input);
+      activeFrameDetach = frameDetach;
+    }
     Module.callMain(terrain ? [...config.args, '@' + TERRAIN_CFG] : config.args);
     return Module;
   } catch (error) {
@@ -966,6 +1008,7 @@ export async function boot(doc = document) {
       globalThis.removeEventListener?.('pagehide', onPagehide);
       activePagehide = undefined;
     }
+    detachFrame();
     if (isCurrent()) installScreenReader(null, screenEpoch);
     stopHaptics();
     detachProfile();

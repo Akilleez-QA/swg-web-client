@@ -2,8 +2,17 @@ html, body { margin: 0; height: 100%; overflow: clip; background: #000; color: #
 body { display: flex; flex-direction: column; }
 /* #stage sets the DOM box of #canvas, the HWND: the only visible, focusable element,
    receiving input and display. Nothing is layered over it. #draw is never shown. */
-#stage { position: relative; width: 100%; height: 100vh; min-height: 0; }
+#stage { container-type: size; position: relative; width: 100%; height: 100vh; min-height: 0; }
 #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+/* The game and OS pointer share the same visible rectangle. Keep the
+   normal full-stage layout until the draw bridge reports its dimensions. */
+@supports (width: 1cqw) {
+  #canvas.fit-frame {
+    margin: auto;
+    width: min(100%, calc(100cqh * var(--frame-ratio)));
+    height: min(100%, calc(100cqw / var(--frame-ratio)));
+  }
+}
 #draw, #draw[hidden] { display: none; }
 #status { margin: 0; flex: none; max-height: 100%; line-height: 2em; padding: 0 .5em; overflow: auto; overflow-wrap: anywhere; }
 #status.error { color: #f88; }

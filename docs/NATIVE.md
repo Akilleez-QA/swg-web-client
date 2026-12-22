@@ -27,7 +27,10 @@ offers it. `SWG_NATIVE_PRESENT` selects the display contract:
 In both modes `#canvas` is the only visible, focusable element. It receives input and displays frames.
 In `draw` mode the renderer owns the display context. A shared-buffer build may use a 2D canvas
 and `putImageData`. The boot code never acquires a context, runs a flush loop, transfers a canvas
-or draws over `#canvas`. Its box size comes from the `#stage` CSS.
+or draws over `#canvas`. In draw mode the page fits the visible canvas to the native frame's
+aspect ratio. When the window is wider or taller, the margins stay outside the mouse target.
+Resizing the window changes the display size. Changing the in-game resolution changes the
+rendered frame dimensions. The two sizes can differ, especially on high-DPI displays.
 
 ### Diagnose a screen that stops updating
 

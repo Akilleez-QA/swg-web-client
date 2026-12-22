@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { attachUserProfile, boot, createBootTelemetry } from '../public/native/boot.mjs';
@@ -996,4 +997,67 @@ test('boot() invokes closure-bound haptics.stopAll (ignoring Module.SWGHAPTICS m
     assert.doesNotThrow(() => env.emit('pagehide'));
     assert.equal(countSyncfs(), before + 3, 'stopHaptics() catch must allow save() on pagehide');
   });
+});
+
+test('the visible mouse target follows native frame dimensions without writing the buffer', async t => {
+  const env = installEnv(t);
+  t.mock.method(console, 'warn', () => {});
+  const config = makeConfig();
+  const { key } = makeClientState(t);
+  registerClientFixture(t, config.entry, makeBackingClientSource(key));
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/native/config.json') return Response.json(config);
+    if (String(url).startsWith('/native/cfg/')) return new Response('[Cfg]\n');
+    throw new Error('unexpected fetch: ' + url);
+  });
+  const { canvas, doc } = makeDom();
+  let changed, watched, count = 0;
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'MutationObserver');
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, 'MutationObserver', saved);
+    else delete globalThis.MutationObserver;
+  });
+  globalThis.MutationObserver = class {
+    constructor(cb) { changed = cb; }
+    observe(target, opts) { watched = target; assert.deepEqual(opts, { attributes: true, attributeFilter: ['width', 'height'] }); }
+    disconnect() { count++; }
+  };
+  const props = new Map(), classes = new Set();
+  Object.assign(canvas, {
+    width: 0, height: 0,
+    style: {
+      setProperty(name, value) { props.set(name, value); },
+      removeProperty(name) { props.delete(name); },
+    },
+    classList: { add: x => classes.add(x), remove: x => classes.delete(x) },
+  });
+  await boot(doc);
+  assert.equal(watched, canvas);
+  assert.deepEqual([...props], []);
+  for (const [width, height] of [[1024, 768], [1500, 698], [1920, 1080], [3840, 2160], [720, 1280]]) {
+    Object.assign(canvas, { width, height });
+    changed();
+    assert.equal(classes.has('fit-frame'), true);
+    assert.equal(Number(props.get('--frame-ratio')), width / height);
+    assert.deepEqual([canvas.width, canvas.height], [width, height]);
+  }
+  canvas.height = 0;
+  changed();
+  assert.equal(Number(props.get('--frame-ratio')), 720 / 1280);
+  env.emit('pagehide');
+  env.emit('pagehide');
+  assert.equal(count, 1);
+  canvas.height = 720;
+  changed();
+  assert.equal(props.size, 0);
+  assert.equal(classes.size, 0);
+});
+
+test('the fitted aspect ratio applies to the full input rectangle', () => {
+  const css = readFileSync(new URL('../public/native/native.css', import.meta.url), 'utf8');
+  assert.match(css, /#stage\s*\{[^}]*container-type:\s*size/);
+  const fit = css.match(/#canvas\.fit-frame\s*\{([^}]+)\}/)?.[1];
+  assert.match(fit, /margin:\s*auto/);
+  assert.match(fit, /width:\s*min\(100%, calc\(100cqh \* var\(--frame-ratio\)\)\)/);
+  assert.match(fit, /height:\s*min\(100%, calc\(100cqw \/ var\(--frame-ratio\)\)\)/);
 });
