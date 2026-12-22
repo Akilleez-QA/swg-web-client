@@ -535,3 +535,140 @@ test('FILES-28: handles short reads, rejects premature EOF, and cleans up failed
   assert.equal(pool.stats().open, 0);
   assert.equal(pool.stats().closes, pool.stats().opens);
 });
+
+test('FILES-28: verifyPathOnRead rejects post-pin unlink, symlink swap, and hardlink change and retires the entry', async (t) => {
+  const dir = makeTempDir(t, 'w7-files28-verify-');
+  const target = makeArchiveFile(dir, 'other.tre', 'OTHER-DATA-0123456789');
+  const payload = Buffer.from('PINNED-VERIFY-0123456789');
+
+  // 1. Default (verifyPathOnRead: false) preserves pinned-fd behavior after unlink.
+  const fDefault = makeArchiveFile(dir, 'default.tre', payload);
+  let defaultLstatCalls = 0;
+  const defaultPool = createArchiveHandlePool({
+    lstatFn: async () => {
+      defaultLstatCalls += 1;
+      throw new Error('default pool must not lstat on readAt');
+    },
+  });
+  t.after(() => defaultPool.closeAll());
+  const defaultKey = await defaultPool.pin({ path: fDefault.path, stamp: fDefault.stamp, length: fDefault.length }, 'cat-default');
+  unlinkSync(fDefault.path);
+  assert.deepEqual(await defaultPool.readAt(defaultKey, 0, payload.length), payload);
+  assert.equal(defaultLstatCalls, 0);
+  await defaultPool.closeAll();
+
+  // 2. verifyPathOnRead: true calls lstatFn before/after reading on success.
+  const fOk = makeArchiveFile(dir, 'ok.tre', payload);
+  let lstatCalls = 0;
+  let onDuringRead = null;
+  const pool = createArchiveHandlePool({
+    verifyPathOnRead: true,
+    lstatFn: async (path, opts) => {
+      lstatCalls += 1;
+      return lstatSync(path, opts);
+    },
+    openFn: async (path, flags) => {
+      const real = await open(path, flags);
+      const origRead = real.read.bind(real);
+      return {
+        stat: (opts) => real.stat(opts),
+        read: async (buf, offset, length, position) => {
+          const res = await origRead(buf, offset, length, position);
+          if (onDuringRead) {
+            const fn = onDuringRead;
+            onDuringRead = null;
+            fn();
+          }
+          return res;
+        },
+        close: () => real.close(),
+      };
+    },
+  });
+  t.after(() => pool.closeAll());
+
+  const okKey = await pool.pin({ path: fOk.path, stamp: fOk.stamp, length: fOk.length }, 'cat-ok');
+  assert.deepEqual(await pool.readAt(okKey, 0, 6), Buffer.from('PINNED'));
+  assert.equal(lstatCalls, 2);
+
+  // 3. Post-pin unlink fails (nlink 0n rejected when verifyPathOnRead=true) and retires entry immediately.
+  unlinkSync(fOk.path);
+  await assert.rejects(() => pool.readAt(okKey, 0, 6), { code: 'ERR_ARCHIVE_NLINK' });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pool.stats().poolSize, 0);
+  assert.equal(pool.stats().open, 0);
+  await assert.rejects(() => pool.readAt(okKey, 0, 6), { code: 'ERR_ARCHIVE_NOT_PINNED' });
+
+  // 4. Post-pin symlink swap (before read) fails and retires entry.
+  const fSym = makeArchiveFile(dir, 'sym.tre', payload);
+  const symKey = await pool.pin({ path: fSym.path, stamp: fSym.stamp, length: fSym.length }, 'cat-sym');
+  unlinkSync(fSym.path);
+  symlinkSync(target.path, fSym.path);
+  await assert.rejects(
+    () => pool.readAt(symKey, 0, 6),
+    (err) => err && (err.code === 'ERR_ARCHIVE_NLINK' || err.code === 'ERR_ARCHIVE_NOT_REGULAR'),
+  );
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pool.stats().poolSize, 0);
+  assert.equal(pool.stats().open, 0);
+
+  // 4b. Verify lstatFn path-swap symlink guard directly even when fd stat still looks healthy.
+  const fSymMock = makeArchiveFile(dir, 'sym-mock.tre', payload);
+  let returnSymlink = false;
+  const mockPool = createArchiveHandlePool({
+    verifyPathOnRead: true,
+    lstatFn: async (path, opts) => {
+      const st = lstatSync(path, opts);
+      if (returnSymlink && path === fSymMock.path) {
+        return {
+          dev: st.dev,
+          ino: st.ino,
+          size: st.size,
+          mtimeNs: st.mtimeNs,
+          ctimeNs: st.ctimeNs,
+          nlink: st.nlink,
+          isFile: () => true,
+          isSymbolicLink: () => true,
+        };
+      }
+      return st;
+    },
+  });
+  t.after(() => mockPool.closeAll());
+  const symMockKey = await mockPool.pin({ path: fSymMock.path, stamp: fSymMock.stamp, length: fSymMock.length }, 'cat-sym-mock');
+  returnSymlink = true;
+  await assert.rejects(() => mockPool.readAt(symMockKey, 0, 6), { code: 'ERR_ARCHIVE_NOT_REGULAR' });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(mockPool.stats().poolSize, 0);
+  assert.equal(mockPool.stats().open, 0);
+  await mockPool.closeAll();
+
+  // 5. Post-pin hardlink addition fails with ERR_ARCHIVE_NLINK and retires entry (even if unlinked afterward).
+  const fHard = makeArchiveFile(dir, 'hard.tre', payload);
+  const hardKey = await pool.pin({ path: fHard.path, stamp: fHard.stamp, length: fHard.length }, 'cat-hard');
+  const extraLink = join(dir, 'hard-extra.tre');
+  linkSync(fHard.path, extraLink);
+  await assert.rejects(() => pool.readAt(hardKey, 0, 6), { code: 'ERR_ARCHIVE_NLINK' });
+  unlinkSync(extraLink);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pool.stats().poolSize, 0);
+  assert.equal(pool.stats().open, 0);
+  await assert.rejects(() => pool.readAt(hardKey, 0, 6), { code: 'ERR_ARCHIVE_NOT_PINNED' });
+
+  // 6. Mid-read symlink swap (detected post-read) fails and retires entry.
+  const fMid = makeArchiveFile(dir, 'mid.tre', payload);
+  const midKey = await pool.pin({ path: fMid.path, stamp: fMid.stamp, length: fMid.length }, 'cat-mid');
+  onDuringRead = () => {
+    unlinkSync(fMid.path);
+    symlinkSync(target.path, fMid.path);
+  };
+  await assert.rejects(
+    () => pool.readAt(midKey, 0, 6),
+    (err) => err && (err.code === 'ERR_ARCHIVE_NLINK' || err.code === 'ERR_ARCHIVE_NOT_REGULAR'),
+  );
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pool.stats().poolSize, 0);
+  await pool.closeAll();
+  assert.equal(pool.stats().open, 0);
+  assert.equal(pool.stats().closes, pool.stats().opens);
+});
