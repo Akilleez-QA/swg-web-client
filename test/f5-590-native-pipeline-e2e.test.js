@@ -935,6 +935,42 @@ test('JSPI: a promise from callMain is not awaited, and its rejection shows the 
   assert.equal(env.rejections.length, 0);
 });
 
+test('JSPI: a browser without JSPI gets one log line before import and the same build', async t => {
+  installRuntimeEnv(t);
+  t.mock.method(console, 'warn', () => {});
+  const infos = [];
+  t.mock.method(console, 'info', (...a) => infos.push(a.join(' ')));
+  const saved = { s: WebAssembly.Suspending, p: WebAssembly.promising };
+  t.after(() => {
+    if (saved.s === undefined) delete WebAssembly.Suspending; else WebAssembly.Suspending = saved.s;
+    if (saved.p === undefined) delete WebAssembly.promising; else WebAssembly.promising = saved.p;
+  });
+  const run = async (key, jspi) => {
+    if (jspi) { WebAssembly.Suspending = function Suspending() {}; WebAssembly.promising = f => f; }
+    else { delete WebAssembly.Suspending; delete WebAssembly.promising; }
+    const state = { seq: 0, memory64: false, events: [], attachArgs: [], userFsList: [], restoredResults: [], callMains: [], modules: [] };
+    globalThis[key] = state;
+    t.after(() => { delete globalThis[key]; });
+    const cfg = makeConfig({ edition: 'historical', archives: false });
+    registerClientHook(t, cfg.entry, makeClientSource(key));
+    const dom = makeSyntheticDom();
+    const fetchMock = t.mock.method(globalThis, 'fetch', async url => {
+      if (url === '/native/config.json') return Response.json(cfg);
+      if (url.startsWith('/native/cfg/')) return new Response('[Client]\n', { status: 200 });
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    const mod = await boot(dom.doc);
+    fetchMock.mock.restore();
+    return { mod, state };
+  };
+  const off = await run('__jspi_off_state', false);
+  assert.equal(off.state.callMains.length, 1);
+  assert.equal(infos.filter(l => /JSPI not available/.test(l)).length, 1);
+  const on = await run('__jspi_on_state', true);
+  assert.equal(on.state.callMains.length, 1);
+  assert.equal(infos.filter(l => /JSPI not available/.test(l)).length, 1);
+});
+
 test('R2-BH-01: a runtime error from a thread stops the client once; harmless page errors do not', async t => {
   const env = installRuntimeEnv(t);
   t.mock.method(console, 'warn', () => {});

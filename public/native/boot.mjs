@@ -928,6 +928,9 @@ function watchRuntimeErrors(config, onFault) {
   };
 }
 
+const hasJspi = (W = globalThis.WebAssembly) =>
+  typeof W?.Suspending === 'function' && typeof W?.promising === 'function' && W.swgNoJspi !== true;
+
 let activeFrameDetach;
 let activePagehide;
 let activeProfileDetach;
@@ -1032,6 +1035,9 @@ export async function boot(doc = document) {
   // pthread by the build (-sOFFSCREENCANVASES_TO_PTHREAD=#draw). The page never
   // creates a context on either canvas or transfers one itself.
   draw.hidden = true;
+  // Direct present needs JSPI. The same build runs without it (its pre-js stubs the API and the
+  // renderer keeps the readback copy); say why once, before the stubs make the test pass.
+  if (!hasJspi()) console.info('native client: JSPI not available in this browser; the client uses the copy present path');
   say('Starting the native client…');
   const { default: SwgClient } = await telemetry.measure('wasmImportMs', () => import(BASE + config.entry));
   assertCurrent();
