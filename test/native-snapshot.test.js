@@ -74,7 +74,7 @@ test('the optional HD nextgen argument comes from the same cfg snapshot', async 
   writeFileSync(join(folder, 'nextgen.cfg'), '[Display]\n');
   const b = await launch();
   assert.notEqual(a.bootId, b.bootId);
-  assert.deepEqual(b.args, [...a.args, '@nextgen.cfg']);
+  assert.deepEqual(b.args, [...a.args]);
   state.edition = 'historical';
   const c = await launch();
   assert.ok(!c.cfgs.includes('nextgen.cfg') && !c.args.includes('@nextgen.cfg'));

@@ -337,7 +337,7 @@ test('F5-751: boot.mjs hoists regexes/stage Set, avoids JSON.stringify in checkL
   assert.doesNotThrow(() => checkLaunch({
     ...hdCfg,
     cfgs: ['custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'],
-    args: ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg'],
+    args: ['--', '@custom.cfg', '@remaster_gfx.cfg'],
   }));
   assert.throws(() => checkLaunch({ ...hdCfg, profileNamespace: 'swg-v1-historical-0123456789ab' }));
   assert.throws(() => checkLaunch({ ...hdCfg, args: ['--'] }));

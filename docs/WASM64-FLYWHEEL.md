@@ -64,7 +64,7 @@ The evaluator forces CPU-only execution (`CUDA_VISIBLE_DEVICES=""`, `HIP_VISIBLE
 2. `nativeProbe` — starts `gateway()` on loopback with synthetic HD fixtures (`present: 'draw'`)
    and verifies `/native/` (`200`, COOP/COEP headers), `/native/native-boot.mjs` (`userfs+idbfs`),
    `/native/native.css` (`#stage` uses `height: 100vh`), `/native/config.json` (`edition: 'hd'`,
-   per-edition `profileNamespace`, `@nextgen.cfg` auto-arg), and `/native/archive/manifest`
+   per-edition `profileNamespace`, no `@nextgen.cfg` arg), and `/native/archive/manifest`
    (`200`, 4 loose root entries).
 3. `remotes` — runs `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
 4. `pins` — when `--indices` or `--loose` is supplied, validates each file with `parsePins()` or
@@ -191,11 +191,11 @@ helpers (`native-audio-zones.mjs`, `native-stock.mjs`, `native-pbr-profile.mjs`,
 - **Boot telemetry:** `public/native/boot.mjs` records stage timings, `profileMode`
   (`userfs+idbfs`, `userfs`, or `idbfs`), `edition`, `present`, `memory64`, `archiveCount`, and
   `cfgCount` on `globalThis.__swgBootTelemetry` with allow-listed fields only.
-- **`@nextgen.cfg` HD auto-arg:** `historical` launches pass `['--']` and expose only the 6 stock
+- **HD args (no `@nextgen.cfg`):** `historical` launches pass `['--']` and expose only the 6 stock
   cfgs (`client.cfg`, `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`). `hd`
   launches add `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list, start with
-  `['--', '@custom.cfg', '@remaster_gfx.cfg']`, and automatically append `'@nextgen.cfg'` whenever
-  `nextgen.cfg` exists in the selected folder. `checkLaunch()` and `sameLaunch()` enforce this
+  `['--', '@custom.cfg', '@remaster_gfx.cfg']`, and never pass
+  `'@nextgen.cfg'` (as the native launchers; `nextgen.cfg` stays staged and writable). `checkLaunch()` and `sameLaunch()` enforce this
   contract before `callMain()`, and `X-Swg-Boot` pins manifest, cfg, and optional
   `/native/terrain.cfg` / `/native/materials.cfg` fetches (missing or mismatched returns `409`) to
   the same `bootId`.

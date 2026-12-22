@@ -480,7 +480,7 @@ test('edition separation isolates historical vs hd across toggles, lookalike val
 
     if (step.hasHd) {
       assert.deepEqual(cfg.json.cfgs, ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']);
-      assert.deepEqual(cfg.json.args, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
+      assert.deepEqual(cfg.json.args, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
       assert.equal((await h.request('cfg/historical.cfg', { headers: { 'X-SWG-Boot': cfg.json.bootId } })).status, 404);
       assert.equal((await h.request('cfg/nextgen.cfg', { headers: { 'X-SWG-Boot': cfg.json.bootId } })).status, 200);
     } else {

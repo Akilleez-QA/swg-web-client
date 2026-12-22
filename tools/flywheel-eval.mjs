@@ -488,7 +488,8 @@ async function runGateNativeProbe() {
     checks.cfg200 = cfgRes.status === 200;
     checks.editionHd = cfg.edition === 'hd';
     checks.hasProfileNs = /^swg-v1-hd-[0-9a-f]{12}$/.test(cfg.profileNamespace ?? '');
-    checks.hasNextgenArg = Array.isArray(cfg.args) && cfg.args.includes('@nextgen.cfg');
+    // R2-HDNG-02: like the native launchers, HD never passes @nextgen.cfg.
+    checks.noNextgenArg = Array.isArray(cfg.args) && !cfg.args.includes('@nextgen.cfg');
 
     const manifest = launch => httpGet(port, '/native/archive/manifest',
       { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': launch.bootId });

@@ -475,7 +475,7 @@ test('deterministic 160-step sequential edition/folder/cfg fuzz loop (present=ca
         `step ${step}: hd base args mismatch`,
       );
       if (cfg.cfgs.includes('nextgen.cfg')) {
-        assert.deepEqual(cfg.args, [...NATIVE_ARGS, '@nextgen.cfg']);
+        assert.deepEqual(cfg.args, [...NATIVE_ARGS]);
       } else {
         assert.deepEqual(cfg.args, NATIVE_ARGS);
       }

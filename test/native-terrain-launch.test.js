@@ -55,7 +55,7 @@ test('the graphics link stages a one-launch profile after all installed configs'
     const edition = hd ? 'hd' : 'historical';
     config = { ready: true, edition, memory64, bootId: 'b'.repeat(32), entry: 'terrain-test.mjs',
       profileNamespace: 'swg-v1-' + edition + '-123456789abc', cfgs: hd ? ['nextgen.cfg'] : [],
-      args: Object.freeze(hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg'] : ['--']),
+      args: Object.freeze(hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--']),
       archives: true, present: 'canvas', udp: 'ws://127.0.0.1:41121/udp' };
     calls = [];
     invoked = null;
@@ -118,7 +118,7 @@ test('the graphics link stages a one-launch profile after all installed configs'
       assert.equal(staged.has('/swg/nextgen.cfg'), false);
       assert.equal(invoked.includes('@nextgen.cfg'), false);
     } else {
-      assert.equal(invoked.at(-1), '@nextgen.cfg');
+      assert.equal(invoked.includes('@nextgen.cfg'), false);
       assert.equal(decoder.decode(staged.get('/swg/nextgen.cfg')), installed);
     }
     if (args.hd === false || args.memory64 === false || 'hash' in args)

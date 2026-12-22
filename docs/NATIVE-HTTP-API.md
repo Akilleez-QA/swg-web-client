@@ -127,7 +127,7 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 | `entry` | `string` | Matches `/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(?:mjs\|js)$/` (default `"SwgClient.mjs"`) |
 | `present` | `"canvas"` \| `"draw"` | From `SWG_NATIVE_PRESENT` |
 | `cfgs` | `string[]` (≥ 1) | Unique names from the launch snapshot; see `/native/cfg/<name>` |
-| `args` | `string[]` (≥ 1) | `["--"]` (+ `"@historical.cfg"` if present) for historical; `["--", "@custom.cfg", "@remaster_gfx.cfg"]` (+ `"@nextgen.cfg"` if present) for HD |
+| `args` | `string[]` (≥ 1) | `["--"]` (+ `"@historical.cfg"` if present) for historical; `["--", "@custom.cfg", "@remaster_gfx.cfg"]` for HD (never `"@nextgen.cfg"`, as the native launchers) |
 | `profileNamespace` | `string` | Matches `^swg-v1-(historical\|hd)-[0-9a-f]{12}$` (hash prefix of resolved folder path; never exposes the path) |
 | `udp` | `string` | Exact `"ws://127.0.0.1:<port>/udp"` |
 | `archives` | `boolean` | `true` if `indices.json` (or `pins` option) is loaded |

@@ -1195,7 +1195,7 @@ test('6. Boot launch configs and archive catalogs reject mutations cleanly and a
     else if (mut === 4) cfg.cfgs = ['custom.cfg', 'custom.cfg'];
     else if (mut === 5) cfg.cfgs = ['historical.cfg'];
     else if (mut === 6) cfg.args = ['--', '@custom.cfg', '@remaster_gfx.cfg', '@extra.cfg'];
-    else if (mut === 7) cfg.cfgs = ['custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']; // missing @nextgen.cfg
+    else if (mut === 7) cfg.args = ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']; // nextgen is never an @arg
     else if (mut === 8) cfg.profileNamespace = 'swg-v1-hd-../escape';
     else cfg.edition = 'unknown';
     assert.throws(() => checkLaunch(cfg), /Invalid native selection/);

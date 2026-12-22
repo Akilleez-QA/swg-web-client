@@ -308,7 +308,7 @@ test('full 64-bit HD pipeline: synthesize -> generate pins -> gateway boot -> Ra
   assert.equal(config.udp, `ws://127.0.0.1:${gw.port}/udp`);
   assert.match(config.profileNamespace, /^swg-v1-hd-[0-9a-f]{12}$/);
   assert.match(config.bootId, /^[0-9a-f]{32}$/);
-  assert.deepEqual(config.args, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
+  assert.deepEqual(config.args, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
   assert.deepEqual(config.cfgs, ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']);
 
   // /native/status.json (read-only snapshot, no bootId).

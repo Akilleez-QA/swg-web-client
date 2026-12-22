@@ -31,14 +31,13 @@ test('a changed launch must be retried even when the edition string is unchanged
   ].map(change => ({ ...base, ...change }))]) assert.equal(sameLaunch(base, value), false);
 });
 
-test('HD loads nextgen last only when the file is available', () => {
+test('HD stages nextgen.cfg but never loads it from the command line (R2-HDNG-02, as native launchers)', () => {
   const hd = launch('hd');
   const cfgs = [...hd.cfgs, 'nextgen.cfg'];
   const args = [...hd.args, '@nextgen.cfg'];
   checkLaunch(hd);
-  checkLaunch({ ...hd, cfgs, args });
+  checkLaunch({ ...hd, cfgs });
   assert.throws(() => checkLaunch({ ...hd, args }), /selection/);
-  assert.throws(() => checkLaunch({ ...hd, cfgs }), /selection/);
-  assert.throws(() => checkLaunch({ ...hd, cfgs, args: [...args, '@nextgen.cfg'] }), /selection/);
+  assert.throws(() => checkLaunch({ ...hd, cfgs, args }), /selection/);
   assert.throws(() => checkLaunch({ ...launch(), cfgs, args }), /selection/);
 });

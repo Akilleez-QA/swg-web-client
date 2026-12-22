@@ -134,7 +134,8 @@ manifest. Then it instantiates the module with the display options above and
 `/native/`. It writes the cfgs
 into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed archive catalog (`_swg_archive_add` /
 `_seal`), changes directory to `/swg` and calls `callMain` with the validated arguments for the same boot.
-HD starts with `-- @custom.cfg @remaster_gfx.cfg` and appends `@nextgen.cfg` when present.
+HD starts with `-- @custom.cfg @remaster_gfx.cfg`, as the native launchers do. `nextgen.cfg` is staged and
+writable for the options page but is not passed as `@nextgen.cfg`.
 For anisotropic filtering, the last `[NextGen/Renderer]` setting wins. For example,
 `anisotropyLevel=4` in `nextgen.cfg` overrides `anisotropyLevel=16` in `remaster_gfx.cfg`.
 Open `/native/#graphics` for [one-launch graphics profiles](ARCHITECTURE-64BIT.md#optional-native-terrain-profile).

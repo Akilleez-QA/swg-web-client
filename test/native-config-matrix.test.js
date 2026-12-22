@@ -220,7 +220,7 @@ test('full edition x present x archives matrix maintains config.json and status.
         assertNoPathLeaks(statusRes.raw, [ws.root, ws.appDir, ws.gameDir]);
 
         const expectedCfgs = edition === 'hd' ? [...CFG_NAMES] : [...STOCK_CFG_NAMES];
-        const expectedArgs = edition === 'hd' ? [...NATIVE_ARGS, '@nextgen.cfg'] : [...NATIVE_ARGS_HISTORICAL];
+        const expectedArgs = edition === 'hd' ? [...NATIVE_ARGS] : [...NATIVE_ARGS_HISTORICAL];
         if (edition === 'historical' && withPins) {
           expectedCfgs.push('historical.cfg');
           expectedArgs.push('@historical.cfg');
@@ -281,7 +281,7 @@ test('leave-one-in and leave-one-out matrix covers every cfg in STOCK_CFG_NAMES 
         resetCfgs(ws.gameDir, [...tc.present, 'other.cfg']);
         const expectedCfgs = (edition === 'hd' ? CFG_NAMES : STOCK_CFG_NAMES).filter(n => tc.present.includes(n));
         const expectedArgs = edition === 'hd'
-          ? (tc.present.includes('nextgen.cfg') ? [...NATIVE_ARGS, '@nextgen.cfg'] : [...NATIVE_ARGS])
+          ? (tc.present.includes('nextgen.cfg') ? [...NATIVE_ARGS] : [...NATIVE_ARGS])
           : [...NATIVE_ARGS_HISTORICAL, '@historical.cfg'];
         if (edition === 'historical') expectedCfgs.push('historical.cfg');
 
@@ -334,7 +334,7 @@ test('@nextgen.cfg inclusion rules depend strictly on hd edition and valid regul
   const zeroByte = (await h.getJson('config.json')).json;
   assert.notEqual(zeroByte.bootId, empty.bootId);
   assert.deepEqual(zeroByte.cfgs, ['nextgen.cfg']);
-  assert.deepEqual(zeroByte.args, [...NATIVE_ARGS, '@nextgen.cfg']);
+  assert.deepEqual(zeroByte.args, [...NATIVE_ARGS]);
   assert.deepEqual((await h.getJson('status.json')).json.args, zeroByte.args);
 
   // Exact MAX_CFG boundary is accepted.
@@ -342,7 +342,7 @@ test('@nextgen.cfg inclusion rules depend strictly on hd edition and valid regul
   const exactMax = (await h.getJson('config.json')).json;
   assert.notEqual(exactMax.bootId, zeroByte.bootId);
   assert.deepEqual(exactMax.cfgs, ['nextgen.cfg']);
-  assert.deepEqual(exactMax.args, [...NATIVE_ARGS, '@nextgen.cfg']);
+  assert.deepEqual(exactMax.args, [...NATIVE_ARGS]);
 
   // One byte over MAX_CFG is excluded from cfgs and @nextgen.cfg args.
   writeFileSync(join(ws.gameDir, 'nextgen.cfg'), Buffer.alloc(MAX_CFG_BYTES + 1, 0x20));
@@ -513,7 +513,7 @@ test('status.json vs config.json contract in unready, missing-folder, and read-o
   writeFileSync(join(ws.gameDir, 'nextgen.cfg'), '[NextGen]\n');
   const liveStatus = (await h.getJson('status.json')).json;
   assert.deepEqual(liveStatus.cfgs, ['client.cfg', 'nextgen.cfg']);
-  assert.deepEqual(liveStatus.args, [...NATIVE_ARGS, '@nextgen.cfg']);
+  assert.deepEqual(liveStatus.args, [...NATIVE_ARGS]);
   assert.equal((await h.request('cfg/client.cfg', { 'X-SWG-Boot': boot1.bootId })).body, 'v1');
 
   const boot2 = (await h.getJson('config.json')).json;

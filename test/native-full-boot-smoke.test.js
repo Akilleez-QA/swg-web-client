@@ -589,7 +589,7 @@ test('full boot() happy path for edition="hd" verifies @nextgen.cfg, 4 pinned lo
     entry,
     present: 'draw',
     cfgs: ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'],
-    args: ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg'],
+    args: ['--', '@custom.cfg', '@remaster_gfx.cfg'],
     profileNamespace,
     udp: 'ws://127.0.0.1:41002/udp',
     archives: true,
@@ -628,7 +628,7 @@ test('full boot() happy path for edition="hd" verifies @nextgen.cfg, 4 pinned lo
   const Module = await boot(dom.doc);
 
   // @nextgen.cfg auto-arg appended after @custom.cfg and @remaster_gfx.cfg.
-  assert.deepEqual(state.callMainArgs, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
+  assert.deepEqual(state.callMainArgs, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
   assert.equal(dom.status.textContent, 'Running (hd).');
   assert.equal(dom.status.hidden, true);
   assert.equal(dom.classes.has('error'), false);

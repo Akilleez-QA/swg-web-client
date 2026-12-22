@@ -295,7 +295,7 @@ test('hd mode locks exact schemas without loose.json', async t => {
   const config = await getJson('/native/config.json', 200);
   configReadySchema('hd', port)(config, 'config.json');
   assert.deepStrictEqual(config.cfgs, ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']);
-  assert.deepStrictEqual(config.args, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
+  assert.deepStrictEqual(config.args, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
   assert.equal(config.archives, true);
 
   const status = await getJson('/native/status.json', 200);

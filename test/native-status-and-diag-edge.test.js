@@ -269,7 +269,7 @@ test('full lifecycle: pre-boot -> edition switch -> cfg rotation -> previewOnly 
   assert.match(hdStatus.profileNamespace, /^swg-v1-hd-[0-9a-f]{12}$/);
   assert.notEqual(hdStatus.profileNamespace, histNamespace);
   assert.deepEqual(hdStatus.cfgs, ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']);
-  assert.deepEqual(hdStatus.args, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
+  assert.deepEqual(hdStatus.args, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
 
   // Calling status.json already reset packet on edition change; old bootA is now rejected.
   assert.equal((await get('/native/cfg/client.cfg', { 'X-SWG-Boot': launchA.bootId })).status, 409);

@@ -157,7 +157,7 @@ test('historical edition isolates HD cfgs while hd edition includes them', async
   state.edition = 'hd';
   const hdCfg = await (await get('/native/config.json')).json();
   assert.deepEqual(hdCfg.cfgs, ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']);
-  assert.deepEqual(hdCfg.args, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
+  assert.deepEqual(hdCfg.args, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
   assert.match(hdCfg.profileNamespace, /^swg-v1-hd-[0-9a-f]{12}$/);
   assert.notEqual(hdCfg.profileNamespace, histCfg.profileNamespace);
   assert.equal(hdCfg.profileNamespace.includes(f.root), false);

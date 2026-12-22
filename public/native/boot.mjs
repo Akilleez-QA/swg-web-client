@@ -290,7 +290,6 @@ export function checkLaunch(config) {
   else allowed.push('historical.cfg');
   const expected = hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'];
   if (!hd && Array.isArray(cfgs) && cfgs.includes('historical.cfg')) expected.push('@historical.cfg');
-  if (hd && Array.isArray(cfgs) && cfgs.includes('nextgen.cfg')) expected.push('@nextgen.cfg');
   const denseStrings = (list, ok) => {
     if (!Array.isArray(list)) return false;
     for (let i = 0; i < list.length; i++) {

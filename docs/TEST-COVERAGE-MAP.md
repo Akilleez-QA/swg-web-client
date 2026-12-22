@@ -98,7 +98,7 @@ TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, ma
 | `test/native-artwork-publisher.test.js` | Artwork feed publisher workflow and integrity checks |
 | `test/native-artwork.test.js` | Native artwork store and selection loading |
 | `test/native-cfg-and-args-edge.test.js` | Canonical cfg list and launch-arg immutability checks |
-| `test/native-config-matrix.test.js` | `historical` vs. `hd` config matrices and `@nextgen.cfg` auto-args |
+| `test/native-config-matrix.test.js` | `historical` vs. `hd` config matrices and HD args without `@nextgen.cfg` |
 | `test/native-edition-config-fuzz.test.js` | Edition switching and config snapshot fuzzing |
 | `test/native-environment.test.js` | `environmentPreset()` / `environmentProfiles()` shader-marker gating |
 | `test/native-game-files-api-fuzz.test.js` | `GameFiles` API validation and edge fuzzing |

@@ -809,7 +809,7 @@ test('F5-705: multi-cycle historical<->hd edition switch, invisible-byte cfg fil
       assert.equal(man.loose[0].name, 'misc/soak_hd.iff');
       assert.ok(cfg.args.includes('@custom.cfg'));
       assert.ok(cfg.args.includes('@remaster_gfx.cfg'));
-      assert.ok(cfg.args.includes('@nextgen.cfg'));
+      assert.equal(cfg.args.includes('@nextgen.cfg'), false);
       assert.equal(cfg.args.includes('@historical.cfg'), false);
 
       // Loose HD entry serves exact pinned bytes via Range.

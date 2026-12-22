@@ -268,7 +268,7 @@ test('HD mode serves v29 preview custom.cfg end-to-end with matching config/stat
   const config = JSON.parse(configText);
   assert.equal(config.ready, true);
   assert.equal(config.edition, 'hd');
-  assert.deepEqual(config.args, [...NATIVE_ARGS, '@nextgen.cfg']);
+  assert.deepEqual(config.args, [...NATIVE_ARGS]);
   assert.ok(config.cfgs.includes('custom.cfg'));
   assert.ok(config.cfgs.includes('remaster_gfx.cfg'));
   assert.ok(config.cfgs.includes('nextgen.cfg'));
@@ -404,7 +404,7 @@ test('Historical mode never receives @custom.cfg, @remaster_gfx.cfg, or @nextgen
 
   assert.equal(config.edition, 'historical');
   assert.deepEqual(config.args, [...NATIVE_ARGS_HISTORICAL, '@historical.cfg']);
-  for (const forbiddenArg of ['@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']) {
+  for (const forbiddenArg of ['@custom.cfg', '@remaster_gfx.cfg']) {
     assert.ok(!config.args.includes(forbiddenArg), `historical args leaked ${forbiddenArg}`);
   }
   for (const forbiddenCfg of HD_CFG_NAMES) {

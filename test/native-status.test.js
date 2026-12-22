@@ -163,7 +163,7 @@ test('GET /native/status.json returns exact hd fields and matches config.json wi
     entry: 'SwgClient.mjs',
     present: 'draw',
     cfgs: ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'],
-    args: ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg'],
+    args: ['--', '@custom.cfg', '@remaster_gfx.cfg'],
     profileNamespace: hd.profileNamespace,
     archivesConfigured: true,
     udp: `ws://127.0.0.1:${port}/udp`,

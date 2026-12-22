@@ -276,7 +276,7 @@ test('F5-734: HD refresh handles removed startup files, manifest drift, rollback
     edition: 'hd',
     profileNamespace: ns,
     cfgs: ['nextgen.cfg'],
-    args: ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg'],
+    args: ['--', '@custom.cfg', '@remaster_gfx.cfg'],
   };
   const launchB = { ...launchA, cfgs: ['custom.cfg', 'nextgen.cfg'] };
   assert.doesNotThrow(() => checkLaunch(launchA));

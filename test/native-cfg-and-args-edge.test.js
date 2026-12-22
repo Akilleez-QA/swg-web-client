@@ -140,7 +140,7 @@ test('exported cfg lists and launch-arg constants remain canonical and unmutated
   // HD ignores disk historical.cfg and appends @nextgen.cfg without mutating NATIVE_ARGS.
   const hd = makeHarness({ appDir: ws.appDir, folder: ws.gameDir, edition: 'hd' });
   const hdCfg = (await hd.getJson('config.json')).json;
-  assert.deepEqual(hdCfg.args, ['--', '@custom.cfg', '@remaster_gfx.cfg', '@nextgen.cfg']);
+  assert.deepEqual(hdCfg.args, ['--', '@custom.cfg', '@remaster_gfx.cfg']);
   assert.equal(hdCfg.cfgs.includes('historical.cfg'), false);
   const hdHistRes = await hd.request('cfg/historical.cfg', { 'X-SWG-Boot': hdCfg.bootId });
   assert.equal(hdHistRes.status, 404);
@@ -226,7 +226,7 @@ test('exact MAX_CFG (1048576 B) vs MAX_CFG + 1 (1048577 B) boundary on every sto
       const exactBuf = fillPattern(MAX_CFG_BYTES, 40 + i);
       writeFileSync(join(ws.gameDir, name), exactBuf);
       const atMax = (await h.getJson('config.json')).json;
-      const expectedArgsAtMax = name === 'nextgen.cfg' ? [...NATIVE_ARGS, '@nextgen.cfg'] : [...NATIVE_ARGS];
+      const expectedArgsAtMax = name === 'nextgen.cfg' ? [...NATIVE_ARGS] : [...NATIVE_ARGS];
       assert.deepEqual(atMax.cfgs, ['client.cfg', name]);
       assert.deepEqual(atMax.args, expectedArgsAtMax);
       const resOk = await h.request(`cfg/${name}`, { 'X-SWG-Boot': atMax.bootId });
@@ -291,9 +291,9 @@ test('@nextgen.cfg gating rejects symlinks (external/internal/dangling), dirs, F
     writeFileSync(nextgenPath, data);
     const cfg = (await h.getJson('config.json')).json;
     const status = (await h.getJson('status.json')).json;
-    assert.deepEqual(cfg.args, [...NATIVE_ARGS, '@nextgen.cfg'], `hd ${label}`);
+    assert.deepEqual(cfg.args, [...NATIVE_ARGS], `hd ${label}`);
     assert.deepEqual(status.args, cfg.args, `hd ${label} status parity`);
-    assert.equal(cfg.args.filter(a => a === '@nextgen.cfg').length, 1);
+    assert.equal(cfg.args.filter(a => a === '@nextgen.cfg').length, 0);
     assert.equal(cfg.cfgs.includes('nextgen.cfg'), true);
     assert.equal((await h.request('cfg/nextgen.cfg', { 'X-SWG-Boot': cfg.bootId })).status, 200);
   }
@@ -337,7 +337,7 @@ test('@nextgen.cfg gating rejects symlinks (external/internal/dangling), dirs, F
   rmSync(nextgenPath, { recursive: true, force: true });
   writeFileSync(nextgenPath, '[NextGen]\n');
   const active = (await h.getJson('config.json')).json;
-  assert.deepEqual(active.args, [...NATIVE_ARGS, '@nextgen.cfg']);
+  assert.deepEqual(active.args, [...NATIVE_ARGS]);
   rmSync(nextgenPath);
   const afterRemove = (await h.getJson('config.json')).json;
   assert.notEqual(afterRemove.bootId, active.bootId);
@@ -604,7 +604,7 @@ test('config.json args determinism, creation-order invariance, and X-SWG-Boot sn
   assert.equal(cfgA1.json.bootId, cfgA2.json.bootId);
   assert.deepEqual(cfgA1.json.cfgs, CFG_NAMES);
   assert.deepEqual(cfgB.json.cfgs, CFG_NAMES);
-  assert.deepEqual(cfgA1.json.args, [...NATIVE_ARGS, '@nextgen.cfg']);
+  assert.deepEqual(cfgA1.json.args, [...NATIVE_ARGS]);
   assert.deepEqual(cfgA2.json.args, cfgA1.json.args);
   assert.deepEqual(cfgB.json.args, cfgA1.json.args);
   assert.equal(cfgA1.raw.includes(ws.root), false);
@@ -621,7 +621,7 @@ test('config.json args determinism, creation-order invariance, and X-SWG-Boot sn
 
   const cfgA3 = (await hA.getJson('config.json')).json;
   assert.notEqual(cfgA3.bootId, cfgA1.json.bootId);
-  assert.deepEqual(cfgA3.args, [...NATIVE_ARGS, '@nextgen.cfg']);
+  assert.deepEqual(cfgA3.args, [...NATIVE_ARGS]);
 
   // Stale, uppercase, short, and unknown bootIds return 409 with isolation headers.
   for (const badBoot of [cfgA1.json.bootId, cfgA3.bootId.toUpperCase(), cfgA3.bootId.slice(0, 16), 'f'.repeat(32)]) {
