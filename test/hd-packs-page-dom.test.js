@@ -1,6 +1,7 @@
 // The HD pack page's own script against a tiny fake document: what the player reads and which buttons work.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mount } from '../public/hd-packs/page.mjs';
 
 function fakeDocument() {
@@ -52,4 +53,10 @@ test('hd pack page: a silent gateway is said plainly', async t => {
   t.mock.method(globalThis, 'fetch', async () => { throw TypeError('fetch failed'); });
   await mount(doc, { setTimeout: () => 1, clearTimeout() {} });
   assert.equal(doc.ids['hd-message'].textContent, 'The game gateway did not answer. Check that it is running, then reload this page.');
+});
+
+test('hd pack page: the message and the buttons come before the long pack list', () => {
+  const html = readFileSync(new URL('../public/hd-packs/index.html', import.meta.url), 'utf8');
+  const at = id => { const i = html.indexOf('id="' + id + '"'); assert.ok(i > 0, id); return i; };
+  assert.ok(at('hd-note') < at('hd-message') && at('hd-message') < at('hd-actions') && at('hd-actions') < at('hd-list'));
 });
