@@ -316,6 +316,7 @@ test('F5-576: 4 MiB backpressure strictly bounds buffer and async udp.send error
   const echo = createSocket('udp4');
   t.after(() => { try { echo.close(); } catch {} });
   await new Promise(r => echo.bind(0, '127.0.0.1', r));
+  if (process.platform === 'darwin') echo.setSendBufferSize(65507); // default datagram limit is 9216
   const echoPort = echo.address().port;
   const { relay, port } = await startRelay(t);
 

@@ -356,6 +356,7 @@ async function startUdpEcho(t) {
   });
   sock.bind(0, '127.0.0.1');
   await once(sock, 'listening');
+  if (process.platform === 'darwin') sock.setSendBufferSize(65507); // default datagram limit is 9216
   t.after(async () => {
     try {
       sock.close();
