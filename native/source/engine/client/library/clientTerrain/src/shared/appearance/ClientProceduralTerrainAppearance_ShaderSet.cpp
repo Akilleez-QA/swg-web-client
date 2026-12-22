@@ -803,7 +803,6 @@ bool ClientProceduralTerrainAppearance::ShaderSet::getHeightAt (const Vector& st
 
 //-------------------------------------------------------------------
 
-extern __declspec(thread) void (*akhdHorizonFan44)(ClientProceduralTerrainAppearance::ShaderSet::Primitive const *,Shader const *,int,int);
 void ClientProceduralTerrainAppearance::ShaderSet::getPolygonSoup (const Rectangle2d& extent2d, IndexedTriangleList& indexedTriangleList) const
 {
 	uint i;
@@ -815,8 +814,6 @@ void ClientProceduralTerrainAppearance::ShaderSet::getPolygonSoup (const Rectang
 
 		if (extent2d.intersects (primitive->m_extent2d))
 		{
-			if(akhdHorizonFan44)
-				akhdHorizonFan44(primitive,m_shader,primitive->m_x,primitive->m_z);
 			const int vertexBufferOffset = static_cast<int> (indexedTriangleList.getVertices ().size ());
 
 			//-- copy vertex buffer contents

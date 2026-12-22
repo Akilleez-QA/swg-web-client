@@ -141,7 +141,6 @@ RenderWorldCommander::RenderWorldCommander()
 // ----------------------------------------------------------------------
 
 extern bool akhdReflectingWater;
-void (*akhdOfenMesh44)(Camera const *, Object const *, Appearance const *)=0;
 // Sorting a primitive into a rejected phase happens after render() has
 // changed skinning, detail, particle or attachment state. Reject these
 // appearances before callbacks. Apply the same rule to their attachments.
@@ -451,7 +450,6 @@ void RenderWorldCommander::command(DPVS::Commander::Command c)
 #endif
 
 				ourAppearance->render();
-				if (akhdOfenMesh44 && !akhdReflectingWater) akhdOfenMesh44(ms_camera,ourObject,ourAppearance);
 
 				// inform the appearance it was visible this frame
 				if (!akhdReflectingWater) ourAppearance->setRenderedThisFrame();

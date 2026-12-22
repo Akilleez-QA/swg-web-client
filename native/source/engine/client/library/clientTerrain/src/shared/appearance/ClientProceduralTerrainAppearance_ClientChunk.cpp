@@ -1055,60 +1055,11 @@ bool ClientProceduralTerrainAppearance::ClientChunk::findDynamicFarFlora (float 
 
 //-------------------------------------------------------------------
 
-// One synchronous query for the opt-in Ofen terrain sidecar. Other threads
-// never see the address and no pointers to terrain data escape this call.
-__declspec(thread) unsigned * akhdLayerPacket44=0;
-
 bool ClientProceduralTerrainAppearance::ClientChunk::findEnvironment (const Vector& position, EnvironmentData& data) const
 {
 	int x;
 	int z;
 	_findMapXz (position, x, z);
-
-	if (unsigned * const packet=akhdLayerPacket44)
-	{
-		if (colorMap && shaderMap && vertexNormalMap && originOffset>=2)
-		{
-			int tx,tz;
-			_findTileXz(position,tx,tz);
-			int const x0=2*tx+originOffset, z0=2*tz+originOffset;
-			float const unit=m_proceduralTerrainAppearance.getChunkWidthInMeters();
-			float const span=chunkWidthInMeters/m_proceduralTerrainAppearance.getNumberOfTilesPerChunk();
-			float const sx=float(chunkX)*unit+float(tx)*span;
-			float const sz=float(chunkZ)*unit+float(tz)*span;
-			// Coordinates here describe only the positive fixed-site Rori grid.
-			if (span>=1.f && span<=8192.f && sx>=0.f && sz>=0.f && sx<=8192.f && sz<=8192.f &&
-				x>=x0 && x<=x0+2 && z>=z0 && z<=z0+2)
-			{
-				packet[1]=unsigned(sx);
-				packet[2]=unsigned(sz);
-				packet[3]=unsigned(span);
-				packet[4]=unsigned(x-x0+3*(z-z0));
-				packet[5]=(isExcluded(tx,tz)?1u:0u) |
-					(ConfigClientTerrain::getDisableTerrainBlending()?2u:0u) |
-					(ConfigClientTerrain::getShaderGroupUseFirstChildOnly()?4u:0u) |
-					(s_keepMaterialVariants?8u:0u) | (chunkWidthInMeters>=64.f?16u:0u) |
-					(s_fanNormals?32u:0u) | (s_cavityStrength>0.f?64u:0u);
-				packet[6]=unsigned(hasLargerNeighborFlags);
-				packet[7]=unsigned(s_materialRepeat*4096.f+.5f);
-				for (int k=0;k!=9;++k)
-				{
-					// Pole data SW to NE. Shader neighbors NW to SE, as in createTileShader.
-					int const dx=k%3,dz=k/3;
-					PackedRgb const c=colorMap->getData(x0+dx,z0+dz);
-					Vector const n=vertexNormalMap->getData(x0+dx,z0+dz);
-					ShaderGroup::Info const layer=shaderMap->getData(x0+2*(dx-1),z0+2*(1-dz));
-					packet[8+k]=(unsigned(c.r)<<16)|(unsigned(c.g)<<8)|unsigned(c.b);
-					packet[17+k]=(unsigned(clamp(-1.f,n.x,1.f)*511.f+512.5f)<<20) |
-						(unsigned(clamp(-1.f,n.y,1.f)*511.f+512.5f)<<10) |
-						unsigned(clamp(-1.f,n.z,1.f)*511.f+512.5f);
-					packet[26+k]=unsigned(layer.getFamilyId()) | (unsigned(layer.getPriority())<<8) |
-						(unsigned(layer.getChildChoice()*255.f+.5f)<<16);
-				}
-				packet[0]=1;
-			}
-		}
-	}
 
 	NOT_NULL (environmentMap);
 	const EnvironmentGroup::Info egi = environmentMap->getData (x, z);
@@ -1185,29 +1136,8 @@ void ClientProceduralTerrainAppearance::ClientChunk::setLotShader (const Shader*
 
 //-------------------------------------------------------------------
 
-extern __declspec(thread) unsigned *akhdHorizonLayers44;
 void ClientProceduralTerrainAppearance::ClientChunk::getPolygonSoup (const Rectangle2d& extent2d, IndexedTriangleList& indexedTriangleList) const
 {
-	if(unsigned * const out=akhdHorizonLayers44)
-	{
-		int const n=m_proceduralTerrainAppearance.getNumberOfTilesPerChunk();
-		if(shaderMap && originOffset>=2 && n>=1 && n<=4)
-		{
-			out[1]=(ConfigClientTerrain::getDisableTerrainBlending()?2u:0u) |
-				(ConfigClientTerrain::getShaderGroupUseFirstChildOnly()?4u:0u) |
-				(s_keepMaterialVariants?8u:0u) | (chunkWidthInMeters>=64.f?16u:0u) |
-				(s_fanNormals?32u:0u) | (s_cavityStrength>0.f?64u:0u);
-			out[2]=unsigned(hasLargerNeighborFlags);
-			for(int tz=0;tz<n;++tz)for(int tx=0;tx<n;++tx)
-				for(int k=0;k<9;++k)
-				{
-					ShaderGroup::Info const info=shaderMap->getData(originOffset+2*(tx+k%3-1),originOffset+2*(tz+1-k/3));
-					out[4+9*(tz*n+tx)+k]=unsigned(info.getFamilyId()) | (unsigned(info.getPriority())<<8) |
-						(unsigned(info.getChildChoice()*255.f+.5f)<<16);
-				}
-			out[0]=unsigned(n);
-		}
-	}
 	const uint n = m_shaderSetList.size();
 	uint i;
 	for (i = 0; i < n; ++i)
