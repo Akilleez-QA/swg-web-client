@@ -428,3 +428,98 @@ Notice:    Builds on Heron's work in SWG-Source/client-tools
            (feature/win32-audio). Original headers and attribution are
            preserved in the corresponding source files under
            native/replacement/.
+
+------------------------------------------------------------------------------
+13. libxml2 hash.c, list.c and trio files (additional notices)
+------------------------------------------------------------------------------
+Component: libxml2 files with their own copyright notices, referred to in
+           section 2: hash.c, list.c, and the trio files (trio.c, triostr.c,
+           trionan.c). A libxml2 2.4.28 source tree is also included at
+           native/source/external/3rd/library/libxml/, with 2.6.7 headers at
+           native/source/external/3rd/library/libxml2-2.6.7.win32/. The build
+           uses the fetched 2.6.7 release (section 2).
+License:   Permissive notice below (native/source/external/3rd/library/libxml/
+           hash.c, list.c, trio.c, triostr.c and trionan.c).
+
+  Copyright (C) 2000 Bjorn Reese and Daniel Veillard. (hash.c)
+  Copyright (C) 2000 Gary Pennington and Daniel Veillard. (list.c)
+  Copyright (C) 1998 Bjorn Reese and Daniel Stenberg. (trio.c)
+  Copyright (C) 2001 Bjorn Reese and Daniel Stenberg. (triostr.c)
+  Copyright (C) 2001 Bjorn Reese (trionan.c; e-mail address in the file)
+
+  Permission to use, copy, modify, and distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+
+  THIS SOFTWARE IS PROVIDED ``AS IS'' AND WITHOUT ANY EXPRESS OR IMPLIED
+  WARRANTIES, INCLUDING, WITHOUT LIMITATION, THE IMPLIED WARRANTIES OF
+  MERCHANTIBILITY AND FITNESS FOR A PARTICULAR PURPOSE. THE AUTHORS AND
+  CONTRIBUTORS ACCEPT NO RESPONSIBILITY IN ANY CONCEIVABLE MANNER.
+
+------------------------------------------------------------------------------
+14. Vulkan-Headers (Apache License 2.0 or MIT License)
+------------------------------------------------------------------------------
+Component: Khronos Vulkan-Headers (header version 1.4.372)
+           (native/source/nextgen/Gl08Core/third_party/Vulkan-Headers/)
+Usage:     Source headers for the desktop Vulkan renderer. Two files over
+           5 MB are left out (see native/HELD.md). Not part of the
+           WebAssembly client.
+License:   Apache-2.0 OR MIT for most files; some files are under one of the
+           two only, as their own SPDX lines say. Full texts of both are in
+           that folder: LICENSES/Apache-2.0.txt and LICENSES/MIT.txt; see
+           also LICENSE.md.
+
+  Copyright 2015-2026 The Khronos Group Inc.
+
+------------------------------------------------------------------------------
+15. TinyXML (TinyXML 2.5.2 - zlib License)
+------------------------------------------------------------------------------
+Component: TinyXML 2.5.2 (native/source/external/3rd/library/tinyxml/)
+Usage:     Source included with the engine tree.
+License:   zlib License (native/source/external/3rd/library/tinyxml/include/
+           tinyxml.h).
+
+  www.sourceforge.net/projects/tinyxml
+  Original code (2.0 and earlier )copyright (c) 2000-2006 Lee Thomason
+  (www.grinninglizard.com)
+
+  This software is provided 'as-is', without any express or implied
+  warranty. In no event will the authors be held liable for any
+  damages arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any
+  purpose, including commercial applications, and to alter it and
+  redistribute it freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must
+  not claim that you wrote the original software. If you use this
+  software in a product, an acknowledgment in the product documentation
+  would be appreciated but is not required.
+
+  2. Altered source versions must be plainly marked as such, and
+  must not be misrepresented as being the original software.
+
+  3. This notice may not be removed or altered from any source
+  distribution.
+
+------------------------------------------------------------------------------
+16. Crystal Edit and SmartSliderCtrl (editor tool sources)
+------------------------------------------------------------------------------
+Usage:     Source files of the original Windows editor tools. Not part of the
+           WebAssembly client.
+
+  Crystal Edit (native/source/game/server/application/SwgConversationEditor/
+  src/win32/external/CCrystal*). Parts of code by Stcherbatchenko Andrei.
+  From the file headers:
+
+  You are free to use or modify this code to the following restrictions:
+  - Acknowledge me somewhere in your about box, simple "Parts of code by.."
+  will be enough. If you can't (or don't want to), contact me personally.
+  - LEAVE THIS HEADER INTACT
+
+  SmartSliderCtrl (native/source/engine/client/application/TerrainEditor/src/
+  win32/external/SmartSliderCtrl.h):
+
+  Copyright (C) 1998 Rick York - Feel free to use this as
+  you wish provided that this notice remains intact and
+  a small credit is given (like in an about box :).
