@@ -1,10 +1,11 @@
 import manifest from './package.json' with { type: 'json' };
+import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { clientTarget } from './lib/deployment.js';
 import { destination } from './lib/destination.js';
 import { validHost, validPort } from './public/endpoint.js';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
@@ -292,7 +293,7 @@ function jsonParity(res, status, value, req) {
   res.end(body);
 }
 
-async function readBody(req, limit) {
+async function readBody(req, limit, signal) {
   const declared = req.headers['content-length'];
   if (declared !== undefined) {
     if (typeof declared !== 'string' || !/^\d+$/.test(declared)) {
@@ -307,17 +308,34 @@ async function readBody(req, limit) {
       throw err;
     }
   }
+  const abortError = () => {
+    const err = new Error('Client aborted request body');
+    err.name = 'AbortError';
+    return err;
+  };
+  if (req.aborted || signal?.aborted) throw abortError();
   const chunks = [];
   let length = 0;
-  for await (const chunk of req) {
-    length += chunk.length;
-    if (length > limit) {
-      const err = new LoginError('invalid');
-      err.closeConnection = true;
-      throw err;
+  try {
+    for await (const chunk of req) {
+      if (req.aborted || signal?.aborted) throw abortError();
+      length += chunk.length;
+      if (length > limit) {
+        const err = new LoginError('invalid');
+        err.closeConnection = true;
+        throw err;
+      }
+      chunks.push(chunk);
     }
-    chunks.push(chunk);
+  } catch (err) {
+    if (err instanceof LoginError) throw err;
+    if (req.aborted || signal?.aborted || err?.name === 'AbortError' ||
+        err?.code === 'ECONNRESET' || err?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+      throw abortError();
+    }
+    throw err;
   }
+  if (req.aborted || signal?.aborted) throw abortError();
   try {
     const data = JSON.parse(utf8Fatal.decode(Buffer.concat(chunks)));
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
@@ -407,7 +425,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   // The native WebAssembly client is opt-in (SWG_NATIVE_APP); offline previews never offer it.
   let relay;
   const nativeRoute = native && !previewOnly
-    ? createNativeApp({ ...native, game, udpStats: () => relay?.stats() ?? null })
+    ? createNativeApp({ ...native, game, udpStats: () => relay?.stats?.() ?? null })
     : null;
   let pending;
   let choosing = false;
@@ -417,9 +435,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     requestTimeout,
     connectionsCheckingInterval: Math.min(requestTimeout, 5000),
   }, async (req, res) => {
-    const address = server.address();
-    if (!address || typeof address !== 'object' || !Number.isInteger(address.port) || address.port < 1 || address.port > 65535) { res.destroy(); return; }
-    const local = '127.0.0.1:' + address.port;
+    const localPort = req.socket?.localPort ?? server.address()?.port;
+    if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) { res.destroy(); return; }
+    const local = '127.0.0.1:' + localPort;
     res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -439,10 +457,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     const reqPath = (req.url ?? '').split('?')[0];
     const applyNativeHeaders = () => {
       if (nativeRoute && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
-        for (const [k, v] of Object.entries(nativeHeaders(address.port))) res.setHeader(k, v);
+        for (const [k, v] of Object.entries(nativeHeaders(localPort))) res.setHeader(k, v);
       }
     };
-    if (req.socket?.remoteAddress !== '127.0.0.1') {
+    if (req.socket?.remoteAddress !== '127.0.0.1' ||
+        (req.socket?.localAddress !== undefined && req.socket.localAddress !== '127.0.0.1')) {
       applyNativeHeaders();
       return json(403, { error: 'origin' });
     }
@@ -455,9 +474,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       return json(403, { error: 'origin' });
     }
     const controller = new AbortController();
-    res.on('close', () => controller.abort());
+    res.once('close', () => { if (!res.writableEnded) controller.abort(); });
     try {
-      if (nativeRoute && await nativeRoute(req, res)) return;
+      if (nativeRoute && await nativeRoute(req, res, controller.signal)) return;
       if (req.method === 'GET' && files.has(req.url)) {
         const [file, type] = files.get(req.url);
         const data = file.startsWith(THREE_PREFIX)
@@ -491,7 +510,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (req.method === 'GET') {
           return jsonParity(res, 200, active.world.parityBridgeSnapshot(), req);
         }
-        const data = await readBody(req, 2048);
+        const data = await readBody(req, 2048, controller.signal);
         if (!data || typeof data !== 'object' || Array.isArray(data) || hasForbiddenParityKey(data)) {
           throw new LoginError('invalid');
         }
@@ -540,7 +559,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           req.headers['content-type'].split(';')[0] !== 'application/json') {
         return json(403, { error: 'origin' });
       }
-      const data = await readBody(req, req.url === '/api/action' ? 12288 : 2048);
+      const data = await readBody(req, req.url === '/api/action' ? 12288 : 2048, controller.signal);
       if (req.url === '/api/game-files') {
         let folder;
         if (data.action === 'edition') {
@@ -646,25 +665,42 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         pending = undefined;
       }
     } catch (error) {
+      if (!(error instanceof LoginError) && (req.aborted || res.destroyed || controller.signal.aborted || error?.name === 'AbortError')) return;
       const code = error instanceof LoginError ? error.code : 'internal';
       const status = ERROR_STATUS.get(code) ?? 502;
       if (!res.destroyed && !res.headersSent && !res.writableEnded) {
         if (error?.closeConnection) res.setHeader('Connection', 'close');
-        const reqPath = (req.url ?? '').split('?')[0];
-        const port = server.address()?.port;
-        if (nativeRoute && Number.isInteger(port) && port >= 1 && port <= 65535 && (reqPath === '/native' || reqPath.startsWith('/native/'))) {
-          for (const [k, v] of Object.entries(nativeHeaders(port))) res.setHeader(k, v);
-        }
+        applyNativeHeaders();
         json(status, { error: code });
       }
     }
   });
   relay = previewOnly ? null : attachUdpRelay(server);
+  const nativeClose = server.close.bind(server);
+  let closing = false;
+  server.close = callback => {
+    if (!closing) {
+      closing = true;
+      try { relay?.close?.(); } catch {}
+      try { active?.world?.close?.(); } catch {}
+      server.closeIdleConnections?.();
+    }
+    return nativeClose(callback);
+  };
   server.on('close', () => game.close?.());
   return server;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+})();
+
+if (isMain) {
   const previewOnly = process.argv.includes('--preview-only');
   const target = previewOnly ? { host: '', port: '' } : await clientTarget();
   const survey = previewOnly ? await loadEditionSurveys({
@@ -678,6 +714,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const game = previewOnly ? new GameFiles({file:process.env.SWG_PREVIEW_SETTINGS}) : new GameFiles();
   // Native WebAssembly client: --native-app <dir> or SWG_NATIVE_APP. Unset leaves /native off.
   const flag = process.argv.indexOf('--native-app');
+  if (flag > 0 && flag !== process.argv.lastIndexOf('--native-app')) {
+    throw Error('Duplicate --native-app flag.');
+  }
   const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP;
   const native = nativeApp ? {
     appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
@@ -691,8 +730,38 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     native.coverage = coverageCLI(process.argv[watch + 1]);
   }
   const server = gateway(target,game,{previewOnly,survey,fixtures,native});
+  const hasCoverage = Boolean(native?.coverage);
+  let shuttingDown = false;
+  const shutdown = sig => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(force);
+      process.off('SIGINT', shutdown);
+      process.off('SIGTERM', shutdown);
+      if (hasCoverage) process.exit(0);
+      process.kill(process.pid, sig);
+    };
+    const force = setTimeout(() => {
+      server.closeAllConnections?.();
+      finish();
+    }, 1000);
+    force.unref?.();
+    if (!server.listening) {
+      game.close?.();
+      finish();
+      return;
+    }
+    server.close(finish);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
   server.on('error', error => {
     console.error('Cannot open the local web client on port %d (%s).', webPort, error.code);
+    game.close?.();
     process.exitCode = 1;
   });
   server.listen(webPort, '127.0.0.1', () => {

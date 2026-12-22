@@ -325,10 +325,22 @@ test('SWG_NATIVE_APP vs --native-app precedence matches server.js indexOf rules'
   assert.equal((await rawHttp(cliWins.port, '/native/cli_wins_marker.js')).status, 200);
   assert.equal((await rawHttp(cliWins.port, '/native/env_only_marker.js')).status, 404);
 
-  // Duplicate --native-app uses the first occurrence (process.argv.indexOf).
-  const dupCli = await startCli(t, ['--native-app', appCli, '--native-app', appEnv], { SWG_NATIVE_APP: appEnv });
-  assert.equal((await rawHttp(dupCli.port, '/native/cli_wins_marker.js')).status, 200);
-  assert.equal((await rawHttp(dupCli.port, '/native/env_only_marker.js')).status, 404);
+  // Duplicate --native-app fails fast (W10-SERVER-FIX).
+  const dupRun = await new Promise(resolve => {
+    import('node:child_process').then(({ spawn }) => {
+      const child = spawn(process.execPath, ['server.js', '--native-app', appCli, '--native-app', appEnv], {
+        cwd: process.cwd(),
+        env: { ...process.env, SWG_NATIVE_APP: appEnv },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '', stderr = '';
+      child.stdout.on('data', d => stdout += d);
+      child.stderr.on('data', d => stderr += d);
+      child.on('exit', code => resolve({ code, stdout, stderr }));
+    });
+  });
+  assert.notEqual(dupRun.code, 0);
+  assert.match(dupRun.stderr, /Duplicate --native-app flag\./);
 
   // Trailing --native-app with missing value yields undefined and overrides SWG_NATIVE_APP off.
   const trailing = await startCli(t, ['--native-app'], { SWG_NATIVE_APP: appEnv });
