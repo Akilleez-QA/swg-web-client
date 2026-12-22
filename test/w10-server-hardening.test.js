@@ -817,3 +817,52 @@ test('W10 fix 7: symlinked CLI entrypoint starts cleanly, duplicate --native-app
   dangling.proc.child.kill('SIGTERM');
   await waitForExit(dangling.proc);
 });
+
+test('d1762ff5 hardening: isRootDocumentNavigation rejects dup Referer and /native? /native# Referers', async t => {
+  const root = makeTempDir(t);
+  const appDir = makeValidApp(root);
+  const gameDir = join(root, 'game');
+  mkdirSync(gameDir, { recursive: true });
+  writeFileSync(join(gameDir, 'client.cfg'), '\n');
+
+  const srv = gateway(
+    { host: '127.0.0.1', port: 41002 },
+    { status: async () => ({ ready: true, folder: gameDir, edition: 'historical' }), close() {} },
+    { native: { appDir } },
+  );
+  srv.listen(0, '127.0.0.1');
+  await once(srv, 'listening');
+  t.after(() => { srv.closeAllConnections?.(); srv.close(); });
+  const { port } = srv.address();
+  const origin = `http://127.0.0.1:${port}`;
+  const hasToken = html => /<meta name="swg-select-token" content="[0-9a-f]{48}">/.test(html);
+
+  const okRoot = await rawHttp(port, '/', {
+    headers: { 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin', Referer: `${origin}/` },
+  });
+  assert.equal(okRoot.status, 200);
+  assert.equal(hasToken(okRoot.body.toString('utf8')), true);
+
+  for (const ref of [`${origin}/native?perf=1`, `${origin}/native#boot`]) {
+    const r = await rawHttp(port, '/', {
+      headers: { 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin', Referer: ref },
+    });
+    assert.equal(r.status, 200);
+    assert.equal(hasToken(r.body.toString('utf8')), false, `expected no token for Referer ${ref}`);
+  }
+
+  const dupRefBody = await new Promise((resolve, reject) => {
+    const sock = tcpConnect(port, '127.0.0.1', () => {
+      sock.write(
+        `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n` +
+        `Sec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: same-origin\r\n` +
+        `Referer: ${origin}/\r\nReferer: ${origin}/native/\r\n\r\n`,
+      );
+    });
+    const chunks = [];
+    sock.on('data', d => chunks.push(d));
+    sock.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    sock.on('error', reject);
+  });
+  assert.equal(hasToken(dupRefBody), false);
+});

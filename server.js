@@ -269,12 +269,17 @@ function isRootDocumentNavigation(req, origin) {
   if (hasDuplicateHeader(req, 'sec-fetch-dest') ||
       hasDuplicateHeader(req, 'sec-fetch-mode') ||
       hasDuplicateHeader(req, 'sec-fetch-site') ||
-      hasDuplicateHeader(req, 'origin')) return false;
+      hasDuplicateHeader(req, 'origin') ||
+      hasDuplicateHeader(req, 'referer')) return false;
   const dest = req.headers['sec-fetch-dest'];
   const mode = req.headers['sec-fetch-mode'];
   const site = req.headers['sec-fetch-site'];
   const ref = req.headers.referer;
-  if (typeof ref === 'string' && (ref === origin + '/native' || ref.startsWith(origin + '/native/'))) return false;
+  if (typeof ref === 'string' && (
+      ref === origin + '/native' ||
+      ref.startsWith(origin + '/native/') ||
+      ref.startsWith(origin + '/native?') ||
+      ref.startsWith(origin + '/native#'))) return false;
   if (req.headers.origin !== undefined && req.headers.origin !== origin) return false;
   return dest === 'document' && mode === 'navigate' && (site === 'none' || site === 'same-origin');
 }

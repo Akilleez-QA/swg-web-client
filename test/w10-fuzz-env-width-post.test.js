@@ -1058,12 +1058,11 @@ test('native-coverage: invalid UTF-8, BOM asymmetry, oversized reports, duplicat
     assert.equal(res.stderr.trim(), 'Coverage unavailable: no manifest');
   }
 
-  // KNOWN BUG (lib/native-coverage.js:124,145): start({}, []) passes the guard in start()
-  // but report() calls catalog.lookup.values() outside its try/catch, throwing TypeError.
+  // start({}, []) is rejected by the lookup/files guard and reports no manifest without throwing.
   {
     const cap = nativeCoverage(['texture/surface.dds']);
     cap.start({}, []);
-    assert.throws(() => cap.report(), TypeError);
+    assert.equal(cap.report(), 'Coverage unavailable: no manifest');
   }
 });
 

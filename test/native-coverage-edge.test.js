@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -898,5 +899,66 @@ test('positive and failure reports never leak watch keys, archive names, paths, 
   assert.equal(badReport, INDEX_ERR);
   for (const token of forbidden) {
     assert.ok(!badReport.includes(token), `failure report leaked ${token}`);
+  }
+});
+
+test('nativeCoverage hardening: start() schema guard, hard-link rejection, invalidation clear, inverted range, null-proto hadOther', t => {
+  // 1. start() rejects missing Map lookup / Array files without throwing in report().
+  for (const bad of [{}, [], { lookup: {}, files: [] }, { lookup: new Map(), files: 'bad' }]) {
+    const cap = nativeCoverage(['texture/surface.dds']);
+    cap.start(bad, []);
+    assert.equal(cap.report(), 'Coverage unavailable: no manifest');
+  }
+  // Mutating lookup after valid start() still fails closed inside report() try/catch.
+  {
+    const dir = makeTempDir(t);
+    const fx = makeSyntheticCatalog(dir, { hdEntries: [{ key: 'texture/surface.dds', offset: 36, length: 40 }] });
+    const cap = nativeCoverage(['texture/surface.dds']);
+    cap.start(fx.catalog, fx.rows);
+    fx.catalog.lookup = null;
+    assert.equal(cap.report(), INDEX_ERR);
+  }
+
+  // 2. Hard-linked .toc and .tre files (nlink !== 1n) are rejected by directory().
+  for (const target of ['sku0_client.toc', 'hd.tre']) {
+    const dir = makeTempDir(t);
+    const fx = makeSyntheticCatalog(dir, { hdEntries: [{ key: 'texture/surface.dds', offset: 36, length: 40 }] });
+    const cap = nativeCoverage(['texture/surface.dds']);
+    cap.start(fx.catalog, fx.rows);
+    linkSync(join(dir, target), join(dir, target + '.hardlink'));
+    assert.equal(cap.report(), INDEX_ERR, `hardlink ${target}`);
+  }
+
+  // 3. Inverted range (end < start) invalidates and clears retained state so subsequent start() cannot re-arm.
+  {
+    const dir = makeTempDir(t);
+    const fx = makeSyntheticCatalog(dir, { hdEntries: [{ key: 'texture/surface.dds', offset: 36, length: 40 }] });
+    const cap = nativeCoverage(['texture/surface.dds']);
+    cap.start(fx.catalog, fx.rows);
+    cap.read(fx.hdRef.record, 40, 36);
+    cap.start(fx.catalog, fx.rows);
+    assert.equal(cap.report(), 'Coverage unavailable: invalid range');
+  }
+  {
+    const dir = makeTempDir(t);
+    const fx = makeSyntheticCatalog(dir, { hdEntries: [{ key: 'texture/surface.dds', offset: 36, length: 40 }] });
+    const cap = nativeCoverage(['texture/surface.dds']);
+    cap.start(fx.catalog, fx.rows);
+    cap.start(fx.catalog, fx.rows);
+    cap.start(fx.catalog, fx.rows);
+    assert.equal(cap.report(), 'Coverage unavailable: multiple manifests');
+  }
+
+  // 4. coverageCLI uses Object.create(null) for hadOther so prototype keys ('toString') do not suppress exit(0).
+  {
+    const dir = makeTempDir(t);
+    writeFileSync(join(dir, 'watch.json'), JSON.stringify(['texture/surface.dds']));
+    const res = runCoverageCliScript(
+      dir,
+      `import { coverageCLI } from ${JSON.stringify(COVERAGE_URL)}; coverageCLI('watch.json'); process.emit('SIGINT', 'toString'); process.stdout.write('STILL_ALIVE');`,
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, '');
+    assert.equal(res.stderr.trim(), 'Coverage unavailable: no manifest');
   }
 });

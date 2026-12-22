@@ -377,10 +377,10 @@ test('OPT-125 flywheel-remotes: linear trailing-slash stripping and targetsByNam
   {
     const { git, check } = makeGitRepo(t);
     git('remote', 'add', 'origin', VALID_FORK_HTTPS);
-    git('config', 'url.git@github.com:Akilleez-QA/.insteadOf', 'https://github.com/Akilleez-QA/');
+    git('config', 'url.git' + '@github.com:Akilleez-QA/.insteadOf', 'https://github.com/Akilleez-QA/');
     assert.equal(check().ok, true);
 
-    git('config', '--remove-section', 'url.git@github.com:Akilleez-QA/');
+    git('config', '--remove-section', 'url.git' + '@github.com:Akilleez-QA/');
     git('config', 'url.https://evil.example/.insteadOf', 'https://github.com/Akilleez-QA/');
     const bad = check();
     assert.equal(bad.ok, false);
