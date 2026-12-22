@@ -153,10 +153,10 @@ function safeErrorMessage(error, fallback = 'Unexpected error') {
     .replace(/[A-Za-z]:\\(?:[^\s'"]+\\)*[^\s'"]*/g, '[path]')
     .replace(/[A-Za-z]:\/(?:[^\s'"]+\/)*[^\s'"]*/g, '[path]')
     .replace(/\\\\[^\s'"]+/g, '[path]')
-    .replace(/(?:^|(?<=[\s:'"(]))\/[^\s:'"/)]+(?:\/[^\s:'")]+)+/g, '[path]')
+    .replace(/(?:^|(?<=[\s:'"([{<,;=`]))\/[^\s:'"/)]+(?:\/[^\s:'")]+)+/g, '[path]')
     .trim();
   if (!cleaned) return fallback;
-  return cleaned.length > 256 ? cleaned.slice(0, 256) : cleaned;
+  return truncateRawPath(cleaned, 256);
 }
 
 function truncateRawPath(rawPath, maxPathLength) {
@@ -1156,7 +1156,12 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
   const skipped = [];
   const skippedLimit = Math.min(plan.skipped.length, limits.maxScanned);
   for (let i = 0; i < skippedLimit; i++) {
-    skipped.push(plan.skipped[i]);
+    const s = plan.skipped[i];
+    if (s && typeof s === 'object' && typeof s.rawPath === 'string' && s.rawPath.length > limits.maxPathLength) {
+      skipped.push(Object.freeze({ ...s, rawPath: truncateRawPath(s.rawPath, limits.maxPathLength) }));
+    } else {
+      skipped.push(s);
+    }
   }
   const rejected = [];
   const rejectedLimit = Math.min(plan.rejected.length, limits.maxScanned);
@@ -1228,7 +1233,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     if (!pathCheck.ok || pathCheck.targetPath !== entry.targetPath) {
       rejected.push(Object.freeze({
         rawPath: safeRawPath,
-        relativePath: entry.relativePath ?? null,
+        relativePath: truncateRawPath(entry.relativePath, limits.maxPathLength),
         reason: pathCheck.ok ? 'path-confinement' : pathCheck.reason,
         detail: pathCheck.ok ? 'Plan targetPath does not match normalized relativePath' : pathCheck.detail,
         size: entry.size ?? null,
@@ -1309,13 +1314,15 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
       bytes = await readEntryBytes(entry, signal, limits.maxFileBytes, remainingBytes);
     } catch (error) {
       if (signal && signal.aborted) throw error;
-      if (error && (error.code === 'file-too-large' || error.code === 'total-bytes-exceeded')) {
+      const errorCode = error && typeof error === 'object' ? safeReadProp(error, 'code') : undefined;
+      if (errorCode === 'file-too-large' || errorCode === 'total-bytes-exceeded') {
+        const errorSize = safeReadProp(error, 'size');
         rejected.push(Object.freeze({
           rawPath: safeRawPath,
           relativePath: pathCheck.relativePath,
-          reason: error.code,
+          reason: errorCode,
           detail: safeErrorMessage(error, 'Payload exceeds size limit'),
-          size: Number.isSafeInteger(error.size) ? error.size : null,
+          size: Number.isSafeInteger(errorSize) ? errorSize : null,
         }));
         continue;
       }

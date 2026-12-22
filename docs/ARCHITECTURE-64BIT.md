@@ -206,13 +206,13 @@ total) and audited by `npm run native:modules`.
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 10,259 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 16,057 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
 | `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 18,582 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
-| `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 38,606 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
-| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | 50,465 B | 16 | Zero-import read-only `/swg` profile importer (`FILES-07`; standalone helper). |
+| `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 38,908 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
+| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | 50,875 B | 16 | Zero-import read-only `/swg` profile importer (`FILES-07`; standalone helper). |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 26,699 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
-| `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 91,325 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
-| `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 94,074 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
+| `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 91,564 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
+| `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 94,313 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 9,446 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
-| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | 32,024 B | 21 | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`FILES-19`; standalone helper). |
+| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | 32,193 B | 21 | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`FILES-19`; standalone helper). |
 
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for full export lists and test mappings.
 

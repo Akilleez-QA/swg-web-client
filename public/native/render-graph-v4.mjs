@@ -405,7 +405,14 @@ function normZero(value) {
 }
 
 function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    Object.getPrototypeOf(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function safeStr(value) {
@@ -526,7 +533,13 @@ function normalizeVramBudgetEntry(info) {
 }
 
 function normalizeGraphInput(graph) {
-  if (Array.isArray(graph)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(graph);
+  } catch {
+    return null;
+  }
+  if (isArr) {
     return {
       hardwareLimits: HARDWARE_LIMITS_V4,
       textureUnits: TEXTURE_UNITS_V4,
@@ -1425,12 +1438,13 @@ export function validateGraphV4(
           else if (tTier === 'optional_v3_asset') optV3AssetSum = addSafe(optV3AssetSum, tBytes);
           else if (tTier === 'optional_v4_ibl_asset') optV4IblSum = addSafe(optV4IblSum, tBytes);
           else {
+            const targetName = ownProp(t, 'name');
             warnings.push({
               code: 'unknown-vram-tier',
               preset,
-              target: ownProp(t, 'name'),
+              target: targetName,
               tier: tTier,
-              message: `VRAM preset "${preset}" target "${safeStr(ownProp(t, 'name'))}" has unknown tier "${safeStr(tTier)}"`,
+              message: `VRAM preset "${preset}" target "${safeStr(targetName)}" has unknown tier "${safeStr(tTier)}"`,
             });
           }
         }

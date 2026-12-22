@@ -94,6 +94,9 @@ function normalizeMountpoint(mountpoint = USER_FILES_MOUNT) {
     return USER_FILES_MOUNT;
   }
   const parts = mountpoint.split('/').filter(Boolean);
+  if (parts.some((part) => part === '.')) {
+    return USER_FILES_MOUNT;
+  }
   return parts.length ? `/${parts.join('/')}` : USER_FILES_MOUNT;
 }
 
@@ -219,13 +222,17 @@ export function sanitizeDownloadName(path) {
     .replace(/\.{2,}/g, '_')
     .replace(/[^A-Za-z0-9._-]/g, '_')
     .replace(/^[._-]+/, '')
-    .replace(/[._-]+$/, '')
-    .slice(0, 128);
+    .slice(0, 128)
+    .replace(/[._-]+$/, '');
 
   if (!stem) return null;
-  const safeStem = WINDOWS_RESERVED_NAME_RE.test(stem)
+  const safeStem = (WINDOWS_RESERVED_NAME_RE.test(stem)
     ? `file_${stem.slice(0, 123)}`
-    : stem;
+    : stem
+  )
+    .replace(/\.{2,}/g, '_')
+    .replace(/[._-]+$/, '');
+  if (!safeStem) return null;
   return rawExt ? `${safeStem}.${rawExt}` : safeStem;
 }
 

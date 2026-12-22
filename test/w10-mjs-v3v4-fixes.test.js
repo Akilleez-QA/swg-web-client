@@ -286,6 +286,36 @@ for (const [label, builtin, validate] of [
     const blockErr = res.errors.find((e) => e.code === 'ubo-block-mismatch');
     assert.ok(blockErr && Object.is(blockErr.binding, 0));
   });
+
+  test(`render-graph-${label}: unknown VRAM target name getter read once and revoked Proxy never throws`, () => {
+    const g = cloneGraph(builtin);
+    let nameReads = 0;
+    const t0 = { bytes: 0, tier: 'mystery_tier' };
+    Object.defineProperty(t0, 'name', {
+      enumerable: true,
+      get() {
+        nameReads += 1;
+        return 'custom_rt';
+      },
+    });
+    g.vramBudgets['1080p'].targets.push(t0);
+    const res = validate(g);
+    assert.equal(nameReads, 1);
+    const warn = res.warnings.find((w) => w.code === 'unknown-vram-tier' && w.target === 'custom_rt');
+    assert.ok(warn);
+
+    const revoked = makeRevokedProxy();
+    assert.doesNotThrow(() => validate(revoked));
+    assert.equal(validate(revoked).ok, false);
+    assert.doesNotThrow(() => validate(cloneGraph(builtin), revoked));
+    const throwingProto = new Proxy({}, {
+      getPrototypeOf() {
+        throw new Error('proto boom');
+      },
+    });
+    assert.doesNotThrow(() => validate(throwingProto));
+    assert.equal(validate(throwingProto).ok, false);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -305,6 +335,14 @@ test('pbr-profile: rejects single optional quantifier in repeated group, non-dot
     '^(.+)\\1$',
     '^(a)\\1$',
     '^(a)(b)\\2\\1$',
+    '^(?<g>a+)\\k<g>$',
+    '^(?<x>a)\\k<x>$',
+    '^(a)+(a)+(a)+$',
+    '^(a)+(a)+$',
+    '^a+(a)+$',
+    '^(a)+a+$',
+    '^([a-z])+([a-z])+$',
+    '^(?:ab)+(?:ab)+$',
   ];
   for (const regex of rejected) {
     const v = validateSidecar({
@@ -319,12 +357,33 @@ test('pbr-profile: rejects single optional quantifier in repeated group, non-dot
     assert.ok(r.compileErrors.length > 0, `createPbrProfileResolver should reject ${regex}`);
   }
 
-  // Escaped digit inside a character class is not a backreference.
+  // Escaped digits or \k<...> inside a character class, escaped backslash, and separated repeated groups are allowed.
   const charClass = validateSidecar({
     families: BASE_PBR_FAMILIES,
-    pattern_rules: [{ priority: 0, family: 'metal', regex: '^[\\1a-z]+$' }],
+    pattern_rules: [
+      { priority: 0, family: 'metal', regex: '^[\\1a-z]+$' },
+      { priority: 1, family: 'metal', regex: '^[\\k<x>a-z]+$' },
+      { priority: 2, family: 'metal', regex: '^\\\\k<x>$' },
+      { priority: 3, family: 'metal', regex: '^(a)+_(b)+$' },
+      { priority: 4, family: 'metal', regex: '^a+b(c)+$' },
+      { priority: 5, family: 'metal', regex: '^([a-z])+\\.[a-z]+$' },
+    ],
   });
   assert.equal(charClass.ok, true);
+
+  // Revoked Proxy and throwing getPrototypeOf Proxy never throw across pbr-profile entrypoints.
+  const revoked = makeRevokedProxy();
+  const throwingProto = new Proxy({}, {
+    getPrototypeOf() {
+      throw new Error('proto boom');
+    },
+  });
+  for (const hostile of [revoked, throwingProto]) {
+    assert.doesNotThrow(() => validateSidecar(hostile));
+    assert.doesNotThrow(() => createPbrProfileResolver(hostile));
+    const safeR = createPbrProfileResolver({ families: BASE_PBR_FAMILIES });
+    assert.doesNotThrow(() => safeR.resolve('test_wall', hostile));
+  }
 });
 
 test('pbr-profile: caps huge sparse rule arrays and iterates own index keys for shaderTags', () => {
@@ -351,15 +410,25 @@ test('pbr-profile: caps huge sparse rule arrays and iterates own index keys for 
   assert.ok(r.compileErrors.some((e) => e.includes('pattern_rules exceeds maximum count')));
   assert.ok(r.compileErrors.some((e) => e.includes('pixel_program_rules exceeds maximum count')));
 
-  // Huge sparse shaderTags with length 2**32 - 1 must finish immediately and still honor own index keys.
-  const sparseTags = new Array(0xffffffff);
-  sparseTags[1_000_000] = 'EMIS';
-  sparseTags.extra = 'DIRT';
-  const t1 = performance.now();
-  const resolved = r.resolve('test_wall', { shaderTags: sparseTags });
-  assert.ok(performance.now() - t1 < 100);
-  assert.deepEqual(resolved.appliedTags, ['EMIS']);
-  assert.equal(resolved.emissiveScale, 2.0);
+  // Huge fast-holey and dict-backed sparse shaderTags (> MAX_RULE_COUNT) fail fast without scanning holes.
+  for (const bigLen of [1e7, 2e7, 3e7, 0xffffffff]) {
+    const sparseTags = new Array(bigLen);
+    sparseTags[1_000_000] = 'EMIS';
+    sparseTags.extra = 'DIRT';
+    const t1 = performance.now();
+    const resolved = r.resolve('test_wall', { shaderTags: sparseTags });
+    assert.ok(performance.now() - t1 < 25, `sparseTags len=${bigLen} took too long`);
+    assert.deepEqual(resolved.appliedTags, []);
+    assert.equal(resolved.emissiveScale, 0);
+  }
+
+  // Sparse shaderTags within MAX_RULE_COUNT still honor own index keys and ignore holes / non-index keys.
+  const smallSparseTags = new Array(100);
+  smallSparseTags[42] = 'EMIS';
+  smallSparseTags.extra = 'DIRT';
+  const resolvedSmall = r.resolve('test_wall', { shaderTags: smallSparseTags });
+  assert.deepEqual(resolvedSmall.appliedTags, ['EMIS']);
+  assert.equal(resolvedSmall.emissiveScale, 2.0);
 
   // Small sparse pattern_rules still reports missing regex per hole.
   const vSmall = validateSidecar({

@@ -104,7 +104,14 @@ function clamp(v, lo, hi) {
 }
 
 function isPlainObject(v) {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (v === null || typeof v !== 'object') return false;
+  try {
+    if (Array.isArray(v)) return false;
+    Object.getPrototypeOf(v);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function safeStr(v) {
@@ -507,7 +514,7 @@ export function validateSidecar(sidecar) {
 
 const MAX_PATTERN_REGEX_LENGTH = 512;
 const MAX_RULE_COUNT = 4096;
-const ARRAY_INDEX_RE = /^(?:0|[1-9]\d*)$/;
+const REPEATED_GROUP_ATOM = Symbol('repeated-group');
 
 function readRepeatableQuantifier(pattern, idx) {
   if (idx >= pattern.length) return -1;
@@ -625,7 +632,11 @@ function hasNestedQuantifier(pattern) {
     if (ch === '\\') {
       i += 1;
       if (!inClass) {
-        if (i < pattern.length && pattern[i] >= '1' && pattern[i] <= '9') {
+        if (
+          i < pattern.length &&
+          ((pattern[i] >= '1' && pattern[i] <= '9') ||
+            (pattern[i] === 'k' && pattern[i + 1] === '<'))
+        ) {
           return true;
         }
         commitAtom(i < pattern.length ? pattern.slice(i - 1, i + 1) : ch);
@@ -645,6 +656,9 @@ function hasNestedQuantifier(pattern) {
       continue;
     }
     if (ch === '(') {
+      if (sawAtomSinceRepeatable) {
+        stack[stack.length - 1].prevRepeatableAtom = null;
+      }
       stack.push({
         hasQuantifier: false,
         hasAlternation: false,
@@ -688,10 +702,13 @@ function hasNestedQuantifier(pattern) {
         if (frame && (frame.hasQuantifier || frame.hasAlternation || frame.optionalQuantifiers >= 1)) {
           return true;
         }
+        if (top.prevRepeatableAtom !== null) {
+          return true;
+        }
         top.hasQuantifier = true;
         top.branchQuantifiers += 1;
         if (top.branchQuantifiers >= 4) return true;
-        top.prevRepeatableAtom = null;
+        top.prevRepeatableAtom = REPEATED_GROUP_ATOM;
         i = qEnd - 1;
       } else {
         if (frame) {
@@ -722,6 +739,7 @@ function hasNestedQuantifier(pattern) {
       const top = stack[stack.length - 1];
       if (sawAtomSinceRepeatable && top.prevRepeatableAtom !== null) {
         if (
+          top.prevRepeatableAtom === REPEATED_GROUP_ATOM ||
           lastAtom === top.prevRepeatableAtom ||
           isWildcardAtom(lastAtom) ||
           isWildcardAtom(top.prevRepeatableAtom)
@@ -983,16 +1001,12 @@ export function createPbrProfileResolver(sidecar) {
     const appliedTags = [];
     let useSpecMapRoughness = false;
     const rawShaderTags = ownProp(opts, 'shaderTags');
-    if (Array.isArray(rawShaderTags)) {
+    if (Array.isArray(rawShaderTags) && rawShaderTags.length <= MAX_RULE_COUNT) {
       const seenTags = new Set();
-      const tagKeys = Object.keys(rawShaderTags);
-      const tagLimit = tagKeys.length > MAX_RULE_COUNT ? MAX_RULE_COUNT : tagKeys.length;
-      for (let ki = 0; ki < tagLimit; ki += 1) {
-        const key = tagKeys[ki];
-        if (!ARRAY_INDEX_RE.test(key)) continue;
-        const idx = Number(key);
-        if (!Number.isSafeInteger(idx) || idx >= 0xffffffff) continue;
-        const rawTag = rawShaderTags[key];
+      const tagLen = rawShaderTags.length;
+      for (let idx = 0; idx < tagLen; idx += 1) {
+        if (!Object.hasOwn(rawShaderTags, idx)) continue;
+        const rawTag = rawShaderTags[idx];
         const tag = safeStr(rawTag).toUpperCase().trim();
         if (!tag || seenTags.has(tag) || !Object.hasOwn(tagHints, tag)) continue;
         seenTags.add(tag);
