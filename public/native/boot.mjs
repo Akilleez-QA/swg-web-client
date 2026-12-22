@@ -216,12 +216,12 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
     // Reserved names may be staged this launch, but never replace those
     // inputs with a prior save from the profile. Keep HD options writable.
     if (config.edition === 'historical') {
-      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG];
+      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG, DISPLAY_CFG];
       const { mapStockRestore } = await import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs');
       options.mapRestoredFile = mapStockRestore;
     }
     if (config.edition === 'hd') {
-      options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG];
+      options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG, DISPLAY_CFG];
       // Both @files are in the HD command line even when removed from the
       // selected install. A previous mount must not silently put them back.
       // Matching input edits and client-created nextgen.cfg stay writable.
@@ -489,6 +489,31 @@ export function artworkNotice(config, headers) {
 }
 
 const TERRAIN_CFG = 'hd_environment.cfg';
+// PERF-02: the HD install's remaster_gfx.cfg fixes the mode at 3840x2160 ("match the display")
+// whatever the window. Render at the page's real backing size instead (stage CSS size x
+// devicePixelRatio), as native renders at its window/mode size: a 4K full-screen page is still
+// 4K, a 1500x813 window no longer pays for 4K. Historical keeps the player's options.cfg size,
+// as native does. ?render=install keeps the installed size; ?render=WxH picks one explicitly.
+// Loaded last, so it overrides the earlier @files (ConfigFile reads a key's last value).
+const DISPLAY_CFG = 'display_fit.cfg';
+const RENDER_MIN = [640, 480], RENDER_MAX = [7680, 4320];
+export function renderSize(config, stage, { devicePixelRatio = globalThis.devicePixelRatio, search = globalThis.location?.search } = {}) {
+  const clamp = (v, i) => Math.min(RENDER_MAX[i], Math.max(RENDER_MIN[i], v));
+  let choice = null;
+  try { choice = new URLSearchParams(typeof search === 'string' ? search : '').get('render'); } catch {}
+  if (choice === 'install') return null;
+  const explicit = typeof choice === 'string' ? /^([1-9]\d{2,4})x([1-9]\d{2,4})$/.exec(choice) : null;
+  if (explicit) return { width: clamp(Number(explicit[1]), 0), height: clamp(Number(explicit[2]), 1), source: 'choice' };
+  if (config?.edition !== 'hd' || typeof stage?.getBoundingClientRect !== 'function') return null;
+  const rect = stage.getBoundingClientRect();
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const w = Math.round(Number(rect?.width) * dpr), h = Math.round(Number(rect?.height) * dpr);
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1) return null;
+  return { width: clamp(w, 0), height: clamp(h, 1), source: 'window' };
+}
+export function displayFitCfg(size) {
+  return new TextEncoder().encode('[ClientGraphics]\n\tscreenWidth=' + size.width + '\n\tscreenHeight=' + size.height + '\n');
+}
 const MAX_CFG = 1024 * 1024;
 
 async function readProfileBytes(response, maxBytes, message, signal) {
@@ -832,6 +857,8 @@ export async function boot(doc = document) {
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
   const terrain = await chooseEnvironment(doc, config, catalog, notice, bootSignal);
+  // PERF-02: measured once the selection dialog has closed and the stage has its real size.
+  const fit = renderSize(config, doc.getElementById('stage'));
   assertCurrent();
   if (terrain) await confirmSelection();
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
@@ -890,6 +917,10 @@ export async function boot(doc = document) {
       inputs[TERRAIN_CFG] = terrain.slice();
       FS.writeFile('/swg/' + TERRAIN_CFG, inputs[TERRAIN_CFG]);
     }
+    if (fit) {
+      inputs[DISPLAY_CFG] = displayFitCfg(fit);
+      FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
+    }
     for (const name of config.cfgs) {
       assertCurrent();
       const data = await withTimeout(async signal => {
@@ -942,6 +973,11 @@ export async function boot(doc = document) {
       const staged = FS.readFile('/swg/' + TERRAIN_CFG);
       if (staged.length !== terrain.length || terrain.some((b, i) => b !== staged[i]))
         throw Error('Cannot confirm the mounted terrain settings. Reload with installed settings.');
+    }
+    if (fit) {
+      const staged = FS.readFile('/swg/' + DISPLAY_CFG), want = inputs[DISPLAY_CFG];
+      if (staged.length !== want.length || want.some((b, i) => b !== staged[i]))
+        throw Error('Cannot confirm the render size settings. Reload the page.');
     }
     telemetry.setProfileMode(userProfile?.mode);
     const { createHapticsController } = await import(
@@ -1005,7 +1041,9 @@ export async function boot(doc = document) {
       frameDetach = fitNativeFrame(input);
       activeFrameDetach = frameDetach;
     }
-    Module.callMain(terrain ? [...config.args, '@' + TERRAIN_CFG] : config.args);
+    const launchArgs = terrain ? [...config.args, '@' + TERRAIN_CFG] : [...config.args];
+    if (fit) launchArgs.push('@' + DISPLAY_CFG);
+    Module.callMain(launchArgs);
     return Module;
   } catch (error) {
     if (onPagehide && activePagehide === onPagehide) {

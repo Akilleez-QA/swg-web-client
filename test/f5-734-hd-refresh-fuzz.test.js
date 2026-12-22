@@ -222,7 +222,7 @@ test('F5-734: HD refresh handles removed startup files, manifest drift, rollback
         { edition: 'hd', profileNamespace: ns, cfgs: ['custom.cfg', 'remaster_gfx.cfg'] },
         inputs,
       );
-      assert.deepEqual(captured.ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'custom.cfg', 'remaster_gfx.cfg'], label);
+      assert.deepEqual(captured.ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'custom.cfg', 'remaster_gfx.cfg'], label);
     } else {
       let captured;
       await attachUserProfile(
@@ -230,7 +230,7 @@ test('F5-734: HD refresh handles removed startup files, manifest drift, rollback
         { edition: 'hd', profileNamespace: ns, cfgs: ['custom.cfg', 'remaster_gfx.cfg'] },
         inputs,
       );
-      assert.deepEqual(captured.ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'custom.cfg', 'remaster_gfx.cfg'], label);
+      assert.deepEqual(captured.ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'custom.cfg', 'remaster_gfx.cfg'], label);
     }
   }
   saved.clear();
@@ -259,9 +259,9 @@ test('F5-734: HD refresh handles removed startup files, manifest drift, rollback
   // Case mismatch in config.cfgs still ignores lowercase startup files; undefined cfgs preserves baseline list.
   let opts;
   await attachUserProfile({ SWGUSERFS: { async attach(o) { opts = o; } } }, { edition: 'hd', profileNamespace: ns, cfgs: ['CUSTOM.CFG'] }, {});
-  assert.deepEqual(opts.ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'custom.cfg', 'remaster_gfx.cfg']);
+  assert.deepEqual(opts.ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'custom.cfg', 'remaster_gfx.cfg']);
   await attachUserProfile({ SWGUSERFS: { async attach(o) { opts = o; } } }, { edition: 'hd', profileNamespace: ns }, {});
-  assert.deepEqual(opts.ignoredRootNames, ['historical.cfg', 'hd_environment.cfg']);
+  assert.deepEqual(opts.ignoredRootNames, ['historical.cfg', 'hd_environment.cfg', 'display_fit.cfg']);
 
   // Stale inputs object cannot override config.cfgs removal.
   saved.clear();

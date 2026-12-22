@@ -367,7 +367,7 @@ test('full 10-module public/native graph exports cleanly with zero timers or lis
   for (const mod of modules) {
     assert.ok(Object.keys(mod).length > 0);
   }
-  assert.equal(Object.keys(bootMod).length, 10);
+  assert.equal(Object.keys(bootMod).length, 12);
   assert.equal(rgV3.validateGraphV3().ok, true);
   assert.equal(rgV3.validateGraphV3().errors.length, 0);
   assert.equal(rgV3.validateGraphV3().warnings.length, 1);
@@ -452,7 +452,7 @@ test('combined lifecycle: Historical -> HD (draw/mem64/loose/materials) -> fetch
   assert.equal(globalThis.__swgScreenSnapshot(), null);
   assert.equal(env.listenerCount('pagehide'), 1);
   assert.deepEqual(histState.attachOpts[0].ignoredRootNames, [
-    'historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', 'hd_environment.cfg',
+    'historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', 'hd_environment.cfg', 'display_fit.cfg',
   ]);
   // Verify mapStockRestore strips HD leaks on Historical restore
   const dirtyHist = '\xef\xbb\xbf[ClientGraphics]\nsquarePixelWorldCamera=1\n// [NextGen]\n[clientterrain]\noutdoorSkyFillPercent=95\n[ClientAudio]\nhost=bad\n[ClientGame]\nkeep=1\n';
