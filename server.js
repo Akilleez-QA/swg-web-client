@@ -12,6 +12,7 @@ import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
 import { attachUdpRelay, parseRelayAllowList, relayPolicy } from './lib/udp-relay.js';
+import { createServerNamed } from './lib/server-named.js';
 import { DEFAULT_NATIVE_PRESENT, NATIVE_REQUIRED_ARCHIVES, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { recipes as recipeCatalog } from './lib/hd-release.js';
@@ -558,7 +559,7 @@ const ERROR_STATUS = new Map([
   ['offline', 504], ['incomplete', 504], ['internal', 500],
 ]);
 
-export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow, relayLog, resolveHost = dnsLookup } = {}) {
+export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow, relayLog, resolveHost = dnsLookup, namedGraceMs } = {}) {
   // NET-01: operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
   const udpAllowList = parseRelayAllowList(udpAllow);
   const baseRelayPolicy = relayPolicy(udpAllowList);
@@ -573,6 +574,15 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   let lastBlocked = null;
   let lastRefused = null;   // a game server address the player cannot approve (a private one, or outside SWG_UDP_ALLOW)
   let selectionEpoch = 0;
+  // addresses the picked server itself names (its ConnectionServers), read from its own
+  // replies by the relay; allowed without a click only for the relay session that saw them.
+  let relay;
+  const serverNamed = createServerNamed({
+    allowList: udpAllowList,
+    resolveHost,
+    ...(namedGraceMs !== undefined && { graceMs: namedGraceMs }),
+    onChange: () => { relay?.policyChanged?.(); },
+  });
   const mintSelectToken = () => {
     const now = Date.now();
     for (const [k, exp] of selectTokens) {
@@ -603,7 +613,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   };
   const recordBlocked = (ip, port) => {
     if (!selectedServer || typeof ip !== 'string') return;
-    if (ip === selectedServer.ip || ip === selectedServer.connectionIp) return;
+    if (ip === selectedServer.ip || ip === selectedServer.connectionIp || serverNamed.has(ip)) return;
     if (!validHost(ip)) return;
     const validP = Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0;
     const verdict = checkServerIp(ip);
@@ -619,10 +629,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     if (ip === selectedServer.connectionIp) {
       return checkServerIp(ip).ok;
     }
-    return false;
+    return serverNamed.has(ip);
   };
   // The native WebAssembly client is opt-in (SWG_NATIVE_APP); offline previews never offer it.
-  let relay;
   const activeRelaySessions = () => {
     const n = relay?.stats?.()?.activeSessions;
     return Number.isSafeInteger(n) && n > 0 ? n : 0;
@@ -753,9 +762,10 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             ip: selectedServer.ip,
             port: selectedServer.port,
             ...(selectedServer.connectionIp && { connectionIp: selectedServer.connectionIp }),
+            ...(serverNamed.list().length && { named: serverNamed.list() }),
           } : null,
           blocked,
-          ...(selectedServer && lastRefused && { refused: { ...lastRefused } }),
+          ...(selectedServer && (lastRefused || serverNamed.refused()) && { refused: { ...(lastRefused ?? serverNamed.refused()) } }),
         });
       }
       if (req.url === '/api/parity') {
@@ -872,6 +882,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           if (pending || choosing) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
           selectionEpoch += 1;
           selectedServer = null;
+          serverNamed.reset(null);
           lastBlocked = null;
           lastRefused = null;
           relay?.clearLastBlocked?.();
@@ -922,6 +933,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (inGame()) return json(409, { error: 'inWorld', message: 'Leave the game first', nextToken: nextToken() });
         if (myEpoch !== selectionEpoch) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
         selectedServer = Object.freeze({ host: named.host, ip: resolved.host, port: resolved.port, connectionIp: null });
+        serverNamed.reset(selectedServer);
         lastBlocked = null;
         lastRefused = null;
         relay?.clearLastBlocked?.();
@@ -1064,6 +1076,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   relay = previewOnly ? null : attachUdpRelay(server, {
     allow: effectiveRelayAllow,
     log: relayLog,
+    observe: () => serverNamed.observer(),
     onBlocked: (ip, port) => recordBlocked(ip, port),
   });
   const nativeClose = server.close.bind(server);

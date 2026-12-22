@@ -126,7 +126,10 @@ function renderServerChoice() {
   const bar = $('blocked-server-bar');
   const text = $('blocked-server-text');
   if (selectedServer && typeof selectedServer.ip === 'string') {
-    const extra = selectedServer.connectionIp ? ' · Game: ' + selectedServer.connectionIp : '';
+    // addresses the server itself named, allowed for this session, are listed too.
+    const game = [selectedServer.connectionIp, ...(Array.isArray(selectedServer.named) ? selectedServer.named : [])]
+      .filter(ip => typeof ip === 'string' && ip);
+    const extra = game.length ? ' · Game: ' + [...new Set(game)].join(', ') : '';
     note.textContent = 'Selected: ' + selectedServer.ip + ':' + selectedServer.port + extra;
     note.hidden = false;
   } else {
