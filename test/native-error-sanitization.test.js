@@ -880,24 +880,33 @@ test('HTTP 500 error responses sanitize arbitrary throws across gateway() non-/n
   // /native/* uncaught throw paths (selection() at lib/native-app.js:416,437,444) sanitized by gateway()
   // with full nativeHeaders(port) (COOP/COEP/CORP/strict CSP).
   statusImpl = async () => { throw makePoisonedError('native-selection-boom'); };
-  for (const [path, headers] of [
-    ['/native/cfg/client.cfg', {}],
-    ['/native/archive/manifest', ARCHIVE_HEADER],
-    [`/native/archive/${tocId}`, { ...ARCHIVE_HEADER, Range: 'bytes=0-3' }],
+  // The native routes answer a failed selection() themselves with 409 {error:'selection'}, as
+  // config.json does (fa14f679). None may leak a path or secret.
+  for (const [path, headers, status, code] of [
+    ['/native/cfg/client.cfg', {}, 409, 'selection'],
+    ['/native/archive/manifest', ARCHIVE_HEADER, 409, 'selection'],
   ]) {
     const res = await rawHttp(port, path, { headers });
-    assertJsonError(res, 500, 'internal', `gateway 500 uncaught ${path}`, {
+    assertJsonError(res, status, code, `gateway ${status} uncaught ${path}`, {
       nativePort: port,
       extraSecrets: f.secrets,
     });
   }
 
-  // Confirm direct createNativeApp() rejects outside launchConfig() so callers must catch & sanitize.
+  {
+    const path = `/native/archive/${tocId}`;
+    const res = await rawHttp(port, path, { headers: { ...ARCHIVE_HEADER, Range: 'bytes=0-3' } });
+    assert.equal(res.status, 409, `${path}: status`);
+    assert.equal(res.body.length, 0, `${path}: empty binary body`);
+    assertSanitizedHeaders(res.headers, path, f.secrets);
+  }
+
+  // createNativeApp() itself now answers a failed selection() on the cfg route (fa14f679), sanitized.
   const direct = createNativeApp({ appDir: f.appDir, game });
-  await assert.rejects(
-    () => mockNativeCall(direct, { url: '/native/cfg/client.cfg', port }),
-    err => err instanceof Error && err.message.includes(CANARY),
-  );
+  const dr = await mockNativeCall(direct, { url: '/native/cfg/client.cfg', port });
+  assert.equal(dr.status, 409);
+  assert.equal(dr.body.toString('utf8').includes(CANARY), false);
+  assert.deepEqual(JSON.parse(dr.body.toString('utf8')), { error: 'selection' });
 });
 
 test('HTTP 503 error responses sanitize missing catalog across gateway() and createNativeApp() with full nativeHeaders', async t => {

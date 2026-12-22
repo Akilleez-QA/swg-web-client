@@ -339,7 +339,9 @@ test('w10 native-coverage: enforces MAX_TOC_BYTES (32 MiB) before readFileSync a
   const src = readFileSync(join(LIB_DIR, 'native-coverage.js'), 'utf8');
   assert.match(src, /const MAX_TOC_BYTES = 32 \* 1024 \* 1024;/);
   assert.match(src, /file\.length > MAX_TOC_BYTES \|\| !indexToc\(readExactSync\(fd, file\.length\)/);
-  assert.match(src, /new TextDecoder\('utf-8', \{ fatal: true, ignoreBOM: true \}\)\.decode\(raw\)/);
+  // The strict decoder is hoisted once (f9d7885d) and used for the watch list.
+  assert.match(src, /const UTF8_FATAL = new TextDecoder\('utf-8', \{ fatal: true, ignoreBOM: true \}\);/);
+  assert.match(src, /UTF8_FATAL\.decode\(raw\)/);
 
   // Sparse TOC of 32 MiB + 1 byte must fail closed without reading into memory.
   const dir = makeTmp(t, 'w10-cov-toc-');

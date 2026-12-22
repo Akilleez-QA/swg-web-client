@@ -226,11 +226,13 @@ function installRuntimeEnv(t, { pads = [] } = {}) {
     setMockDownloadGlobals(doc) {
       const revoked = [];
       Object.defineProperty(globalThis, 'document', { configurable: true, value: doc });
+      // Keep the real constructor (boot.mjs parses the relay URL with new URL); mock only the blob URLs.
+      const RealURL = origUrl?.value ?? URL;
       Object.defineProperty(globalThis, 'URL', {
         configurable: true,
-        value: {
-          createObjectURL: blob => `blob:mock/${blob?.type ?? 'bin'}`,
-          revokeObjectURL: url => revoked.push(url),
+        value: class MockURL extends RealURL {
+          static createObjectURL(blob) { return `blob:mock/${blob?.type ?? 'bin'}`; }
+          static revokeObjectURL(url) { revoked.push(url); }
         },
       });
       Object.defineProperty(globalThis, 'Blob', {
@@ -587,13 +589,10 @@ test('combined lifecycle: Historical -> HD (draw/mem64/loose/materials) -> fetch
   hdRebootState.opts.onExit(0);
   assert.equal(hdRebootState.events.includes('userfs.flush'), true);
 
-  // Verify 60s revokeObjectURL timers are scheduled, flush them, and assert clean teardown
-  assert.ok(env.timers.size >= 1);
-  assert.ok([...env.timers.values()].every(ms => ms === 60_000));
-  assert.equal(revoked.length, 0);
-  env.flushTimers();
-  assert.ok(revoked.length >= 1);
-  assert.equal(env.timers.size, 0);
+  // Since 9ef3e965 the exporter revokes its pending download URLs when the game exits (its last
+  // attachment detaches) instead of leaving 60 s revoke timers behind: clean teardown at onExit.
+  assert.ok(revoked.length >= 1, 'download URLs revoked at exit');
+  assert.equal(env.timers.size, 0, 'no revoke timers left after exit');
   assert.equal(env.rejections.length, 0);
   globalThis.fetch.mock.restore();
 });

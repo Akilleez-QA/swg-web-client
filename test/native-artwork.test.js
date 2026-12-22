@@ -116,7 +116,11 @@ test('a browser refresh changes the model and texture without disturbing running
   publish([first]);
   state.edition = 'historical';
   assert.equal(JSON.parse((await launch()).data).loose, undefined);
-  assert.equal((await read(updated.loose[1])).status, 404);
+  // R2-FILES-08 (5407e0bc): a running HD tab keeps reading its own unchanged files after another tab
+  // switches edition (retired catalogs). Only the identical bytes are ever served under that id.
+  const kept = await read(updated.loose[1]);
+  assert.equal(kept.status, 206);
+  assert.deepEqual(kept.data, texture(2));
 });
 
 test('a corrupt candidate fails as a unit while the previous IDs still work', async t => {
