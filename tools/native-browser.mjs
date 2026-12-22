@@ -12,6 +12,11 @@ export function controller(child) {
     bufferBytes = 0;
     discarding = false;
   }
+  const finish = msg => {
+    closed = true;
+    resetBuffer();
+    fail(msg instanceof Error ? msg : Error(msg));
+  };
   child.stdio[4].setEncoding('utf8').on('data', data => {
     if (closed) return;
     let pos = 0;
@@ -26,13 +31,8 @@ export function controller(child) {
       const part = pos === 0 && sep === -1 ? data : (sep === -1 ? data.slice(pos) : data.slice(pos, sep));
       const partBytes = Buffer.byteLength(part, 'utf8');
       if (bufferBytes + partBytes > MAX_BUFFER_BYTES) {
-        buffer = '';
-        bufferBytes = 0;
-        discarding = sep === -1;
-        fail(Error('Chromium control message exceeded limit'));
-        if (sep === -1) return;
-        pos = sep + 1;
-        continue;
+        finish('Chromium control message exceeded limit');
+        return;
       }
       if (sep === -1) {
         buffer += part;
@@ -46,18 +46,17 @@ export function controller(child) {
       if (!frame) continue;
       let msg;
       try { msg = JSON.parse(frame); }
-      catch (err) { fail(err); return; }
+      catch (err) { finish(err); return; }
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
-        fail(Error('Malformed Chromium control message'));
+        finish('Malformed Chromium control message');
         return;
       }
       if (Object.hasOwn(msg, 'id')) pending.get(msg.id)?.(msg);
     }
   });
-  child.once('error', error => { closed = true; resetBuffer(); fail(error); });
-  const finish = msg => { closed = true; resetBuffer(); fail(Error(msg)); };
-  child.stdio[3].on('error', fail);
-  child.stdio[4].on('error', fail);
+  child.once('error', finish);
+  child.stdio[3].on('error', finish);
+  child.stdio[4].on('error', finish);
   child.stdio[4].once('end', () => finish('Chromium control pipe closed'));
   child.stdio[4].once('close', () => finish('Chromium control pipe closed'));
   child.once('exit', () => finish('Chromium exited'));

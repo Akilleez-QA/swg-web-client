@@ -399,32 +399,36 @@ export function validateSidecar(sidecar) {
   if (familyKeys.length === 0) {
     errors.push('sidecar.families is empty');
   }
+  const validateMaterialRangeFields = (label, obj) => {
+    for (const field of NUMERIC_PROFILE_FIELDS) {
+      if (Object.hasOwn(obj, field) && !isFiniteNum(obj[field])) {
+        errors.push(`${label}.${field} is not a finite number`);
+      }
+    }
+    if (Object.hasOwn(obj, 'roughness')) {
+      const r = obj.roughness;
+      if (isFiniteNum(r) && (r < PBR_ROUGHNESS_MIN || r > PBR_ROUGHNESS_MAX)) {
+        errors.push(`${label}.roughness=${r} outside [${PBR_ROUGHNESS_MIN}, ${PBR_ROUGHNESS_MAX}]`);
+      }
+    }
+    if (Object.hasOwn(obj, 'metallic')) {
+      const m = obj.metallic;
+      if (isFiniteNum(m) && (m < 0.0 || m > 1.0)) {
+        errors.push(`${label}.metallic=${m} outside [0.0, 1.0]`);
+      }
+    }
+    if (Object.hasOwn(obj, 'blendModeHint') && !VALID_BLEND_MODES.includes(obj.blendModeHint)) {
+      errors.push(`${label}.blendModeHint="${safeStr(obj.blendModeHint)}" is invalid`);
+    }
+  };
+
   for (const key of familyKeys) {
     const fam = families[key];
     if (!isPlainObject(fam)) {
       errors.push(`family "${key}" is not an object`);
       continue;
     }
-    for (const field of NUMERIC_PROFILE_FIELDS) {
-      if (Object.hasOwn(fam, field) && !isFiniteNum(fam[field])) {
-        errors.push(`family "${key}".${field} is not a finite number`);
-      }
-    }
-    if (Object.hasOwn(fam, 'roughness')) {
-      const r = fam.roughness;
-      if (isFiniteNum(r) && (r < 0.04 || r > 1.0)) {
-        errors.push(`family "${key}".roughness=${r} outside [0.04, 1.0]`);
-      }
-    }
-    if (Object.hasOwn(fam, 'metallic')) {
-      const m = fam.metallic;
-      if (isFiniteNum(m) && (m < 0.0 || m > 1.0)) {
-        errors.push(`family "${key}".metallic=${m} outside [0.0, 1.0]`);
-      }
-    }
-    if (Object.hasOwn(fam, 'blendModeHint') && !VALID_BLEND_MODES.includes(fam.blendModeHint)) {
-      errors.push(`family "${key}".blendModeHint="${safeStr(fam.blendModeHint)}" is invalid`);
-    }
+    validateMaterialRangeFields(`family "${key}"`, fam);
   }
 
   for (const [alias, target] of Object.entries(aliases)) {
@@ -448,11 +452,7 @@ export function validateSidecar(sidecar) {
     if (ownProp(ovr, 'alphaCutout') === true && !Object.hasOwn(ovr, 'blendModeHint') && isPlainObject(base) && ownProp(base, 'blendModeHint') === 'opaque') {
       warnings.push(`override "${ovrKey}" sets alphaCutout=true but inherits blendModeHint="opaque" from "${famKey}"`);
     }
-    for (const field of NUMERIC_PROFILE_FIELDS) {
-      if (Object.hasOwn(ovr, field) && !isFiniteNum(ovr[field])) {
-        errors.push(`override "${ovrKey}".${field} is not a finite number`);
-      }
-    }
+    validateMaterialRangeFields(`override "${ovrKey}"`, ovr);
   }
 
   for (let i = 0; i < rules.length; i += 1) {

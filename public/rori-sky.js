@@ -330,7 +330,8 @@ export function createRoriSky(THREE,{scene,sun,hemi,ambient,far=280,maps={},prof
   if(sky)scene.add(sky.mesh);
   const stars=createStarField(THREE,profile.catalog);
   if(stars)scene.add(stars.points);
-  const density=hdSheets?roriHDFog(far):.008-.003*Math.min(1,Math.max(0,(far-512)/1536));
+  const safeFar=Number.isFinite(far)&&far>0?far:280;
+  const density=hdSheets?roriHDFog(safeFar):.008-.003*Math.min(1,Math.max(0,(safeFar-512)/1536));
   let closed=false;
   function set(name) {
     if(closed || !Object.hasOwn(times,name))return false;
@@ -342,7 +343,7 @@ export function createRoriSky(THREE,{scene,sun,hemi,ambient,far=280,maps={},prof
     for(const [light,rgb]of [[sun,p.key],[hemi,p.upper],[ambient,p.ambient]]){
       light.color.setRGB(...rgb);light.intensity=Math.PI;
     }
-    hemi.groundColor.setRGB(...p.lower);
+    hemi.groundColor?.setRGB(...p.lower);
     hemi.position.set(0,Math.SQRT1_2,-Math.SQRT1_2);
     sun.position.fromArray(p.keyDirection).multiplyScalar(100).add(sun.target.position);
     if(sky){

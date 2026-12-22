@@ -347,6 +347,11 @@ export function createParityShell(container, opts) {
     } catch (err) {
       recordError(entry.tier.id, 'destroy', err);
     }
+    const panel = panels.get(entry.tier.id);
+    if (panel) {
+      removeAttr(panel, 'data-mounted');
+      clearChildren(panel);
+    }
   }
 
   function ensureMounted(tierId) {
@@ -368,6 +373,14 @@ export function createParityShell(container, opts) {
 
     try {
       const handle = entry.mountFn(panel, runtime, context);
+      if (destroyed || entries.get(tierId) !== entry) {
+        try {
+          invokePanelDestroy(handle);
+        } catch (destroyErr) {
+          recordError(tierId, 'destroy', destroyErr);
+        }
+        return false;
+      }
       entry.handle = handle && typeof handle === 'object' ? handle : null;
       entry.mounted = true;
       setAttr(panel, 'data-mounted', 'true');
@@ -384,7 +397,9 @@ export function createParityShell(container, opts) {
     } catch (err) {
       entry.handle = null;
       entry.mounted = false;
-      removeAttr(panel, 'data-mounted');
+      if (entries.get(tierId) === entry) {
+        removeAttr(panel, 'data-mounted');
+      }
       recordError(tierId, 'mount', err);
       return false;
     }
@@ -520,6 +535,7 @@ export function createParityShell(container, opts) {
     let delivered = 0;
     const errors = [];
     for (const entry of entries.values()) {
+      if (destroyed) break;
       if (!entry.mounted) continue;
       try {
         if (invokePanelUpdate(entry.handle, snap)) {
@@ -531,7 +547,7 @@ export function createParityShell(container, opts) {
       }
     }
 
-    if (typeof options.onUpdate === 'function') {
+    if (!destroyed && typeof options.onUpdate === 'function') {
       try {
         options.onUpdate(snap);
       } catch (err) {
@@ -547,20 +563,30 @@ export function createParityShell(container, opts) {
     const errors = [];
     let sessionResult = null;
 
-    if (session && typeof session.ingestRaw === 'function') {
-      try {
-        sessionResult = session.ingestRaw(bytes);
-      } catch (err) {
-        errors.push(recordError(activeTier, 'session', err));
-      }
-    } else if (!(bytes instanceof Uint8Array)) {
+    if (!(bytes instanceof Uint8Array)) {
       const err = new TypeError('Packet must be a Uint8Array');
       errors.push(recordError(activeTier, 'validate', err));
       return { ok: false, result: null, delivered: 0, errors };
     }
 
+    if (session && typeof session.ingestRaw === 'function') {
+      try {
+        sessionResult = session.ingestRaw(bytes);
+        if (sessionResult && typeof sessionResult === 'object' && sessionResult.ok === false) {
+          const msg =
+            typeof sessionResult.error === 'string' && sessionResult.error.length > 0
+              ? sessionResult.error
+              : 'Session packet ingestion failed';
+          errors.push({ tierId: activeTier, stage: 'session', error: msg });
+        }
+      } catch (err) {
+        errors.push(recordError(activeTier, 'session', err));
+      }
+    }
+
     let delivered = 0;
     for (const entry of entries.values()) {
+      if (destroyed) break;
       if (!entry.mounted) continue;
       try {
         if (invokePanelPacket(entry.handle, bytes, sessionResult)) {
@@ -573,6 +599,7 @@ export function createParityShell(container, opts) {
     }
 
     if (
+      !destroyed &&
       session &&
       autoUpdateOnPacket &&
       typeof session.getSnapshot === 'function'

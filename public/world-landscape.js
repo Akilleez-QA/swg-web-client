@@ -19,7 +19,11 @@ export function landscapeGrid(input) {
       (!c.excluded||c.excluded.length===t*t));
     lookup.set(key(c.cx,c.cz),c);
   }
-  if(surface)requireGrid(surface.step===w/t&&surface.tiles?.length===surface.nx*surface.nz&&Array.isArray(surface.materials));
+  if(surface)requireGrid(surface.step===w/t&&
+    Number.isFinite(surface.x0)&&Number.isFinite(surface.z0)&&
+    Number.isInteger(surface.nx)&&surface.nx>0&&
+    Number.isInteger(surface.nz)&&surface.nz>0&&
+    surface.tiles?.length===surface.nx*surface.nz&&Array.isArray(surface.materials));
   const tile=w/t;
   function sample(x,y,z,tolerance=.4){
     const cx=index(x,w),cz=index(z,w),c=lookup.get(key(cx,cz));
@@ -37,7 +41,7 @@ export function landscapeGrid(input) {
   function material(c,i,j){
     if(!surface)return -1;
     const tx=Math.round((c.cx*w-surface.x0)/tile)+i, tz=Math.round((c.cz*w-surface.z0)/tile)+j;
-    if(tx<0||tz<0||tx>=surface.nx||tz>=surface.nz)return -1;
+    if(!Number.isFinite(tx)||!Number.isFinite(tz)||tx<0||tz<0||tx>=surface.nx||tz>=surface.nz)return -1;
     const m=surface.tiles[tz*surface.nx+tx];
     return surface.materials[m]?.texture?m:-1;
   }
@@ -211,7 +215,6 @@ export function worldLandscape({THREE,scene,sun,hemi,ambient,action,texture,reso
     if(pending)return pending;
     if(center&&Math.max(Math.abs(x-center[0]),Math.abs(z-center[1]))<40){
       if(skyPosition && Math.max(Math.abs(x-skyPosition[0]),Math.abs(z-skyPosition[1]))>=8){
-        skyPosition=[x,z];
         void refreshSky();
       }
       return;

@@ -14,9 +14,20 @@ const CPU_ENV = {
   LIBGL_ALWAYS_SOFTWARE: '1',
   __GLX_VENDOR_LIBRARY_NAME: 'mesa',
 };
-for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+for (const key of [
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+]) {
   delete CPU_ENV[key];
 }
+for (const key of Object.keys(CPU_ENV)) {
+  if (key.startsWith('GIT_CONFIG_') || /^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(key)) {
+    delete CPU_ENV[key];
+  }
+}
+CPU_ENV.GIT_CONFIG_NOSYSTEM = '1';
 
 function formatStatus(res) {
   if (res.error) return res.error.code || res.error.message;
@@ -113,6 +124,8 @@ function parseMsg(argv) {
   return longMsg ?? shortMsg;
 }
 
+const FORK_PUSH_RE = /^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/;
+
 function checkDestinations() {
   const remoteOut = run('git', ['remote']).stdout.replace(/\n$/, '');
   const names = remoteOut ? remoteOut.split('\n') : [];
@@ -126,14 +139,14 @@ function checkDestinations() {
   if (origin && (origin.length !== 1 || origin[0] !== 'no_push'))
     throw Error('ABORT: origin push URL is unexpected, expected no_push');
   const fork = names.includes('fork') ? urls('fork') : [];
-  if (fork.length !== 1 || !/^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/.test(fork[0]))
+  if (fork.length !== 1 || !FORK_PUSH_RE.test(fork[0]))
     throw Error('ABORT: fork push URL is missing or unexpected, expected Akilleez-QA/swg-web-client');
   const allowedRemotes = new Set(['fork']);
   if (origin) allowedRemotes.add('origin');
   for (const name of names) {
     if (allowedRemotes.has(name)) continue;
     const other = urls(name);
-    if (other.length !== 1 || (other[0] !== 'no_push' && !/^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/.test(other[0])))
+    if (other.length !== 1 || (other[0] !== 'no_push' && !FORK_PUSH_RE.test(other[0])))
       throw Error(`ABORT: unexpected push destination configured for remote "${name}"`);
     allowedRemotes.add(name);
   }

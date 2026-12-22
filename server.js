@@ -210,6 +210,7 @@ const PARITY_FORBIDDEN_ACTIONS = new Set([
   'reset',
   'subscribe',
   'getSnapshot',
+  'ingestMessage',
   'ingestPacket',
   'tick',
   'dispose',
@@ -252,12 +253,22 @@ function hasDuplicateHeader(req, targetName) {
   return false;
 }
 
+const PARITY_RATE_MAX_KEYS = 64;
+
 function allowParityRequest(sessionKey) {
-  const now = Date.now();
+  const now = performance.now();
   let bucket = parityRates.get(sessionKey);
   if (!bucket || now - bucket.start >= PARITY_RATE_WINDOW_MS) {
     bucket = { start: now, count: 0 };
-    if (parityRates.size > 64) parityRates.clear();
+    parityRates.delete(sessionKey);
+    if (parityRates.size >= PARITY_RATE_MAX_KEYS) {
+      for (const [k, v] of parityRates) {
+        if (now - v.start >= PARITY_RATE_WINDOW_MS) parityRates.delete(k);
+      }
+      while (parityRates.size >= PARITY_RATE_MAX_KEYS) {
+        parityRates.delete(parityRates.keys().next().value);
+      }
+    }
     parityRates.set(sessionKey, bucket);
   }
   bucket.count += 1;
@@ -266,10 +277,18 @@ function allowParityRequest(sessionKey) {
 
 const parityJsonReplacer = (_, v) => (typeof v === 'bigint' ? v.toString() : v);
 
-function jsonParity(res, status, value) {
+function jsonParity(res, status, value, req) {
   if (res.destroyed || res.headersSent || res.writableEnded) return;
-  const body = JSON.stringify(value, parityJsonReplacer);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  if (status >= 400 && req && !req.complete &&
+      (req.headers['transfer-encoding'] !== undefined ||
+       (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0'))) {
+    res.setHeader('Connection', 'close');
+  }
+  const body = Buffer.from(JSON.stringify(value, parityJsonReplacer));
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
+  });
   res.end(body);
 }
 
@@ -317,8 +336,9 @@ function streamWorld(res, ticket, target, release, assets) {
   const key = randomUUID();
   let heartbeat;
   let closed = false;
+  let headersWritten = false;
   function emit(event) {
-    if (res.destroyed || res.writableEnded) return;
+    if (!headersWritten || res.destroyed || res.writableEnded) return;
     if (res.writableLength > 1024 * 1024) return res.destroy();
     try { res.write(JSON.stringify(event, parityJsonReplacer) + '\n'); }
     catch { res.destroy(); }
@@ -326,23 +346,32 @@ function streamWorld(res, ticket, target, release, assets) {
   const world = new World(ticket, emit, reason => {
     closed = true;
     clearInterval(heartbeat);
-    release();
-    emit({ type: 'end', reason });
-    if (!res.destroyed && !res.writableEnded) res.end();
+    parityRates.delete(key);
+    release(key);
+    if (headersWritten) {
+      emit({ type: 'end', reason });
+      if (!res.destroyed && !res.writableEnded) res.end();
+    }
   }, assets);
+  const onClose = () => world.close();
+  res.once('close', onClose);
   try {
     res.writeHead(200, {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
       'X-World-Session': key,
       'X-Accel-Buffering': 'no',
     });
+    headersWritten = true;
   } catch {
-    closed = true;
-    ticket.token.fill(0);
-    release();
+    res.off?.('close', onClose);
+    world.close();
     return;
   }
-  res.on('close', () => world.close());
+  if (res.destroyed || res.writableEnded) {
+    res.off?.('close', onClose);
+    world.close();
+    return;
+  }
   heartbeat = setInterval(() => emit({ type: 'heartbeat' }), 10000);
   heartbeat.unref?.();
   try { world.start(target); }
@@ -460,34 +489,43 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (!active || req.headers['x-world-session'] !== active.key) return json(403, { error: 'session' });
         if (!allowParityRequest(active.key)) return json(429, { error: 'busy' });
         if (req.method === 'GET') {
-          return jsonParity(res, 200, active.world.parityBridgeSnapshot());
+          return jsonParity(res, 200, active.world.parityBridgeSnapshot(), req);
         }
         const data = await readBody(req, 2048);
         if (!data || typeof data !== 'object' || Array.isArray(data) || hasForbiddenParityKey(data)) {
           throw new LoginError('invalid');
         }
         if (data.kind === 'snapshot') {
+          for (const k of Object.keys(data)) {
+            if (k !== 'kind' && k !== 'tier') throw new LoginError('invalid');
+          }
           if (data.tier !== undefined && data.tier !== 'session' && !PARITY_TIERS.has(data.tier)) {
             throw new LoginError('invalid');
           }
           const snap = active.world.parityBridgeSnapshot();
-          if (data.tier === 'session') return jsonParity(res, 200, { session: snap.session });
-          if (data.tier) return jsonParity(res, 200, { tier: data.tier, state: snap.tiers?.[data.tier] ?? null });
-          return jsonParity(res, 200, snap);
+          if (data.tier === 'session') return jsonParity(res, 200, { session: snap.session }, req);
+          if (data.tier) return jsonParity(res, 200, { tier: data.tier, state: snap.tiers?.[data.tier] ?? null }, req);
+          return jsonParity(res, 200, snap, req);
         }
         if (data.kind === 'reset') {
           if (Object.keys(data).length !== 1) throw new LoginError('invalid');
           active.world.resetParity();
-          return jsonParity(res, 200, active.world.parityBridgeSnapshot());
+          return jsonParity(res, 200, active.world.parityBridgeSnapshot(), req);
         }
         if (data.kind === 'dispatch') {
+          for (const k of Object.keys(data)) {
+            if (k !== 'kind' && k !== 'tier' && k !== 'action' && k !== 'args') throw new LoginError('invalid');
+          }
           if (!PARITY_TIERS.has(data.tier) || typeof data.action !== 'string' || !/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(data.action) || PARITY_FORBIDDEN_KEYS.has(data.action) || PARITY_FORBIDDEN_ACTIONS.has(data.action)) {
             throw new LoginError('invalid');
           }
           const args = data.args === undefined ? [] : data.args;
           if (!Array.isArray(args) || args.length > 8) throw new LoginError('invalid');
           const result = active.world.parityAction(data.tier, data.action, args);
-          return jsonParity(res, 200, { ok: Boolean(result?.ok), result });
+          const safeResult = result && typeof result === 'object' && 'error' in result && result.error != null
+            ? { ...result, error: 'actionFailed' }
+            : result;
+          return jsonParity(res, 200, { ok: Boolean(result?.ok), result: safeResult }, req);
         }
         throw new LoginError('invalid');
       }
@@ -596,7 +634,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           try { await game.requireAssets(); }
           catch (error) { ticket.token.fill(0); throw error; }
           if (controller.signal.aborted || res.destroyed) return ticket.token.fill(0);
-          active = streamWorld(res, ticket, { ...target, gamePort: ticket.gamePort }, () => { active = undefined; }, assets);
+          active = streamWorld(res, ticket, { ...target, gamePort: ticket.gamePort }, key => {
+            if (active?.key === key) active = undefined;
+          }, assets);
           return;
         }
         const result = await exchange(target, req.url === '/api/login' ? payload : null,

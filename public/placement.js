@@ -127,6 +127,7 @@ export function placementPanel({ signal, action, notice }) {
     const ticket = view, id = ++callSeq;
     const x = lastChecked.x, z = lastChecked.z, rot = lastChecked.rotation;
     confirm.disabled = true;
+    let failed = false;
     try {
       const r = await action({ kind:'place', x, z, rotation: rot });
       if (signal.aborted || ticket !== view || !session) return;
@@ -137,10 +138,14 @@ export function placementPanel({ signal, action, notice }) {
       }
       result = r?.result;
       lastChecked = result ? { x, z, rotation: rot } : undefined;
-    } catch { if (!signal.aborted && ticket === view && session) status.textContent = 'The placement request was not accepted. Try again.'; }
+    } catch { failed = true; if (!signal.aborted && ticket === view && session) status.textContent = 'The placement request was not accepted. Try again.'; }
     finally {
       if (id === callSeq) asking = false;
-      if (!signal.aborted && ticket === view && session) { draw(); describe(); }
+      if (!signal.aborted && ticket === view && session) {
+        draw();
+        if (!failed) describe();
+        else confirm.disabled = !result?.ok || asking || !matchesChecked(hover);
+      }
     }
   }
 
@@ -162,7 +167,9 @@ export function placementPanel({ signal, action, notice }) {
         !Number.isFinite(event.range) || event.range <= 0 ||
         !Number.isFinite(event.chunk) || event.chunk <= 0) return;
     cancelAnimationFrame(pending);
+    asking = false;
     queued = false;
+    callSeq++;
     session = event;
     rotation = 0;
     result = lastChecked = hover = undefined;
@@ -198,7 +205,10 @@ export function placementPanel({ signal, action, notice }) {
   }, { signal });
   signal.addEventListener('abort', () => { cancelAnimationFrame(pending); close(false); }, { once: true });
   canvas.addEventListener('contextmenu', e => { e.preventDefault(); rotate(); }, { signal });
-  dialog.addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') { e.preventDefault(); rotate(); } }, { signal });
+  dialog.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); rotate(); }
+  }, { signal });
   dialog.addEventListener('cancel', e => { e.preventDefault(); close(); }, { signal });
   $('place-close').addEventListener('click', () => close(), { signal });
   $('place-rotate').addEventListener('click', rotate, { signal });

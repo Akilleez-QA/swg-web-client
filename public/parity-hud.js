@@ -45,28 +45,24 @@ export function mountHudPanel(container, runtime, opts = {}) {
   setData(root, 'parityTier', '1');
   root.setAttribute('aria-label', 'Tier-1 HUD');
 
-  // --- HAM section ---
+  // --- Vitals section ---
   const hamSection = makeEl(doc, 'div', 'parity-hud-ham');
   setData(hamSection, 'section', 'ham');
-  const hamTitle = makeEl(doc, 'h3', 'parity-hud-heading', 'HAM');
+  const hamTitle = makeEl(doc, 'h3', 'parity-hud-heading', 'Vitals');
   const hamRows = {};
   hamSection.appendChild(hamTitle);
-  for (const key of ['health', 'action', 'mind']) {
+  for (const key of ['health', 'action']) {
     const labelName = key[0].toUpperCase() + key.slice(1);
     const row = makeEl(doc, 'div', `parity-hud-meter parity-hud-meter-${key}`);
     setData(row, 'pool', key);
     const header = makeEl(doc, 'div', 'parity-hud-meter-label', `${labelName}: 0/0`);
     const track = makeEl(doc, 'div', 'parity-hud-meter-track');
     const fill = makeEl(doc, 'div', 'parity-hud-meter-fill');
-    const woundFill = makeEl(doc, 'div', 'parity-hud-meter-wounds');
-    const meta = makeEl(doc, 'div', 'parity-hud-meter-meta', 'W: 0 E: 0');
     track.appendChild(fill);
-    track.appendChild(woundFill);
     row.appendChild(header);
     row.appendChild(track);
-    row.appendChild(meta);
     hamSection.appendChild(row);
-    hamRows[key] = { row, header, fill, woundFill, meta, labelName };
+    hamRows[key] = { row, header, fill, labelName };
   }
 
   // --- Posture section ---
@@ -173,16 +169,14 @@ export function mountHudPanel(container, runtime, opts = {}) {
   function update(snapshot) {
     if (destroyed || !snapshot || typeof snapshot !== 'object') return;
 
-    // 1. HAM bars
+    // 1. Vitals bars
     const ham = snapshot.ham ?? {};
-    for (const key of ['health', 'action', 'mind']) {
+    for (const key of ['health', 'action']) {
       const pool = ham[key];
       const refs = hamRows[key];
       if (!pool) continue;
-      refs.header.textContent = `${refs.labelName}: ${pool.clampedCurrent}/${pool.effectiveMax} (max ${pool.max})`;
+      refs.header.textContent = `${refs.labelName}: ${pool.clampedCurrent}/${pool.max}`;
       refs.fill.style.width = `${clampPercent(pool.ratio)}%`;
-      refs.woundFill.style.width = `${clampPercent(pool.woundRatio)}%`;
-      refs.meta.textContent = `W: ${pool.wounds} E: ${pool.encumbrance ?? 0}`;
       setData(refs.row, 'incapacitated', pool.incapacitated ? 'true' : 'false');
     }
 

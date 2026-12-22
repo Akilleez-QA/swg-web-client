@@ -87,6 +87,7 @@ function floorMesh(room) {
   geo.setAttribute('position',new THREE.Float32BufferAttribute(values,3));
   const mesh = new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x455664,side:THREE.DoubleSide}));
   mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo,12),new THREE.LineBasicMaterial({color:0x98c2c8})));
+  mesh.userData.floorOnly=true;
   return mesh;
 }
 
@@ -273,7 +274,9 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       if(valid)renderer?.setDrawingBufferSize(w,h,previewRatio(profile,w,h,dpr));
     }else if(valid && renderer){
       const max=renderer.capabilities?.maxTextureSize;
-      const scale=Number.isFinite(max)&&max>0?Math.min(1,max/Math.max(w,h)):1;
+      const rawRatio=renderer.getPixelRatio?.();
+      const ratio=Number.isFinite(rawRatio)&&rawRatio>0?rawRatio:1;
+      const scale=Number.isFinite(max)&&max>0?Math.min(1,max/(Math.max(w,h)*ratio)):1;
       renderer.setSize(Math.max(1,Math.floor(w*scale)),Math.max(1,Math.floor(h*scale)),false);
     }
   }
@@ -311,7 +314,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         : arm ? sourceParts.filter((p,i)=>portalArmPart(arm,p,i)) : sourceParts;
       if(!parts.length)return;
       const rig=prepareRig(THREE,data);
-      const meshes=await Promise.all(parts.map(async part=>{
+      const settled=await Promise.allSettled(parts.map(async part=>{
         if(part.fixture || (remastered && part.foliage && part.canopy)){
           const fixtureGeo=geometry(part);
           const surface=await originalFixtureMesh(THREE,actorLights,part,fixtureGeo,texture,rank,remastered,brush);
@@ -555,7 +558,8 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         }
         if(remastered && map && part.prop && applyBasis(THREE,geo,part)){
           const environment=part.environment ? await textures.environment(part.environment,rank) : null;
-          return new THREE.Mesh(geo,propMaterial(THREE,part,map,detail,environment));
+          const propMat=propMaterial(THREE,part,map,detail,environment);
+          if(propMat)return new THREE.Mesh(geo,propMat);
         }
         const mapped=detail && !part.prop && applyBasis(THREE,geo,part);
         const Material=part.lit || mapped ? THREE.MeshLambertMaterial : THREE.MeshBasicMaterial;
@@ -585,6 +589,12 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         }else if(part.lit)geo.computeVertexNormals();
         return new THREE.Mesh(geo,material);
       }));
+      const failed=settled.some(r=>r.status==='rejected');
+      const meshes=settled.map(r=>r.status==='fulfilled'?r.value:null);
+      if(failed){
+        for(const mesh of meshes)dispose(mesh);
+        return null;
+      }
       if(arm ? !meshes.some(Boolean) : meshes.some(m=>!m)){
         for(const mesh of meshes)dispose(mesh);
         return;
@@ -784,20 +794,14 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     for(const [id,obj] of loaded) if(!rooms.some(r=>r?.index===id)){
       if(cellWalls)cellWalls.get(id)?.setFloor(null);
       if(field && field.root===obj){field.dispose();field=undefined;}
-      scene.remove(obj); loaded.delete(id); clearance?.remove(id);
+      scene.remove(obj);
+      if(obj.userData?.floorOnly)dispose(obj);
+      loaded.delete(id); clearance?.remove(id);
     }
     if(sectionLights){
       for(const [index,light] of sectionLights){
         if(walkRooms[index] || extra?.index===index)continue;
-        textures.releaseProps(light);
-        // A cache promise might still be waiting on a DDS read. Never
-        // let a late result populate a new visit to the same cell.
-        const prefix='portable:'+index+':';
-        for(const [id,value] of models)if(id.startsWith(prefix)){
-          models.delete(id);
-          value.then(source=>dispose(source?.group)).catch(()=>{});
-        }
-        sectionLights.delete(index);
+        evictSection(index,light);
       }
     }
     if (!renderer) {
@@ -1085,6 +1089,18 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
       status(lastNotice);
       resize(true);
     });
+  } else if(renderer){
+    ui(canvas,'webglcontextlost',event=>{
+      event.preventDefault();
+      paused='Graphics paused. Wait for recovery or reload the page.';
+      status(lastNotice);
+      resetKeys();
+    });
+    ui(canvas,'webglcontextrestored',()=>{
+      paused='';
+      status(lastNotice);
+      resize(true);
+    });
   }
 
   function controls(now,dt) {
@@ -1258,6 +1274,18 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     targets.afterRender(now);
   }
   frame=requestAnimationFrame(render);
+  function evictSection(index,light){
+    textures.releaseProps(light);
+    // A cache promise might still be waiting on a DDS read. Never
+    // let a late result populate a new visit to the same cell.
+    const prefix='portable:'+index+':';
+    for(const [id,value] of models)if(id.startsWith(prefix)){
+      models.delete(id);
+      value.then(source=>screens.removeGroup(source?.group)).catch(()=>{});
+      value.then(source=>dispose(source?.group)).catch(()=>{});
+    }
+    sectionLights.delete(index);
+  }
   function dispose(obj){
     obj?.traverse(shape=>{
       shape.geometry?.dispose();
@@ -1306,8 +1334,15 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         landscape?.dispose();landscape=undefined;
         field?.dispose();field=undefined;
         if(cellWalls)for(const walls of cellWalls.values())walls.setFloor(null);
-        for(const obj of loaded.values())scene.remove(obj);
+        for(const obj of loaded.values()){
+          scene.remove(obj);
+          if(obj.userData?.floorOnly)dispose(obj);
+        }
         loaded.clear();
+        if(sectionLights){
+          for(const [index,light] of sectionLights)evictSection(index,light);
+          sectionLights.clear();
+        }
         clearance?.reset();
         if(sightline)sightline.clear();
         if(doors)doors.sync([]);

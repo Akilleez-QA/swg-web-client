@@ -477,8 +477,8 @@ export class HiZPyramid {
     let w = width;
     let h = height;
     while ((w > 1 || h > 1) && this.mips.length < this.maxLevels) {
-      const nw = Math.max(1, w >> 1);
-      const nh = Math.max(1, h >> 1);
+      const nw = Math.max(1, Math.floor(w / 2));
+      const nh = Math.max(1, Math.floor(h / 2));
       this.mips.push({ width: nw, height: nh, data: new Float32Array(nw * nh) });
       w = nw;
       h = nh;
@@ -584,13 +584,13 @@ export class HiZPyramid {
     const mip0Y0 = Math.max(0, Math.min(this.height - 1, Math.floor(cMinV * this.height)));
     const mip0Y1 = Math.max(0, Math.min(this.height - 1, Math.floor(cMaxV * this.height)));
 
-    // Map mip-0 integer indices through exact bit-shift + clamp so NPOT odd border
-    // texels (which fold into the last column/row) are ALWAYS covered conservatively.
-    const shift = Math.min(30, level);
-    const x0 = Math.min(w - 1, level >= 31 ? 0 : mip0X0 >> shift);
-    const x1 = Math.min(w - 1, level >= 31 ? 0 : mip0X1 >> shift);
-    const y0 = Math.min(h - 1, level >= 31 ? 0 : mip0Y0 >> shift);
-    const y1 = Math.min(h - 1, level >= 31 ? 0 : mip0Y1 >> shift);
+    // Map mip-0 integer indices through exact division + clamp (avoiding signed 32-bit
+    // shift overflow) so NPOT odd border texels are ALWAYS covered conservatively.
+    const divisor = 2 ** level;
+    const x0 = Math.min(w - 1, level >= 53 ? 0 : Math.floor(mip0X0 / divisor));
+    const x1 = Math.min(w - 1, level >= 53 ? 0 : Math.floor(mip0X1 / divisor));
+    const y0 = Math.min(h - 1, level >= 53 ? 0 : Math.floor(mip0Y0 / divisor));
+    const y1 = Math.min(h - 1, level >= 53 ? 0 : Math.floor(mip0Y1 / divisor));
 
     const rev = this.reversedZ;
     let acc = NaN;
@@ -877,14 +877,21 @@ export function isTransparentKey(renderPass, blendMode) {
  * Transparent / additive / overlay layout (strict B2F depth priority):
  *   [63..61 pass:3][60..59 blend:2][58..35 depthB2F:24][34..19 shader:16][18..3 material:16][2..0 lod:3]
  */
-function toMaskedBigInt(value, mask) {
-  if (typeof value === 'bigint') return value & mask;
+function toMaskedBigInt(value, mask, clampNegative = false) {
+  if (typeof value === 'bigint') {
+    if (clampNegative && value < 0n) return 0n;
+    return value & mask;
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return 0n;
-    return BigInt(Math.trunc(value)) & mask;
+    const trunc = Math.trunc(value);
+    if (clampNegative && trunc < 0) return 0n;
+    return BigInt(trunc) & mask;
   }
   try {
-    return BigInt(value) & mask;
+    const parsed = BigInt(value);
+    if (clampNegative && parsed < 0n) return 0n;
+    return parsed & mask;
   } catch {
     return 0n;
   }
@@ -916,6 +923,9 @@ export function makeSortKey(params = {}) {
  * Decodes a 64-bit unsigned BigInt sort key back into its component fields.
  */
 export function decodeSortKey(key) {
+  if (typeof key !== 'bigint') {
+    throw new TypeError(`decodeSortKey expected a BigInt sort key, got ${typeof key}`);
+  }
   const k = BigInt.asUintN(64, key);
   const renderPass = Number((k >> 61n) & MASK_3);
   const blendMode = Number((k >> 59n) & MASK_2);
@@ -954,9 +964,16 @@ export function sortDrawBatches(batches) {
  * Packs draw batch sort keys into a BigUint64Array suitable for WASM64 i64 exchange.
  */
 export function packSortKeysBigUint64(batches) {
+  if (!Array.isArray(batches)) {
+    throw new TypeError('packSortKeysBigUint64 expected an array of batches');
+  }
   const out = new BigUint64Array(batches.length);
   for (let i = 0; i < batches.length; i++) {
-    out[i] = batches[i].sortKey;
+    const key = batches[i]?.sortKey;
+    if (typeof key !== 'bigint') {
+      throw new TypeError(`packSortKeysBigUint64 expected BigInt sortKey at index ${i}, got ${typeof key}`);
+    }
+    out[i] = key;
   }
   return out;
 }

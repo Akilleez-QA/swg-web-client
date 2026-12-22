@@ -806,6 +806,30 @@ export function validateGraphV4(
             blocks: list.map((e) => e.blockName),
             message: `UBO slot ${binding} has multiple blocks that are not all marked stage_disjoint`,
           });
+        } else {
+          const passOwners = new Map();
+          for (const entry of list) {
+            if (!Array.isArray(entry.passes)) continue;
+            const seenInEntry = new Set();
+            for (let pi = 0; pi < entry.passes.length; pi++) {
+              if (!Object.hasOwn(entry.passes, pi)) continue;
+              const passId = entry.passes[pi];
+              if (typeof passId !== 'string' || !passId || seenInEntry.has(passId)) continue;
+              seenInEntry.add(passId);
+              const existing = passOwners.get(passId);
+              if (existing !== undefined) {
+                errors.push({
+                  code: 'ubo-slot-aliasing-conflict',
+                  binding,
+                  passId,
+                  blocks: [existing, entry.blockName],
+                  message: `UBO slot ${binding} has stage_disjoint blocks "${existing}" and "${entry.blockName}" sharing pass "${passId}"`,
+                });
+              } else {
+                passOwners.set(passId, entry.blockName);
+              }
+            }
+          }
         }
       }
     }

@@ -164,7 +164,7 @@ export function parseOwnMap(sourceText) {
   const body = blockMatch[1];
   const entries = [];
   const byTarget = new Map();
-  const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*\]\s*\]/g;
+  const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*,?\s*\]\s*,?\s*\]/g;
   let match;
   while ((match = entryRe.exec(body)) !== null) {
     const route = match[2];

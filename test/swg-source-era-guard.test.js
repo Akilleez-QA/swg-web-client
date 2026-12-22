@@ -49,12 +49,7 @@ const FORBIDDEN_PRECU_SLUG_RE = new RegExp(
 
 const FORBIDDEN_PRECU_CONTENT_RE = new RegExp(
   [
-    'crafting_artisan_novice',
-    'combat_brawler_novice',
-    'combat_marksman_novice',
-    'outdoors_scout_novice',
-    'social_entertainer_novice',
-    'science_medic_novice',
+    '\\b(?:combat|crafting|outdoors|social|science)_(?:brawler|marksman|artisan|scout|entertainer|medic|pistoleer|swordsman|carbineer|rifleman|pikeman|fencer|tka|teraskasi|ranger|doctor|bio_?engineer|creature_?handler|squad_?leader|combat_?medic|image_?designer|architect|armorsmith|chef|droid_?engineer|merchant|shipwright|tailor|weaponsmith)_(?:novice|master|\\w+_\\d+)\\b',
     'FRS_RANK_THRESHOLDS',
     '\\bbattleFatigue\\b',
     'battle fatigue',
@@ -66,14 +61,18 @@ const FORBIDDEN_PRECU_CONTENT_RE = new RegExp(
     '\\bencumbranceReductionPct\\b',
     '\\bwoundsHealed\\b',
     '\\bCREO_POOL_NAMES\\b',
-    '\\bcert_shipwright_novice\\b',
-    '\\bcert_shipwright_master\\b',
+    'cert_shipwright_(?:novice|master|chassis_\\d+)',
+    'parity-hud-meter-wounds',
+    'W:\\s*0\\s*E:\\s*0',
+    '\\bham\\??\\.mind\\b',
+    "profession.{0,40}['\"](?:brawler|marksman|artisan|scout|pistoleer|swordsman|carbineer|rifleman|pikeman|fencer|tka|ranger|doctor|bio_?engineer|creature_?handler|squad_?leader|combat_?medic)['\"]",
     '\\beffectiveMaxHam\\b',
     '\\banyHamIncap\\b',
   ].join('|'),
+  'i',
 );
 
-const FORBIDDEN_SHOCK_WOUNDS_RE = /\bshockWounds\b/;
+const FORBIDDEN_SHOCK_WOUNDS_RE = /\bshock_?wounds\b|shock\s+wounds/i;
 
 // Wire-protocol CREO struct definitions that legitimately carry shockWounds per Attributes/CREO layout.
 const WIRE_SHOCK_WOUNDS_ALLOWLIST = new Set([

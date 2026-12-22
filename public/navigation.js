@@ -66,8 +66,10 @@ export function walk(rooms, pose, input, seconds, guard) {
 // tracks the local pilot only. Never modify floors or the navigation graph.
 export function previewDoors(scene,load,redraw){
   const pairs=new Map();
+  const validMatrix=m=>Array.isArray(m)&&m.length>=12&&m.slice(0,12).every(Number.isFinite);
   function place(pair){
     const {matrix:m,leaves,t}=pair;
+    if(!validMatrix(m))return;
     const slide=-.9*(1-Math.cos(t*Math.PI))*.5;
     for(let i=0;i<2;i++){
       const sign=i?-1:1,leaf=leaves[i];
@@ -85,7 +87,9 @@ export function previewDoors(scene,load,redraw){
     if(!pairs.size||!pose||!Number.isFinite(dt))return false;
     let changed=false;
     for(const p of pairs.values()){
-      const m=p.matrix,x=pose.position[0]-m[3],y=pose.position[1]-m[7],z=pose.position[2]-m[11];
+      const m=p.matrix;
+      if(!validMatrix(m))continue;
+      const x=pose.position[0]-m[3],y=pose.position[1]-m[7],z=pose.position[2]-m[11];
       const close=pose.room===p.owner||pose.room===p.other;
       const distance=x*x+y*y+z*z;
       if(close && distance<=32*32)p.open=true;
@@ -115,7 +119,7 @@ export function previewDoors(scene,load,redraw){
       pairs.delete(id);
     }
     for(const [id,d] of next){
-      if(pairs.has(id))continue;
+      if(pairs.has(id) || !validMatrix(d.matrix))continue;
       const pair={owner:d.room.index,other:d.other,matrix:d.matrix,t:0,open:false,clear:-1};
       pairs.set(id,pair);
       load(d.model,d.room).then(item=>{
@@ -158,7 +162,8 @@ export function portalShell(THREE,scene,doors){
   // request has no mesh and is dropped when its scene is replaced.
   function defer(room,load){
     if(meshes.has(room.index))return;
-    meshes.set(room.index,{bounds:portalBounds(room),entry:portalBounds(room.entry),heldDoor:room.heldDoor,load});
+    const entry=room.entry && portalBounds(room.entry);
+    meshes.set(room.index,{bounds:portalBounds(room),entry,heldDoor:room.heldDoor,load});
   }
   function update(camera){
     if(!meshes.size)return;

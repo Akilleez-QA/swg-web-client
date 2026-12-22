@@ -36,8 +36,12 @@ function resolveMountFn(tier, injectedModules) {
       const candidate = injectedModules[tier.key];
       if (typeof candidate === 'function') return candidate;
       if (candidate && typeof candidate === 'object') {
-        if (typeof candidate[tier.panelKey] === 'function') return candidate[tier.panelKey];
-        if (typeof candidate.mount === 'function') return candidate.mount;
+        if (Object.hasOwn(candidate, tier.panelKey) && typeof candidate[tier.panelKey] === 'function') {
+          return candidate[tier.panelKey];
+        }
+        if (Object.hasOwn(candidate, 'mount') && typeof candidate.mount === 'function') {
+          return candidate.mount;
+        }
       }
       return null;
     }
@@ -62,9 +66,15 @@ function createSessionFallbackRuntime(session) {
 
 function resolveTierRuntime(tier, options, fallbackRuntime) {
   const runtimes = asObject(options.runtimes);
-  if (Object.hasOwn(runtimes, tier.key)) return runtimes[tier.key];
-  if (Object.hasOwn(runtimes, String(tier.id))) return runtimes[String(tier.id)];
-  if (Object.hasOwn(options, 'runtime')) return options.runtime;
+  if (Object.hasOwn(runtimes, tier.key) && runtimes[tier.key] !== undefined) {
+    return runtimes[tier.key];
+  }
+  if (Object.hasOwn(runtimes, String(tier.id)) && runtimes[String(tier.id)] !== undefined) {
+    return runtimes[String(tier.id)];
+  }
+  if (Object.hasOwn(options, 'runtime') && options.runtime !== undefined) {
+    return options.runtime;
+  }
   return fallbackRuntime;
 }
 
@@ -135,9 +145,11 @@ export function mountLiveParityOverlay(container, opts) {
       runtime,
       mount(panelEl, tierRuntime, context) {
         const panelOpts = {
+          ...asObject(options.panelOptions),
           ...context,
           document: doc,
         };
+        if (typeof options.onError === 'function') panelOpts.onError = options.onError;
         if (typeof options.onPacket === 'function') panelOpts.onPacket = options.onPacket;
         if (typeof options.onSendPacket === 'function') panelOpts.onSendPacket = options.onSendPacket;
         if (typeof options.onBid === 'function') panelOpts.onBid = options.onBid;
@@ -149,22 +161,32 @@ export function mountLiveParityOverlay(container, opts) {
     };
   }
 
-  const tiers = mountAllParityTiers(shell, tierSpecs);
+  let tiers;
+  let shortcuts = null;
+  try {
+    tiers = mountAllParityTiers(shell, tierSpecs);
 
-  const shortcutTarget = resolveShortcutTarget(options, doc, shell.el);
-  const shortcuts =
-    shortcutTarget &&
-    typeof shortcutTarget.addEventListener === 'function' &&
-    typeof shortcutTarget.removeEventListener === 'function'
-      ? attachParityShortcuts(shortcutTarget, shell, {
-          document: doc,
-          keymap: options.keymap,
-          preventDefault: options.preventDefault,
-          focusTab: options.focusTab,
-          openOnTierShortcut: options.openOnTierShortcut,
-          onShortcut: options.onShortcut,
-        })
-      : null;
+    const shortcutTarget = resolveShortcutTarget(options, doc, shell.el);
+    shortcuts =
+      shortcutTarget &&
+      typeof shortcutTarget.addEventListener === 'function' &&
+      typeof shortcutTarget.removeEventListener === 'function'
+        ? attachParityShortcuts(shortcutTarget, shell, {
+            document: doc,
+            keymap: options.keymap,
+            preventDefault: options.preventDefault,
+            focusTab: options.focusTab,
+            openOnTierShortcut: options.openOnTierShortcut,
+            onShortcut: options.onShortcut,
+          })
+        : null;
+  } catch (err) {
+    if (shortcuts && typeof shortcuts.destroy === 'function') {
+      shortcuts.destroy();
+    }
+    shell.destroy();
+    throw err;
+  }
 
   let destroyed = false;
 

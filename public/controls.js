@@ -138,7 +138,7 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
       if (!e.repeat && targeting.escape()) { e.preventDefault(); focus(); }
       return;
     }
-    if (targeting.open || (e.target?.closest?.('button,#comms') && !e.target?.closest?.('#conversation-bubbles'))) return;
+    if (targeting.open || (e.target?.closest?.('button,#comms,#parity-root,.parity-shell[data-open="true"]') && !e.target?.closest?.('#conversation-bubbles'))) return;
     if (isAlt) {
       e.preventDefault();
       if (!e.repeat) {
@@ -194,7 +194,7 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
   ui(document,'visibilitychange',reset);
   ui(document,'focusin',e => {
     if (e.target !== canvas) reset();
-    if (e.target?.closest?.('#comms')) targeting.dismiss();
+    if (e.target?.closest?.('#comms,#parity-root,.parity-shell[data-open="true"]')) targeting.dismiss();
   });
   for (const btn of world.querySelectorAll('#walk-pad button')) {
     ui(btn,'pointerdown',e => {

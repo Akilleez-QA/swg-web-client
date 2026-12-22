@@ -61,7 +61,7 @@ export function panels({signal, preview, action, pause}) {
     bubbles.hide();
     if (dialog.open) {
       dialog.close();
-      if (!signal.aborted) (returnTo?.isConnected && returnTo.closest?.('#comms') ?
+      if (!signal.aborted) (returnTo?.isConnected && returnTo.closest?.('#comms,#parity-root') ?
         returnTo : $('stage').querySelector('canvas'))?.focus({preventScroll:true});
     }
     returnTo=undefined;
@@ -214,7 +214,7 @@ export function panels({signal, preview, action, pause}) {
         for (const [i,option] of buttons.entries()) {
           if (!actions.children[i]) continue;
           actions.children[i].disabled=option.disabled ||
-            (state.list && state.selected<0 && option.role==='ok');
+            (state.list && (state.selected ?? -1)<0 && option.role==='ok');
         }
       };
       if (state.list) {
@@ -275,7 +275,9 @@ export function panels({signal, preview, action, pause}) {
     } else if (e.key==='ArrowDown' || e.key==='ArrowUp') {
       e.preventDefault();
       const offset=e.key==='ArrowDown'?1:-1;
-      rows[(rows.indexOf(e.target)+offset+rows.length)%rows.length].focus();
+      const idx=rows.indexOf(e.target);
+      const next=idx<0?(offset>0?0:rows.length-1):(idx+offset+rows.length)%rows.length;
+      rows[next].focus();
     }
   },{signal});
   function reset() { stack.clear(); hide(); notice(); }

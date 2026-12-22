@@ -13,12 +13,23 @@ const GIT_REDIRECT_VARS = [
   'GIT_INDEX_FILE',
   'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_CONFIG',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_CONFIG_COUNT',
 ];
 const MAX_GIT_BUFFER = 16 * 1024 * 1024;
 
 function cleanGitEnv() {
   const env = { ...process.env };
   for (const key of GIT_REDIRECT_VARS) delete env[key];
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GIT_CONFIG_') || /^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(key)) {
+      delete env[key];
+    }
+  }
+  env.GIT_CONFIG_NOSYSTEM = '1';
   return env;
 }
 

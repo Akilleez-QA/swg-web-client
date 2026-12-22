@@ -513,6 +513,19 @@ function chestReflection(shader){
 export function screenTracks(texture) {
   const tracks=new Map();
   let closed=false;
+  const onDispose=e=>{if(e?.target)tracks.delete(e.target);};
+  function remove(material){
+    if(!material || !tracks.delete(material))return false;
+    material.removeEventListener?.('dispose',onDispose);
+    return true;
+  }
+  function removeGroup(root){
+    root?.traverse?.(node=>{
+      const mat=node?.material;
+      if(Array.isArray(mat))for(const m of mat)remove(m);
+      else remove(mat);
+    });
+  }
   // Some switchers drive a raw shader uniform, not a color-managed map.
   function add(material,spec,rank,sheet,role='hdEncoded'){
     if(closed || !material || !spec || typeof spec!=='object' || tracks.has(material))return;
@@ -520,8 +533,9 @@ export function screenTracks(texture) {
     if(!Array.isArray(keys) || !keys.length || !Number.isFinite(seconds) || seconds<=0)return;
     const track={index:0,time:0,seconds,sheet,frames:[sheet ? sheet.value : material.map]};
     tracks.set(material,track);
+    material.addEventListener?.('dispose',onDispose,{once:true});
     Promise.all(keys.map(key=>sheet ? texture(key,rank,role) : texture(key,rank))).then(frames=>{
-      if(!closed && frames.every(Boolean))track.frames=frames;
+      if(!closed && tracks.get(material)===track && frames.every(Boolean))track.frames=frames;
     }).catch(()=>{}); // Keep the authored first frame on incomplete transfers.
   }
   function advance(dt){
@@ -544,5 +558,9 @@ export function screenTracks(texture) {
     }
     return changed;
   }
-  return {add,advance,dispose(){closed=true;tracks.clear();}};
+  return {add,remove,removeGroup,advance,dispose(){
+    closed=true;
+    for(const material of tracks.keys())material.removeEventListener?.('dispose',onDispose);
+    tracks.clear();
+  }};
 }

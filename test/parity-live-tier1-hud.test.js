@@ -322,8 +322,7 @@ test('CREO and GRUP binary DeltasMessage packets update HAM, states, posture, bu
   assert.equal(snap.ham.health.max, 1200);
   assert.equal(snap.ham.action.current, 600);
   assert.equal(snap.ham.action.max, 900);
-  assert.equal(snap.ham.mind.current, 450);
-  assert.equal(snap.ham.mind.max, 700);
+  assert.equal(snap.ham.mind, undefined);
   assert.equal(snap.buffs.buffs.length, 1);
   assert.equal(snap.buffs.buffs[0].stacks, 2);
 
@@ -363,31 +362,42 @@ test('all 41 state bits flip individually and unknown bit 41 sets hasUnknownBits
   assert.equal(snap.states.unknownMask, (1n << 41n).toString());
 });
 
-test('HAM wounds, encumbrance, clamping, and incapacitation follow combat-state-rules', () => {
+test('vital pools ignore wounds/encumbrance, omit Mind, and only Health 0 incapacitates', () => {
   const rt = createHudRuntime({ playerId: '1' });
   rt.applyMessage({
     type: 'HamUpdate',
-    current: [900, 100, 500, 100, 100, 100],
+    current: [900, 100, 0, 100, 100, 100],
     max: [1000, 100, 800, 100, 600, 100],
     wounds: [300, 0, 200, 0, 600, 0],
     encumbrance: [45, 30, 15],
   });
 
   const { ham } = rt.getSnapshot();
-  assert.equal(ham.health.effectiveMax, 700);
-  assert.equal(ham.health.clampedCurrent, 700);
-  assert.equal(ham.health.wounds, 300);
-  assert.equal(ham.health.encumbrance, 45);
+  assert.equal(ham.health.max, 1000);
+  assert.equal(ham.health.clampedCurrent, 900);
+  assert.equal(ham.health.ratio, 0.9);
   assert.equal(ham.health.incapacitated, false);
+  assert.equal(ham.health.wounds, undefined);
+  assert.equal(ham.health.encumbrance, undefined);
 
-  assert.equal(ham.action.effectiveMax, 600);
-  assert.equal(ham.action.clampedCurrent, 500);
-  assert.equal(ham.action.encumbrance, 30);
+  assert.equal(ham.action.max, 800);
+  assert.equal(ham.action.clampedCurrent, 0);
+  assert.equal(ham.action.ratio, 0);
+  assert.equal(ham.action.incapacitated, false);
+  assert.equal(ham.action.wounds, undefined);
+  assert.equal(ham.action.encumbrance, undefined);
 
-  assert.equal(ham.mind.effectiveMax, 0);
-  assert.equal(ham.mind.clampedCurrent, 0);
-  assert.equal(ham.mind.incapacitated, true);
-  assert.equal(ham.encumbrance.total, 90);
+  assert.equal(ham.mind, undefined);
+  assert.equal(ham.encumbrance, undefined);
+
+  rt.applyMessage({
+    type: 'HamUpdate',
+    current: [0, 100, 0, 100, 100, 100],
+  });
+  const afterZeroHealth = rt.getSnapshot().ham;
+  assert.equal(afterZeroHealth.health.clampedCurrent, 0);
+  assert.equal(afterZeroHealth.health.incapacitated, true);
+  assert.equal(afterZeroHealth.action.incapacitated, false);
 });
 
 test('toolbar slot click fires onCommand and respects CM_commandTimer cooldowns', () => {
@@ -525,6 +535,16 @@ test('mountHudPanel mounts, renders all Tier-1 sections, handles toolbar clicks,
   });
 
   // Assert rendered DOM contents
+  assert.equal(panel.el.findOne((n) => n.className === 'parity-hud-heading').textContent, 'Vitals');
+  const poolRows = panel.el.findAll((n) => n.dataset?.pool !== undefined);
+  assert.deepEqual(poolRows.map((n) => n.dataset.pool), ['health', 'action']);
+  assert.equal(panel.el.findAll((n) => n.className === 'parity-hud-meter-wounds').length, 0);
+  assert.equal(
+    panel.el.findAll((n) => typeof n.textContent === 'string' && (n.textContent.includes('W: ') || n.textContent.includes('E: '))).length,
+    0,
+  );
+  assert.equal(poolRows[0].findOne((n) => n.className === 'parity-hud-meter-label').textContent, 'Health: 800/1000');
+  assert.equal(poolRows[1].findOne((n) => n.className === 'parity-hud-meter-label').textContent, 'Action: 700/900');
   const badges = panel.el.findAll((n) => n.dataset?.stateBit !== undefined);
   assert.equal(badges.length, 41);
   assert.equal(panel.el.findOne((n) => n.dataset?.role === 'posture-label').textContent, 'Posture: prone');

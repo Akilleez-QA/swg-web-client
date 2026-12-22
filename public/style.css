@@ -308,6 +308,7 @@ dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
 }
 @media (prefers-reduced-motion: reduce) {
   button { transition: none }
+  #client-files[aria-busy="true"] .folder-heading::before { animation: none }
 }
 
 /* Two mutually exclusive visual editions, selected before a world opens. */

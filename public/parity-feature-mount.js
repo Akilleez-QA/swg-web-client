@@ -530,75 +530,119 @@ export function mountParityFeatures(container, opts = {}) {
   root.appendChild(statusEl);
 
   const mountedMap = Object.create(null);
+  const mountedKeys = [];
   const slots = [];
   const headless = [];
   const skipped = [];
   const errors = [];
+  let destroyed = false;
 
-  for (let i = 0; i < requestedKeys.length; i += 1) {
-    const key = requestedKeys[i];
-    const entry = PARITY_FEATURE_PANEL_REGISTRY[key];
-
-    if (!entry.panelFile || !entry.panelMount) {
-      headless.push(key);
-      continue;
+  function reportError(featureKey, err, stage) {
+    const message = formatError(err);
+    if (onError) {
+      try {
+        onError({ featureKey, error: err, message, stage });
+      } catch {
+        // Isolate error callback failures.
+      }
     }
+    return message;
+  }
 
-    const mountFn = resolveMountFn(entry, injectedModules);
-    if (typeof mountFn !== 'function') {
-      skipped.push(key);
-      continue;
-    }
-
-    const slot = doc.createElement('section');
-    slot.className = 'parity-feature-slot';
-    slot.setAttribute('data-parity-feature-key', key);
-
-    const runtime = Object.hasOwn(runtimes, key) ? runtimes[key] : null;
-    const panelOpts = {
-      ...panelOptionsBase,
-      document: doc,
-      featureKey: key,
-    };
-    if (typeof options.onPacket === 'function') panelOpts.onPacket = options.onPacket;
-    if (typeof options.onSendPacket === 'function') panelOpts.onSendPacket = options.onSendPacket;
-    if (typeof options.onAction === 'function') panelOpts.onAction = options.onAction;
-
-    try {
-      const handle = mountFn(slot, runtime, panelOpts);
-      mountedMap[key] = handle && typeof handle === 'object' ? handle : {};
-      root.appendChild(slot);
-      slots.push(slot);
-    } catch (err) {
-      const message = formatError(err);
-      errors.push({ featureKey: key, error: message });
-      slot.appendChild(createTextNotice(doc, 'parity-feature-error', `${key}: ${message}`));
-      root.appendChild(slot);
-      slots.push(slot);
-      if (onError) {
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    const keysToDestroy = [...mountedKeys];
+    mountedKeys.length = 0;
+    for (let i = 0; i < keysToDestroy.length; i += 1) {
+      const key = keysToDestroy[i];
+      const handle = mountedMap[key];
+      delete mountedMap[key];
+      if (!handle || typeof handle !== 'object') continue;
+      const teardown =
+        typeof handle.destroy === 'function'
+          ? handle.destroy
+          : typeof handle.dispose === 'function'
+            ? handle.dispose
+            : typeof handle.unmount === 'function'
+              ? handle.unmount
+              : null;
+      if (teardown) {
         try {
-          onError({ featureKey: key, error: err, message });
-        } catch {
-          // Isolate error callback failures.
+          teardown.call(handle);
+        } catch (err) {
+          reportError(key, err, 'destroy');
         }
       }
     }
+    for (let i = 0; i < slots.length; i += 1) {
+      removeFromParent(slots[i]);
+    }
+    removeFromParent(root);
   }
 
-  const mountedKeys = Object.keys(mountedMap);
-  statusEl.textContent = `Features: ${mountedKeys.length} mounted, ${headless.length} headless, ${skipped.length} skipped, ${errors.length} errors`;
+  try {
+    for (let i = 0; i < requestedKeys.length; i += 1) {
+      const key = requestedKeys[i];
+      const entry = PARITY_FEATURE_PANEL_REGISTRY[key];
 
-  container.appendChild(root);
+      if (!entry.panelFile || !entry.panelMount) {
+        headless.push(key);
+        continue;
+      }
 
-  const mounted = Object.freeze({ ...mountedMap });
+      const mountFn = resolveMountFn(entry, injectedModules);
+      if (typeof mountFn !== 'function') {
+        skipped.push(key);
+        continue;
+      }
+
+      const slot = doc.createElement('section');
+      slot.className = 'parity-feature-slot';
+      slot.setAttribute('data-parity-feature-key', key);
+
+      const runtime = Object.hasOwn(runtimes, key) ? runtimes[key] : null;
+      const panelOpts = {
+        ...panelOptionsBase,
+        document: doc,
+        featureKey: key,
+      };
+      if (typeof options.onPacket === 'function') panelOpts.onPacket = options.onPacket;
+      if (typeof options.onSendPacket === 'function') panelOpts.onSendPacket = options.onSendPacket;
+      if (typeof options.onAction === 'function') panelOpts.onAction = options.onAction;
+
+      try {
+        const handle = mountFn(slot, runtime, panelOpts);
+        mountedMap[key] = handle && typeof handle === 'object' ? handle : {};
+        mountedKeys.push(key);
+        root.appendChild(slot);
+        slots.push(slot);
+      } catch (err) {
+        const message = reportError(key, err, 'mount');
+        errors.push({ featureKey: key, error: message });
+        slot.appendChild(createTextNotice(doc, 'parity-feature-error', `${key}: ${message}`));
+        root.appendChild(slot);
+        slots.push(slot);
+      }
+    }
+
+    statusEl.textContent = `Features: ${mountedKeys.length} mounted, ${headless.length} headless, ${skipped.length} skipped, ${errors.length} errors`;
+
+    container.appendChild(root);
+  } catch (err) {
+    destroy();
+    throw err;
+  }
+
+  const mounted = Object.freeze(Object.assign(Object.create(null), mountedMap));
   const headlessList = Object.freeze([...headless]);
   const skippedList = Object.freeze([...skipped]);
   const errorList = Object.freeze(errors.map((e) => Object.freeze({ ...e })));
-  let destroyed = false;
 
   function update(snapshot) {
     if (destroyed) return;
     for (let i = 0; i < mountedKeys.length; i += 1) {
+      if (destroyed) break;
       const key = mountedKeys[i];
       const handle = mountedMap[key];
       if (!handle || typeof handle.update !== 'function') continue;
@@ -613,13 +657,7 @@ export function mountParityFeatures(container, opts = {}) {
             : snapshot;
         handle.update(featureSnap);
       } catch (err) {
-        if (onError) {
-          try {
-            onError({ featureKey: key, error: err, message: formatError(err) });
-          } catch {
-            // Isolate error callback failures.
-          }
-        }
+        reportError(key, err, 'update');
       }
     }
   }
@@ -632,26 +670,6 @@ export function mountParityFeatures(container, opts = {}) {
       errors: errorList,
       destroyed,
     });
-  }
-
-  function destroy() {
-    if (destroyed) return;
-    destroyed = true;
-    for (let i = 0; i < mountedKeys.length; i += 1) {
-      const key = mountedKeys[i];
-      const handle = mountedMap[key];
-      if (handle && typeof handle.destroy === 'function') {
-        try {
-          handle.destroy();
-        } catch {
-          // Isolate panel teardown failures so all remaining panels clean up.
-        }
-      }
-    }
-    for (let i = 0; i < slots.length; i += 1) {
-      removeFromParent(slots[i]);
-    }
-    removeFromParent(root);
   }
 
   return Object.freeze({
@@ -678,6 +696,7 @@ export function mountParityFeatures(container, opts = {}) {
  */
 export async function loadAndMountParityFeatures(container, opts = {}) {
   const options = asObject(opts);
+  const signal = options.signal && typeof options.signal === 'object' ? options.signal : null;
   const requestedKeys = resolveRequestedKeys(options.features);
   const mergedModules = { ...asObject(options.modules) };
   const loader =
@@ -685,21 +704,39 @@ export async function loadAndMountParityFeatures(container, opts = {}) {
       ? options.loader
       : (entry) => import(`./${entry.panelFile}`);
 
+  const throwIfAborted = () => {
+    if (!signal || !signal.aborted) return;
+    if (signal.reason !== undefined) throw signal.reason;
+    const abortErr = new Error('Operation aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  };
+
+  throwIfAborted();
+
   const loadErrors = [];
+  const rawLoadErrors = [];
   for (let i = 0; i < requestedKeys.length; i += 1) {
+    throwIfAborted();
     const key = requestedKeys[i];
     const entry = PARITY_FEATURE_PANEL_REGISTRY[key];
     if (!entry.panelFile || !entry.panelMount) continue;
     if (typeof resolveMountFn(entry, mergedModules) === 'function') continue;
     try {
       const mod = await loader(entry);
+      throwIfAborted();
       if (mod && typeof mod === 'object') {
         mergedModules[key] = mod;
       }
     } catch (err) {
-      loadErrors.push({ featureKey: key, error: formatError(err) });
+      if (signal && signal.aborted) throw err;
+      const message = formatError(err);
+      loadErrors.push(Object.freeze({ featureKey: key, error: message }));
+      rawLoadErrors.push({ featureKey: key, error: err, message, stage: 'load' });
     }
   }
+
+  throwIfAborted();
 
   const result = mountParityFeatures(container, {
     ...options,
@@ -707,15 +744,29 @@ export async function loadAndMountParityFeatures(container, opts = {}) {
     modules: mergedModules,
   });
 
-  if (loadErrors.length > 0 && typeof options.onError === 'function') {
-    for (let i = 0; i < loadErrors.length; i += 1) {
+  if (rawLoadErrors.length > 0 && typeof options.onError === 'function') {
+    for (let i = 0; i < rawLoadErrors.length; i += 1) {
       try {
-        options.onError(loadErrors[i]);
+        options.onError(rawLoadErrors[i]);
       } catch {
         // Isolate error callback failures.
       }
     }
   }
 
-  return result;
+  if (loadErrors.length === 0) {
+    return result;
+  }
+
+  const mergedErrors = Object.freeze([...loadErrors, ...result.errors]);
+  const getState = () => Object.freeze({
+    ...result.getState(),
+    errors: mergedErrors,
+  });
+
+  return Object.freeze({
+    ...result,
+    errors: mergedErrors,
+    getState,
+  });
 }

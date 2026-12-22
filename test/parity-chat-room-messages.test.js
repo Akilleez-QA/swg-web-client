@@ -333,7 +333,7 @@ test('all 20 decoders and 12 encoders match exact C++ wire order', () => {
   });
 
   const rawCreate = parseChatOnCreateRoom(samples[1].packet);
-  assert.equal(rawCreate.roomData.moderated, 1);
+  assert.equal(rawCreate.roomData.moderated, true);
   assert.equal(rawCreate.roomData.roomType, CHAT_ROOM_TYPES.public);
   assert.equal(rawCreate.roomData.title, 'Mos Eisley Cantina \u2605');
   assert.deepEqual(rawCreate.roomData.moderators, [OWNER]);

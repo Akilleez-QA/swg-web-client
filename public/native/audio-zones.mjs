@@ -54,6 +54,15 @@ function cloneStringArray(val) {
   return Object.freeze(out);
 }
 
+function cloneLowerStringArray(val) {
+  if (!Array.isArray(val)) return Object.freeze([]);
+  const out = [];
+  for (let i = 0; i < val.length; i++) {
+    if (Object.hasOwn(val, i) && typeof val[i] === 'string') out.push(val[i].toLowerCase());
+  }
+  return Object.freeze(out);
+}
+
 function snapshotSurfaceClass(cls) {
   if (!isPlainObject(cls)) return cls;
   const out = Object.create(null);
@@ -61,8 +70,8 @@ function snapshotSurfaceClass(cls) {
     if (Object.hasOwn(cls, key)) out[key] = cls[key];
   }
   if (Object.hasOwn(cls, 'exclude_substrings')) out.exclude_substrings = cloneStringArray(cls.exclude_substrings);
-  if (Object.hasOwn(cls, 'texture_prefixes')) out.texture_prefixes = cloneStringArray(cls.texture_prefixes);
-  if (Object.hasOwn(cls, 'token_patterns')) out.token_patterns = cloneStringArray(cls.token_patterns);
+  if (Object.hasOwn(cls, 'texture_prefixes')) out.texture_prefixes = cloneLowerStringArray(cls.texture_prefixes);
+  if (Object.hasOwn(cls, 'token_patterns')) out.token_patterns = cloneLowerStringArray(cls.token_patterns);
   if (Object.hasOwn(cls, 'acoustic_material')) {
     const rawMat = cls.acoustic_material;
     if (isPlainObject(rawMat)) {
@@ -156,7 +165,7 @@ export function createFootstepResolver(footstepMap) {
   const classes = Object.create(null);
   if (isPlainObject(rawClasses)) {
     for (const [clsName, clsVal] of Object.entries(rawClasses)) {
-      classes[clsName] = snapshotSurfaceClass(clsVal);
+      classes[clsName.toLowerCase()] = snapshotSurfaceClass(clsVal);
     }
   }
   Object.freeze(classes);
@@ -166,15 +175,21 @@ export function createFootstepResolver(footstepMap) {
   const aliases = Object.create(null);
   if (isPlainObject(rawAliases)) {
     for (const [k, v] of Object.entries(rawAliases)) {
-      if (typeof v === 'string') aliases[k] = v;
+      if (typeof v === 'string') aliases[k.toLowerCase()] = v;
     }
   }
   Object.freeze(aliases);
   const rawPrefixLookup = ownProp(fm, 'prefix_lookup');
-  const prefixLookup = isPlainObject(rawPrefixLookup) ? rawPrefixLookup : {};
-  const prefixEntries = Object.entries(prefixLookup)
-    .filter(([pfx, clsName]) => pfx.length > 0 && typeof clsName === 'string' && clsName.length > 0)
-    .sort((a, b) => b[0].length - a[0].length);
+  const prefixMap = Object.create(null);
+  if (isPlainObject(rawPrefixLookup)) {
+    for (const [pfx, clsName] of Object.entries(rawPrefixLookup)) {
+      const lp = pfx.toLowerCase();
+      if (lp.length > 0 && typeof clsName === 'string' && clsName.length > 0) {
+        prefixMap[lp] = clsName;
+      }
+    }
+  }
+  const prefixEntries = Object.entries(prefixMap).sort((a, b) => b[0].length - a[0].length);
 
   function resolveTexture(texturePath) {
     const base = normalizeTextureBasename(texturePath);
@@ -182,25 +197,32 @@ export function createFootstepResolver(footstepMap) {
 
     // 1. Priority-ordered match: per class in match_priority, skip excluded, check prefix then token.
     for (const clsName of priority) {
-      if (typeof clsName !== 'string' || !Object.hasOwn(classes, clsName)) continue;
-      const cls = classes[clsName];
+      if (typeof clsName !== 'string') continue;
+      const clsKey = clsName.toLowerCase();
+      if (!Object.hasOwn(classes, clsKey)) continue;
+      const cls = classes[clsKey];
       if (!isPlainObject(cls)) continue;
       const excludes = Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
       if (excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex))) continue;
       const prefixes = Array.isArray(ownProp(cls, 'texture_prefixes')) ? cls.texture_prefixes : [];
       for (const pfx of prefixes) {
-        if (typeof pfx === 'string' && base.startsWith(pfx)) return { surface: clsName, matchedBy: `prefix:${pfx}` };
+        if (typeof pfx === 'string' && pfx.length > 0 && base.startsWith(pfx)) {
+          return { surface: clsKey, matchedBy: `prefix:${pfx}` };
+        }
       }
       const tokens = Array.isArray(ownProp(cls, 'token_patterns')) ? cls.token_patterns : [];
       for (const tok of tokens) {
-        if (typeof tok === 'string' && base.includes(tok)) return { surface: clsName, matchedBy: `token:${tok}` };
+        if (typeof tok === 'string' && tok.length > 0 && base.includes(tok)) {
+          return { surface: clsKey, matchedBy: `token:${tok}` };
+        }
       }
     }
 
     // 2. Fallback scan of global prefix_lookup for prefixes outside texture_prefixes.
     for (const [pfx, clsName] of prefixEntries) {
       if (base.startsWith(pfx)) {
-        const cls = typeof clsName === 'string' && Object.hasOwn(classes, clsName) ? classes[clsName] : null;
+        const clsKey = typeof clsName === 'string' ? clsName.toLowerCase() : '';
+        const cls = clsKey && Object.hasOwn(classes, clsKey) ? classes[clsKey] : null;
         const excludes = cls && Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
         const excluded = excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex));
         if (!excluded) return { surface: clsName, matchedBy: `prefix-fallback:${pfx}` };
@@ -240,7 +262,7 @@ export function createFootstepResolver(footstepMap) {
     };
 
     const pitchJitter = Math.max(0.0, readFinite(mat, 'pitch_jitter', 0.0));
-    const impactGain = readFinite(mat, 'impact_gain', 1.0);
+    const impactGain = Math.max(0.0, readFinite(mat, 'impact_gain', 1.0));
     const rawLowpass = readFinite(mat, 'lowpass_hz', 20000.0);
     const lowpassHz = rawLowpass > 0.0 ? rawLowpass : 20000.0;
     const rawPitch = 1.0 + (unitRng() * 2.0 - 1.0) * pitchJitter;

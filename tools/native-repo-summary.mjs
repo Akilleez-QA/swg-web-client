@@ -685,7 +685,7 @@ export function parseOwnRoutes(sourceText) {
     return { found: false, entries: [] };
   }
   const body = blockMatch[1];
-  const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*\]\s*\]/g;
+  const entryRe = /\[\s*(['"])([^'"]+)\1\s*,\s*\[\s*(['"])([^'"]+)\3\s*,\s*(['"])([^'"]+)\5\s*,?\s*\]\s*,?\s*\]/g;
   const entries = [];
   let match;
   while ((match = entryRe.exec(body)) !== null) {
@@ -775,7 +775,7 @@ export function summarizeRepo(rootDir = DEFAULT_ROOT) {
   const mirrorPairs = scanMirrorPairs(resolvedRoot);
   const ownRoutes = scanOwnRoutes(resolvedRoot);
 
-  const ownOk = ownRoutes.present && ownRoutes.missingTargets.length === 0;
+  const ownOk = ownRoutes.present && ownRoutes.count > 0 && ownRoutes.missingTargets.length === 0;
   const checkOk = docs.present && docs.brokenLinkCount === 0 && mirrorPairs.valid && ownOk;
 
   return {

@@ -58,9 +58,20 @@ const CPU_ENV = {
   LIBGL_ALWAYS_SOFTWARE: '1',
   __GLX_VENDOR_LIBRARY_NAME: 'mesa',
 };
-for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+for (const key of [
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+]) {
   delete CPU_ENV[key];
 }
+for (const key of Object.keys(CPU_ENV)) {
+  if (key.startsWith('GIT_CONFIG_') || /^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(key)) {
+    delete CPU_ENV[key];
+  }
+}
+CPU_ENV.GIT_CONFIG_NOSYSTEM = '1';
 
 export const FORBIDDEN_BOOT_PATTERNS = [
   { name: 'hidden = false', re: /hidden\s*=\s*false/ },
