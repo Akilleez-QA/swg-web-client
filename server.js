@@ -180,6 +180,16 @@ const files = new Map([
   ['/parity-secure-trade-handshake.js', ['parity-secure-trade-handshake.js', 'text/javascript']],
   ['/parity-space-station-dock.js', ['parity-space-station-dock.js', 'text/javascript']],
   ['/parity-static-loot-scripts.js', ['parity-static-loot-scripts.js', 'text/javascript']],
+  ['/parity-cloning-insurance-registry.js', ['parity-cloning-insurance-registry.js', 'text/javascript']],
+  ['/parity-combat-dot-tracker.js', ['parity-combat-dot-tracker.js', 'text/javascript']],
+  ['/parity-creature-ai-threat.js', ['parity-creature-ai-threat.js', 'text/javascript']],
+  ['/parity-galactic-event-calendar.js', ['parity-galactic-event-calendar.js', 'text/javascript']],
+  ['/parity-gcw-invasion-siege.js', ['parity-gcw-invasion-siege.js', 'text/javascript']],
+  ['/parity-guild-raffle-ledger.js', ['parity-guild-raffle-ledger.js', 'text/javascript']],
+  ['/parity-guild-sponsor-mentor.js', ['parity-guild-sponsor-mentor.js', 'text/javascript']],
+  ['/parity-harvester-power-grid.js', ['parity-harvester-power-grid.js', 'text/javascript']],
+  ['/parity-resource-spawn-alerts.js', ['parity-resource-spawn-alerts.js', 'text/javascript']],
+  ['/parity-ship-salvage-recycle.js', ['parity-ship-salvage-recycle.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
