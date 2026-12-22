@@ -1079,9 +1079,9 @@ if (isMain) {
     perfDir: process.env.SWG_NATIVE_PERF_DIR || fileURLToPath(new URL('./runtime/perf/', import.meta.url)),
   } : undefined;
   // A native app without indices.json starts with no game archives and then crashes: say so at once.
-  if (native && !existsSync(join(native.appDir, 'indices.json')))
-    console.error('Native client: %s has no indices.json, so /native/ cannot load game archives. ' +
-      'Generate it with tools/generate-native-pins.mjs (npm run pins).', native.appDir);
+  if (native && !previewOnly && !existsSync(join(native.appDir, 'indices.json')))
+    console.error('Native client: the native app folder has no indices.json, so /native/ cannot load game archives. ' +
+      'Generate it with tools/generate-native-pins.mjs (npm run pins).');
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {
     if (!native || previewOnly || watch !== process.argv.lastIndexOf('--native-coverage'))
