@@ -2,7 +2,7 @@
 // Rapid CPU-only fork commit/eval/ship helper for Akilleez-QA/swg-web-client.
 // If present, origin must remain locked to no_push.
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,7 +22,7 @@ for (const key of [
   'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_ATTR_SOURCE', 'GIT_TEMPLATE_DIR',
   'GIT_PAGER', 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM',
   'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_PROXY_COMMAND',
-  'LD_PRELOAD', 'LD_LIBRARY_PATH',
+  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS',
 ]) {
   delete CPU_ENV[key];
 }
@@ -71,12 +71,13 @@ function redactSecrets(text) {
     .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
 }
 
-function run(cmd, args, { allowFail = false } = {}) {
+function run(cmd, args, { allowFail = false, timeout = 60_000 } = {}) {
   const res = spawnSync(cmd, args, {
     cwd: repoRoot,
     encoding: 'utf8',
     env: CPU_ENV,
     maxBuffer: 16 * 1024 * 1024,
+    timeout,
   });
   if ((res.status !== 0 || res.error || res.signal) && !allowFail) {
     throw Error(redactSecrets(`${cmd} ${args.join(' ')} failed (${formatStatus(res)}):\n${res.stdout || ''}\n${res.stderr || ''}`));
@@ -118,22 +119,55 @@ function updateLocalFlywheelBranch(head) {
 function parseMsg(argv) {
   let shortMsg = null;
   let longMsg = null;
+  let seenShort = false;
+  let seenLong = false;
+  let msgIssue = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--message') {
+      if (seenLong) throw Error('Duplicate --message flag');
+      seenLong = true;
+      if (i + 1 >= argv.length) {
+        msgIssue = 'Missing value for --message';
+        continue;
+      }
       const val = argv[i + 1];
-      if (val && val.trim()) longMsg = val;
       i++;
+      if (!val || !val.trim()) {
+        msgIssue = 'Commit message for --message must not be empty or whitespace-only';
+        continue;
+      }
+      longMsg = val;
     } else if (a.startsWith('--message=')) {
+      if (seenLong) throw Error('Duplicate --message flag');
+      seenLong = true;
       const val = a.slice('--message='.length);
-      if (val && val.trim()) longMsg = val;
+      if (!val || !val.trim()) {
+        msgIssue = 'Commit message for --message must not be empty or whitespace-only';
+        continue;
+      }
+      longMsg = val;
     } else if (a === '-m') {
+      if (seenShort) throw Error('Duplicate -m flag');
+      seenShort = true;
+      if (i + 1 >= argv.length) {
+        msgIssue = 'Missing value for -m';
+        continue;
+      }
       const val = argv[i + 1];
-      if (val && val.trim()) shortMsg = val;
       i++;
+      if (!val || !val.trim()) {
+        msgIssue = 'Commit message for -m must not be empty or whitespace-only';
+        continue;
+      }
+      shortMsg = val;
+    } else if (a.startsWith('-')) {
+      throw Error(`Unknown argument: ${redactSecrets(a)}`);
+    } else {
+      throw Error(`Unexpected argument: ${redactSecrets(a)}`);
     }
   }
-  return longMsg ?? shortMsg;
+  return { msg: msgIssue ? null : (longMsg ?? shortMsg), msgIssue };
 }
 
 const FORK_PUSH_RE = /^https:\/\/github\.com\/Akilleez-QA\/swg-web-client(?:\.git)?$/;
@@ -174,7 +208,9 @@ function checkDestinations() {
   };
   checkConfiguredRef('remote.pushDefault');
   const branchRes = run('git', ['branch', '--show-current'], { allowFail: true });
-  const branch = branchRes.status === 0 && !branchRes.error && !branchRes.signal ? branchRes.stdout.trim() : '';
+  if (branchRes.status !== 0 || branchRes.error || branchRes.signal)
+    throw Error('ABORT: unable to determine current branch');
+  const branch = branchRes.stdout.trim();
   if (branch) {
     checkConfiguredRef(`branch.${branch}.pushRemote`);
     checkConfiguredRef(`branch.${branch}.remote`);
@@ -189,20 +225,22 @@ function checkDestinations() {
     }
     return out;
   };
-  const protectedOriginRe = /github\.com\.?(?::\d{1,5})?[/:]+cekis(?:\/|$|[?#])/i;
+  const protectedOriginRe = /github\.com\.?(?::\d*)?(?:\/+|:)cekis(?:\/|$|[?#])/i;
   const matchesProtectedOrigin = raw => {
     const text = String(raw ?? '').trim();
     return Boolean(text) && (protectedOriginRe.test(text) || protectedOriginRe.test(decodeSafe(text)));
   };
-  const specificPrefixRe = /^[a-z][a-z0-9+.-]*:\/\/[^/]+\/[^/]+|^[^@:/]+@[^:]+:[^/]+/i;
-  const originUrls = [];
-  for (const key of ['remote.origin.url', 'remote.origin.pushurl']) {
-    const oRes = run('git', ['config', '--get-all', '-z', '--', key], { allowFail: true });
-    if (oRes.status === 1 && !oRes.error && !oRes.signal) continue;
-    if (oRes.status !== 0 || oRes.error || oRes.signal)
-      throw Error('ABORT: unable to verify origin URL config');
-    for (const val of oRes.stdout.replace(/\0$/, '').split('\0')) {
-      if (val && val !== 'no_push') originUrls.push(val);
+  const specificPrefixRe = /^(?:[a-z][a-z0-9+.-]*:\/\/|[a-z][a-z0-9+.-]*(?::\/?)?$|[^@:/]+@[^:/]+(?::|$))/i;
+  const protectedUrls = [];
+  for (const name of names) {
+    for (const key of [`remote.${name}.url`, `remote.${name}.pushurl`]) {
+      const rRes = run('git', ['config', '--get-all', '-z', '--', key], { allowFail: true });
+      if (rRes.status === 1 && !rRes.error && !rRes.signal) continue;
+      if (rRes.status !== 0 || rRes.error || rRes.signal)
+        throw Error('ABORT: unable to verify remote URL config');
+      for (const val of rRes.stdout.replace(/\0$/, '').split('\0')) {
+        if (val && val !== 'no_push') protectedUrls.push(val);
+      }
     }
   }
   const rewriteRes = run('git', ['config', '--get-regexp', '-z', '^url\\..*\\.(push)?insteadof$'], { allowFail: true });
@@ -221,18 +259,20 @@ function checkDestinations() {
       const v = value.trim();
       let blocked = matchesProtectedOrigin(b) || matchesProtectedOrigin(v);
       if (!blocked) {
-        const normBase = b.replace(/\/+$/, '').toLowerCase();
-        const normVal = v.replace(/\/+$/, '').toLowerCase();
-        for (const originUrl of originUrls) {
-          const normOrigin = String(originUrl ?? '').trim().replace(/\/+$/, '').toLowerCase();
-          if (!normOrigin || normOrigin === 'no_push') continue;
-          if (normBase && (normOrigin.startsWith(normBase) || normBase.startsWith(normOrigin)) &&
-              (specificPrefixRe.test(normBase) || normBase === normOrigin)) {
+        const rawBase = decodeSafe(b).trim().toLowerCase();
+        const rawVal = decodeSafe(v).trim().toLowerCase();
+        const normBase = rawBase.replace(/\/+$/, '');
+        const normVal = rawVal.replace(/\/+$/, '');
+        for (const targetUrl of protectedUrls) {
+          const normTarget = decodeSafe(String(targetUrl ?? '').trim()).trim().replace(/\/+$/, '').toLowerCase();
+          if (!normTarget || normTarget === 'no_push') continue;
+          if (normBase && (normTarget.startsWith(normBase) || normBase.startsWith(normTarget)) &&
+              (specificPrefixRe.test(rawBase) || normBase === normTarget)) {
             blocked = true;
             break;
           }
-          if (normVal && (normOrigin.startsWith(normVal) || normVal.startsWith(normOrigin)) &&
-              (specificPrefixRe.test(normVal) || normVal === normOrigin)) {
+          if (normVal && (normTarget.startsWith(normVal) || normVal.startsWith(normTarget)) &&
+              (specificPrefixRe.test(rawVal) || normVal === normTarget)) {
             blocked = true;
             break;
           }
@@ -267,7 +307,7 @@ function checkedHead() {
 
 function evaluate(retry) {
   const head = checkedHead();
-  const result = run(process.execPath, ['tools/flywheel-eval.mjs'], { allowFail: true });
+  const result = run(process.execPath, ['tools/flywheel-eval.mjs'], { allowFail: true, timeout: 180_000 });
   process.stdout.write(result.stdout || '');
   if (result.stderr) process.stderr.write(result.stderr);
   if (result.status !== 0 || result.error || result.signal)
@@ -278,8 +318,8 @@ function evaluate(retry) {
 }
 
 function main() {
-  const msg = parseMsg(process.argv.slice(2));
   const originState = checkDestinations();
+  const { msg, msgIssue } = parseMsg(process.argv.slice(2));
   ensureNoRebaseInProgress();
 
   // Evaluate precisely the selected revision. Never collect unrelated files.
@@ -291,6 +331,8 @@ function main() {
     if (unselected) throw Error('Unstaged or untracked files remain. Stage the intended changes in a clean checkout.');
     run('git', ['diff', '--cached', '--check']);
     run('git', ['commit', '-m', msg]);
+  } else if (msgIssue) {
+    throw Error(msgIssue);
   }
 
   // Fetch and rebase cleanly onto fork/main if fork moved
@@ -350,9 +392,20 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (err) {
-  console.error('flywheel:ship error:', redactSecrets(err?.message || String(err)));
-  process.exit(1);
+const thisFile = fileURLToPath(import.meta.url);
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(thisFile);
+  } catch {
+    return resolve(process.argv[1]) === thisFile;
+  }
+})();
+if (isMain) {
+  try {
+    main();
+  } catch (err) {
+    console.error('flywheel:ship error:', redactSecrets(err?.message || String(err)));
+    process.exit(1);
+  }
 }

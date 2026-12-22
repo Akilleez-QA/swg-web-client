@@ -114,8 +114,8 @@ export function parseHistory(text) {
     } catch (err) {
       const detail = err?.message === 'Invalid native artwork update.'
         ? 'duplicate JSON key or non-finite number'
-        : err.message;
-      throw Error(`Invalid JSON on line ${i + 1}: ${redactSecrets(detail)}`);
+        : 'Invalid JSON line.';
+      throw Error(`Invalid JSON on line ${i + 1}: ${detail}`);
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw Error(`Expected JSON object on line ${i + 1}`);
@@ -128,7 +128,7 @@ export function parseHistory(text) {
 export function formatDuration(ms) {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+  if (ms < 59950) return `${(ms / 1000).toFixed(1)}s`;
   const totalTenths = Math.round(ms / 100);
   const mins = Math.floor(totalTenths / 600);
   const secs = ((totalTenths % 600) / 10).toFixed(1);
@@ -213,13 +213,13 @@ export function checkOriginGuard(repoDir) {
   const res = spawnSync(
     'git',
     ['-C', repoDir, 'remote', 'get-url', '--push', '--all', '--', 'origin'],
-    { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 },
+    { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024, timeout: 15_000 },
   );
   const remotes = runGateRemotes(repoDir);
   if (res.status !== 0 || res.error || res.signal) {
     // Match flywheel:ship on -o fork checkouts. A failed lookup is only
     // acceptable if origin really is absent and the fork is verified.
-    const list = spawnSync('git', ['-C', repoDir, 'remote'], { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 });
+    const list = spawnSync('git', ['-C', repoDir, 'remote'], { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024, timeout: 15_000 });
     const names = list.status === 0 && !list.error && !list.signal && list.stdout
       ? list.stdout.replace(/\n$/, '').split('\n')
       : [];

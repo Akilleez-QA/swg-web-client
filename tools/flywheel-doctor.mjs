@@ -61,8 +61,13 @@ const CPU_ENV = {
 for (const key of [
   'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
   'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE', 'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE',
   'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
   'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+  'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_ATTR_SOURCE', 'GIT_TEMPLATE_DIR',
+  'GIT_PAGER', 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+  'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_PROXY_COMMAND',
+  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS',
 ]) {
   delete CPU_ENV[key];
 }
@@ -112,6 +117,7 @@ function gitRun(repoRoot, args) {
     encoding: 'utf8',
     env: CPU_ENV,
     maxBuffer: 16 * 1024 * 1024,
+    timeout: 15_000,
   });
 }
 
@@ -162,7 +168,10 @@ function checkExtraPushDestinations(repoRoot) {
   const pushDefaultIssue = checkConfiguredRef('remote.pushDefault');
   if (pushDefaultIssue) return pushDefaultIssue;
   const branchRes = gitRun(repoRoot, ['branch', '--show-current']);
-  const branch = branchRes.status === 0 && !branchRes.error && !branchRes.signal ? branchRes.stdout.trim() : '';
+  if (branchRes.status !== 0 || branchRes.error || branchRes.signal) {
+    return 'unable to determine current branch';
+  }
+  const branch = branchRes.stdout.trim();
   if (branch) {
     const branchPushIssue = checkConfiguredRef(`branch.${branch}.pushRemote`);
     if (branchPushIssue) return branchPushIssue;
@@ -339,7 +348,7 @@ export function checkOwnFiles(repoRoot) {
     try {
       const target = resolve(publicBase, file);
       const relTarget = relative(publicBase, target);
-      if (!relTarget || relTarget.startsWith('..') || isAbsolute(relTarget)) {
+      if (!relTarget || relTarget === '..' || relTarget.startsWith('..' + sep) || isAbsolute(relTarget)) {
         invalid.push({ route, file, reason: 'unsafe path' });
         continue;
       }
@@ -364,7 +373,7 @@ export function checkOwnFiles(repoRoot) {
       }
       const real = realpathSync(target);
       const relReal = relative(publicBase, real);
-      if (!relReal || relReal.startsWith('..') || isAbsolute(relReal) || real !== target) {
+      if (!relReal || relReal === '..' || relReal.startsWith('..' + sep) || isAbsolute(relReal) || real !== target) {
         invalid.push({ route, file, reason: 'symlink' });
         continue;
       }
@@ -721,7 +730,15 @@ async function main() {
   process.exit(report.ok ? 0 : 1);
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(selfPath);
+  } catch {
+    return resolve(process.argv[1]) === selfPath;
+  }
+})();
 if (isMain) {
   main().catch(err => {
     console.error('flywheel:doctor error:', redactSecrets(err?.message || err));

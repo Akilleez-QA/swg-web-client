@@ -865,7 +865,9 @@ test('flywheel-summary normalizes malformed fields, timezones, duration edges, a
   assert.equal(formatDuration(0), '0ms');
   assert.equal(formatDuration(999), '999ms');
   assert.equal(formatDuration(1000), '1.0s');
-  assert.equal(formatDuration(59999), '60.0s');
+  assert.equal(formatDuration(59949), '59.9s');
+  assert.equal(formatDuration(59950), '1m 0.0s');
+  assert.equal(formatDuration(59999), '1m 0.0s');
   assert.equal(formatDuration(60000), '1m 0.0s');
   assert.equal(formatDuration(Infinity), '—');
   assert.equal(formatDuration(NaN), '—');

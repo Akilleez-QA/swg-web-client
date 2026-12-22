@@ -161,7 +161,7 @@ test('flywheel-ship.mjs: isolated temp-repo guard checks reject unsafe remotes a
     mkdirSync(dirname(shipCopy), { recursive: true });
     copyFileSync(SCRIPTS.ship, shipCopy);
     const snap = snapshotGitRepo(root);
-    const res = runCli(shipCopy, ['--help'], { cwd: root });
+    const res = runCli(shipCopy, [], { cwd: root });
     assertNoUnhandled(res, 'flywheel-ship bad origin');
     assert.equal(res.status, 1);
     assert.match(res.stderr, /ABORT: origin push URL.*expected no_push/);
@@ -178,7 +178,7 @@ test('flywheel-ship.mjs: isolated temp-repo guard checks reject unsafe remotes a
     mkdirSync(dirname(shipCopy), { recursive: true });
     copyFileSync(SCRIPTS.ship, shipCopy);
     const snap = snapshotGitRepo(root);
-    const res = runCli(shipCopy, ['--help'], { cwd: root });
+    const res = runCli(shipCopy, [], { cwd: root });
     assertNoUnhandled(res, 'flywheel-ship bad fork');
     assert.equal(res.status, 1);
     assert.match(res.stderr, /ABORT: fork push URL.*expected Akilleez-QA\/swg-web-client/);
@@ -211,7 +211,7 @@ test('flywheel-ship.mjs: isolated temp-repo guard checks reject unsafe remotes a
     copyFileSync(SCRIPTS.ship, shipCopy);
     git('add', 'tools/flywheel-ship.mjs');
     const snap = snapshotGitRepo(root);
-    const res = runCli(shipCopy, ['--help'], { cwd: root });
+    const res = runCli(shipCopy, [], { cwd: root });
     assertNoUnhandled(res, 'flywheel-ship dirty without -m');
     assert.equal(res.status, 1);
     assert.match(res.stderr, /Working tree is dirty; pass -m/);
