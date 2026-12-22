@@ -118,7 +118,7 @@ export function portrait({signal,model,host,status,left,right}) {
     const request=++serial;
     status.textContent='Loading outfit…';
     const body=await model(next).catch(()=>null);
-    if (signal.aborted || request!==serial) {body?.release?.();return;}
+    if (signal.aborted || !visible || request!==serial) {body?.release?.();if (request===serial) key=undefined;return;}
     if (!body) {
       status.textContent=actor?'New outfit unavailable. Showing the previous model.':'Model unavailable';
       key=undefined;
@@ -143,6 +143,7 @@ export function portrait({signal,model,host,status,left,right}) {
     visible=false;
     drag=undefined;
     cancelAnimationFrame(frame);
+    frame=undefined;
   }
   function clear() {
     hide();

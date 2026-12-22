@@ -117,9 +117,12 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
   }
 }
 
+const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
+
 export function createScreenshotExporter(options = {}) {
   const {
     maxHistory = 32,
+    maxBytes = DEFAULT_MAX_BYTES,
     onCapture,
     autoDownload = true,
     document: doc = globalThis.document,
@@ -130,6 +133,9 @@ export function createScreenshotExporter(options = {}) {
   } = options ?? {};
   if (!Number.isInteger(maxHistory) || maxHistory < 0) {
     throw new RangeError('maxHistory must be a non-negative integer');
+  }
+  if (!Number.isInteger(maxBytes) || maxBytes <= 0) {
+    throw new RangeError('maxBytes must be a positive integer');
   }
   if (onCapture !== undefined && typeof onCapture !== 'function') {
     throw new TypeError('onCapture must be a function');
@@ -142,7 +148,7 @@ export function createScreenshotExporter(options = {}) {
     const match = matchScreenshotPath(path);
     if (!match) return null;
     const view = toBytes(data);
-    if (!view || view.byteLength === 0) return null;
+    if (!view || view.byteLength === 0 || view.byteLength > maxBytes) return null;
     const filename = `${match[1]}.${match[2]}`;
     const mimeType = SCREENSHOT_MIME_TYPES[match[2].toLowerCase()] ?? null;
     if (!mimeType) return null;

@@ -232,46 +232,132 @@ function runTestSuite(repoRoot, files, env) {
   });
 }
 
+function parseSummaryBlockAt(lines, endExclusive) {
+  let end = endExclusive;
+  while (end > 0 && lines[end - 1].trim() === '') end--;
+  if (end === 0) return null;
+
+  const lineRe = /^(ℹ|#)\s+(tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\s+(\S+)\s*$/;
+  const countKeys = ['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo'];
+  const seenKeys = new Set();
+  const counts = Object.create(null);
+  let prefix = null;
+
+  for (let i = end - 1; i >= 0; i--) {
+    const m = lineRe.exec(lines[i]);
+    if (!m) break;
+    if (prefix === null) prefix = m[1];
+    else if (m[1] !== prefix) break;
+    const key = m[2];
+    const raw = m[3];
+    if (seenKeys.has(key)) return null;
+    seenKeys.add(key);
+    if (countKeys.includes(key)) {
+      if (!/^\d+$/.test(raw)) return null;
+      const n = Number(raw);
+      if (!Number.isSafeInteger(n) || n < 0) return null;
+      counts[key] = n;
+    }
+  }
+  for (const key of countKeys) {
+    if (!Object.hasOwn(counts, key)) return null;
+  }
+  if (counts.pass + counts.fail + counts.cancelled + counts.skipped + counts.todo !== counts.tests) {
+    return null;
+  }
+  return {
+    tests: counts.tests,
+    pass: counts.pass,
+    fail: counts.fail,
+    cancelled: counts.cancelled,
+    skipped: counts.skipped,
+    todo: counts.todo,
+  };
+}
+
+function parseSummaryBlock(text) {
+  const lines = safeText(text).split(/\r?\n/);
+  const trailing = parseSummaryBlockAt(lines, lines.length);
+  if (trailing) return trailing;
+
+  // Node 24's spec reporter emits "\n\n✖ failing tests:\n..." immediately after
+  // the summary block when any test fails or is cancelled.
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (lines[i] === '✖ failing tests:') {
+      const beforeFailSection = parseSummaryBlockAt(lines, i);
+      if (beforeFailSection && (beforeFailSection.fail > 0 || beforeFailSection.cancelled > 0)) {
+        return beforeFailSection;
+      }
+    }
+  }
+  return null;
+}
+
 async function runGateTests(repoRoot) {
   const t0 = Date.now();
   const env = { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa' };
   delete env.NODE_TEST_CONTEXT;
-  const allFiles = readdirSync(join(repoRoot, 'test'), { withFileTypes: true })
+  delete env.NODE_OPTIONS;
+  const testDir = join(repoRoot, 'test');
+  const testDirStat = lstatSync(testDir, { throwIfNoEntry: false });
+  if (!testDirStat || testDirStat.isSymbolicLink() || !testDirStat.isDirectory()) {
+    return {
+      ok: false,
+      durationMs: Date.now() - t0,
+      exitCode: 1,
+      tests: 0,
+      pass: 0,
+      fail: 0,
+      cancelled: 0,
+      skipped: 0,
+      todo: 0,
+      error: testDirStat?.isSymbolicLink()
+        ? 'test directory must not be a symlink'
+        : 'test directory is missing or not a directory',
+    };
+  }
+  const entries = readdirSync(testDir, { withFileTypes: true });
+  const symlinkedTest = entries.find(e => {
+    if (!e.name.endsWith('.test.js')) return false;
+    if (e.isSymbolicLink()) return true;
+    const st = lstatSync(join(testDir, e.name), { throwIfNoEntry: false });
+    return Boolean(st?.isSymbolicLink());
+  });
+  if (symlinkedTest) {
+    return {
+      ok: false,
+      durationMs: Date.now() - t0,
+      exitCode: 1,
+      tests: 0,
+      pass: 0,
+      fail: 0,
+      cancelled: 0,
+      skipped: 0,
+      todo: 0,
+      error: `symlinked test file not allowed: ${redactSecrets(symlinkedTest.name)}`,
+    };
+  }
+  const allFiles = entries
     .filter(e => e.isFile() && e.name.endsWith('.test.js'))
     .map(e => e.name)
     .sort()
     .map(f => join('test', f));
   if (allFiles.length === 0) {
-    return { ok: false, durationMs: Date.now() - t0, exitCode: 1, tests: 0, pass: 0, fail: 0, skipped: 0 };
+    return { ok: false, durationMs: Date.now() - t0, exitCode: 1, tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
   }
   const run = await runTestSuite(repoRoot, allFiles, env);
-  const pickFrom = (text, key) => {
-    const re = new RegExp(`^(?:ℹ|#)\\s+${key}\\s+(\\d+)\\s*$`, 'gm');
-    let last = null;
-    let m;
-    while ((m = re.exec(text)) !== null) {
-      const n = Number(m[1]);
-      last = Number.isSafeInteger(n) && n >= 0 ? n : null;
-    }
-    return last;
-  };
-  const pick = key => {
-    const fromStdout = pickFrom(run.stdout, key);
-    return fromStdout !== null ? fromStdout : pickFrom(run.stderr, key);
-  };
-  const tests = pick('tests');
-  const pass = pick('pass');
-  const fail = pick('fail');
-  const cancelled = pick('cancelled');
-  const skipped = pick('skipped');
-  const todo = pick('todo');
-  const allSeen = tests !== null && pass !== null && fail !== null && skipped !== null &&
-    cancelled !== null && todo !== null &&
-    pass + fail + cancelled + skipped + todo === tests;
+  const summary = parseSummaryBlock(run.stdout) ?? parseSummaryBlock(run.stderr);
+  const tests = summary?.tests ?? null;
+  const pass = summary?.pass ?? null;
+  const fail = summary?.fail ?? null;
+  const cancelled = summary?.cancelled ?? null;
+  const skipped = summary?.skipped ?? null;
+  const todo = summary?.todo ?? null;
+  const allSeen = summary !== null;
   const signal = run.signal || null;
   const exitCode = signal ? null : (run.status ?? 1);
   const error = run.error || null;
-  const ok = allSeen && exitCode === 0 && !error && !signal && fail === 0 && cancelled === 0 && pass > 0;
+  const ok = allSeen && exitCode === 0 && !error && !signal && tests >= 1 && fail === 0 && cancelled === 0 && pass > 0;
   if (!ok) {
     const failLines = [];
     for (const line of `${run.stdout}\n${run.stderr}`.split(/\r?\n/)) {

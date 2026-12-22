@@ -495,7 +495,9 @@ export async function punchedPlateMesh(THREE,lights,part,geo,texture,rank){
      !f.bump || f.detail || f.layer || part.blend || !part.cutout || part.light ||
      part.punchout?.alpha!==128 || part.punchout.clamp!=='clampUV' ||
      !f.normal || !part.texture || f.normal===part.texture)return;
-  const [map,normal]=await Promise.all([part.texture,f.normal].map(k=>texture(k,rank,'hdEncoded','clampUV')));
+  let map,normal;
+  try{[map,normal]=await Promise.all([part.texture,f.normal].map(k=>texture(k,rank,'hdEncoded','clampUV')));}
+  catch{return;}
   if(![map,normal].every(t=>t?.isTexture && t.wrapS===THREE.ClampToEdgeWrapping &&
       t.wrapT===THREE.ClampToEdgeWrapping) || !prepareFrame(THREE,geo,f.frame,true,false,false))return;
   geo.setAttribute('tangent',geo.getAttribute('fixtureTangent'));

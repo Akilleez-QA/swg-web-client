@@ -17,6 +17,7 @@ let signedIn;
 let sessionEpoch = 0;
 let checkRequest;
 let loginRequest;
+let fileRequest;
 let checking = false;
 
 const errors = {
@@ -144,26 +145,40 @@ function displayEdition(result) {
 editions.addEventListener('change', async event => {
   if (selectingFolder || checking || !filesReady) { if (fileState) displayEdition(fileState); return; }
   selectingFolder = true;
+  const controller = new AbortController();
+  fileRequest = controller;
+  const epoch = sessionEpoch;
   const chosen = event.target.value;
   editions.setAttribute('aria-busy','true');
   editions.disabled = $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled =
     $('preview').disabled = submit.disabled = true;
   $('edition-note').textContent = chosen === 'hd' ? 'Reading remaster archives…' : 'Restoring original artwork…';
   try {
-    const state = await api('game-files', { action:'edition', edition:chosen });
+    const state = await api('game-files', { action:'edition', edition:chosen }, controller.signal);
+    if (controller.signal.aborted || epoch !== sessionEpoch) return;
     displayFiles(state);
   } catch (error) {
+    if (controller.signal.aborted || epoch !== sessionEpoch) return;
     // A timeout can race a completed worker swap. Reconcile with the gateway
     // before enabling entry to the world, never guess which reader is live.
-    try { displayFiles(await api('game-files',{action:'status'})); }
-    catch { displayFiles({ ready:false, issue:'internal' }); }
+    try {
+      const reconciled = await api('game-files',{action:'status'}, controller.signal);
+      if (controller.signal.aborted || epoch !== sessionEpoch) return;
+      displayFiles(reconciled);
+    } catch {
+      if (controller.signal.aborted || epoch !== sessionEpoch) return;
+      displayFiles({ ready:false, issue:'internal' });
+    }
     $('folder-error').textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : 'Unable to change the visual mode. Check your game files and retry.';
     $('folder-error').hidden = false;
   } finally {
-    selectingFolder = false;
-    editions.disabled = $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('preview').disabled = false;
-    editions.setAttribute('aria-busy','false');
-    editions.querySelector('input:checked')?.focus({preventScroll:true});
+    if (fileRequest === controller) {
+      fileRequest = undefined;
+      selectingFolder = false;
+      editions.disabled = $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('preview').disabled = false;
+      editions.setAttribute('aria-busy','false');
+      editions.querySelector('input:checked')?.focus({preventScroll:true});
+    }
   }
 });
 
@@ -197,6 +212,9 @@ function displayFiles(result) {
 async function setupFiles(action) {
   if (selectingFolder) return;
   selectingFolder = true;
+  const controller = new AbortController();
+  fileRequest = controller;
+  const epoch = sessionEpoch;
   $('client-files').classList.remove('ready');
   $('client-files').setAttribute('aria-busy', 'true');
   $('files-label').textContent = 'Checking game files…';
@@ -204,13 +222,19 @@ async function setupFiles(action) {
     'sign-in-fields', 'visual-edition', 'previews', 'notice']) $(id).hidden = true;
   $('sign-in-fields').disabled = true;
   try {
-    const result = await api('game-files', { action });
+    const result = await api('game-files', { action }, controller.signal);
+    if (controller.signal.aborted || epoch !== sessionEpoch) return;
     displayFiles(result);
   } catch (error) {
+    if (controller.signal.aborted || epoch !== sessionEpoch) return;
     displayFiles({ ready: false, issue: Object.hasOwn(errors, error?.message) ? error.message : 'internal' });
   } finally {
-    selectingFolder = false;
+    if (fileRequest === controller) {
+      fileRequest = undefined;
+      selectingFolder = false;
+    }
   }
+  if (controller.signal.aborted || epoch !== sessionEpoch) return;
   if (filesReady && location.hash === '#preview') $('explore').click();
   else if (filesReady && location.hash === '#rori') $('rori').click();
   else if (filesReady && !$('survey').hidden && location.hash === '#survey') $('survey').click();
@@ -522,6 +546,7 @@ function characterRow(character, galaxy, preview) {
     enter.hidden = !available;
     enter.textContent = preview ? 'Preview session' : 'Enter world';
     enter.onclick = () => {
+      abortAuthRequests();
       panel.close();
       enter.onclick = null;
       enterWorld({ character, galaxy, preview, ...signedIn, onReturn: (reason, loggedOut, code) => {
@@ -588,8 +613,7 @@ function showRoster(data, preview) {
   window.scrollTo(0, 0);
 }
 
-function reset() {
-  sessionEpoch += 1;
+function abortAuthRequests() {
   if (checkRequest) {
     checkRequest.abort();
     checkRequest = undefined;
@@ -601,9 +625,25 @@ function reset() {
     loginRequest.abort();
     loginRequest = undefined;
     setServerBusy(false);
+    $('galaxies').inert = false;
     $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
     $('refresh').querySelector('span').textContent = 'Refresh';
     submit.querySelector('span').textContent = 'Sign in';
+  }
+}
+
+function reset() {
+  sessionEpoch += 1;
+  abortAuthRequests();
+  $('galaxies').inert = false;
+  if (fileRequest) {
+    fileRequest.abort();
+    fileRequest = undefined;
+    selectingFolder = false;
+    setServerBusy(false);
+    editions.disabled = $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('preview').disabled = false;
+    editions.setAttribute('aria-busy', 'false');
+    $('client-files').setAttribute('aria-busy', 'false');
   }
   stopFolderRequest();
   if (folderDialog.open) folderDialog.close();
@@ -646,6 +686,7 @@ function explore(scene) {
   if (!filesReady || selectingFolder) return;
   // A URL fragment can programmatically click a hidden button.
   if ((scene==='rori' || scene==='riverbank') && document.documentElement.dataset.edition!=='hd') return;
+  abortAuthRequests();
   login.hidden = true;
   const character = scene ? { ...sample.characters[0], name: 'Ofen', species: 'Human' } : sample.characters[0];
   enterWorld({ character, galaxy: sample.galaxies[0], preview: true, scene,
@@ -664,6 +705,7 @@ async function loadRoster(refresh) {
   const notice = $(refresh ? 'refresh-error' : 'notice');
   notice.hidden = true;
   setServerBusy(true);
+  if (refresh) $('galaxies').inert = true;
   $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = true;
   $('refresh').querySelector('span').textContent = 'Refreshing…';
   submit.querySelector('span').textContent = 'Loading roster…';
@@ -688,6 +730,7 @@ async function loadRoster(refresh) {
     if (loginRequest === controller) {
       loginRequest = undefined;
       setServerBusy(false);
+      $('galaxies').inert = false;
       $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
       $('refresh').querySelector('span').textContent = 'Refresh';
       submit.querySelector('span').textContent = 'Sign in';

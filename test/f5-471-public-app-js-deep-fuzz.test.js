@@ -411,7 +411,8 @@ test('inventoryPanel guards missing status, non-finite pools/condition/volume, n
     doc.getElementById('pack-open').click();
     assert.equal(doc.getElementById('pack-space').textContent, '0 / 10 vol.');
     assert.doesNotThrow(() => win.dispatchEvent('keydown', { code: 'KeyI', target: {} }));
-    // Trigger serverMenu returning malformed entries.
+    // Reopen dialog after KeyI toggle closes it, then trigger serverMenu returning malformed entries.
+    doc.getElementById('pack-open').click();
     const actionsDiv = doc.getElementById('pack-details').children.find(c => c.className === 'gear-actions');
     const actBtn = actionsDiv?.children.find(c => c.textContent === 'Actions');
     if (actBtn) {

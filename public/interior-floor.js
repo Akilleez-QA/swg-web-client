@@ -11,7 +11,7 @@ function footprint(room,limit){
   if(!Number.isFinite(y))return;
   let lo=y,hi=y;
   for(const p of room.triangles){
-    if(p.length!==9 || !p.every(Number.isFinite))return;
+    if(!Array.isArray(p) || p.length!==9 || !p.every(Number.isFinite))return;
     for(let i=0;i<9;i+=3){
       lo=Math.min(lo,p[i+1]);hi=Math.max(hi,p[i+1]);
       x0=Math.min(x0,p[i]);x1=Math.max(x1,p[i]);
@@ -304,8 +304,11 @@ export function floorQueue(T,quality,signal,start=()=>new Worker(
     const job=active;
     clearTimeout(job.timer);
     active=undefined;
-    if(data && !signal.aborted && job.owns())job.receive(upload(T,data));
-    pump();
+    try{
+      if(data && !signal.aborted && job.owns())job.receive(upload(T,data));
+    }finally{
+      pump();
+    }
   }
   function safeRaster(input){
     try{return rasterFloor(input);}catch{return undefined;}

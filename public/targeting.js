@@ -220,6 +220,12 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
     return obj;
   }
 
+  function compareDistance(a,b) {
+    const da=a.position.distanceToSquared(here), db=b.position.distanceToSquared(here);
+    const fa=Number.isFinite(da)?da:Infinity, fb=Number.isFinite(db)?db:Infinity;
+    return fa===fb?0:fa-fb;
+  }
+
   function updateLabels(now) {
     const check=now>=nextCheck;
     const placed=[];
@@ -233,7 +239,7 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
         }
       }
       const nearby=names ? [...actors.values()].filter(o=>o?.entity?.life && o.position.distanceToSquared(here)<625)
-        .sort((a,b)=>a.position.distanceToSquared(here)-b.position.distanceToSquared(here)).slice(0,10) : [];
+        .sort(compareDistance).slice(0,10) : [];
       if (selected && !nearby.includes(selected)) nearby.push(selected);
       for (const obj of nearby) {
         let plate=plates.get(obj);
@@ -242,8 +248,9 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
           labels.append(plate);
           plates.set(obj,plate);
         }
-        if (plate.textContent !== obj.entity.name) {
-          plate.textContent=obj.entity.name;
+        const label = obj.entity.name ?? '';
+        if (plate.textContent !== label) {
+          plate.textContent=label;
           plate.labelWidth=undefined;
         }
         plate.classList.toggle('selected',obj === selected);
@@ -262,15 +269,14 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
     const order=[...plates.keys()].sort((a,b)=>{
       if (a===selected) return -1;
       if (b===selected) return 1;
-      const da=a.position.distanceToSquared(here), db=b.position.distanceToSquared(here);
-      return (Number.isFinite(da)?da:Infinity)-(Number.isFinite(db)?db:Infinity);
+      return compareDistance(a,b);
     });
     for (const obj of order) {
       const plate=plates.get(obj);
       if (obj===speaking || plate.occluded) { plate.hidden=true; continue; }
       const p=project(obj,1.04);
       if (!(Math.abs(p.x)<=1 && Math.abs(p.y)<=1 && Math.abs(p.z)<=1)) { plate.hidden=true; continue; }
-      if (!plate.labelWidth) {
+      if (plate.labelWidth == null) {
         plate.hidden=false;
         plate.labelWidth=Number.isFinite(plate.offsetWidth)?plate.offsetWidth:0;
         plate.labelHeight=Number.isFinite(plate.offsetHeight)?plate.offsetHeight:0;
@@ -291,7 +297,7 @@ export function targeting({ THREE, ui, signal, canvas, camera, actors, loaded, h
 
   function cycle(direction) {
     const options=[...actors.values()].filter(visible)
-      .sort((a,b)=>a.position.distanceToSquared(here)-b.position.distanceToSquared(here));
+      .sort(compareDistance);
     choose(cycleTarget(options,selected,direction));
     focus();
   }

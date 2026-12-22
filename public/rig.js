@@ -12,7 +12,9 @@ export function prepareRig(THREE, input) {
   for(const [type,clip] of Object.entries(clips)){
     if(!Array.isArray(clip?.tracks))continue;
     const tracks=[];
-    for(const {bone,times,values,offsets} of clip.tracks){
+    for(const track of clip.tracks){
+      if(!track || typeof track!=='object')continue;
+      const {bone,times,values,offsets}=track;
       if(!Number.isInteger(bone)||bone<0||bone>=boneData.length||
          (!Array.isArray(values)&&!ArrayBuffer.isView(values))||values.length%4!==0||
          !Array.isArray(offsets))continue;
@@ -24,7 +26,9 @@ export function prepareRig(THREE, input) {
       }
       const path='joint_'+bone;
       tracks.push(new THREE.QuaternionKeyframeTrack(path+'.quaternion',times,quaternions));
-      for(const {axis,t:keys,v} of offsets){
+      for(const offset of offsets){
+        if(!offset || !Array.isArray(offset.v) || ![0,1,2].includes(offset.axis))continue;
+        const {axis,t:keys,v}=offset;
         tracks.push(new THREE.NumberKeyframeTrack(path+'.position['+'xyz'[axis]+']',keys,v.map(value=>value+t[axis])));
       }
     }
@@ -79,7 +83,10 @@ export function createActor(THREE, meshes, {boneData,actions}) {
           action.time=prevDuration>0?previous.action.time/prevDuration*action.getClip().duration:0;
         }
         action.crossFadeFrom(previous.action,0.16,false);
-      }else if(next===states.idle)action.time=Math.random()*action.getClip().duration;
+      }else if(next===states.idle){
+        const d=action.getClip().duration;
+        if(Number.isFinite(d)&&d>0)action.time=Math.random()*d;
+      }
       current=next;
     }
     next.action.timeScale=next===states.idle ? 1 : Math.min(1.6,Math.max(0.65,speed/(next.speed||speed)));

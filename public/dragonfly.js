@@ -120,7 +120,10 @@ export function dragonflyStand(THREE,{brush,model,height,signal,redraw,random=Ma
         f.debt--;
         if(f.nodes.length<q.limit){
           const p=spawn(f);
-          if(p)move(f,p,dt*random());
+          if(p){
+            if(f.nodes.length===1){ap.copy(p.pos);av.copy(p.vel);}
+            move(f,p,dt*random());
+          }
         }
       }
     }

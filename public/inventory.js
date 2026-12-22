@@ -35,7 +35,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
   const restore=$('pack-restore');
   const doll=portrait({signal,model:view.model,host:$('pack-model'),status:$('model-message'),
     left:$('spin-left'),right:$('spin-right')});
-  let state,modelKey,parent='bag',selected;
+  let state,modelKey,parent='bag',selected,menuSerial=0;
   const on=(node,type,fn)=>node.addEventListener(type,fn,{signal});
   const note=msg=>{ feedback.textContent=msg || (preview?'Changes last for this preview.':
     state?.partial?'Some items could not be displayed.':'Showing items received from the server. Select an item, then Actions.'); };
@@ -148,11 +148,12 @@ export function inventoryPanel({signal,preview,view,character,action}) {
   // The server builds a carried item's radial menu, as for the native client.
   // Each enabled entry is sent back by its index; scripts decide what happens.
   async function serverMenu(row,actions) {
+    const token=++menuSerial;
     actions.replaceChildren(el('p','Asking the server…','pack-message'));
     let reply;
     try { reply=await action({kind:'itemMenu',key:row.key}); }
     catch { reply=undefined; }
-    if (signal.aborted || selected!==row.key) return;
+    if (signal.aborted || !dialog.open || token!==menuSerial || selected!==row.key) return;
     const back=button('Back',()=>inspect(row));
     if (reply?.status!=='live' || !Array.isArray(reply.entries)) { actions.replaceChildren(el('p','No menu from the server. Try again.','pack-message'),back); return; }
     const choices=reply.entries.filter(e=>e && typeof e==='object' && (e.action==='select' || e.reason && e.reason!=='Not available in this version'));
@@ -177,6 +178,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
   }
 
   function select(key) {
+    ++menuSerial;
     selected=key;
     for (const entry of list.querySelectorAll('button')) {
       const chosen=entry.dataset.key===key;
@@ -227,6 +229,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
   }
 
   function close() {
+    ++menuSerial;
     doll.hide();
     if (!dialog.open) return;
     dialog.close();
@@ -275,6 +278,7 @@ export function inventoryPanel({signal,preview,view,character,action}) {
     if (entry) {select(entry.dataset.key);entry.focus();}
   });
   function reset() {
+    ++menuSerial;
     close();
     doll.clear();
     open.disabled=true;
