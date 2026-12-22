@@ -77,10 +77,11 @@ VC = {'engine/client/library/clientUserInterface/src/shared/core/CuiVoiceChatEve
         ['div-patch-logic-e23a35790d7b', 'div-branch-build-plumbing-e2015bea9eb8', 'div-patch-wasm-gated-6c783d273e17']}
 test_src = rd(M + '/app/tests/voicechat_npos_test.cpp')
 macro = re.search(r'#if defined\(__wasm64__\)\n#define SWG_NPOS32\(S\) static_cast<unsigned int>\(S::npos\)\n#else\n#define SWG_NPOS32\(S\) S::npos\n#endif', test_src)
-tout = M + '/logs/wasm64-tests/voicechat_npos_test.out'
+sys.path.insert(0, M + '/flywheel'); import slot   # proof slots: this tree's harvested log (flywheel/slot.py)
+tout = slot.resolve(M + '/logs/wasm64-tests/voicechat_npos_test.out', os.path.basename(TREE.rstrip('/')))
 # flywheel/prove.sh (runner app) harvests it with `# flywheel-proof tree=<tree>`: the pass must be for THIS tree
 tpass = os.path.exists(tout) and re.search(r'^voicechat_npos_test: \d+ checks, 0 failures', rd(tout), re.M) and \
-    re.match(r'# flywheel-proof tree=%s ' % re.escape(os.path.basename(TREE.rstrip('/'))), rd(tout)) is not None
+    slot.stamped(tout, os.path.basename(TREE.rstrip('/')))
 reg = 'voicechat_npos_test' in rd(M + '/app/tests/run-wasm64.sh')
 for rel, ids in VC.items():
     t = rd(TREE + '/' + rel); eq = hd_equiv(rel)

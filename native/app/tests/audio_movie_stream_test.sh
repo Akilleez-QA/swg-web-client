@@ -9,7 +9,7 @@ MA=$M/third_party/miniaudio-0.11.23
 # Source: the frozen tree when SWG_SRC_TREE is set (flywheel/prove.sh, run-wasm64.sh), else the live replacement.
 W=${SWG_SRC_TREE:+$SWG_SRC_TREE/engine/client/library/clientAudio/src/win32}; W=${W:-$M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32}
 T=$M/replacement/clientAudio/tests
-O=${OUT:-$M/logs/wasm64-tests}/audio_movie_stream_test.build; LOG=$M/logs/wasm64-tests/audio_movie_stream_test.out; mkdir -p $O
+O=${OUT:-$M/logs/wasm64-tests}/audio_movie_stream_test.build; LOG=${OUT:-$M/logs/wasm64-tests}/audio_movie_stream_test.out; mkdir -p $O
 source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1
 em++ -sMEMORY64=1 -std=c++17 -O2 -pthread -I$MA -I$W $W/GameAudio.cpp $T/movie_audio_test.cpp -sSTACK_SIZE=1048576 -sEXIT_RUNTIME=1 \
   -sALLOW_MEMORY_GROWTH=1 -Wno-pthreads-mem-growth -Wno-deprecated-pragma -Wno-deprecated -o $O/movie64.js > $O/build.log 2>&1 || { tail $O/build.log; exit 2; }

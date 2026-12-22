@@ -199,7 +199,8 @@ def main():
     ok(len(re.findall(r"m_haptics\.initialize\(\)", wire)) == 1, "XInputHaptics: GameFeelNextGenWire.h has its single initialize() call inside bridge initialize()")
     # 3. tests
     for test in sorted({v[2] for v in UNITS.values()}):
-        log = f"{M}/logs/wasm64-tests/{test}.out"
+        sys.path.insert(0, M + "/flywheel"); import slot   # this tree's proof slot (flywheel/slot.py)
+        log = slot.resolve(f"{M}/logs/wasm64-tests/{test}.out", os.path.basename(os.path.realpath(tree)))
         srcs = [f"{M}/app/tests/{test}.cpp", NATIVE_TESTS[test]] + [f for f in unit_files if UNITS[os.path.basename(f)[:-4]][2] == test]
         srcs += [f"{M}/build/current64/{UNITS[os.path.basename(f)[:-4]][0]}.a" for f in unit_files if UNITS[os.path.basename(f)[:-4]][2] == test]
         txt = open(log, errors="replace").read() if os.path.isfile(log) else ""

@@ -150,8 +150,12 @@ def main():
             if pgap: errs.append("native cl.exe defines %s are not on the wasm pcre compile (build3rd.sh pcre)" % ",".join("/D" + d for d in pgap))
             if nnames != pmem: errs.append("object sets differ")
             # the shipped set must carry it too: pcre_utf8_test.sh run with PUBLISHED_EXPECT=1 against this set
-            tl = os.path.join(H, "pcre_utf8_test.log"); tt = open(tl).read() if os.path.isfile(tl) else ""
-            if ("set=" + st) not in tt or not re.search(r"^\[published\] pcre_utf8_test\(EXPECT_UTF8=1\): \d+ checks, 0 failures$", tt, re.M):
+            sys.path.insert(0, os.path.join(M, "flywheel")); import slot   # this tree's proof slot (flywheel/slot.py)
+            tl = slot.resolve(os.path.join(H, "pcre_utf8_test.log"), os.path.basename(tree)); tt = open(tl).read() if os.path.isfile(tl) else ""
+            # the run must have tested exactly the pcre.a of the set being judged (same bytes by sha)
+            ran = [p for p in re.findall(r"^pcre_utf8_test: \S+ build3rd=\S+ sha256=\S+ set=(\S+)", tt, re.M) if os.path.isfile(p + "/pcre.a")]
+            same = bool(ran) and sha(ran[-1] + "/pcre.a") == sha(os.path.join(st, "pcre.a"))
+            if not same or not re.search(r"^\[published\] pcre_utf8_test\(EXPECT_UTF8=1\): \d+ checks, 0 failures$", tt, re.M):
                 errs.append("set %s pcre.a not proven UTF-8 (pcre_utf8_test.log: run PUBLISHED_EXPECT=1 pcre_utf8_test.sh build3rd.sh <set>)" % os.path.basename(st))
             res(not errs, rid, "pcre", "; ".join(errs) if errs else
                 "same pcre-4.1.tar.gz (%s); objects %s; native defines %s all on the wasm compile (inert: %s)"

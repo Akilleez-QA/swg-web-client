@@ -10,7 +10,7 @@ H=$(cd "$(dirname "$0")" && pwd)
 M=${SWG_PORT_ROOT}
 B3=${1:-$M/proposed/p3latent/build3rd.sh}; SET=$(readlink -f "${2:-$M/build/current64}")
 W=$(mktemp -d /tmp/claude-1000/p3l-pcre.XXXXXX 2>/dev/null || mktemp -d)
-LOG=$H/pcre_utf8_test.log
+LOG=${PCRE_LOG:-$H/pcre_utf8_test.log}   # PCRE_LOG: the flywheel p3s prove runner's private copy
 (
 echo "pcre_utf8_test: $(date -Is) build3rd=$B3 sha256=$(sha256sum "$B3" | cut -c1-16) set=$SET"
 source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1

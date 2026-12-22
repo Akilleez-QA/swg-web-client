@@ -41,7 +41,13 @@ def rd(p):
         return f.read().replace("\r\n", "\n")
 
 
+sys.path.insert(0, M + "/flywheel"); import slot   # proof slots, one per freeze+set (flywheel/slot.py)
+
+
 def set_dir():
+    sd = slot.slot_dir(TN)   # the archives this tree was proven against
+    if sd and os.path.isdir(slot.info(sd).get("set_dir", "")):
+        return slot.info(sd)["set_dir"]
     """the tree's archives: its published build/sets64 set, else the flywheel snapshot prove.sh made of it (build-all
     runs row checks before publishing), else build64/lib when its .built manifest names the tree"""
     for pat in ("build/sets64/*/BUILDINFO", "flywheel/sets/%s-*/BUILDINFO" % TN):
@@ -59,7 +65,7 @@ SET = set_dir()
 
 def k_test(name):
     cands = []
-    fly = os.path.join(M, "logs/wasm64-tests", name + ".out")
+    fly = slot.resolve(os.path.join(M, "logs/wasm64-tests", name + ".out"), TN)   # this tree's proof slot
     if os.path.isfile(fly):
         first = rd(fly).split("\n", 1)[0]
         if first.startswith("# flywheel-proof") and re.search(r"\btree=" + re.escape(TN) + r"\b", first):

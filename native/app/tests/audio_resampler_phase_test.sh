@@ -5,7 +5,7 @@ set -uo pipefail
 M=${SWG_PORT_ROOT}
 MA=$M/third_party/miniaudio-0.11.23
 W=${SWG_SRC_TREE:+$SWG_SRC_TREE/engine/client/library/clientAudio/src/win32}; W=${W:-$M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32}
-T=$M/app/tests; O=${OUT:-$M/logs/wasm64-tests}/audio_resampler_phase_test.build; LOG=$M/logs/wasm64-tests/audio_resampler_phase_test.out; mkdir -p $O
+T=$M/app/tests; O=${OUT:-$M/logs/wasm64-tests}/audio_resampler_phase_test.build; LOG=${OUT:-$M/logs/wasm64-tests}/audio_resampler_phase_test.out; mkdir -p $O
 source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1
 g++ -std=c++17 -O2 -DSWG_GAMEAUDIO_NULL_DEVICE -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -I$MA -I$W $T/audio_resampler_phase_test.cpp \
   -lpthread -ldl -lm -o $O/host > $O/build.log 2>&1 || { tail $O/build.log; exit 2; }

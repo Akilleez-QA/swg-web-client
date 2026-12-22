@@ -96,13 +96,15 @@ gi = A.find("AudioNextGenWireBridge::instance().initialize(")
 check(gi > A.find("if (useNextGenAudio)") > 0, "the initialize call sits inside if (useNextGenAudio)")
 
 # 9. The wasm64 client reproduces the fallback (unit test log passes and is newer than its sources).
-T = M + "/logs/wasm64-tests/audio_nextgen_fallback_test.out"
+_TN = os.path.basename(os.path.realpath(sys.argv[1])) if len(sys.argv) > 1 else os.environ.get("FLYWHEEL_TREE")
+sys.path.insert(0, M + "/flywheel"); import slot   # this tree's proof slot (flywheel/slot.py)
+T = slot.resolve(M + "/logs/wasm64-tests/audio_nextgen_fallback_test.out", _TN) if _TN else M + "/logs/wasm64-tests/audio_nextgen_fallback_test.out"
 src = [M + "/app/tests/audio_nextgen_fallback_test.cpp",
        M + "/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32/AudioNextGenFallback.h"]
 ok = os.path.isfile(T) and re.search(r"audio_nextgen_fallback_test: \d+ checks, 0 failures", read(T)) is not None
-# and harvested by flywheel/prove.sh (runner app) for the tree run-row-checks.sh passes (argv[1])
-if ok and len(sys.argv) > 1:
-    ok = re.match(r"# flywheel-proof tree=%s " % re.escape(os.path.basename(os.path.realpath(sys.argv[1]))), read(T)) is not None
+# and harvested by flywheel/prove.sh (runner app) for exactly the tree run-row-checks.sh passes (argv[1])
+if ok and _TN:
+    ok = slot.stamped(T, _TN)
 check(ok and os.path.getmtime(T) >= max(os.path.getmtime(s) for s in src), "audio_nextgen_fallback_test passes and is current")
 W = read(M + "/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32/Audio.cpp")
 check("AudioNextGenFallback::initialize(" in W and 'REPORT_LOG(ng.requested, ("%s", ng.log));' in W, "wasm Audio.cpp (SWG_MINIAUDIO) calls the fallback and logs native's line")

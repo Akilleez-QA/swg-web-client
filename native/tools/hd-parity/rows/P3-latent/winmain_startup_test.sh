@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # P3 latent: build winmain_startup_test.cpp as wasm64 against a frozen tree (app/src/WinMainStartup.cpp from
 # <tree>/../.. is not frozen; the master copy is used, its sha256 is logged) and a published set, run under node.
-# Usage: winmain_startup_test.sh [set]   Output: winmain_startup_test.log here.
+# Usage: winmain_startup_test.sh [set]   Output: winmain_startup_test.log here (WINMAIN_LOG=<path>: there instead,
+# used by the flywheel p3s prove runner so a prove never reads a log another run is writing).
 set -u
 H=$(cd "$(dirname "$0")" && pwd); M=${SWG_PORT_ROOT}
 WS=${WINMAIN_SRC_DIR:-$M/app/src}   # directory holding the WinMainStartup.cpp under test
@@ -17,5 +18,5 @@ em++ $CXXFLAGS $INC -I$WS $H/winmain_startup_test.cpp -o $W/t.js -O2 -sENVIRONME
   2> $W/build.log || { grep -m10 error $W/build.log; echo "winmain_startup_test: BUILD FAILED"; exit 1; }
 timeout 300 node $W/t.js 2>&1 | grep -v '^\[win32\]'
 exit ${PIPESTATUS[0]}
-) > $H/winmain_startup_test.log 2>&1
-rc=$?; rm -rf "$W"; cat $H/winmain_startup_test.log; exit $rc
+) > ${WINMAIN_LOG:-$H/winmain_startup_test.log} 2>&1
+rc=$?; rm -rf "$W"; cat ${WINMAIN_LOG:-$H/winmain_startup_test.log}; exit $rc

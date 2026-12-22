@@ -19,5 +19,5 @@ IMM=$R/engine/client/library/clientUserInterface/src/linux/WasmImm32.cpp
   if em++ $CXXFLAGS $INC $TINC $T/imm32_test.cpp $IMM -o $W/imm32_test.js $LINK 2> $W/build.log; then
     timeout 120 node $W/imm32_test.js 2>&1 | grep -v '^\[win32\]'; echo "exit=${PIPESTATUS[0]}"
   else grep -m10 error $W/build.log; echo "imm32_test: BUILD FAILED"; fi
-} > $H/imm32_test.out 2>&1
-rm -rf "$W"; tail -2 $H/imm32_test.out; grep -q "^exit=0$" $H/imm32_test.out
+} > ${P3S_OUT:-$H}/imm32_test.out 2>&1   # P3S_OUT: the flywheel p3s prove runner's private dir
+rm -rf "$W"; tail -2 ${P3S_OUT:-$H}/imm32_test.out; grep -q "^exit=0$" ${P3S_OUT:-$H}/imm32_test.out

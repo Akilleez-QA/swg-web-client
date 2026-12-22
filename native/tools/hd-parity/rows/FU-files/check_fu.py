@@ -9,6 +9,7 @@ the tree's pinned flags (FU_CXXFLAGS/FU_INC), and the files-lane wasm64 test log
 """
 import hashlib, os, re, struct, subprocess, sys
 
+sys.path.insert(0, os.path.expandvars("${SWG_PORT_ROOT}/flywheel")); import slot   # proof slots: flywheel/slot.py
 TREE = os.environ["FU_TREE"]; M = os.environ["FU_M"]
 HD = os.path.join(M, ".src-trees/hd-base-8ceea362/src")
 UP = os.path.expandvars("${SWG_NEXTGEN_SRC}")
@@ -389,15 +390,16 @@ emit("com-tu-diff-de95e074f41a", "equal-default-path", ok,
 
 # ---------------------------------------------------------------- 11. files-lane wasm64 tests (fixes landed after this freeze)
 def test_rows(rids, out, name, sources, what):
-    # flywheel/prove.sh (runner app: run-wasm64.sh runs these three scripts) harvests logs/wasm64-tests/<name>.out with a
-    # `# flywheel-proof tree=<tree>` header; the old per-script logs/wasm64-tests/<out>/ copies are ad-hoc runs and no
-    # longer count. The log must name this tree AND be newer than the live sources.
-    p = os.path.join(TESTLOG, name + ".out")
+    # flywheel/prove.sh (runner app: run-wasm64.sh runs these three scripts) harvests logs/wasm64-tests/<name>.out into
+    # this tree's proof slot (flywheel/slot.py) with a `# flywheel-proof tree=<tree>` header; the old per-script
+    # logs/wasm64-tests/<out>/ copies are ad-hoc runs and no longer count. The log must name this exact tree AND be newer
+    # than the live sources.
+    p = slot.resolve(os.path.join(TESTLOG, name + ".out"), os.path.basename(TREE.rstrip("/")))
     if not os.path.isfile(p):
         for rid in rids: emit(rid, "fixed-tested", False, "no " + p)
         return
     t = read(p); passed = re.search(r"^%s: (\d+) checks, 0 failures" % name, t, re.M)
-    stamped = re.match(r"# flywheel-proof tree=%s " % re.escape(os.path.basename(TREE.rstrip("/"))), t) is not None
+    stamped = slot.stamped(p, os.path.basename(TREE.rstrip("/")))
     fresh = all(os.path.getmtime(p) > os.path.getmtime(s) for s in sources)
     ok = bool(passed) and "FAIL" not in t and fresh and stamped
     shas = ", ".join("%s %s" % (os.path.relpath(s, M), sha(s)[:12]) for s in sources)

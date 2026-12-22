@@ -64,14 +64,17 @@ if [ -n "$W" ] && [ "${SWG_PARITY:-1}" != 0 ]; then
   # SWG_PREPUBLISH="<command>": runs after the row checks/prove and BEFORE the ratchet (the compile census's pair.py needs
   # the candidate's app link), with SWG_CANDIDATE_SET=<the prove snapshot of these archives, flywheel/sets/...>, e.g.
   # logs/integrator-prepublish.sh (strict app link + release strings + required tests). Nonzero: nothing is published.
+  csha=$( (cd $SWG_BLD/lib && sha256sum *.a) | sha256sum | cut -c1-12); cset=$M/flywheel/sets/$(basename $tree)-$csha
+  # the ratchet judges exactly this candidate: its row/test logs come from this set's slot only (RATCHET_SET), never from
+  # the flat "latest" files another pass may be rewriting (P3 sweep 18:37). No slot (prove skipped): flat, as before.
+  rset=""; [ -f logs/wasm64-tests/by-tree/$(basename $tree)/$(basename $cset)/SLOT.info ] && rset=$(basename $cset)
   if [ -n "${SWG_PREPUBLISH:-}" ]; then
-    csha=$( (cd $SWG_BLD/lib && sha256sum *.a) | sha256sum | cut -c1-12); cset=$M/flywheel/sets/$(basename $tree)-$csha
     [ -d "$cset" ] || { echo "prepublish: no prove snapshot $cset; not publishing"; exit 1; }
     echo "prepublish: $SWG_PREPUBLISH (candidate $cset)"
     SWG_CANDIDATE_SET=$cset bash -c "$SWG_PREPUBLISH" || { echo "prepublish check failed; not publishing"; exit 1; }
     prepub="prepublish: passed ($SWG_PREPUBLISH)"
   fi
-  logs/hd-parity/ratchet.sh "$tree" ${SWG_PARITY_INSTALL:+"$SWG_PARITY_INSTALL"} > logs/hd-parity/last-build-all.log 2>&1; prc=$?
+  ${rset:+env RATCHET_SET=$rset} logs/hd-parity/ratchet.sh "$tree" ${SWG_PARITY_INSTALL:+"$SWG_PARITY_INSTALL"} > logs/hd-parity/last-build-all.log 2>&1; prc=$?
   case $prc in 0) parity="parity ratchet: ok";; 1) parity="parity ratchet: FAIL (open player-visible rows rose or an owner was lost)";;
     2) parity="parity ratchet: census unavailable";; *) parity="parity ratchet: error $prc";; esac
   [ -f logs/hd-parity/counts.json ] && [ $prc -le 1 ] && parity="$parity; $rows; $(jq -c '{freeze,totals,open_by_census,gate:.gate.ok}' logs/hd-parity/counts.json)"

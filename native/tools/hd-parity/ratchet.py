@@ -40,6 +40,24 @@ FAIL_RE = re.compile(r"\bFAIL(ED|URE)?\b|\b[1-9]\d* failures?\b|\bAborted\b|Runt
 # (recorded in counts.json and STATUS.md; never for a gated publish).
 REQUIRE_STAMP = os.environ.get("RATCHET_REQUIRE_STAMP", "1") != "0"
 STAMP_RE = re.compile(r"^# flywheel-proof ((?:\S+=\S*\s*)+)$")
+# Proof slots (21 Dec 2026): flywheel/prove.sh writes each freeze+set's stamped logs to its own slot
+# (logs/wasm64-tests/by-tree/<tree>/<setid>/, flywheel/slot.py); the flat logs are only the latest prove of any tree.
+# A tree that has a slot is verified from that slot alone (RATCHET_SET picks the set), so proving another freeze never
+# changes this tree's verdicts. Fixtures that set RATCHET_TESTS_LOG keep the flat layout.
+sys.path.insert(0, os.path.join(M, "flywheel"))
+try:
+    import slot as _slot
+except ImportError:
+    _slot = None
+SLOTS = _slot is not None and "RATCHET_TESTS_LOG" not in os.environ
+
+
+def tests_log_for(tree_name):
+    if SLOTS and tree_name:
+        d = _slot.slot_dir(tree_name)
+        if d:
+            return d
+    return TESTS_LOG
 COLS = ["id", "census", "feature", "status", "owner", "severity", "evidence", "proof", "category", "path"]
 
 
@@ -162,11 +180,15 @@ def verify_proof(proof, checks, tree_name=None):
             src += [os.path.join(dp, n) for dp, _, ns in os.walk(os.path.join(TESTS_SRC, name)) for n in ns]
         if not src:
             return False, f"no test source app/tests/{name}*"
-        logs = [os.path.join(TESTS_LOG, name + s) for s in (".out", ".log")]
-        logs = [l for l in logs if os.path.isfile(l)]
-        if not logs and os.path.isdir(os.path.join(TESTS_LOG, name)):
-            d = os.path.join(TESTS_LOG, name)
-            logs = [os.path.join(d, n) for n in os.listdir(d) if n.endswith((".out", ".log"))]
+        logs = []
+        for TL_ in dict.fromkeys((tests_log_for(tree_name), TESTS_LOG)):   # the tree's slot first; flat (still stamp-checked) after
+            logs = [os.path.join(TL_, name + s) for s in (".out", ".log")]
+            logs = [l for l in logs if os.path.isfile(l)]
+            if not logs and os.path.isdir(os.path.join(TL_, name)):
+                d = os.path.join(TL_, name)
+                logs = [os.path.join(d, n) for n in os.listdir(d) if n.endswith((".out", ".log"))]
+            if logs:
+                break
         if not logs:
             return False, f"no run log logs/wasm64-tests/{name}.out|.log"
         log = max(logs, key=os.path.getmtime)
@@ -194,6 +216,8 @@ def verify_proof(proof, checks, tree_name=None):
             return False, f"check {name!r} not registered in checks.tsv"
         log = c.get("log", "")
         log = log if os.path.isabs(log) else os.path.join(M, log)
+        if SLOTS and tree_name:
+            log = _slot.resolve(log, tree_name)   # a prove-harvested log: this tree's slot copy
         if not os.path.isfile(log):
             return False, f"check log {log} missing"
         try:

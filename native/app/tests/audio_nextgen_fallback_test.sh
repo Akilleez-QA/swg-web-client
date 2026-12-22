@@ -7,7 +7,7 @@ M=${SWG_PORT_ROOT}
 source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1
 source $M/flags.sh
 W=$M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32
-OUT=$M/logs/wasm64-tests; n=audio_nextgen_fallback_test
+OUT=${OUT:-$M/logs/wasm64-tests}; mkdir -p $OUT; n=audio_nextgen_fallback_test
 L=${LIBDIR:-$M/build/current64}
 LIBS="$L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedThread.a $L/sharedLog.a $L/sharedFile.a $L/fileInterface.a $L/sharedCompression.a $L/zlib.a $L/sharedFoundation.a"
 em++ $CXXFLAGS -I$W $M/app/tests/$n.cpp -o $OUT/$n.js -O2 -sENVIRONMENT=node,worker -sEXIT_RUNTIME=1 -sPROXY_TO_PTHREAD=1 \

@@ -226,19 +226,25 @@ FMT_BLOCK = block_lines(TEST_SRC, "#ifndef SWG_W64_FMT")
 NPOS_BLOCK = block_lines(TEST_SRC, "#if defined(__wasm64__)")  # first block in the test = the SWG_NPOS32 one
 
 
+sys.path.insert(0, M + "/flywheel"); import slot   # proof slots (flywheel/slot.py): one per freeze+set
+CHECK_TREE = os.path.basename(TREE.rstrip("/"))
+def R(log): return slot.resolve(log, CHECK_TREE)   # a prove-harvested log: this tree's slot copy; any other path unchanged
+
+
 def test_ok(log, pat, tree_stamp=True):
+    log = R(log)
     if not os.path.exists(log): return False, f"{os.path.relpath(log, M)} missing"
     t = rd(log)
     if not re.search(pat, t, re.M): return False, f"{os.path.relpath(log, M)} does not pass ({pat})"
     if tree_stamp:
         st = re.search(r"tree=(wasm64-\d{8}-\d{6})", t.splitlines()[0])
-        # the published tree, or a newer freeze candidate the flywheel re-proved (rows are rechecked every freeze)
-        if not st or st.group(1) < TREE_NAME: return False, f"{os.path.relpath(log, M)} not stamped with {TREE_NAME} or newer"
+        # exactly the tree under check (its own proof slot; another freeze can no longer vouch for it)
+        if not st or st.group(1) != CHECK_TREE: return False, f"{os.path.relpath(log, M)} not stamped with {CHECK_TREE}"
         return True, f"{os.path.relpath(log, M)} [{st.group(1)}]"
     return True, os.path.relpath(log, M)
 
 
-P3S_LOG = os.path.join(H, "p3s_port_test.log")
+P3S_LOG = R(os.path.join(H, "p3s_port_test.log"))
 P3S_A = test_ok(P3S_LOG, r"^p3s_port_test\[A npos\]: \d+ checks, 0 failures$")
 P3S_B = test_ok(P3S_LOG, r"^p3s_port_test\[B fmt\]: \d+ checks, 0 failures$")
 P3S_SB = test_ok(P3S_LOG, r"^p3s_port_test\[C stdio_streambuf\]: \d+ checks, 0 failures$")
@@ -513,10 +519,9 @@ def check_wasm_only(rid, path, sev):
             note = [l for l in rd(P3S_LOG).splitlines() if l.startswith("note tie")]
             # the passing log must have linked exactly the published set's libstlport.a, and that archive must carry the
             # reentrant num_put_float.o (P3 sweep fix, src sha 9e748532): it is the object built from M/stlport/src
-            head = rd(P3S_LOG).splitlines()[0]
             lib = os.path.join(SET, "libstlport.a")
-            m = re.search(r"libstlport\.a=(\S+) sha256=([0-9a-f]{16})", head)
-            if not m or os.path.realpath(m.group(1)) != lib or m.group(2) != sha(lib)[:16]:
+            m = re.search(r"^p3s_port_test: .* libstlport\.a=(\S+) sha256=([0-9a-f]{16})", rd(P3S_LOG), re.M)
+            if not m or m.group(2) != sha(lib)[:16]:   # the same bytes as the published libstlport.a
                 return res("FAIL", rid, "wasm-lib", f"{os.path.relpath(P3S_LOG, M)} did not link the published {os.path.relpath(lib, M)}")
             src = M + "/stlport/src/num_put_float.cpp"
             if "_Stl_cvt_nonfinite" not in rd(src):
@@ -532,8 +537,12 @@ def check_wasm_only(rid, path, sev):
         ok, w = test_ok(HP + "/rows/P3-latent/pcre_utf8_test.log", r"^\[published\] pcre_utf8_test\(EXPECT_UTF8=1\): \d+ checks, 0 failures$", False)
         b3 = rd(M + "/build3rd.sh")
         if not ok or "-DSUPPORT_UTF8" not in b3: return res("FAIL", rid, "wasm-lib", w if not ok else "build3rd.sh lacks SUPPORT_UTF8")
-        pub = rd(HP + "/rows/P3-latent/pcre_utf8_test.log")
-        if os.path.realpath(SET) not in pub: return res("FAIL", rid, "wasm-lib", "pcre_utf8_test.log is not for the published set")
+        pub = rd(R(HP + "/rows/P3-latent/pcre_utf8_test.log"))
+        # the log's run must have tested exactly the pcre.a of the set being judged (SET: the set run-row-checks.sh / the
+        # proof slot names, a build-all candidate or the published set), same bytes by sha
+        ran = [p for p in re.findall(r"^pcre_utf8_test: \S+ build3rd=\S+ sha256=\S+ set=(\S+)", pub, re.M) if os.path.isfile(p + "/pcre.a")]
+        if not ran or sha(ran[-1] + "/pcre.a") != sha(SET + "/pcre.a"):
+            return res("FAIL", rid, "wasm-lib", f"pcre_utf8_test.log did not test the pcre.a of the judged set {os.path.relpath(SET, M)}")
         return res("ok", rid, "wasm-lib", f"pcre.a(pcre.o): PCRE 4.1 (native exe carries '4.1 12-Mar-2003'), built with SUPPORT_UTF8 like "
                    f"native build-parsers.py; published set pcre.a passes pcre_utf8_test EXPECT_UTF8=1 (check:p3l-pcre-utf8)")
     if path.startswith("bare:libxml2/"):
@@ -569,7 +578,7 @@ def check_wasm_only(rid, path, sev):
     if path == "master:app/src/WinMainStartup.cpp":
         ok, w = test_ok(HP + "/rows/P3-latent/winmain_startup_test.log",
                         r"^winmain_startup_test: \d+ checks, 0 failures$", True)
-        live = "WinMainStartup.cpp=" + M + "/app/src " in rd(HP + "/rows/P3-latent/winmain_startup_test.log")
+        live = "WinMainStartup.cpp=" + M + "/app/src " in rd(R(HP + "/rows/P3-latent/winmain_startup_test.log"))
         if not ok or not live: return res("FAIL", rid, "wasm-replacement", w if not ok else "log is not for the live app/src")
         return res("ok", rid, "wasm-replacement", "app/src/WinMainStartup.cpp (stand-in for the VS2013 CRT WinMainCRTStartup) with the landed "
                    "quote() fix: msvcr120 parse_cmdline round trip passes on the live copy (check:p3l-winmain-startup)")

@@ -31,14 +31,14 @@ run() { # name sources...
 }
 emcc $CFLAGS -I$R/wasm/win32/include -O2 -c $T/crtnames_c_test.c -o $OUT/crtnames_c_test.o 2> $OUT/crtnames_c.build.log
 run crtnames_test $T/crtnames_test.cpp $OUT/crtnames_c_test.o
-for t in queue_test guard_test tick_test win32add_test crt_test snprintf_test thread_test wide_test crtlong_test crtformat_test sysparity_test mxcsr_ftz_test win32input_test mathoverload_test abi64_test textmanager_npos_test remotedebug_npos_test pipe_close_race_test win32kernel_handle_race_test winsock_select_reuse_test debughelp_test crtpath_test voicechat_npos_test ${EXTRA_TESTS:-}; do run $t $T/$t.cpp; done
+for t in queue_test guard_test tick_test win32add_test crt_test snprintf_test thread_test wide_test crtlong_test crtformat_test sysparity_test mxcsr_ftz_test win32input_test mathoverload_test abi64_test textmanager_npos_test remotedebug_npos_test pipe_close_race_test win32kernel_handle_race_test debughelp_test crtpath_test voicechat_npos_test ${EXTRA_TESTS:-}; do run $t $T/$t.cpp; done
 # imm32_test (P3 sweep, 21 Dec 2026): links the tree's clientUserInterface WasmImm32.cpp itself (all 19 exports via
 # LoadLibraryA/GetProcAddress as IMEManager.cpp) with win32input_dom.js; proof row for the WasmImm32 wasm-only entry.
 run imm32_test $T/imm32_test.cpp $R/engine/client/library/clientUserInterface/src/linux/WasmImm32.cpp
 # joystick_test runs in its dedicated joystick runner (needs swg_input.h + joystick_pre.js).
 # Tests with their own build script (<name>.sh: LIBDIR and SWG_SRC_TREE as here; exit 0 = pass).
 for t in audio_exit_order_test audio_nextgen_fallback_test audio_speaker_device_test audio_movie_stream_test audio_resampler_phase_test; do
-  if LIBDIR=$L bash $T/$t.sh > $OUT/$t.script.log 2>&1; then summary="$summary $t=PASS"; else summary="$summary $t=FAIL"; rc=1; fi
+  if LIBDIR=$L OUT=$OUT bash $T/$t.sh > $OUT/$t.script.log 2>&1; then summary="$summary $t=PASS"; else summary="$summary $t=FAIL"; rc=1; fi
 done
 # SYS sweep (21 Dec 2026): row-proof tests with their own runner script. Each runs in its own work dir $OUT/sys/<name>
 # (net_winsock64_test empties its build dir) with OUT/LIBDIR/SWG_SRC_TREE as here, and <name>.out is copied to
@@ -49,7 +49,7 @@ if [ "$V" = 64 ]; then
   _crt_staged=""; [ -f $R/engine/shared/library/sharedFoundation/src/linux/WasmCrtSnprintf.cpp ] || _crt_staged=$M/logs/hd-parity/rows/STLport-CRT/staged/platform
   for t in lglcd_test:$M/logs/p11/lglcd.sh stlport_mt_test:$T/stlport_mt_test.sh crt_snprintf_msvc_test:$T/crt_snprintf_msvc_test.sh \
            net_winsock64_test:$T/net_winsock64_test.sh osfile_errors_test:$T/run-osfile-errors64.sh \
-           collision_twist_test:$T/run-collision-twist64.sh nextgen_save_test:$T/run-nextgen-save64.sh userfs_clean_test:$T/userfs_clean_test.sh userfs_flush_retry_test:$T/userfs_flush_retry_test.sh; do
+           collision_twist_test:$T/run-collision-twist64.sh nextgen_save_test:$T/run-nextgen-save64.sh userfs_clean_test:$T/userfs_clean_test.sh userfs_flush_retry_test:$T/userfs_flush_retry_test.sh winsock_select_reuse_test:$T/winsock_select_reuse_test.sh texture_race_test:$T/texture_race_test.sh; do
     n=${t%%:*}; s=${t#*:}; d=$OUT/sys/$n; rm -rf $d; mkdir -p $d
     if LIBDIR=$L OUT=$d HEAVY_RUN_CHILD=1 STAGED=$_crt_staged timeout 1200 bash $s > $OUT/$n.script.log 2>&1 && [ -s $d/$n.out ]; then
       summary="$summary $n=PASS"; else summary="$summary $n=FAIL"; rc=1; fi

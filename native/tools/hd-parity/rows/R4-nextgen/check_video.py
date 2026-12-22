@@ -120,7 +120,8 @@ def main():
     diff = [f for f in MOVIE_SRC if f not in ("MovieAudioWaveOut.cpp", "MovieAudioStream.cpp")]
     ok(len(diff) == len(MOVIE_SRC) - 2, "V6 x64 HD and wasm64 compile the same movie sources except the PCM sink "
        "(x64 MovieAudioWaveOut.cpp, wasm64 MovieAudioStream.cpp)")
-    log = M + "/logs/wasm64-tests/movie_playback_test.out"
+    sys.path.insert(0, M + "/flywheel"); import slot   # this tree's proof slot (flywheel/slot.py)
+    log = slot.resolve(M + "/logs/wasm64-tests/movie_playback_test.out", os.path.basename(os.path.realpath(tree)))
     txt = open(log, errors="replace").read() if os.path.isfile(log) else ""
     ok(re.search(r"^movie_playback_test: [1-9]\d* checks, 0 failures$", txt, re.M) is not None and "FAIL" not in txt,
        "V6 movie_playback_test log passes")

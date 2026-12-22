@@ -13,7 +13,9 @@ L=$(readlink -f "${1:-$M/build/current64}")
 TREE=$(sed -n 's/^tree=//p' $L/BUILDINFO)
 W=$(mktemp -d /tmp/claude-1000/p3s.XXXXXX 2>/dev/null || mktemp -d)
 rc=0
-STL=${P3S_STLPORT:-$L/libstlport.a}; LOG=$H/${P3S_LOG:-p3s_port_test.log}
+# P3S_OUT=<dir> (flywheel p3s prove runner): every log goes there instead of the lane dirs
+O=${P3S_OUT:-}; WL=${O:+$O/winmain_startup_test.log}; PL=${O:+$O/pcre_utf8_test.log}
+STL=${P3S_STLPORT:-$L/libstlport.a}; LOG=${O:-$H}/${P3S_LOG:-p3s_port_test.log}
 (
   echo "p3s_port_test: $(date -Is) tree=$TREE set=$L test sha256=$(sha256sum $H/p3s_port_test.cpp | cut -c1-16) libstlport.a=$STL sha256=$(sha256sum $STL | cut -c1-16)"
   source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1; export SWG_WASM64=1 SWG_SRC_TREE=$M/.src-trees/$TREE; source $M/flags.sh
@@ -27,8 +29,8 @@ STL=${P3S_STLPORT:-$L/libstlport.a}; LOG=$H/${P3S_LOG:-p3s_port_test.log}
 ) > $LOG 2>&1 || rc=1
 tail -1 $LOG
 [ -n "${P3S_ONLY_PORT:-}" ] && { rm -rf "$W"; exit $rc; }
-bash $M/logs/hd-parity/rows/P3-latent/winmain_startup_test.sh "$L" > /dev/null 2>&1 || rc=1
-tail -1 $M/logs/hd-parity/rows/P3-latent/winmain_startup_test.log
-PUBLISHED_EXPECT=1 bash $M/logs/hd-parity/rows/P3-latent/pcre_utf8_test.sh $M/build3rd.sh "$L" > /dev/null 2>&1 || rc=1
-tail -1 $M/logs/hd-parity/rows/P3-latent/pcre_utf8_test.log
+WINMAIN_LOG=${WL:-$M/logs/hd-parity/rows/P3-latent/winmain_startup_test.log} bash $M/logs/hd-parity/rows/P3-latent/winmain_startup_test.sh "$L" > /dev/null 2>&1 || rc=1
+tail -1 ${WL:-$M/logs/hd-parity/rows/P3-latent/winmain_startup_test.log}
+PCRE_LOG=${PL:-$M/logs/hd-parity/rows/P3-latent/pcre_utf8_test.log} PUBLISHED_EXPECT=1 bash $M/logs/hd-parity/rows/P3-latent/pcre_utf8_test.sh $M/build3rd.sh "$L" > /dev/null 2>&1 || rc=1
+tail -1 ${PL:-$M/logs/hd-parity/rows/P3-latent/pcre_utf8_test.log}
 rm -rf "$W"; exit $rc

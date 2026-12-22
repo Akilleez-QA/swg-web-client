@@ -6,7 +6,7 @@ export SWG_WASM64=1
 M=${SWG_PORT_ROOT}
 source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1
 source $M/flags.sh
-D=$M/app/tests/audio_exit_order_test; OUT=$M/logs/wasm64-tests; n=audio_exit_order_test
+D=$M/app/tests/audio_exit_order_test; OUT=${OUT:-$M/logs/wasm64-tests}; mkdir -p $OUT; n=audio_exit_order_test
 L=${LIBDIR:-$M/build/current64}
 LIBS="$L/sharedFoundation.a $L/sharedMemoryManager.a $L/sharedDebug.a $L/sharedSynchronization.a $L/sharedThread.a $L/sharedLog.a $L/sharedFile.a $L/fileInterface.a $L/sharedCompression.a $L/zlib.a $L/sharedFoundation.a"
 em++ $CXXFLAGS -I$D/stub $D/main.cpp $D/entry.cpp -o $OUT/$n.js -O2 -sENVIRONMENT=node,worker -sEXIT_RUNTIME=1 -sPROXY_TO_PTHREAD=1 \

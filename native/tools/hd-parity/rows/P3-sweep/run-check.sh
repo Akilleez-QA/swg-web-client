@@ -8,7 +8,10 @@ H=$(cd "$(dirname "$0")" && pwd)
 M=${SWG_PORT_ROOT}
 if [ -n "${1:-}" ]; then
   T=$(readlink -f "$1"); export P3S_TREE=$T
-  for b in $(ls -d $M/build/sets64/*/ 2>/dev/null | sort -r); do
-    grep -qx "tree=$(basename $T)" "$b/BUILDINFO" 2>/dev/null && { export P3S_SET=${b%/}; break; }; done
+  # the archives this tree was proven against (its proof slot, flywheel/slot.py), else its published set
+  sd=${FLYWHEEL_SET_DIR:-$(python3 -I $M/flywheel/slot.py setdir "$T" 2>/dev/null)}
+  if [ -n "$sd" ] && [ -d "$sd" ]; then export P3S_SET=$(readlink -f "$sd")
+  else for b in $(ls -d $M/build/sets64/*/ 2>/dev/null | sort -r); do
+    grep -qx "tree=$(basename $T)" "$b/BUILDINFO" 2>/dev/null && { export P3S_SET=${b%/}; break; }; done; fi
 fi
 python3 -I "$H/check_p3s.py"

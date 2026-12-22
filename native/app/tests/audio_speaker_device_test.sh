@@ -8,7 +8,7 @@ MA=$M/third_party/miniaudio-0.11.23
 # Source: the frozen tree when SWG_SRC_TREE is set (flywheel/prove.sh, run-wasm64.sh), else the live replacement.
 W=${SWG_SRC_TREE:+$SWG_SRC_TREE/engine/client/library/clientAudio/src/win32}; W=${W:-$M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32}
 T=$M/replacement/clientAudio/tests
-O=${OUT:-$M/logs/wasm64-tests}/audio_speaker_device_test.build; LOG=$M/logs/wasm64-tests/audio_speaker_device_test.out; mkdir -p $O
+O=${OUT:-$M/logs/wasm64-tests}/audio_speaker_device_test.build; LOG=${OUT:-$M/logs/wasm64-tests}/audio_speaker_device_test.out; mkdir -p $O
 source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1
 g++ -std=c++17 -O2 -DSWG_GAMEAUDIO_NULL_DEVICE -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -I$MA -I$W $W/GameAudio.cpp $T/speaker_device_test.cpp \
   -lpthread -ldl -lm -o $O/host > $O/build.log 2>&1 || { cat $O/build.log; exit 2; }

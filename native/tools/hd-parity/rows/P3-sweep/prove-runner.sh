@@ -14,8 +14,8 @@ else
   for a in "$LIBDIR"/*.a; do ln -s "$(readlink -f "$a")" "$V/$(basename "$a")"; done
   { echo "tree=$(basename "$SWG_SRC_TREE")"; [ -f "$LIBDIR/BUILDINFO" ] && grep -v '^tree=' "$LIBDIR/BUILDINFO"; } > "$V/BUILDINFO"
 fi
-rc=0
+rc=0; export P3S_OUT=${OUT:?}; mkdir -p "$OUT"   # private logs; prove.sh harvests them into the slot + lane paths
 P3S_NO_HEAVY=1 bash "$H/run-tests.sh" "$V" || rc=1
 HEAVY_RUN_CHILD=1 bash "$H/imm32-run.sh" "$V" || rc=1
-grep -hE 'checks, [0-9]+ failures|runs, [0-9]+ failures' "$H/p3s_port_test.log" "$H/imm32_test.out" "$H/../P3-latent/winmain_startup_test.log" "$H/../P3-latent/pcre_utf8_test.log" 2>/dev/null | tail -4
+grep -hE 'checks, [0-9]+ failures|runs, [0-9]+ failures' "$OUT/p3s_port_test.log" "$OUT/imm32_test.out" "$OUT/winmain_startup_test.log" "$OUT/pcre_utf8_test.log" 2>/dev/null | tail -4
 echo "p3s runner rc=$rc"; exit $rc
