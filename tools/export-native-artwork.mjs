@@ -69,13 +69,13 @@ function directory(path, allowMissing = false) {
 const STALE_LOCK_AGE_MS = 10 * 60 * 1000;
 
 function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    // EPERM means the process exists but belongs to another user.
-    return e?.code === 'EPERM';
+    // Only explicit ESRCH proves the process is gone; EPERM and unexpected errors fail safe.
+    return e?.code !== 'ESRCH';
   }
 }
 
@@ -184,25 +184,26 @@ function tryRecoverStaleLock(parent, lock, lockName, staleAgeMs = STALE_LOCK_AGE
   const tombstone = join(parent, lockName + '.stale-' + randomUUID());
   try { renameSync(lock, tombstone); }
   catch (e) { if (e?.code === 'ENOENT') return true; return false; }
+  const leaveTombstone = detail => {
+    console.warn(`[export-artwork] leaving ${lockName} tombstone (${detail})`);
+    return false;
+  };
   const tombInfo = stat(tombstone);
   if (!tombInfo?.isDirectory() || tombInfo.isSymbolicLink() || !sameNode(info, tombInfo)) {
-    try { renameSync(tombstone, lock); } catch {}
-    return false;
+    return leaveTombstone('changed tombstone');
   }
   if (entries.length === 1) {
     const ownerPath = join(tombstone, 'owner.json');
     const tombOwnerInfo = stat(ownerPath);
     if (!tombOwnerInfo?.isFile() || tombOwnerInfo.nlink !== 1n || !same(ownerInfo, tombOwnerInfo)) {
-      try { renameSync(tombstone, lock); } catch {}
-      return false;
+      return leaveTombstone('changed owner');
     }
     if (ownerToken !== null) {
       let tombOwner;
       try { tombOwner = readLockOwner(ownerPath, tombOwnerInfo); }
-      catch { try { renameSync(tombstone, lock); } catch {} return false; }
+      catch { return leaveTombstone('unreadable owner'); }
       if (tombOwner?.token !== ownerToken) {
-        try { renameSync(tombstone, lock); } catch {}
-        return false;
+        return leaveTombstone('owner mismatch');
       }
     }
   }
@@ -310,11 +311,15 @@ function eachName(path, visit) {
   } finally { entries.closeSync(); }
 }
 
+const MAX_STALE_TOMBSTONES = 4096;
+
 function verifyTarget(target, store, lockName) {
   const staleTombstones = [];
   eachName(target, name => {
-    if (isStaleTombstone(name, lockName)) staleTombstones.push(name);
-    else check([lockName, 'active.json', 'blobs'].includes(name), 'Use a dedicated artwork directory');
+    if (isStaleTombstone(name, lockName)) {
+      check(staleTombstones.length < MAX_STALE_TOMBSTONES, 'Too many stale lock tombstones');
+      staleTombstones.push(name);
+    } else check([lockName, 'active.json', 'blobs'].includes(name), 'Use a dedicated artwork directory');
   });
   for (const name of staleTombstones) {
     try { removeStaleTombstone(join(target, name)); }
@@ -443,10 +448,21 @@ const isMain = import.meta.main ?? (() => {
     return false;
   }
 })();
+function formatError(error, fallback = 'Artwork export failed.') {
+  if (typeof error === 'string') return redactSecrets(error) || fallback;
+  if (typeof error?.message === 'string' && error.message) return redactSecrets(error.message) || fallback;
+  if (typeof error?.name === 'string' && error.name) return redactSecrets(error.name) || fallback;
+  try {
+    return redactSecrets(String(error)) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 if (isMain) {
   try { main(process.argv.slice(2)); }
   catch (error) {
-    console.error(error instanceof SyntaxError ? 'Invalid JSON input.' : redactSecrets(error?.message ?? String(error)));
+    console.error(error instanceof SyntaxError ? 'Invalid JSON input.' : formatError(error));
     process.exitCode = 1;
   }
 }

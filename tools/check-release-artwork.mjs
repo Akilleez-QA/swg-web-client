@@ -135,21 +135,25 @@ export async function checkConfiguredFeed(source, request = fetch) {
 }
 
 function cleanReasonText(input) {
-  const firstLine = String(input ?? '').replace(/[\r\n]+/g, '\n').split('\n', 1)[0];
+  const raw = typeof input === 'string' ? input : (() => {
+    try { return String(input ?? ''); } catch { return ''; }
+  })();
+  const bounded = raw.length > 4096 ? raw.slice(0, 4096) : raw;
+  const firstLine = bounded.replace(/[\r\n]+/g, '\n').split('\n', 1)[0];
   const redacted = firstLine
+    .replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ')
     .replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s'"`<>)]*/gi, '[URL]')
     .replace(/(?<![^\s@:/'"`<>])[^\s@:/'"`<>]+:[^\s@:/'"`<>]+@/g, '[REDACTED]@')
-    .replace(/((?:Authorization|Proxy-Authorization)\s*:\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
+    .replace(/((?:Authorization|Proxy-Authorization)\s*[:=]\s*)(?:(?:Basic|Bearer|Digest|Token|ApiKey)\s+)?[^\r\n]+/gi, (m, prefix) => {
       const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
       return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
     })
-    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
-    .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/((?:Set-)?Cookie\s*[:=]\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/((?:X-Api-Key|Api-Key)\s*[:=]\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|auth|key|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|session|security_token|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
-    .replace(/(?<![A-Za-z0-9])[A-Za-z]:\\[^\s'"`<>)]*/g, '[PATH]')
+    .replace(/(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'"`<>)]*/g, '[PATH]')
     .replace(/(?:^|(?<=[\s'"`(=\[,;:]))\/[^\s'"`<>)]*/g, '[PATH]')
-    .replace(/[\x00-\x1f\x7f]+/g, ' ')
     .trim();
   return redacted.length > 200 ? redacted.slice(0, 197) + '...' : redacted;
 }

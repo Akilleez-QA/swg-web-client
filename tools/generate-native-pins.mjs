@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkLooseProgram, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 import { parseUniqueJson } from '../lib/native-artwork.js';
 
@@ -456,9 +457,19 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (err) {
-  console.error(err instanceof SyntaxError ? 'Invalid JSON input.' : redactSecrets(err?.message ?? String(err)));
-  process.exitCode = 1;
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
+  try {
+    main();
+  } catch (err) {
+    console.error(err instanceof SyntaxError ? 'Invalid JSON input.' : redactSecrets(err?.message ?? String(err)));
+    process.exitCode = 1;
+  }
 }

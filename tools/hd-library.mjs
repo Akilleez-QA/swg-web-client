@@ -56,7 +56,7 @@ function redactSecrets(text) {
 function secure(url) {
   try {
     const u = new URL(url);
-    if (u.protocol === 'https:' && !u.username && !u.password && !u.hash) return u;
+    if (u.protocol === 'https:' && !u.username && !u.password && !u.hash && !u.href.includes('#')) return u;
   } catch {}
   throw Error('Use an HTTPS URL without a username, password or fragment.');
 }
@@ -265,8 +265,12 @@ async function acquire(root, row, options, seen) {
     try { await copyFile(temp,path,fs.COPYFILE_EXCL); }
     catch (copyError) {
       if (!beforeCopy && postCreateCopyError(copyError?.code)) {
-        const partial = await stat(path).catch(() => null);
-        if (regular(partial,row.bytes)) await unlink(path).catch(() => {});
+        try {
+          if (assertRealParent(path, 'Unexpected file at archive path.')) {
+            const partial = await stat(path);
+            if (regular(partial,row.bytes) && partial.size < BigInt(row.bytes)) await unlink(path);
+          }
+        } catch {}
       }
       throw copyError;
     }
@@ -384,6 +388,7 @@ async function activate(file,receipt,catalog,previous,tempFiles) {
   let handle;
   let hasError = false;
   try {
+    assertRealParent(file, 'Unexpected file at HD settings path.');
     handle = await open(temp,'wx',0o600);
     await handle.writeFile(JSON.stringify(receipt,null,2)+'\n');
     await handle.sync();
