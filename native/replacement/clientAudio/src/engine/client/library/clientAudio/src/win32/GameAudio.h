@@ -60,6 +60,7 @@ extern "C"
     void swg_movie_audio_pause(void *stream, int paused);
     void swg_movie_audio_reset(void *stream);
     void swg_movie_audio_close(void *stream);
+    void swg_movie_audio_sync(void *stream, long long frame);
 }
 #endif
 

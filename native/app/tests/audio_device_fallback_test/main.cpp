@@ -2,9 +2,8 @@
 // tree's real Audio.cpp / BinkVideo.cpp text (extract.py) against recording stubs.
 //   AV-23: native Audio::install retries MSS_MC_STEREO when the configured provider fails to open, records
 //          soundProvider "2 Speakers", and only then disables audio. The wasm block must do the same.
-//   AV-12 (rejected in the shared native+browser review, Claude SHARED for Codex, 21 Dec 2026): native x64 HD does not
-//          use PipeBinkVideo (excluded on x64); its movies go through the same FFmpeg BinkVideo.cpp (SWG_FFMPEG), whose
-//          install ignores the Miles driver. So movies must install with or without an audio driver, on both sides.
+//   R2-AV-03 (AV-12): native x64 HD builds PipeBinkVideo.cpp (CLIENT_MILES_DEV_FACADE), whose install refuses to run
+//          without a Miles driver, so with audio off or failed no movie plays. The browser must do the same.
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -69,14 +68,14 @@ int main(int argc, char **argv)
     check(starts.size() == 2 && starts[0] == MSS_MC_51_DISCRETE && starts[1] == MSS_MC_STEREO, "second open asks for MSS_MC_STEREO");
     check(s_soundProvider == "2 Speakers", "soundProvider recorded as \"2 Speakers\" (as native)");
     check(!warnings.empty() && !nativeText.empty() && warnings[0].compare(0, nativeText.size(), nativeText) == 0, "first warning is native's retry line");
-    check(binkInstall(&device), "movies install with an open audio driver");
+    check(getMilesDigitalDriver_() == &device && binkInstall(getMilesDigitalDriver_()), "movies install with the open audio driver");
     s_installed = false;
-    // 2. both fail: audio disabled (as native); movies still install, as native x64 HD's FFmpeg BinkVideo does.
+    // 2. both fail: audio disabled and no movies, as native.
     s_soundProvider = "5.1 Speakers"; starts.clear(); opens = {false, false}; warnings.clear(); removed = false; enabled = true;
     ok = installBlock();
     check(!ok && removed && !enabled && starts.size() == 2, "both opens fail: remove() + setEnabled(false), install false");
     s_digitalDevice2d = nullptr;
-    check(binkInstall(nullptr) && s_installed, "movies install without an audio driver (native x64 HD BinkVideo.cpp, SWG_FFMPEG: UNREF(driver))");
+    check(!binkInstall(getMilesDigitalDriver_()) && !s_installed, "no movies without an audio driver (native PipeBinkVideo.cpp)");
     s_installed = false;
     // 3. configured provider opens: one open, provider unchanged.
     s_soundProvider = "5.1 Speakers"; starts.clear(); opens = {true}; warnings.clear(); removed = false; enabled = true;

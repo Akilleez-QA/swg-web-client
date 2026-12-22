@@ -1405,6 +1405,9 @@ namespace
 	}
 }
 
+// R2-INP-07: DirectInput.cpp (this directory). Weak: tests link this file without the client's DirectInput.
+void swg_dinput_pad_appeared(void) __attribute__((weak));
+
 // A pad appeared (connected != 0, description and values in s_stage) or went away.
 EMSCRIPTEN_KEEPALIVE void swg_dinput_web_pad_connect(int index, int connected)
 {
@@ -1450,6 +1453,21 @@ EMSCRIPTEN_KEEPALIVE void swg_dinput_web_pad_connect(int index, int connected)
 			int expected = S_ACQUIRED;
 			__atomic_compare_exchange_n(&slot.state, &expected, static_cast<int>(S_LOST), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 		}
+
+	// R2-INP-07: a pad the page has not shown before. One that comes back after it was unplugged waits for Find
+	// Controllers, as natively.
+	static GUID s_seen[32];
+	static int s_seenCount;
+	bool known = !connected;
+	for (int i = 0; i < s_seenCount && !known; ++i)
+		known = s_seen[i] == pad.desc.instance;
+	if (!known)
+	{
+		if (s_seenCount < 32)
+			s_seen[s_seenCount++] = pad.desc.instance;
+		if (swg_dinput_pad_appeared)
+			swg_dinput_pad_appeared();
+	}
 }
 
 // New values of a connected pad (s_stage.values): buffered items for every object whose cooked value changed.

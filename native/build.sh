@@ -15,4 +15,4 @@ lib_files $lib $grp | xargs -r -P 8 -I{} sh -c 'f="{}"; n=$(echo "${f#$R/}" | se
 n=$(ls $obj/*.o 2>/dev/null | wc -l)
 if [ -s $log/FAILED ]; then echo "$lib FAILED $(wc -l < $log/FAILED) of $((n + $(wc -l < $log/FAILED)))"; exit 1; fi
 [ $n -eq 0 ] && { echo "$lib no sources (header-only)"; exit 0; }
-rm -f $B/lib/.$lib.a.tmp && emar rcs $B/lib/.$lib.a.tmp $obj/*.o && mv -f $B/lib/.$lib.a.tmp $B/lib/$lib.a && echo "$lib.a objects=$n"
+rm -f $B/lib/.$lib.a.tmp && emar rcs $B/lib/.$lib.a.tmp $obj/*.o && mv -f $B/lib/.$lib.a.tmp $B/lib/$lib.a && SWG_RECORD_FLAGS="$CXXFLAGS" bash $M/record-src.sh $lib.a $(lib_files $lib $grp) && echo "$lib.a objects=$n"   # record-src: integrator 22 Dec

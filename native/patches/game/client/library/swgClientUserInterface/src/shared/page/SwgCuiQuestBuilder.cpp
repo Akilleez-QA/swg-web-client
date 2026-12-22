@@ -4084,5 +4084,5 @@ void SwgCuiQuestBuilder::captureLocation(UIPage *page, int & taskFlags)
 		taskFlags = taskFlags ^ ms_requiredFlags[6];
 
 	if(currentScene.compare("mustafar") == 0)
-		taskFlags = taskFlags ^ ms_requiredFlags[7];
+		taskFlags = taskFlags ^ ms_requiredFlags[6];   // the 7th and last entry (R2-BH-04: was [7], past the end)
 }

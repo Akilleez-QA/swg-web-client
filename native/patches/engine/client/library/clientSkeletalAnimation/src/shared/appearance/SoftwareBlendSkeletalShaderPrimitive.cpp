@@ -1726,16 +1726,125 @@ namespace
 		}
 		_mm_setcsr(saved);
 	}
+
+#if defined(__EMSCRIPTEN__)
+	// TOWN-CPU (GU-34): the loop above with FTZ checked once per vertex instead of once per operation. The emulated
+	// operations test every lane for |r| <= FLT_MIN, and the fourth lane of a rotation is always zero, so every one of
+	// them took the store/compare/reload path. Here the plain wasm operations run first and the vertex is redone with
+	// the emulated ones only if flushing could have changed a bit.
+	//
+	// Why the check is enough: FTZ changes a result only if it is nonzero and tiny. Every operand of the sums (the
+	// products and the translation) is required to be zero or at least 2^-102. A float that large is a multiple of
+	// 2^-125, so every partial sum is zero or at least 2^-125, which is above FLT_MIN (2^-126). The products themselves
+	// are above FLT_MIN by the same test. A product that underflowed to zero has the sign FTZ gives it.
+	struct FtzGuard
+	{
+		v128_t lowest;   // unsigned minimum of (bits of |operand|) - 1; zero wraps to the top, so it never counts
+		FtzGuard() : lowest(wasm_i32x4_splat(-1)) {}
+		__m128 operator()(__m128 const v)
+		{
+			v128_t const magnitude = wasm_v128_and((v128_t)v, wasm_i32x4_splat(0x7FFFFFFF));
+			lowest = wasm_u32x4_min(lowest, wasm_i32x4_sub(magnitude, wasm_i32x4_splat(1)));
+			return v;
+		}
+		bool safe() const
+		{
+			return !wasm_v128_any_true(wasm_u32x4_lt(lowest, wasm_i32x4_splat(((127 - 102) << 23) - 1)));
+		}
+	};
+
+	__m128 rotatePlain(PoseModelTransform const &transform, Vector const &v, FtzGuard &guard)
+	{
+		__m128 const x = guard(wasm_f32x4_mul((v128_t)_mm_load_ps(transform.matrix[0]), wasm_v128_load32_splat(&v.x)));
+		__m128 const y = guard(wasm_f32x4_mul((v128_t)_mm_load_ps(transform.matrix[1]), wasm_v128_load32_splat(&v.y)));
+		__m128 const z = guard(wasm_f32x4_mul((v128_t)_mm_load_ps(transform.matrix[2]), wasm_v128_load32_splat(&v.z)));
+		return wasm_f32x4_add(wasm_f32x4_add((v128_t)x, (v128_t)y), (v128_t)z);
+	}
+
+	void storeVector(byte *const out, __m128 const v)
+	{
+		wasm_v128_store64_lane(out, (v128_t)v, 0);
+		wasm_v128_store32_lane(out + 8, (v128_t)v, 2);
+	}
+
+	template <bool dot3>
+	void fillHardWasm(fill_vb_work const *w)
+	{
+		static_assert(sizeof(SourceVertex) == SOURCE_VERTEX_SIZE, "hard vertex layout");
+		static_assert(sizeof(Dot3Vector) == SOURCE_DOT3_SIZE, "dot3 layout");
+		static_assert(sizeof(PoseModelTransform) == 64, "pose matrix layout");
+		static_assert(sizeof(PaddedVector) == 16, "packed scratch layout");
+		SourceVertex const *source = w->m_sourceVectors;
+		SourceVertex const *const end = w->m_sourceVectorsEnd;
+		Dot3Vector const *sourceDot3 = w->m_sourceDot3Vectors;
+		PoseModelTransform const *const transforms = w->transformArray;
+		byte *out = w->viter;
+		byte *outDot3 = w->dot3viter;
+		int const vertexSize = w->vertexSize;
+		__m128 lowest = _mm_load_ps(&w->minVector.x);
+		__m128 highest = _mm_load_ps(&w->maxVector.x);
+		unsigned const saved = _mm_getcsr();
+		_mm_setcsr(saved | MXCSR_FLUSH_TO_ZERO | MXCSR_PRECISION_MASK |
+			MXCSR_UNDERFLOW_MASK | MXCSR_OVERFLOW_MASK | MXCSR_DENORMAL_MASK);
+		for (; source != end; ++source, out += vertexSize)
+		{
+			PoseModelTransform const &transform = transforms[source->m_firstTransformData.m_transformIndex];
+			FtzGuard guard;
+			__m128 const x = guard(wasm_f32x4_mul((v128_t)_mm_load_ps(transform.matrix[0]), wasm_v128_load32_splat(&source->m_position.x)));
+			__m128 const y = guard(wasm_f32x4_mul((v128_t)_mm_load_ps(transform.matrix[1]), wasm_v128_load32_splat(&source->m_position.y)));
+			__m128 const z = guard(wasm_f32x4_mul((v128_t)_mm_load_ps(transform.matrix[2]), wasm_v128_load32_splat(&source->m_position.z)));
+			__m128 const t = guard(_mm_load_ps(transform.matrix[3]));
+			// Keep the assembly's pairwise sum, including the translation's fourth lane.
+			__m128 position = wasm_f32x4_add(wasm_f32x4_add((v128_t)x, (v128_t)y), wasm_f32x4_add((v128_t)z, (v128_t)t));
+			__m128 normal = rotatePlain(transform, source->m_normal, guard);
+			__m128 dot3Vector = _mm_setzero_ps();
+			if (dot3)
+				dot3Vector = rotatePlain(transform, sourceDot3->m_dot3Vector, guard);
+			if (!guard.safe())
+			{
+				__m128 const ex = _mm_mul_ps(_mm_load_ps(transform.matrix[0]), _mm_set1_ps(source->m_position.x));
+				__m128 const ey = _mm_mul_ps(_mm_load_ps(transform.matrix[1]), _mm_set1_ps(source->m_position.y));
+				__m128 const ez = _mm_mul_ps(_mm_load_ps(transform.matrix[2]), _mm_set1_ps(source->m_position.z));
+				position = _mm_add_ps(_mm_add_ps(ex, ey), _mm_add_ps(ez, _mm_load_ps(transform.matrix[3])));
+				normal = rotateHard(transform, source->m_normal);
+				if (dot3)
+					dot3Vector = rotateHard(transform, sourceDot3->m_dot3Vector);
+			}
+			highest = _mm_max_ps(position, highest);
+			lowest = _mm_min_ps(position, lowest);
+			storeVector(out, position);
+			storeVector(out + 12, normal);
+			if (dot3)
+			{
+				storeVector(outDot3, dot3Vector);
+				memcpy(outDot3 + 12, &sourceDot3->m_flipState, sizeof(float));
+				++sourceDot3;
+				outDot3 += vertexSize;
+			}
+		}
+		_mm_setcsr(saved);
+		_mm_store_ps(&w->minVector.x, lowest);
+		_mm_store_ps(&w->maxVector.x, highest);
+	}
+#endif
 }
 
 void _fillDot3VertexBufferHard_sse(fill_vb_work const *w)
 {
+#if defined(__EMSCRIPTEN__)
+	fillHardWasm<true>(w);
+#else
 	fillHardX64<true>(w);
+#endif
 }
 
 void _fillVertexBufferHard_sse(fill_vb_work const *w)
 {
+#if defined(__EMSCRIPTEN__)
+	fillHardWasm<false>(w);
+#else
 	fillHardX64<false>(w);
+#endif
 }
 #if defined(__EMSCRIPTEN__)
 #undef _mm_getcsr

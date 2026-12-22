@@ -53,6 +53,13 @@ namespace
 		return row ? static_cast<UIText *>(row->GetObjectFromPath("area",TUIText)) : 0;
 	}
 
+	// The long range belongs to the remaster settings, not to the page art: the shipped page has no "area" text, and its
+	// 64 m / 128 m ends kept a player who moved a slider from ever getting the configured distance back.
+	bool longRange(UISliderbar const & slider)
+	{
+		return rangeMenu() || findArea(slider);
+	}
+
 	// Show the area of the requested disk, not a frame-rate prediction.
 	void updateRange(SwgCuiOptBase const &, UISliderbar const & slider)
 	{
@@ -94,11 +101,11 @@ SwgCuiOptBase ("SwgCuiOptTerrain", page)
 	registerCheckbox (*checkbox, ClientProceduralTerrainAppearance::setStaticNonCollidableFloraEnabled, ClientProceduralTerrainAppearance::getStaticNonCollidableFloraEnabled, ConfigClientTerrain::getStaticNonCollidableFloraEnabled);
 
 	getCodeDataObject (TUISliderbar, slider, "sliderFloraNearRadialDistance");
-	registerSlider (*slider, ClientProceduralTerrainAppearance::setDynamicNearFloraDistance, ClientProceduralTerrainAppearance::getDynamicNearFloraDistance, (rangeMenu() && findArea(*slider) ? nearDefault : ConfigClientTerrain::getDynamicNearFloraDistanceDefault), 16.f, findArea(*slider) ? 640.f : 64.f, static_cast<SliderFuncFloat>(0), updateRange);
+	registerSlider (*slider, ClientProceduralTerrainAppearance::setDynamicNearFloraDistance, ClientProceduralTerrainAppearance::getDynamicNearFloraDistance, (rangeMenu() ? nearDefault : ConfigClientTerrain::getDynamicNearFloraDistanceDefault), 16.f, longRange(*slider) ? 640.f : 64.f, static_cast<SliderFuncFloat>(0), updateRange);
 	updateRange(*this,*slider);
 
 	getCodeDataObject (TUISliderbar, slider, "sliderFloraNonCollidableDistance");
-	registerSlider (*slider, ClientProceduralTerrainAppearance::setStaticNonCollidableFloraDistance, ClientProceduralTerrainAppearance::getStaticNonCollidableFloraDistance, (rangeMenu() && findArea(*slider) ? brushDefault : ConfigClientTerrain::getStaticNonCollidableFloraDistanceDefault), 32.f, findArea(*slider) ? 640.f : 128.f, static_cast<SliderFuncFloat>(0), updateRange);
+	registerSlider (*slider, ClientProceduralTerrainAppearance::setStaticNonCollidableFloraDistance, ClientProceduralTerrainAppearance::getStaticNonCollidableFloraDistance, (rangeMenu() ? brushDefault : ConfigClientTerrain::getStaticNonCollidableFloraDistanceDefault), 32.f, longRange(*slider) ? 640.f : 128.f, static_cast<SliderFuncFloat>(0), updateRange);
 	updateRange(*this,*slider);
 
 	getCodeDataObject (TUICheckbox, checkbox, "checkSpecular");

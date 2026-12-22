@@ -223,7 +223,12 @@ namespace ClientMainNamespace
 
 	void updateCuiAndNextGenConfig(float const elapsedTime)
 	{
+#if defined(__EMSCRIPTEN__)
+		// Browser build: no poll. Its stat waits for the page's main thread twice a second, and a reload has no effect
+		// but one console line (onNextGenConfigReloaded). The options page reads nextgen.cfg itself (SwgCuiOpt.cpp).
+#else
 		IGNORE_RETURN(s_nextGenConfigWatcher.poll(elapsedTime, kNextGenConfigPollIntervalSeconds, 0));
+#endif
 		SwgCuiManager::update(elapsedTime);
 	}
 

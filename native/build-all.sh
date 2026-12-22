@@ -44,8 +44,13 @@ want swgClientUserInterface && { ./build.sh swgClientUserInterface game-client |
 for l in ui lcdui_src blat194 libEverQuestTCG vivoxSharedWrapper; do want $l || continue; ./build.sh $l 3rd || fail=1; done
 fi
 want clientAudio && { bash replacement/clientAudio/build-wasm.sh || fail=1; }
+# integrator 22 Dec: libswgmovie.a from the frozen tree (before, only replacement/tests/build.sh built it, from replacement/)
+[ -n "$W" ] && want libswgmovie && { bash build-movie-wasm64.sh || fail=1; }
 fi
 [ $fail = 0 ] || { echo "build failures; not publishing"; exit 1; }
+# integrator 22 Dec (coordinator): every archive must carry a source record for THIS tree whose sources still match it
+# (record-src.sh, written by each build step); otherwise nothing is published. Also guards SWG_REPUBLISH.
+[ -n "$W" ] && { ./verify-src.sh "$tree" "$SWG_BLD/lib" || { echo "source records: archives not built from $(basename $tree); not publishing"; exit 1; }; }
 [ -n "$W" ] && [ $REPUB = 0 ] && [ -z "$ONLY" ] && { echo "tree=$tree"; (cd $SWG_BLD/lib && sha256sum *.a; sha256sum < $SWG_STLPORT_LIB); } > $SWG_BLD/lib/.built
 partial=""
 if [ -n "$ONLY" ]; then
@@ -96,4 +101,8 @@ else cp -p $SWG_BLD/lib/*.a $SWG_STLPORT_LIB $S/; fi
 { echo "tree=$(basename $tree)"; [ -n "${SWG_BUILDINFO_EXTRA:-}" ] && printf "%s\n" "$SWG_BUILDINFO_EXTRA"; echo "flags=$SWG_FLAGS_FILE"; echo "flags_sha=$(sha256sum $SWG_FLAGS_FILE|cut -d' ' -f1)"; [ -n "$W" ] && echo "variant=wasm64 (MEMORY64, LP64)"; [ -n "$W" ] && echo "$gate"; [ -n "$W" ] && echo "$parity"; [ -n "$partial" ] && echo "$partial"; [ -n "${prepub:-}" ] && echo "$prepub"; echo "CXXFLAGS=$CXXFLAGS"; } > $S/BUILDINFO
 (cd $S && sha256sum *.a > MANIFEST.sha256)
 chmod -R a-w $S
-touch $tree/.pin-published$W-$stamp; [ "$W" = 64 ] && ln -sfn sets$W/$stamp build/current$W; echo "PUBLISHED $S"
+touch $tree/.pin-published$W-$stamp
+# SWG_HOLD_CURRENT=1 (wasm64, coordinator 22 Dec): publish the set but leave build/current64 where it is until the
+# start check on the card has passed; then repoint by hand: ln -sfn sets64/<stamp> build/current64.
+if [ "$W" = 64 ] && [ "${SWG_HOLD_CURRENT:-0}" = 1 ]; then echo "PUBLISHED $S (current64 held at $(readlink build/current64))"
+else [ "$W" = 64 ] && ln -sfn sets$W/$stamp build/current$W; echo "PUBLISHED $S"; fi

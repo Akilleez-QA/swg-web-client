@@ -301,6 +301,11 @@ namespace
 	bool ms_autoSortInventoryContents = true;
 	bool ms_autoSortDataPadContents = true;
 	int         ms_pilotMouseMode = static_cast<int>(CuiPreferences::PMM_automatic);
+#if defined(PLATFORM_WASM)
+	// A browser shows an attached stick only once the player presses something on it. The saved cockpit camera is kept
+	// and answered as virtual joystick until then, instead of being overwritten.
+	bool        ms_pilotMouseModeWaitsForJoystick = false;
+#endif
 	bool ms_joystickInverted = false;
 	float ms_joystickSensitivity = 1.0f;
 	int ms_povHatMode = static_cast<int>(CuiPreferences::PHM_snap);
@@ -2113,7 +2118,11 @@ void CuiPreferences::refreshValues ()
 	if (DirectInput::getNumberOfJoysticksAvailable() <= 0)
 	{
 		if (ms_pilotMouseMode == static_cast<PilotMouseMode>(PMM_cockpitCamera))
+#if defined(PLATFORM_WASM)
+			ms_pilotMouseModeWaitsForJoystick = true;
+#else
 			ms_pilotMouseMode = static_cast<int>(PMM_virtualJoystick);
+#endif
 	}
 }
 
@@ -2600,6 +2609,10 @@ void CuiPreferences::setAutoSortDataPadContents(bool enabled)
 
 CuiPreferences::PilotMouseMode CuiPreferences::getPilotMouseMode()
 {
+#if defined(PLATFORM_WASM)
+	if (ms_pilotMouseModeWaitsForJoystick && ms_pilotMouseMode == static_cast<int>(PMM_cockpitCamera) && DirectInput::getNumberOfJoysticksAvailable() <= 0)
+		return PMM_virtualJoystick;
+#endif
 	return static_cast<PilotMouseMode>(ms_pilotMouseMode);
 }
 
@@ -2615,7 +2628,7 @@ CuiPreferences::PilotMouseMode CuiPreferences::getPilotMouseModeAutomatic()
 			return PMM_cockpitCamera;
 	}
 
-	return static_cast<PilotMouseMode>(ms_pilotMouseMode);
+	return getPilotMouseMode();
 }
 
 //----------------------------------------------------------------------
@@ -2623,6 +2636,9 @@ CuiPreferences::PilotMouseMode CuiPreferences::getPilotMouseModeAutomatic()
 void CuiPreferences::setPilotMouseMode(PilotMouseMode pmm)
 {
 	ms_pilotMouseMode = static_cast<int>(pmm);
+#if defined(PLATFORM_WASM)
+	ms_pilotMouseModeWaitsForJoystick = false;
+#endif
 }
 
 //----------------------------------------------------------------------

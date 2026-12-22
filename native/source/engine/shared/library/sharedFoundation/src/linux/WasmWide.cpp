@@ -542,7 +542,7 @@ static int formatWide(Sink &out, const wchar_t *fmt, va_list args)
 				if (n < 0) n = 0;
 				if (n >= static_cast<int>(sizeof(tmp))) n = sizeof(tmp) - 1;
 				if (conv != 'a' && conv != 'A' && isfinite(v)) n = static_cast<int>(widenExponent(tmp, static_cast<size_t>(n), sizeof(tmp)));
-				emitPadded(out, tmp, static_cast<size_t>(n), width, left, zero && isfinite(v));
+				emitPadded(out, tmp, static_cast<size_t>(n), width, left, zero);   // also 1.#INF, as native
 				break;
 			}
 			case 'p':

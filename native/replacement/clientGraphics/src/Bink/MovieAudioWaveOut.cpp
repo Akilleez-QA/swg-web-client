@@ -66,6 +66,7 @@ namespace Movie
     void pauseOutput(Output *o) { if (o) waveOutPause(o->device); }
     void restartOutput(Output *o) { if (o) waveOutRestart(o->device); }
     void resetOutput(Output *o) { if (o) waveOutReset(o->device); }
+    void syncOutput(Output *, long long) {}
 
     void closeOutput(Output *o)
     {

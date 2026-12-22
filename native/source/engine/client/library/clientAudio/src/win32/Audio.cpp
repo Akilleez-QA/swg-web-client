@@ -1662,11 +1662,7 @@ bool Audio::isMilesEnabled()
 
 void *Audio::getMilesDigitalDriver()
 {
-#ifdef SWG_MINIAUDIO
-	return NULL;
-#else
 	return (void *)s_digitalDevice2d;
-#endif
 }
 
 //-----------------------------------------------------------------------------

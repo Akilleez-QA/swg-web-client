@@ -14,6 +14,7 @@ namespace Movie
         Output *device = nullptr;
         int gain = 32768;
         int frames = 0;
+        long long sent = 0, passStart = 0; // soundtrack frames queued so far, and when this pass began
         bool paused = false, ended = false, submitted = false;
         Clock::time_point start, pauseTime;
 
@@ -33,7 +34,10 @@ namespace Movie
             for (int i = 0; i < count; ++i)
                 samples[i] = static_cast<short>(pcm[i] * p.gain / 32768);
             if (write(p.device, samples, count))
+            {
                 p.submitted = true;
+                p.sent += count / p.info.channels;
+            }
         }
 
         ~Player()
@@ -102,12 +106,22 @@ namespace Movie
                     p->ended = true;
                     return false;
                 }
-                resetOutput(p->device);
+                // AV-09: Bink wraps seamlessly. Keep the queued soundtrack (no resetOutput: the tail of the
+                // last pass still plays) and continue the timeline from the loop point, not from this tick, so
+                // frames of the next pass that are already due are shown and stay on the soundtrack.
                 close(p->decoder);
                 p->decoder = open(p->source, p->info);
+                double const pass = p->frames * p->info.secondsPerFrame;
+                p->start += std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(pass));
+                elapsed -= pass;
+                if (elapsed > pass)
+                {
+                    // A stall longer than a whole pass: start the new pass now rather than catch up through it.
+                    p->start = now;
+                    elapsed = 0;
+                }
                 p->frames = 0;
-                p->start = now;
-                elapsed = 0;
+                p->passStart = p->sent;
             }
             if (!p->decoder || !next(p->decoder, Player::submit, p))
             {
@@ -118,6 +132,9 @@ namespace Movie
             ++p->frames;
             changed = true;
         }
+        // R2-AV-02: after a stall the picture catches up with the clock; drop the soundtrack it has passed.
+        elapsed = std::chrono::duration<double>(Clock::now() - p->start).count();
+        syncOutput(p->device, p->passStart + static_cast<long long>(elapsed * p->info.sampleRate));
         return true;
     }
 

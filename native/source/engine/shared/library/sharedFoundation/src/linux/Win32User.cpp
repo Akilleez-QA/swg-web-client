@@ -814,6 +814,13 @@ static void pageFocusChanged(HWND hwnd, bool focused)
 		if (s_appForeground || !IsWindowVisible(hwnd))
 			return;
 		s_appForeground = true;
+		// R2-INP-06: a key held when the focus left was released in another window. Windows brings the thread's key
+		// state up to date when it is in the foreground again; the toggle bits stay. A key pressed since then is set
+		// by its own message.
+		if (Queue *const q = currentQueue())
+			for (int i = 0; i < 256; ++i)
+				if (!(__atomic_load_n(&s_asyncKeyState[i], __ATOMIC_SEQ_CST) & 0x80))
+					q->keyState[i] &= static_cast<BYTE>(~0x80);
 		activate(hwnd, true);
 	}
 	else

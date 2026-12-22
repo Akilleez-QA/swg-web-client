@@ -4,12 +4,13 @@
 set -euo pipefail
 source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1
 source ${SWG_PORT_ROOT}/flags.sh
+[ -e $R/.proposed ] && SWG_BLD=$SWG_BLD-proposed   # integrator 22 Dec: a proposed tree builds into build64-proposed, as build.sh does
 case $1 in
 zlib)
   d=$R/external/3rd/library/zlib-1.2.3; out=$SWG_BLD/obj/3rd/zlib; rm -rf $out; mkdir -p $out $SWG_BLD/lib
   files=$(grep -o 'ClCompile Include="[^"]*"' $d/zlib.vcxproj | sed 's/.*="//;s/"//')
   for f in $files; do emcc $CFLAGS -O2 -DNDEBUG -D_LIB -I$d -c $d/$f -o $out/${f%.c}.o; done
-  emar rcs $SWG_BLD/lib/zlib.a $out/*.o; echo "zlib.a objects=$(ls $out/*.o | wc -l)";;
+  emar rcs $SWG_BLD/lib/zlib.a $out/*.o; SWG_RECORD_FLAGS="$CFLAGS -O2 -DNDEBUG -D_LIB" bash $M/record-src.sh zlib.a $(for f in $files; do echo $d/$f; done); echo "zlib.a objects=$(ls $out/*.o | wc -l)";;
 pcre)
   # PCRE 4.1 (third_party/pcre-4.1, tarball sha256 9ac01a6c...). Configuration as the native x64 HD build, which
   # links compile/deps/parsers-v120/x64/Release/pcre.lib from tools/build-client-deps/build-parsers.py (sha in the
@@ -24,7 +25,7 @@ pcre)
   # chartables.c from dftables (C locale), run under node like the native build ran it on its build host.
   emcc -O1 -sNODERAWFS=1 -I$g -I$d $d/dftables.c -o $g/dftables.js && node $g/dftables.js > $g/chartables.c
   for f in pcre study get maketables pcreposix; do emcc $CFLAGS -O2 -DNDEBUG -DSUPPORT_UTF8 -DPOSIX_MALLOC_THRESHOLD=10 -I$g -I$d -c $d/$f.c -o $out/$f.o; done
-  emar rcs $SWG_BLD/lib/pcre.a $out/*.o; echo "pcre.a objects=$(ls $out/*.o | wc -l)";;
+  emar rcs $SWG_BLD/lib/pcre.a $out/*.o; SWG_RECORD_FLAGS="$CFLAGS -O2 -DNDEBUG -DSUPPORT_UTF8 -DPOSIX_MALLOC_THRESHOLD=10" bash $M/record-src.sh pcre.a $d/{pcre,study,get,maketables,pcreposix,dftables}.c $d/config.in $d/pcre.in; echo "pcre.a objects=$(ls $out/*.o | wc -l)";;
 libxml2)
   # libxml2 2.6.7 (third_party/libxml2-2.6.7, tarball sha256 785dec9e...). Built like the native RELEASE library
   # libxml2-win32-release.lib (release line of libxml2-2.6.7.win32/libxml-configure-win32.bat: ftp=no http=no
@@ -40,7 +41,7 @@ libxml2)
   ( cd $g && emconfigure $d/configure --host=i686-pc-linux-gnu --disable-shared --enable-static \
       --without-ftp --without-http --with-html --without-c14n --without-docbook --without-iconv --without-iso8859x \
       --without-debug --without-mem-debug --with-sax1 --without-legacy --with-threads --without-zlib \
-      --without-python --without-readline --without-history CFLAGS="-O2 $WASMFLAGS" > configure.log 2>&1 )
+      --without-python --without-readline --without-history CFLAGS="-O2 -DNDEBUG $WASMFLAGS" > configure.log 2>&1 )
   N=$R/external/3rd/library/libxml2-2.6.7.win32/include/libxml/xmlversion.h
   diff $g/include/libxml/xmlversion.h $N > $g/xmlversion.diff || true
   sed -e '/^#if 1$/{N;/#define LIBXML_DEBUG_ENABLED/s/^#if 1/#if 0/;/#define DEBUG_MEMORY_LOCATION/s/^#if 1/#if 0/}' $N \
@@ -48,6 +49,7 @@ libxml2)
     || { echo "xmlversion.h differs from native beyond LIBXML_DEBUG_ENABLED/DEBUG_MEMORY_LOCATION"; exit 1; }
   ( cd $g && emmake make -j8 libxml2.la > make.log 2>&1 )
   cp $g/.libs/libxml2.a $SWG_BLD/lib/libxml2.a
+  SWG_RECORD_FLAGS="configure CFLAGS=-O2 -DNDEBUG $WASMFLAGS --without-debug" bash $M/record-src.sh libxml2.a $N $d/configure $d/*.c   # all top-level C units of the source dir (configure picks the set)
   echo "libxml2.a objects=$(emar t $SWG_BLD/lib/libxml2.a | wc -l) (release config; xmlversion.h = native except the 2 debug switches)";;
 udplibrary)
   # SOE udplibrary (nextgen external/3rd/library/udplibrary, unchanged): the file list and Release defines of its
@@ -58,15 +60,17 @@ udplibrary)
     -I$R/wasm/include -I$R/wasm/win32/include -I$R/engine/shared/library/sharedFoundation/include/public -I$d \
     -c $d/UdpLibrary.cpp -o $out/UdpLibrary.o
   rm -f $SWG_BLD/lib/.udplibrary.a.tmp && emar rcs $SWG_BLD/lib/.udplibrary.a.tmp $out/*.o && mv -f $SWG_BLD/lib/.udplibrary.a.tmp $SWG_BLD/lib/udplibrary.a
+  SWG_RECORD_FLAGS="-std=gnu++14 $WASMFLAGS -O2 -DWIN32 -DNDEBUG -D_LIB" bash $M/record-src.sh udplibrary.a $d/UdpLibrary.cpp $d/UdpLibrary.hpp
   echo "udplibrary.a objects=$(ls $out/*.o | wc -l)";;
 winsock)
   # Platform Winsock subset (platform/wasm/winsock): WasmWinsock.cpp -> wasmWinsock.a. Link the JS side with
   # --js-library $R/wasm/winsock/library_swg_winsock.js.
   out=$SWG_BLD/obj/wasm/winsock; rm -rf $out; mkdir -p $out $SWG_BLD/lib
-  em++ -std=gnu++14 $WASMFLAGS -fms-extensions -Wall -Wextra -Wno-unused-parameter $STLP -O2 \
+  em++ -std=gnu++14 $WASMFLAGS -fms-extensions -Wall -Wextra -Wno-unused-parameter $STLP -O2 -DNDEBUG \
     -I$R/wasm/include -I$R/wasm/win32/include -I$R/engine/shared/library/sharedFoundation/include/public \
     -c $R/wasm/winsock/WasmWinsock.cpp -o $out/WasmWinsock.o
   rm -f $SWG_BLD/lib/.wasmWinsock.a.tmp && emar rcs $SWG_BLD/lib/.wasmWinsock.a.tmp $out/*.o && mv -f $SWG_BLD/lib/.wasmWinsock.a.tmp $SWG_BLD/lib/wasmWinsock.a
+  SWG_RECORD_FLAGS="-std=gnu++14 $WASMFLAGS -O2 -DNDEBUG" bash $M/record-src.sh wasmWinsock.a $R/wasm/winsock/WasmWinsock.cpp
   echo "wasmWinsock.a objects=$(ls $out/*.o | wc -l)";;
 *) echo "unknown: $1"; exit 2;;
 esac

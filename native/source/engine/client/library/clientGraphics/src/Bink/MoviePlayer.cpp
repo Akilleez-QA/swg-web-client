@@ -14,6 +14,7 @@ namespace Movie
         Output *device = nullptr;
         int gain = 32768;
         int frames = 0;
+        long long sent = 0, passStart = 0; // soundtrack frames queued so far, and when this pass began
         bool paused = false, ended = false, submitted = false;
         Clock::time_point start, pauseTime;
 
@@ -33,7 +34,10 @@ namespace Movie
             for (int i = 0; i < count; ++i)
                 samples[i] = static_cast<short>(pcm[i] * p.gain / 32768);
             if (write(p.device, samples, count))
+            {
                 p.submitted = true;
+                p.sent += count / p.info.channels;
+            }
         }
 
         ~Player()
@@ -117,6 +121,7 @@ namespace Movie
                     elapsed = 0;
                 }
                 p->frames = 0;
+                p->passStart = p->sent;
             }
             if (!p->decoder || !next(p->decoder, Player::submit, p))
             {
@@ -127,6 +132,9 @@ namespace Movie
             ++p->frames;
             changed = true;
         }
+        // R2-AV-02: after a stall the picture catches up with the clock; drop the soundtrack it has passed.
+        elapsed = std::chrono::duration<double>(Clock::now() - p->start).count();
+        syncOutput(p->device, p->passStart + static_cast<long long>(elapsed * p->info.sampleRate));
         return true;
     }
 

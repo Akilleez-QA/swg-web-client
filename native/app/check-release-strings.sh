@@ -5,7 +5,9 @@
 # (SWG_RELEASE_STRINGS_GATE=1, the default after Codex's cut lands), record-only before that.
 set -uo pipefail
 w=$1; bad=0
-for s in rori-lab roriMaterialLab previewPortrait; do
+# 22 Dec (coordinator c): also the Rori terrain lab and material trace code that five stripped clientTerrain files and
+# RenderWorldCommander removed. Red case: app/web64-trialF-terrain-E2 (built from the unstripped tree) fails; E2 passes.
+for s in rori-lab roriMaterialLab previewPortrait rori- roriTerrain materialTrace material.log; do
   n=$(grep -caF "$s" "$w"); echo "release strings: $s=$n"; [ "$n" = 0 ] || bad=1
 done
 # Release check (22 Dec): no lab or home paths compiled in (flags.sh SWG_PREFIX_MAP strips the tree/master roots).

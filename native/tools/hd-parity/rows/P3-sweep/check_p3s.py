@@ -27,6 +27,7 @@ Classes
 import difflib, glob, hashlib, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import shared_native  # noqa: E402  (logs/hd-parity/shared_native.py)
+import reviewed_browser  # noqa: E402  (logs/hd-parity/reviewed_browser.py: sha-pinned browser-only additions)
 
 M = os.path.expandvars("${SWG_PORT_ROOT}")
 Q = os.path.expandvars("${SWG_LAB}/evidence/akhd-stack/pass44/wasm/qualification/desktop/reference")
@@ -256,7 +257,8 @@ P3S_TEST = test_ok(P3S_LOG, r"^p3s_port_test\[C num_put_float\]: \d+ checks, 0 f
 def check_tu(rid, path):
     n, t = NATIVE + "/" + path, TREE + "/" + path
     if not (os.path.exists(n) and os.path.exists(t)): return res("FAIL", rid, "tu", f"{path} missing in native or tree")
-    nl, tl = rd(n).splitlines(), rd(t).splitlines()
+    nl = rd(n).splitlines()
+    _tt, _reviewed = reviewed_browser.strip(path, rd(t)); tl = _tt.splitlines()   # minus sha-pinned browser-only additions
     # shared native+browser patch (Claude SHARED lane for Codex, 21 Dec 2026): when the tree file carries a landed shared
     # hunk, native = HD + exactly that registered native hunk (logs/hd-parity/shared_native.py, sha-pinned, zero fuzz)
     _nb, _shared = shared_native.native_for(path, open(n, "rb").read(), open(t, "rb").read())
@@ -351,7 +353,7 @@ def check_tu(rid, path):
         for log, pat, st in logs:
             ok, w = test_ok(log, pat, st)
             if not ok: return res("FAIL", rid, "tu-proven", w)
-        return res("ok", rid, "tu-proven", f"{base}: {why}; linked={'Y' if linked else 'N'}")
+        return res("ok", rid, "tu-proven", f"{base}: {why}{'; reviewed browser additions ' + ','.join(_reviewed) if _reviewed else ''}; linked={'Y' if linked else 'N'}")
     if base == "SwgCuiToolbar.cpp" and len(ops) == 1 and "getToolbarItem (static_cast<int>(m_draggingPane), static_cast<int>(m_draggingSlot))" in tl[ops[0][3]]:
         # shipped x64 exe, the :1531 call site (located by the ds9 swarm via a same-GUID PDB; re-read here from the exe):
         # rcx=this, edx=[r14+0x98] m_draggingPane, r8d=[r14+0x9c] m_draggingSlot, r9d=0 (pet=false) -> (int pane, int slot, bool)

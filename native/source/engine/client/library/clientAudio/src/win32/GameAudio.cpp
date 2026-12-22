@@ -943,8 +943,18 @@ struct GameMovieStream
     int channels = 2, readAt = 0, queued = 0;   // in samples
     double step = 1, phase = 0;
     bool paused = false;
+    // R2-AV-02: soundtrack position, in frames taken off the queue (played or skipped), and whether the sound already
+    // broke off (the queue ran empty, or the device was suspended), so a resync costs no extra click.
+    long long played = 0;
+    bool broken = false;
     GameMovieStream *next = nullptr;
     ~GameMovieStream() { delete[] ring; }
+    void drop(int frames)
+    {
+        readAt = (readAt + frames*channels) % capacity;
+        queued -= frames*channels;
+        played += frames;
+    }
     float sample(int frame, int channel) const
     {
         return ring[(readAt + frame*channels + (channels == 2 ? channel : 0)) % capacity] * (1.0f/32768.0f);
@@ -975,7 +985,7 @@ struct GameMovieStream
         }
         for (unsigned i = 0; i < frames; ++i)
         {
-            if (queued < 2*channels) return;
+            if (queued < 2*channels) { broken = broken || played > 0; return; }
             float const t = float(phase);
             float const a0 = sample(0, 0), a1 = sample(1, 0), b0 = sample(0, 1), b1 = sample(1, 1);
             float const a = a0 + (a1 - a0)*t, b = b0 + (b1 - b0)*t;
@@ -993,8 +1003,7 @@ struct GameMovieStream
             phase += step;
             while (phase >= 1 && queued >= 2*channels)
             {
-                readAt = (readAt + channels) % capacity;
-                queued -= channels;
+                drop(1);
                 phase -= 1;
             }
         }
@@ -1040,6 +1049,7 @@ struct GameMixer
     // The game thread stamps its own time in keeperFrom when it sees the count change.
     std::atomic<unsigned> renders{0};
     unsigned rendersSeen = 0;            // game thread only
+    bool keeperRan = false;              // game thread only: the keeper has rendered since the device last did
     Ticks keeperFrom = 0;                // ticks already accounted for (device open time, last seen render or keeper)
     GameMixer() { mutexInit(mutex); }
     ~GameMixer() { mutexDestroy(mutex); }
@@ -1300,9 +1310,16 @@ namespace GameAudio
                 if (c.state === 'closed') { remove(); return; }
                 c.resume().then(function() { if (c.state === 'running') remove(); }, function() {});
             };
-            c.swgUnlockRemove = remove;
-            if (typeof document !== 'undefined')
-                types.forEach(function(t) { document.addEventListener(t, c.swgUnlock, true); });
+            var add = function() {
+                if (typeof document !== 'undefined')
+                    types.forEach(function(t) { document.addEventListener(t, c.swgUnlock, true); });
+            };
+            // R2-AV-07: the browser may suspend a running context later (output device lost, audio service restart).
+            // Listen again, so the next key press or click brings the sound back.
+            c.swgState = function() { if (c.state === 'running') remove(); else if (c.state !== 'closed') add(); };
+            c.addEventListener('statechange', c.swgState);
+            c.swgUnlockRemove = function() { c.removeEventListener('statechange', c.swgState); remove(); };
+            add();
             c.resume().catch(function() {});
         })(emscriptenGetAudioObject($0), $1);}, context, w->channels);
         webFinish(w, 1);
@@ -1739,6 +1756,14 @@ namespace GameAudio
     // AV-06/AV-07 (see GameMixer::keeper): render and discard the time the device owes while it is stalled.
     constexpr double keeperStallSeconds = 0.2;   // well above a 2.7 ms quantum or a GC pause; below one EOS-visible frame burst
     constexpr double keeperMaxSeconds = 1.0;     // per call; a longer game-thread stall drops the rest
+    // Under the lock: the device was suspended, so movie sound may be late by the time not repaid (R2-AV-06).
+    static void breakMovies()
+    {
+#if defined(__EMSCRIPTEN__) || defined(SWG_MOVIE_AUDIO_HOOKS)
+        for (GameMovieStream *m = movies; m; m = m->next)
+            if (!m->paused) m->broken = true;
+#endif
+    }
     static void keepAlive(Ticks now)
     {
         Ticks from;
@@ -1751,6 +1776,8 @@ namespace GameAudio
             {
                 mixer->rendersSeen = renders;
                 mixer->keeperFrom = now;
+                if (mixer->keeperRan) breakMovies();
+                mixer->keeperRan = false;
                 return;
             }
             if (now - mixer->keeperFrom < Ticks(keeperStallSeconds * freq)) return;
@@ -1768,6 +1795,7 @@ namespace GameAudio
             frames -= n;
         }
         Guard guard;
+        if (mixer) { mixer->keeperRan = true; breakMovies(); }
         if (mixer && mixer->renders.load(std::memory_order_acquire) == mixer->rendersSeen)
             mixer->keeperFrom = from + Ticks((unsigned long long)((now - from) * (long long)outputRate / freq) * freq / outputRate);
     }
@@ -2124,6 +2152,25 @@ void swg_movie_audio_reset(void *stream)
     GameMovieStream *m = static_cast<GameMovieStream *>(stream);
     m->readAt = m->queued = 0;
     m->phase = 0;
+}
+
+// R2-AV-02: frame is the soundtrack frame the picture's clock is at, counted from the first frame written. Sound behind
+// it is dropped: all of it when the sound already broke off, otherwise only past 0.1 s (ordinary start and callback
+// jitter stays untouched). Early sound is left alone.
+void swg_movie_audio_sync(void *stream, long long frame)
+{
+    Guard guard;
+    if (!stream) return;
+    // Not while the device may be suspended: the keeper is about to render the time owed, movies included. Once the
+    // device renders again the stream is marked broken and catches up here.
+    if (mixer && mixer->keeper && mixer->renders.load(std::memory_order_acquire) == mixer->rendersSeen) return;
+    GameMovieStream &m = *static_cast<GameMovieStream *>(stream);
+    long long const late = frame - m.played;
+    if (late <= 0) { m.broken = false; return; }
+    if (!m.broken && late <= (long long)(0.1 * m.step * mixRate)) return;
+    int const have = m.queued / m.channels;
+    m.drop(late < have ? int(late) : have);
+    m.broken = late > have;   // not caught up yet: the next writes are late too
 }
 
 void swg_movie_audio_close(void *stream)

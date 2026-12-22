@@ -33,6 +33,24 @@ REP = M + "/replacement/clientGraphics"
 PLAT = M + "/platform/" + CG
 MOVIE_SRC = ["BinkVideo.cpp", "BinkVideo.h", "MovieDecoder.cpp", "MovieDecoder.h", "MovieVideo.cpp", "MovieVideo.h",
              "MovieAudio.h", "MoviePlayer.cpp", "MovieAudioStream.cpp", "MovieAudioWaveOut.cpp"]
+# Reviewed browser versions of the movie files (author AUDIO2, reviewer Claude UB, 22 Dec 2026): file -> (sha256 of the
+# x64 HD replacement it was reviewed against, sha256 of the browser file, row id, why). The
+# frozen tree must hold exactly the reviewed file; platform/ may still hold the state before it (it is not what is built).
+_SYNC = "browser only: after a stall or a late sound start, queued sound the picture's clock has passed is dropped"
+REVIEWED = {
+    "BinkVideo.cpp": ("e1a1f18bd01982b8956dce0afa43db45f785312b4434c4183e3828daf40223e5",
+                      "37c5f1ce50cfe58945fd2f8efaa144e662030591004162d95e3170dfb8353051", "R2-AV-03",
+                      "no movies without an audio driver, the same test as native PipeBinkVideo::install"),
+    "MovieAudio.h": ("7df5d76a5897be8457c2acefe8d57866f13b458eb7acefe1d082c73950ac0584",
+                     "9affc8b52101b44278c02361518c2a5ec2b1be0d7b0fc15296dd85434e86833f", "R2-AV-02", _SYNC),
+    "MovieAudioStream.cpp": ("047561b16b766043e2f2ff2d899195750c4e60074c460a24e7e053067120bd0d",
+                             "cde359f580d8c83ba8a91cc36264a5a779bd3514be41ac15af9f8d08de3dc6b6", "R2-AV-02", _SYNC),
+    "MovieAudioWaveOut.cpp": ("fdd1a824fb11356956cfe4d19595a5180a371cc7e0657809879b44b91f8ad79c",
+                              "67a947685406ea71e9ae96293eff8b05db34171a95610b267a0714524de809e9", "R2-AV-02",
+                              "Windows sink, not compiled for the browser: an empty function for the new declaration"),
+    "MoviePlayer.cpp": ("c03888ed5c3490b1704afd54fbf66acd5cadb91bb86660adbb7814b6b8c90422", "1a140bc0ea38e3ce98c94ae37d55fbf73d729fedd2721e93a4f42179fb0c9c56",
+                        "R2-AV-02 + AV-09", _SYNC + "; includes the registered AV-09 loop hunk"),
+}
 checks = failures = 0
 
 def ok(cond, msg):
@@ -63,6 +81,12 @@ def main():
     for f in MOVIE_SRC:
         for side, sp in (("platform", f"{PLAT}/src/Bink/{f}"), ("frozen", f"{tree}/{CG}/src/Bink/{f}")):
             r, shared, _ = rep_for(f, sp)
+            if f in REVIEWED:
+                base, want, row, _why = REVIEWED[f]
+                got, same_base = sha(sp), sha(f"{REP}/src/Bink/{f}") in (base, want)   # replacement/ may take the reviewed file over
+                if side == "frozen" or got == want:
+                    ok(same_base and got == want, f"V1 {side} src/Bink/{f} == reviewed browser version ({row}) of the x64 HD replacement")
+                    continue
             ok(r is not None and sha(sp) == r, f"V1 {side} src/Bink/{f} == x64 HD replacement" + (" + shared " + ",".join(shared) if shared else ""))
     r = sha(f"{REP}/src/shared/VideoList.cpp")
     ok(r is not None and sha(f"{PLAT}/src/shared/VideoList.cpp") == r and sha(f"{tree}/{CG}/src/shared/VideoList.cpp") == r,
@@ -117,16 +141,14 @@ def main():
         subprocess.run(["llvm-ar", "x", arch], cwd=d, env=env, check=False)
         for u in ("MovieDecoder", "MoviePlayer", "MovieAudioStream"):
             o = f"{d}/fresh-{u}.o"
-            # the x64 HD source as the frozen tree carries it (replacement, + a registered shared hunk if the tree has it)
-            _, shared, nb = rep_for(f"{u}.cpp", f"{tree}/{CG}/src/Bink/{u}.cpp")
-            src = f"{REP}/src/Bink/{u}.cpp"
-            if shared:
-                os.makedirs(f"{d}/shared", exist_ok=True); src = f"{d}/shared/{u}.cpp"; open(src, "wb").write(nb)
-            cmd = [em + "/em++", "-std=c++17", "-O2", "-pthread", "-sMEMORY64=1", f"-I{REP}/src/Bink",
+            # the frozen tree's own sources and headers, which V1 has just compared: an archive built from anything
+            # else (as in build E's first set, which kept the previous player) fails here
+            src = f"{tree}/{CG}/src/Bink/{u}.cpp"
+            cmd = [em + "/em++", "-std=c++17", "-O2", "-pthread", "-sMEMORY64=1", f"-I{tree}/{CG}/src/Bink",
                    f"-I{M}/third_party/prefix-ffmpeg8-w64/include", "-c", src, "-o", o]
             p = subprocess.run(cmd, env=env, capture_output=True, text=True)
             ok(p.returncode == 0 and sha(o) == sha(f"{d}/{u}.o") is not None,
-               f"V5 libswgmovie.a({u}.o) == fresh wasm64 build of the x64 HD source" + ("" if p.returncode == 0 else ": " + p.stderr[:200]))
+               f"V5 libswgmovie.a({u}.o) == fresh wasm64 build of the frozen tree's source" + ("" if p.returncode == 0 else ": " + p.stderr[:200]))
     lm = Q + "/desktop/world92g16/obj-build/link.map"
     t = open(lm, errors="replace").read() if os.path.isfile(lm) else ""
     for u in ("MovieDecoder", "MoviePlayer", "MovieAudioStream"):
@@ -141,7 +163,7 @@ def main():
     txt = open(log, errors="replace").read() if os.path.isfile(log) else ""
     ok(re.search(r"^movie_playback_test: [1-9]\d* checks, 0 failures$", txt, re.M) is not None and "FAIL" not in txt,
        "V6 movie_playback_test log passes")
-    ins = [M + "/app/tests/movie_playback_test.cpp", arch] + [f"{REP}/src/Bink/{f}" for f in ("MoviePlayer.cpp", "MovieAudioStream.cpp", "MovieDecoder.cpp", "MovieAudio.h", "MovieDecoder.h")]
+    ins = [M + "/app/tests/movie_playback_test.cpp", arch] + [f"{tree}/{CG}/src/Bink/{f}" for f in ("MoviePlayer.cpp", "MovieAudioStream.cpp", "MovieDecoder.cpp", "MovieAudio.h", "MovieDecoder.h")]
     stale = [i for i in ins if os.path.isfile(log) and os.path.getmtime(i) > os.path.getmtime(log)]
     ok(os.path.isfile(log) and not stale, "V6 movie_playback_test log newer than its inputs" + (" (stale vs " + ", ".join(stale) + ")" if stale else ""))
     print(f"r4-video: {checks} checks, {failures} failures")

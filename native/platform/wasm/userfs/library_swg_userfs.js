@@ -176,7 +176,7 @@ addToLibrary({
       }
       var restored = 0, persistent = false, stale = [];
       if (typeof indexedDB !== 'undefined') {
-        state.db = await SWGUSERFS.openDb(namespace);
+        SWGUSERFS.useDb(state, await SWGUSERFS.openDb(namespace));
         var rows = await SWGUSERFS.readAll(state.db);
         rows.sort((a, b) => {
           var ap = typeof a?.path === 'string' ? a.path : '';
@@ -435,6 +435,7 @@ addToLibrary({
     flushState(state) {
       if (!state.db) { state.ops.length = 0; return Promise.resolve(); }
       if (state.flushing) return state.flushing.then(() => SWGUSERFS.flushState(state));
+      if (state.dbGone) return SWGUSERFS.reopen(state).then(() => SWGUSERFS.flushState(state));
       clearTimeout(state.timer); state.timer = 0;
       if (!state.ops.length) return Promise.resolve();
       state.chunks ||= new Map();
@@ -496,7 +497,8 @@ addToLibrary({
         // Commit now rather than when this task ends, so a flush started from pagehide reaches the disk sooner.
         try { tx.commit?.(); } catch (_) {}
       }).then(() => {
-        state.flushing = null; state.stats.flushes++; state.failures = 0;
+        state.flushing = null; state.stats.flushes++; state.failures = 0; state.reopenNow = true;
+        SWGUSERFS.saveTrouble?.(state, false);
         SWGUSERFS.askPersist?.(state)?.catch(() => {});
         for (var path of new Set(written)) try { SWGUSERFS.onFileWritten?.(path); } catch (e) { err('SWGUSERFS.onFileWritten: ' + e); }
         if (state.ops.length) return SWGUSERFS.flushState(state);
@@ -513,11 +515,71 @@ addToLibrary({
         for (var i = chunkCounts.length - 1; i >= 0; i--) { var [ck, had] = chunkCounts[i]; if (had) state.chunks.set(ck, had); else state.chunks.delete(ck); }
         state.ops.unshift(...ops);
         state.failures++; state.stats.failed++;
+        // R2-FILES-05: the browser closed the connection. Open it again and repeat this batch at once (the first time;
+        // after that with the backoff below).
+        if (e?.name === 'InvalidStateError') state.dbGone = true;
+        if (state.dbGone && state.reopenNow) {
+          state.reopenNow = false;
+          return SWGUSERFS.flushState(state);
+        }
+        if (state.failures > 1) SWGUSERFS.saveTrouble?.(state, true);
         SWGUSERFS.schedule(state, SWGUSERFS.retryDelay(state.failures));
         err('[userfs] ' + state.namespace + ': ' + e + ' (batch of ' + ops.length + ' kept; retry ' + state.failures + ')');
         throw e;
       });
       return state.flushing;
+    },
+
+    // R2-FILES-05: the browser may close an open connection (storage error, site data cleared); every later save through it
+    // fails. Native opens the file afresh for each save. So: note it, open the store again, repeat what was not stored.
+    useDb(state, db) {
+      state.db = db; state.dbGone = false; state.reopenNow ??= true;
+      db.onclose = () => {
+        if (state.db !== db) return;
+        state.dbGone = true;
+        err('[userfs] ' + state.namespace + ': the browser closed the store; opening it again');
+        SWGUSERFS.flushState(state).catch(() => {});   // now, not at the next save: a page that is being left cannot wait for it
+      };
+    },
+    reopen(state) {
+      return state.reopening ||= (async () => {
+        var late, db = await Promise.race([SWGUSERFS.openDb(state.namespace), new Promise((_, bad) => { late = setTimeout(() => bad(Error('no answer')), 10000); })]).finally(() => clearTimeout(late)), stored = new Set(await new Promise((ok, bad) => {
+          var tx = db.transaction(SWGUSERFS.STORE, 'readonly'), req = tx.objectStore(SWGUSERFS.STORE).getAllKeys();
+          req.onsuccess = () => ok(req.result); tx.onerror = tx.onabort = () => bad(tx.error || Error('SWGUSERFS: IndexedDB read failed'));
+        }));
+        // What the store has lost is written again, whole, from this session's copy. What it still has is left alone:
+        // another tab may have saved it since.
+        var again = (node, rel) => {
+          for (var name of Object.keys(node.contents)) {
+            var child = node.contents[name], path = rel + name, lower = path.toLowerCase();
+            if (state.keys.has(lower) && !stored.has(lower)) { state.chunks.delete(lower); child.swgDirtyFrom = 0; state.ops.push(['sync', child]); }
+            if (FS.isDir(child.mode)) again(child, path + '/');
+          }
+        };
+        if (state.tracking) again(FS.lookupPath(state.mountpoint).node, '');
+        SWGUSERFS.useDb(state, db);
+      })().catch(e => {
+        state.failures++; state.stats.failed++; state.reopenNow = false;
+        SWGUSERFS.saveTrouble(state, true);
+        clearTimeout(state.timer); state.timer = 0;
+        SWGUSERFS.schedule(state, SWGUSERFS.retryDelay(state.failures));
+        err('[userfs] ' + state.namespace + ': the store cannot be opened: ' + e + ' (retry ' + state.failures + ')');
+        throw e;
+      }).finally(() => { state.reopening = null; });
+    },
+    // One plain line for the player while saves are not being stored, taken away once they are. The page can show it
+    // itself: onSaveTrouble(text), text = '' when it is over.
+    saveTrouble(state, on) {
+      if (!!state.trouble === on) return;
+      var text = on ? 'Your game is not being saved right now: the browser refuses to store it. The game keeps trying. Please leave this tab open until this message goes away.' : '';
+      if (SWGUSERFS.onSaveTrouble) { state.trouble = on; try { SWGUSERFS.onSaveTrouble(text); } catch (_) {} return; }
+      if (state.trouble?.remove) state.trouble.remove();
+      state.trouble = on;
+      if (!on || typeof document === 'undefined' || !document.body?.appendChild) return;
+      var bar = state.trouble = document.createElement('div');
+      bar.setAttribute('role', 'alert'); bar.textContent = text;
+      Object.assign(bar.style, { position: 'fixed', left: '0', right: '0', top: '0', zIndex: '2147483647', padding: '10px', background: '#222', color: '#fff', font: '16px sans-serif', textAlign: 'center' });
+      document.body.appendChild(bar);
     },
 
     openDb(namespace) {

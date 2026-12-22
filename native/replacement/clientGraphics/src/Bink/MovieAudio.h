@@ -15,4 +15,5 @@ namespace Movie
     void restartOutput(Output *);
     void resetOutput(Output *);
     void closeOutput(Output *);
+    void syncOutput(Output *, long long frame); // drop queued audio the picture's clock has passed (waveOut: nothing)
 }

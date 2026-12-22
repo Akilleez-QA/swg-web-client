@@ -72,6 +72,9 @@ case "$GFX" in
   # set6pb2 (integrator, 22 Dec, next build): set6 + GFX-PRESENT 05 (perf block) then 06 (perf-state writer); screen1/
   # libswg_webgl.a 24acf120 rebuilt from logs/integrator-staged/buildE/set6pb2-src; every other member byte-identical to set6.
   "$(realpath "${SET6PB2:-$M/logs/integrator-staged/buildE/gfxset-set6pb2}" 2>/dev/null)") GKIND=set6; GPIN=cf1ad113039e942b6ecdce505bc0682ad759664391179362fc752474ed12c95b; RENDERER=${RENDERER_SET6PB2:-$M/logs/integrator-staged/buildE/set6pb2-src} ;;
+  # set6e4 (integrator, 22 Dec, build E): set6pb2 + PERF-CPU 01-04 rebased (graphics/gfx-claude-perf/patches/set6pb2); screen1/
+  # libswg_webgl.a 1d5ed6b2 and shader1/libswg_shader.a 4507ad06 rebuilt from logs/integrator-staged/buildE/set6e4-src; rest = set6.
+  "$(realpath "${SET6E4:-$M/logs/integrator-staged/buildE/gfxset-set6e4}" 2>/dev/null)") GKIND=set6; GPIN=ea706719a74a49bb97a81a087c8562e01becdd4536abd7fabd6fa973cc1ff00a; RENDERER=${RENDERER_SET6E4:-$M/logs/integrator-staged/buildE/set6e4-src} ;;
   *) echo "compile census: graphics set $GFX is not a known set (live133/set1, freeze44/p11/set3, texture185/set4, gfx-claude-render/sets/set5, set6); refusing" >&2; exit 3 ;;
 esac
 STUBS=${STUBS:-$([ -f "$GFX/required" ] && echo "$GFX/required" || echo "$M/app/graphics-stub64/symbols.txt")}

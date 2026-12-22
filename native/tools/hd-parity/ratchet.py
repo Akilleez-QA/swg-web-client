@@ -438,6 +438,7 @@ def status_md(c, rows, history, diff, rejected, stray):
     for r in c["gate"]["reasons"]:
         L.append(f"- {r}")
     d = c["delta"]
+    byid = {r["id"]: r for r in rows}
     fmt = lambda k: f"{t[k]}" + (f" ({d[k]:+d})" if d.get(k) is not None else "")
     # Prose only, never counted or gated: known gaps whose rows are held until they land with their fix.
     kf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "known-uncounted.txt")
@@ -447,7 +448,11 @@ def status_md(c, rows, history, diff, rejected, stray):
           "|---:|---:|---:|---:|---:|---:|",
           f"| {fmt('rows')} | {fmt('open')} | {fmt('open_player')} | {fmt('open_unowned')} | {fmt('open_unknown_severity')} | {fmt('closed')} |", "",
           f"Since baseline: {len(diff['new_open'])} new open, {len(diff['closed_since'])} closed, "
-          f"{len(diff['reopened'])} reopened (proof no longer passes), {len(diff['vanished_without_proof'])} vanished without proof.", "", *known,
+          f"{len(diff['reopened'])} reopened (proof no longer passes), {len(diff['vanished_without_proof'])} vanished without proof.", "",
+          # integrator 22 Dec (coordinator): name the rows, not only the numbers (owner, severity, path).
+          *[f"- {k}: `{i}` owner={(byid.get(i) or {}).get('owner') or 'unowned'} severity={(byid.get(i) or {}).get('severity') or '?'} {(byid.get(i) or {}).get('path','')}"
+            for k in ('new_open', 'reopened', 'vanished_without_proof') for i in diff[k][:50]],
+          *([""] if any(diff[k] for k in ('new_open', 'reopened', 'vanished_without_proof')) else []), *known,
           "## Per owner", "", "| owner | open | open player-visible | closed |", "|---|---:|---:|---:|"]
     owners = sorted({r["owner"] or "unowned" for r in rows})
     for o in owners:

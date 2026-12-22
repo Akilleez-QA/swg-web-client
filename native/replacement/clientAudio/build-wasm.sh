@@ -22,6 +22,9 @@ em++ -std=gnu++17 -O2 -DNDEBUG -pthread -fwasm-exceptions -msimd128 $SWG_W64FLAG
 cp $A $T
 emar rcs $T $O/GameAudio_miniaudio.o $O/GameAudio_webaudio.o
 n=$(emar t $T | wc -l); hooks=$(emnm $T 2>/dev/null | grep -c " T swg_movie_audio_" || true)
-[ "$n" -eq 21 ] && [ "$hooks" -eq 5 ] || { echo "unexpected archive: objects=$n movie hooks=$hooks"; exit 1; }
+want=5; grep -q "swg_movie_audio_sync" $GA && want=6   # integrator 22 Dec: AUDIO2 R2-AV-02/06 adds swg_movie_audio_sync
+[ "$n" -eq 21 ] && [ "$hooks" -eq $want ] || { echo "unexpected archive: objects=$n movie hooks=$hooks"; exit 1; }
 mv -f $T $A
+WA=$([ -f $(dirname $GA)/GameAudioWebAudio.cpp ] && echo $(dirname $GA) || echo $M/replacement/clientAudio/src/engine/client/library/clientAudio/src/win32)/GameAudioWebAudio.cpp
+SWG_RECORD_FLAGS="-std=gnu++17 -O2 -DNDEBUG -pthread -fwasm-exceptions -msimd128 $SWG_W64FLAGS (see lines 19-21)" bash $M/record-src.sh clientAudio.a $(lib_files clientAudio client) $GA $(dirname $GA)/GameAudio.h $WA   # integrator 22 Dec
 echo "clientAudio.a objects=$n movie_hooks=$hooks sha256=$(sha256sum $A | cut -d' ' -f1)"

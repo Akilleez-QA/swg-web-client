@@ -27,6 +27,8 @@ M = os.path.abspath(os.path.join(H, '..', '..', '..', '..'))
 NS = os.path.expandvars('${SWG_NEXTGEN_SRC}')
 NSHA = os.path.expandvars('${SWG_LAB}/evidence/akhd-stack/pass44/wasm/qualification/desktop/reference/enhanced/src.sha')
 sys.path.insert(0, os.path.join(M, 'logs', 'hd-parity', 'rows', 'R1-ui'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(H)))
+import reviewed_browser  # noqa: E402  (logs/hd-parity/reviewed_browser.py: sha-pinned browser-only additions)
 
 args = [a for a in sys.argv[1:]]
 out = os.path.join(H, 'check.log')
@@ -119,9 +121,9 @@ def pch_only(text):
         all(re.match(r'#\s*(include|pragma)\b', l.strip()) for l in body.split('\n') if l.strip())
 
 
-def forwarder(path):
+def forwarder(path, text=None):
     """If path is a forwarder, return (target path, defines list). Else None."""
-    lines = [l.strip() for l in strip_comments(rd(path)).split('\n') if l.strip()]
+    lines = [l.strip() for l in strip_comments(rd(path) if text is None else text).split('\n') if l.strip()]
     cpp, defs = [], []
     for l in lines:
         m = re.match(r'#\s*include\s*[<"]([^>"]+)[>"]$', l)
@@ -236,11 +238,12 @@ for r in rows:
                 got = 'release-empty' if ok else 'behaviour'
                 detail = 'native #if PRODUCTION == 0 / wasm #ifdef _DEBUG, both false in Release'
             else:
-                fw = forwarder(wpath)
+                wtext, reviewed = reviewed_browser.strip(wrel, rd(wpath))   # minus sha-pinned browser-only additions
+                fw = forwarder(wpath, wtext)
                 defs = []
                 if fw:
                     tpath, defs = fw
-                    detail = 'forwarder %s -> %s' % (wrel, os.path.relpath(tpath, tree))
+                    detail = 'forwarder %s -> %s' % (wrel, os.path.relpath(tpath, tree)) + ('; plus reviewed browser addition ' + ','.join(reviewed) if reviewed else '')
                 else:
                     tpath = wpath
                     detail = 'same path' if wrel == npath else 'replacement %s' % wrel

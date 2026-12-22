@@ -661,7 +661,8 @@ var LibrarySwgWin32 = {
       _swg_win32_input_mouse_button(e.button | 0, 1);
       // INP-08: XButton1/2 (DOM 3/4) belong to the game (WM_XBUTTON*, DIMOFS_BUTTON3/4), not browser Back/Forward
       if (e.button === 3 || e.button === 4) { xPressed[e.button] = true; e.preventDefault(); }
-      if (SWGWIN32.ime && SWGWIN32.imeIsOpen) SWGWIN32.ime.focus();
+      // R2-INP-10: the canvas is focusable, so the default action would take the focus from the text box again
+      if (SWGWIN32.ime && SWGWIN32.imeIsOpen) { SWGWIN32.ime.focus(); e.preventDefault(); }
     }, true);
     listen(document, 'mouseup', function(e) {
       if (SWGWIN32.messageBoxOpen) return;

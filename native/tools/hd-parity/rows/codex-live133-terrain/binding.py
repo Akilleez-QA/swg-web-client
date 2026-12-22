@@ -29,14 +29,17 @@ def check(t,scope):
            'gfxset-set6pb':(Path(os.path.expandvars('${SWG_PORT_ROOT}/logs/integrator-staged/buildC/gfxset-set6pb')),'af67171aa5da617ba37c628e1d2505f43d9f9f4accfb469d33b63098e7df9eb9'),
            # gfxset-set6pb2 (integrator, 22 Dec, next build; same review): set6 with screen1/libswg_webgl.a replaced (GFX-PRESENT 05+06,
            # 24acf120); clientGraphics/clientTerrain identical to set6.
-           'gfxset-set6pb2':(Path(os.path.expandvars('${SWG_PORT_ROOT}/logs/integrator-staged/buildE/gfxset-set6pb2')),'cf1ad113039e942b6ecdce505bc0682ad759664391179362fc752474ed12c95b')}
+           'gfxset-set6pb2':(Path(os.path.expandvars('${SWG_PORT_ROOT}/logs/integrator-staged/buildE/gfxset-set6pb2')),'cf1ad113039e942b6ecdce505bc0682ad759664391179362fc752474ed12c95b'),
+           # gfxset-set6e4 (integrator, 22 Dec, build E; coordinator review standing in for Codex): set6pb2 with screen1/libswg_webgl.a
+           # (1d5ed6b2) and shader1/libswg_shader.a (4507ad06) rebuilt with PERF-CPU 01-04; clientGraphics/clientTerrain identical to set6.
+           'gfxset-set6e4':(Path(os.path.expandvars('${SWG_PORT_ROOT}/logs/integrator-staged/buildE/gfxset-set6e4')),'ea706719a74a49bb97a81a087c8562e01becdd4536abd7fabd6fa973cc1ff00a')}
  seen=set();sets=set()
  for line in (d/'tu-diff.tsv').read_text().splitlines():
   row=line.split('\t')
   if len(row)<5 or row[1]!=lib or Path(row[0]).stem not in kinds: continue
   key=Path(row[0]).stem
   must(key not in seen,'ambiguous source '+key)
-  match=re.match(r'^gfx:(set1|set3|set4|set5|set6|gfxset-set6pb|gfxset-set6pb2)/'+lib+r'\.a\('+re.escape(key)+r'\.o\) linked=Y; qualification override unit ([^;]+);',row[4])
+  match=re.match(r'^gfx:(set1|set3|set4|set5|set6|gfxset-set6pb|gfxset-set6pb2|gfxset-set6e4)/'+lib+r'\.a\('+re.escape(key)+r'\.o\) linked=Y; qualification override unit ([^;]+);',row[4])
   must(match and row[2]=='patched','unreviewed binding '+key)
   grp,unit=match.groups()
   must(unit==base[key],'unreviewed override '+key)
@@ -48,7 +51,7 @@ def check(t,scope):
  must(digest(path/'MANIFEST.sha256')==seal,'release manifest drift')
  entries={p:s for s,p in (l.split('  ',1) for l in (path/'MANIFEST.sha256').read_text().splitlines())}
  must(digest(path/(lib+'.a'))==entries[lib+'.a'],'archive drift')
- if tag in ('set3','set4','set5','set6','gfxset-set6pb','gfxset-set6pb2'):
+ if tag in ('set3','set4','set5','set6','gfxset-set6pb','gfxset-set6pb2','gfxset-set6e4'):
   # Set3 changed Graphics, set4 changed Texture and TextureList. Compare every claimed member with the sealed original.
   original,refseal=manifest['set1']
   must(digest(original/'MANIFEST.sha256')==refseal,'reference manifest drift')

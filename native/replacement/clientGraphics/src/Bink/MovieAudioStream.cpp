@@ -2,12 +2,12 @@
 // builds without waveOut (wasm) and for the miniaudio x64 build.
 // The mixer side implements the C entry points below (see the movie stream
 // contract in MovieAudio.h). They are weak: if the audio library does not
-// provide them, openOutput fails and the movie plays silently, exactly as
+// provide the first five, openOutput fails and the movie plays silently, exactly as
 // Heron's player does when waveOutOpen fails.
 #include "MovieAudio.h"
 
 #if defined(_MSC_VER)
-#define SWG_MOVIE_AUDIO_HOOK // MSVC: the audio library must define all five
+#define SWG_MOVIE_AUDIO_HOOK // MSVC: the audio library must define all six
 #else
 #define SWG_MOVIE_AUDIO_HOOK __attribute__((weak))
 #endif
@@ -19,6 +19,7 @@ extern "C"
     void swg_movie_audio_pause(void *stream, int paused) SWG_MOVIE_AUDIO_HOOK;
     void swg_movie_audio_reset(void *stream) SWG_MOVIE_AUDIO_HOOK;
     void swg_movie_audio_close(void *stream) SWG_MOVIE_AUDIO_HOOK;
+    void swg_movie_audio_sync(void *stream, long long frame) SWG_MOVIE_AUDIO_HOOK; // optional
 }
 
 namespace Movie
@@ -42,4 +43,9 @@ namespace Movie
     void restartOutput(Output *o) { if (o) swg_movie_audio_pause(o, 0); }
     void resetOutput(Output *o) { if (o) swg_movie_audio_reset(o); }
     void closeOutput(Output *o) { if (o) swg_movie_audio_close(o); }
+#if defined(_MSC_VER)
+    void syncOutput(Output *o, long long frame) { if (o) swg_movie_audio_sync(o, frame); }
+#else
+    void syncOutput(Output *o, long long frame) { if (o && swg_movie_audio_sync) swg_movie_audio_sync(o, frame); }
+#endif
 }
