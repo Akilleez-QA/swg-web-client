@@ -6,7 +6,7 @@
 //   stop    stop the gateway this launcher started, after checking it is still that process
 //   folder  choose the game folder: paste a path, or press Enter for a folder window
 import { spawn, execFile } from 'node:child_process';
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const STATE = join(ROOT, 'runtime', 'launcher.json');
+const ERRORS = join(ROOT, 'runtime', 'launcher-errors.log');
 
 export function webPort(env = process.env, root = ROOT) {
   const raw = env.SWG_WEB_PORT || JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).config.webPort;
@@ -122,11 +123,14 @@ async function start(port) {
   const args = nativeAppArgs();
   const urls = startUrls(port, args);
   if (!(await probe(port))) {
-    const child = spawn(process.execPath, [join(ROOT, 'server.js'), ...args], {
-      cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true,
-    });
-    child.unref();
+    // The gateway has no window of its own, so its error messages go to a file this launcher can show.
     mkdirSync(dirname(STATE), { recursive: true });
+    const log = openSync(ERRORS, 'w');
+    const child = spawn(process.execPath, [join(ROOT, 'server.js'), ...args], {
+      cwd: ROOT, detached: true, stdio: ['ignore', 'ignore', log], windowsHide: true,
+    });
+    closeSync(log);
+    child.unref();
     writeFileSync(STATE + '.tmp', JSON.stringify({ pid: child.pid, port }));
     renameSync(STATE + '.tmp', STATE);
     let ready = false;
@@ -136,6 +140,11 @@ async function start(port) {
       ready = await probe(port);
     }
     if (!ready) {
+      const errors = readFileSync(ERRORS, 'utf8').trim();
+      if (errors) {
+        console.error('The web client did not start:\n\n%s\n', errors);
+        return 1;
+      }
       console.error('Unable to open the client. Run "%s" server.js in this folder to see startup errors.', process.execPath);
       return 1;
     }
