@@ -106,7 +106,7 @@ Both tools are strictly read-only:
 - `npm run native:bench` (`tools/native-bench.mjs`) runs a temporary synthetic `gateway()`
   micro-benchmark over loopback keep-alive (reference 512 KiB range read: `246.120 MB/s`,
   `1.353 ms` p50).
-- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 11
+- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 13
   `public/native/*.mjs` modules for `OWN` registration, browser-safe ESM compliance, dynamic
   import health, and `validateGraphV3()` / `validateGraphV4()` verification. See
   [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for all flags and exit codes.

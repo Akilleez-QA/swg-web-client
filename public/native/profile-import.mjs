@@ -59,6 +59,7 @@ export const FORBIDDEN_FILENAMES = Object.freeze([
   'nextgen.cfg',
   'terrain.cfg',
   'hd_environment.cfg',
+  'display_fit.cfg',
   'materials.cfg',
   'server.cfg',
   'registry.dat',
@@ -88,9 +89,15 @@ const FORBIDDEN_DIR_SEGMENTS = new Set([
   'node_modules',
 ]);
 
-const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$)(?:\s*\..*)?$/i;
 const WINDOWS_DRIVE_RE = /^[A-Za-z]:/;
 const CONTROL_OR_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
+const CONTROL_OR_BIDI_GLOBAL_RE = new RegExp(CONTROL_OR_BIDI_RE.source, 'g');
+const CONFLICT_POLICY_STRICTNESS = Object.freeze({
+  overwrite: 0,
+  'skip-newer': 1,
+  'skip-existing': 2,
+});
 const FORBIDDEN_SEGMENT_CHAR_RE = /[<>:"|?*]/;
 const MAIL_DIR_RE = /^mail_([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/i;
 const SAFE_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$/;
@@ -117,6 +124,46 @@ function validatePositiveInt(value, name) {
     throw new RangeError(`${name} must be a positive safe integer`);
   }
   return value;
+}
+
+function safeErrorMessage(error, fallback = 'Unexpected error') {
+  let msg = '';
+  try {
+    if (error && typeof error === 'object') {
+      const m = error.message;
+      if (typeof m === 'string' && m.length > 0) {
+        msg = m;
+      } else if (typeof error.name === 'string' && error.name.length > 0) {
+        msg = error.name;
+      }
+    } else if (typeof error === 'string') {
+      msg = error;
+    }
+  } catch {
+    return fallback;
+  }
+  if (!msg) return fallback;
+  const cleaned = msg
+    .replace(CONTROL_OR_BIDI_GLOBAL_RE, ' ')
+    .replace(/file:\/\/[^\s'"]+/gi, '[path]')
+    .replace(/[A-Za-z]:\\(?:[^\s'"]+\\)*[^\s'"]*/g, '[path]')
+    .replace(/[A-Za-z]:\/(?:[^\s'"]+\/)*[^\s'"]*/g, '[path]')
+    .replace(/\\\\[^\s'"]+/g, '[path]')
+    .replace(/(?:^|(?<=[\s:'"(]))\/[^\s:'"/)]+(?:\/[^\s:'")]+)+/g, '[path]')
+    .trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > 256 ? cleaned.slice(0, 256) : cleaned;
+}
+
+function truncateRawPath(rawPath, maxPathLength) {
+  if (typeof rawPath !== 'string') return null;
+  if (rawPath.length <= maxPathLength) return rawPath;
+  let end = maxPathLength;
+  if (end > 0) {
+    const code = rawPath.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end--;
+  }
+  return rawPath.slice(0, end);
 }
 
 function normalizeMountPoint(mountPoint = DEFAULT_MOUNT_POINT) {
@@ -498,10 +545,10 @@ export function copyToOwnedArrayBuffer(input) {
       return copy;
     }
   } catch (error) {
-    if (error instanceof TypeError && error.message === 'Source buffer is detached') {
+    if (error instanceof TypeError && safeErrorMessage(error, '') === 'Source buffer is detached') {
       throw error;
     }
-    throw new TypeError(`Failed to copy source buffer: ${error?.message || 'detached or invalid buffer'}`);
+    throw new TypeError(`Failed to copy source buffer: ${safeErrorMessage(error, 'detached or invalid buffer')}`);
   }
   throw new TypeError('Expected ArrayBuffer, SharedArrayBuffer, or TypedArray view');
 }
@@ -711,10 +758,11 @@ export function planProfileImport(source, options = {}) {
     }
 
     const rawPath = extractRawPath(entry);
+    const safeRawPath = truncateRawPath(rawPath, limits.maxPathLength);
 
     if (isFlaggedSymlink(entry)) {
       rejected.push(Object.freeze({
-        rawPath,
+        rawPath: safeRawPath,
         relativePath: null,
         reason: 'symlink',
         detail: 'Symbolic links are not allowed',
@@ -725,7 +773,7 @@ export function planProfileImport(source, options = {}) {
 
     if (isFlaggedDirectory(entry)) {
       rejected.push(Object.freeze({
-        rawPath,
+        rawPath: safeRawPath,
         relativePath: null,
         reason: 'directory',
         detail: 'Directory entries cannot be imported as files',
@@ -737,7 +785,7 @@ export function planProfileImport(source, options = {}) {
     const pathResult = normalizeProfilePath(rawPath, pathOpts);
     if (!pathResult.ok) {
       rejected.push(Object.freeze({
-        rawPath,
+        rawPath: safeRawPath,
         relativePath: pathResult.relativePath,
         reason: pathResult.reason,
         detail: pathResult.detail,
@@ -749,7 +797,7 @@ export function planProfileImport(source, options = {}) {
     const dedupeKey = pathResult.relativePath.toLowerCase();
     if (seenPaths.has(dedupeKey)) {
       rejected.push(Object.freeze({
-        rawPath,
+        rawPath: safeRawPath,
         relativePath: pathResult.relativePath,
         reason: 'duplicate-path',
         detail: `Duplicate path "${pathResult.relativePath}" in import batch`,
@@ -762,7 +810,7 @@ export function planProfileImport(source, options = {}) {
     const rawSize = safeReadProp(entry, 'size');
     if (!Number.isSafeInteger(rawSize) || rawSize < 0) {
       rejected.push(Object.freeze({
-        rawPath,
+        rawPath: safeRawPath,
         relativePath: pathResult.relativePath,
         reason: 'invalid-size',
         detail: 'Entry size must be a non-negative safe integer',
@@ -772,7 +820,7 @@ export function planProfileImport(source, options = {}) {
     }
     if (rawSize > limits.maxFileBytes) {
       rejected.push(Object.freeze({
-        rawPath,
+        rawPath: safeRawPath,
         relativePath: pathResult.relativePath,
         reason: 'file-too-large',
         detail: `File size ${rawSize} exceeds per-file limit ${limits.maxFileBytes}`,
@@ -803,7 +851,7 @@ export function planProfileImport(source, options = {}) {
 
     if (toImport.length >= limits.maxFiles) {
       rejected.push(Object.freeze({
-        rawPath,
+        rawPath: safeRawPath,
         relativePath: pathResult.relativePath,
         reason: 'max-files-exceeded',
         detail: `Exceeded max file count cap of ${limits.maxFiles}`,
@@ -814,7 +862,7 @@ export function planProfileImport(source, options = {}) {
 
     if (totalBytes + rawSize > limits.maxTotalBytes) {
       rejected.push(Object.freeze({
-        rawPath,
+        rawPath: safeRawPath,
         relativePath: pathResult.relativePath,
         reason: 'total-bytes-exceeded',
         detail: `Adding ${rawSize} bytes exceeds total limit ${limits.maxTotalBytes}`,
@@ -905,31 +953,138 @@ function ensureDirectory(targetFs, dirPath, mountPoint, createdDirs) {
   }
 }
 
-async function readEntryBytes(entry, signal) {
+function makeSizeLimitError(reason, detail, size) {
+  const err = new RangeError(detail);
+  err.code = reason;
+  err.size = size;
+  return err;
+}
+
+function checkByteBudget(byteLength, maxFileBytes, remainingBytes, label = 'Actual payload') {
+  if (byteLength > maxFileBytes) {
+    throw makeSizeLimitError(
+      'file-too-large',
+      `${label} ${byteLength} exceeds per-file limit ${maxFileBytes}`,
+      byteLength,
+    );
+  }
+  if (byteLength > remainingBytes) {
+    throw makeSizeLimitError(
+      'total-bytes-exceeded',
+      `${label} ${byteLength} exceeds remaining total limit ${remainingBytes}`,
+      byteLength,
+    );
+  }
+}
+
+function getUndetachedByteLength(input) {
+  try {
+    if (ArrayBuffer.isView(input)) {
+      if (input.buffer && input.buffer.detached) return null;
+      return Number.isSafeInteger(input.byteLength) && input.byteLength >= 0 ? input.byteLength : null;
+    }
+    if (input instanceof ArrayBuffer) {
+      if (input.detached) return null;
+      return Number.isSafeInteger(input.byteLength) && input.byteLength >= 0 ? input.byteLength : null;
+    }
+    if (typeof SharedArrayBuffer === 'function' && input instanceof SharedArrayBuffer) {
+      return Number.isSafeInteger(input.byteLength) && input.byteLength >= 0 ? input.byteLength : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function checkStringUtf8Budget(str, maxFileBytes, remainingBytes) {
+  const len = str.length;
+  if (len > maxFileBytes) {
+    throw makeSizeLimitError('file-too-large', `Actual payload exceeds per-file limit ${maxFileBytes}`, len);
+  }
+  if (len > remainingBytes) {
+    throw makeSizeLimitError('total-bytes-exceeded', `Actual payload exceeds remaining total limit ${remainingBytes}`, len);
+  }
+  const maxAllowed = Math.min(maxFileBytes, remainingBytes);
+  if (len * 3 <= maxAllowed) return;
+  let byteCount = 0;
+  for (let i = 0; i < len; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x80) {
+      byteCount += 1;
+    } else if (code < 0x800) {
+      byteCount += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        byteCount += 4;
+        i++;
+      } else {
+        byteCount += 3;
+      }
+    } else {
+      byteCount += 3;
+    }
+    if (byteCount > maxAllowed) {
+      checkByteBudget(byteCount, maxFileBytes, remainingBytes, 'Actual payload');
+    }
+  }
+}
+
+async function readEntryBytes(entry, signal, maxFileBytes, remainingBytes) {
   checkAbort(signal);
   const src = entry.source;
   if (!src || typeof src !== 'object') {
     throw new TypeError('Plan entry is missing source descriptor');
   }
   if (typeof src.arrayBuffer === 'function') {
+    const declaredSize = safeReadProp(src, 'size');
+    if (Number.isSafeInteger(declaredSize) && declaredSize >= 0) {
+      checkByteBudget(declaredSize, maxFileBytes, remainingBytes, 'Declared payload');
+    }
     const ab = await src.arrayBuffer();
     checkAbort(signal);
+    const actualLen = getUndetachedByteLength(ab);
+    if (actualLen !== null) {
+      checkByteBudget(actualLen, maxFileBytes, remainingBytes, 'Actual payload');
+    }
     return copyToOwnedArrayBuffer(ab);
   }
   if (typeof src.getBytes === 'function') {
+    const declaredSize = safeReadProp(src, 'size');
+    if (Number.isSafeInteger(declaredSize) && declaredSize >= 0) {
+      checkByteBudget(declaredSize, maxFileBytes, remainingBytes, 'Declared payload');
+    }
     const raw = await src.getBytes();
     checkAbort(signal);
+    const actualLen = getUndetachedByteLength(raw);
+    if (actualLen !== null) {
+      checkByteBudget(actualLen, maxFileBytes, remainingBytes, 'Actual payload');
+    }
     return copyToOwnedArrayBuffer(raw);
   }
   if (src.bytes !== undefined) {
     if (typeof src.bytes === 'string') {
-      return copyToOwnedArrayBuffer(new TextEncoder().encode(src.bytes));
+      checkStringUtf8Budget(src.bytes, maxFileBytes, remainingBytes);
+      const encoded = new TextEncoder().encode(src.bytes);
+      checkByteBudget(encoded.byteLength, maxFileBytes, remainingBytes, 'Actual payload');
+      return copyToOwnedArrayBuffer(encoded);
+    }
+    const rawLen = getUndetachedByteLength(src.bytes);
+    if (rawLen !== null) {
+      checkByteBudget(rawLen, maxFileBytes, remainingBytes, 'Actual payload');
     }
     return copyToOwnedArrayBuffer(src.bytes);
   }
   if (src.data !== undefined) {
     if (typeof src.data === 'string') {
-      return copyToOwnedArrayBuffer(new TextEncoder().encode(src.data));
+      checkStringUtf8Budget(src.data, maxFileBytes, remainingBytes);
+      const encoded = new TextEncoder().encode(src.data);
+      checkByteBudget(encoded.byteLength, maxFileBytes, remainingBytes, 'Actual payload');
+      return copyToOwnedArrayBuffer(encoded);
+    }
+    const rawLen = getUndetachedByteLength(src.data);
+    if (rawLen !== null) {
+      checkByteBudget(rawLen, maxFileBytes, remainingBytes, 'Actual payload');
     }
     return copyToOwnedArrayBuffer(src.data);
   }
@@ -963,11 +1118,28 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
           maxTotalBytes: Math.min(p.maxTotalBytes, callerLimits.maxTotalBytes),
           maxPathLength: Math.min(p.maxPathLength, callerLimits.maxPathLength),
           maxDepth: Math.min(p.maxDepth, callerLimits.maxDepth),
+          maxScanned: Math.min(p.maxScanned, callerLimits.maxScanned),
         });
       })()
     : callerLimits;
-  const mountPoint = normalizeMountPoint(plan.mountPoint ?? options.mountPoint ?? DEFAULT_MOUNT_POINT);
-  const conflictPolicy = normalizeConflictPolicy(plan.conflictPolicy ?? options.conflictPolicy ?? DEFAULT_CONFLICT_POLICY);
+  const hasCallerMount = options.mountPoint !== undefined;
+  const hasPlanMount = plan.mountPoint !== undefined;
+  const callerMount = hasCallerMount ? normalizeMountPoint(options.mountPoint) : null;
+  const planMount = hasPlanMount ? normalizeMountPoint(plan.mountPoint) : null;
+  if (hasCallerMount && hasPlanMount && planMount !== callerMount) {
+    throw new RangeError(
+      `Plan mountPoint "${planMount}" does not match caller mountPoint "${callerMount}"`,
+    );
+  }
+  const mountPoint = callerMount ?? planMount ?? DEFAULT_MOUNT_POINT;
+
+  const hasCallerPolicy = options.conflictPolicy !== undefined;
+  const hasPlanPolicy = plan.conflictPolicy !== undefined;
+  const callerPolicy = hasCallerPolicy ? normalizeConflictPolicy(options.conflictPolicy) : null;
+  const planPolicy = hasPlanPolicy ? normalizeConflictPolicy(plan.conflictPolicy) : null;
+  const conflictPolicy = hasCallerPolicy && hasPlanPolicy
+    ? (CONFLICT_POLICY_STRICTNESS[planPolicy] > CONFLICT_POLICY_STRICTNESS[callerPolicy] ? planPolicy : callerPolicy)
+    : (callerPolicy ?? planPolicy ?? DEFAULT_CONFLICT_POLICY);
   const onFileWritten = options.onFileWritten;
   if (onFileWritten !== undefined && typeof onFileWritten !== 'function') {
     throw new TypeError('onFileWritten must be a function');
@@ -977,15 +1149,58 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
   const shouldFlush = options.flush !== false;
 
   const imported = [];
-  const skipped = plan.skipped.slice();
-  const rejected = plan.rejected.slice();
+  const skipped = [];
+  const skippedLimit = Math.min(plan.skipped.length, limits.maxScanned);
+  for (let i = 0; i < skippedLimit; i++) {
+    skipped.push(plan.skipped[i]);
+  }
+  const rejected = [];
+  const rejectedLimit = Math.min(plan.rejected.length, limits.maxScanned);
+  for (let i = 0; i < rejectedLimit; i++) {
+    const r = plan.rejected[i];
+    if (r && typeof r === 'object' && typeof r.rawPath === 'string' && r.rawPath.length > limits.maxPathLength) {
+      rejected.push(Object.freeze({ ...r, rawPath: truncateRawPath(r.rawPath, limits.maxPathLength) }));
+    } else {
+      rejected.push(r);
+    }
+  }
+  if (plan.skipped.length > skippedLimit) {
+    rejected.push(Object.freeze({
+      rawPath: null,
+      relativePath: null,
+      reason: 'max-scanned-exceeded',
+      detail: `Truncated plan.skipped at scan cap of ${limits.maxScanned} entries`,
+      size: null,
+    }));
+  }
+  if (plan.rejected.length > rejectedLimit) {
+    rejected.push(Object.freeze({
+      rawPath: null,
+      relativePath: null,
+      reason: 'max-scanned-exceeded',
+      detail: `Truncated plan.rejected at scan cap of ${limits.maxScanned} entries`,
+      size: null,
+    }));
+  }
   const failed = [];
   const createdDirs = new Set();
   const seenTargets = new Set();
   let writtenBytes = 0;
+  let scanned = 0;
 
   for (const entry of plan.toImport) {
     checkAbort(signal);
+    scanned++;
+    if (scanned > limits.maxScanned) {
+      rejected.push(Object.freeze({
+        rawPath: null,
+        relativePath: null,
+        reason: 'max-scanned-exceeded',
+        detail: `Exceeded scan cap of ${limits.maxScanned} entries`,
+        size: null,
+      }));
+      break;
+    }
 
     if (!entry || typeof entry !== 'object') {
       rejected.push(Object.freeze({
@@ -998,6 +1213,8 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
       continue;
     }
 
+    const safeRawPath = truncateRawPath(entry.rawPath, limits.maxPathLength);
+
     // Re-validate entry target confinement in case a caller constructed a custom plan.
     const pathCheck = normalizeProfilePath(entry.relativePath, {
       mountPoint,
@@ -1006,7 +1223,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     });
     if (!pathCheck.ok || pathCheck.targetPath !== entry.targetPath) {
       rejected.push(Object.freeze({
-        rawPath: entry.rawPath ?? null,
+        rawPath: safeRawPath,
         relativePath: entry.relativePath ?? null,
         reason: pathCheck.ok ? 'path-confinement' : pathCheck.reason,
         detail: pathCheck.ok ? 'Plan targetPath does not match normalized relativePath' : pathCheck.detail,
@@ -1018,7 +1235,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     const dedupeKey = pathCheck.relativePath.toLowerCase();
     if (seenTargets.has(dedupeKey)) {
       skipped.push(Object.freeze({
-        rawPath: entry.rawPath ?? null,
+        rawPath: safeRawPath,
         relativePath: pathCheck.relativePath,
         targetPath: pathCheck.targetPath,
         size: entry.size ?? null,
@@ -1031,7 +1248,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     }
     if (imported.length >= limits.maxFiles) {
       rejected.push(Object.freeze({
-        rawPath: entry.rawPath ?? null,
+        rawPath: safeRawPath,
         relativePath: pathCheck.relativePath,
         reason: 'max-files-exceeded',
         detail: `Import count exceeds maxFiles limit ${limits.maxFiles}`,
@@ -1040,13 +1257,36 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
       continue;
     }
 
+    if (Number.isSafeInteger(entry.size) && entry.size >= 0) {
+      if (entry.size > limits.maxFileBytes) {
+        rejected.push(Object.freeze({
+          rawPath: safeRawPath,
+          relativePath: pathCheck.relativePath,
+          reason: 'file-too-large',
+          detail: `Declared payload ${entry.size} exceeds per-file limit ${limits.maxFileBytes}`,
+          size: entry.size,
+        }));
+        continue;
+      }
+      if (writtenBytes + entry.size > limits.maxTotalBytes) {
+        rejected.push(Object.freeze({
+          rawPath: safeRawPath,
+          relativePath: pathCheck.relativePath,
+          reason: 'total-bytes-exceeded',
+          detail: `Declared payload ${entry.size} exceeds total limit ${limits.maxTotalBytes}`,
+          size: entry.size,
+        }));
+        continue;
+      }
+    }
+
     // Re-check conflict immediately prior to writing to prevent TOCTOU clobbers.
     if (conflictPolicy !== 'overwrite') {
       const probe = probeExisting(pathCheck.targetPath, pathCheck.relativePath, mountPoint, targetFs, null);
       const conflict = evaluateConflict(conflictPolicy, entry.mtimeMs ?? null, probe);
       if (conflict.action === 'skip') {
         skipped.push(Object.freeze({
-          rawPath: entry.rawPath ?? null,
+          rawPath: safeRawPath,
           relativePath: pathCheck.relativePath,
           targetPath: pathCheck.targetPath,
           size: entry.size ?? null,
@@ -1059,17 +1299,28 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
       }
     }
 
+    const remainingBytes = limits.maxTotalBytes - writtenBytes;
     let bytes;
     try {
-      bytes = await readEntryBytes(entry, signal);
+      bytes = await readEntryBytes(entry, signal, limits.maxFileBytes, remainingBytes);
     } catch (error) {
       if (signal && signal.aborted) throw error;
+      if (error && (error.code === 'file-too-large' || error.code === 'total-bytes-exceeded')) {
+        rejected.push(Object.freeze({
+          rawPath: safeRawPath,
+          relativePath: pathCheck.relativePath,
+          reason: error.code,
+          detail: safeErrorMessage(error, 'Payload exceeds size limit'),
+          size: Number.isSafeInteger(error.size) ? error.size : null,
+        }));
+        continue;
+      }
       failed.push(Object.freeze({
-        rawPath: entry.rawPath ?? null,
+        rawPath: safeRawPath,
         relativePath: pathCheck.relativePath,
         targetPath: pathCheck.targetPath,
         stage: 'read',
-        error: error?.message || String(error),
+        error: safeErrorMessage(error, 'Read failed'),
       }));
       continue;
     }
@@ -1077,7 +1328,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     const byteLength = bytes.byteLength;
     if (byteLength > limits.maxFileBytes) {
       rejected.push(Object.freeze({
-        rawPath: entry.rawPath ?? null,
+        rawPath: safeRawPath,
         relativePath: pathCheck.relativePath,
         reason: 'file-too-large',
         detail: `Actual payload ${byteLength} exceeds per-file limit ${limits.maxFileBytes}`,
@@ -1088,7 +1339,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
 
     if (writtenBytes + byteLength > limits.maxTotalBytes) {
       rejected.push(Object.freeze({
-        rawPath: entry.rawPath ?? null,
+        rawPath: safeRawPath,
         relativePath: pathCheck.relativePath,
         reason: 'total-bytes-exceeded',
         detail: `Actual payload ${byteLength} exceeds total limit ${limits.maxTotalBytes}`,
@@ -1103,7 +1354,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
       const postReadConflict = evaluateConflict(conflictPolicy, entry.mtimeMs ?? null, postReadProbe);
       if (postReadConflict.action === 'skip') {
         skipped.push(Object.freeze({
-          rawPath: entry.rawPath ?? null,
+          rawPath: safeRawPath,
           relativePath: pathCheck.relativePath,
           targetPath: pathCheck.targetPath,
           size: byteLength,
@@ -1127,11 +1378,11 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
       targetFs.writeFile(pathCheck.targetPath, bytes);
     } catch (error) {
       failed.push(Object.freeze({
-        rawPath: entry.rawPath ?? null,
+        rawPath: safeRawPath,
         relativePath: pathCheck.relativePath,
         targetPath: pathCheck.targetPath,
         stage: 'write',
-        error: error?.message || String(error),
+        error: safeErrorMessage(error, 'Write failed'),
       }));
       continue;
     }
@@ -1149,14 +1400,14 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
       try {
         targetFs.onFileWritten(pathCheck.targetPath, targetHookBytes);
       } catch (error) {
-        hookError = error?.message || String(error);
+        hookError = safeErrorMessage(error, 'Hook failed');
       }
     }
     if (onFileWritten) {
       try {
         onFileWritten(pathCheck.targetPath, optionHookBytes, entry);
       } catch (error) {
-        const msg = error?.message || String(error);
+        const msg = safeErrorMessage(error, 'Hook failed');
         hookError = hookError ? `${hookError}; ${msg}` : msg;
       }
     }
@@ -1164,7 +1415,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     seenTargets.add(dedupeKey);
     writtenBytes += byteLength;
     imported.push(Object.freeze({
-      rawPath: entry.rawPath ?? null,
+      rawPath: safeRawPath,
       relativePath: pathCheck.relativePath,
       targetPath: pathCheck.targetPath,
       bytes: byteLength,
@@ -1186,7 +1437,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
         await flushFn();
         flushed = true;
       } catch (error) {
-        flushError = error?.message || String(error);
+        flushError = safeErrorMessage(error, 'Flush failed');
       }
     }
   }

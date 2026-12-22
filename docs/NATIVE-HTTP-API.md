@@ -78,11 +78,13 @@ Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }`
 | `/native/native-haptics.mjs` | [haptics.mjs](../public/native/haptics.mjs) | `text/javascript` |
 | `/native/native-opfs-import.mjs` | [opfs-import.mjs](../public/native/opfs-import.mjs) | `text/javascript` |
 | `/native/native-pbr-profile.mjs` | [pbr-profile.mjs](../public/native/pbr-profile.mjs) | `text/javascript` |
+| `/native/native-profile-import.mjs` | [profile-import.mjs](../public/native/profile-import.mjs) | `text/javascript` |
 | `/native/native-render-graph-slots.mjs` | [render-graph-slots.mjs](../public/native/render-graph-slots.mjs) | `text/javascript` |
 | `/native/native-render-graph-v3.mjs` | [render-graph-v3.mjs](../public/native/render-graph-v3.mjs) | `text/javascript` |
 | `/native/native-render-graph-v4.mjs` | [render-graph-v4.mjs](../public/native/render-graph-v4.mjs) | `text/javascript` |
 | `/native/native-screenshots.mjs` | [screenshots.mjs](../public/native/screenshots.mjs) | `text/javascript` |
 | `/native/native-stock.mjs` | [stock.mjs](../public/native/stock.mjs) | `text/javascript` |
+| `/native/native-user-files.mjs` | [user-files.mjs](../public/native/user-files.mjs) | `text/javascript` |
 | `/native/native.css` | [native.css](../public/native/native.css) | `text/css` |
 
 `/native/` ([index.html](../public/native/index.html)), all `OWN` entries, and legacy static files in [server.js](../server.js) are read via `readConfinedFile(baseDir, relPath)` in [native-app.js](../lib/native-app.js) (`realpath` root + target confinement, `lstat` regular-file check, `O_NOFOLLOW`, and pre-/post-read 5-tuple `stat` identity check); `nativeRoute` returns `404 { "error": "missing" }` if verification fails.
@@ -304,7 +306,7 @@ Reads one explicit byte slice from a cataloged archive or HD loose resource.
   - `404`: `id` is not 32 lowercase hex chars or not in the current catalog (e.g., stale ID after folder/edition change).
   - `416`: missing/invalid/oversized/out-of-bounds `Range`; includes `Content-Range: bytes */<entry.length>`.
 
-> **Staged helpers (not yet wired):** Standalone modules for `[SharedFile]` archive resolution (`FILES-04`, `lib/native-archives.js`), loose override indexing (`FILES-05`, `lib/native-loose.js`), recursive `.include` discovery (`FILES-06`, `lib/native-cfg-includes.js`), read-only `/swg` profile import (`FILES-07`, `lib/native-profile-import.js`), `SWGUSERFS` user-file browsing/preview/download (`FILES-19`, `lib/native-user-files.js`), and pinned archive fd pooling (`FILES-28`, `lib/native-archive-handles.js`) are prepared for post-`PERF-02` integration and are **not** yet wired into `lib/native-app.js` or `public/native/boot.mjs`. Current HTTP route behavior, bounds (`1024` `loose` rows / `32 MiB` total), and `OWN` entries documented above remain unchanged.
+> **Staged helpers:** `FILES-07` (`public/native/profile-import.mjs`) and `FILES-19` (`public/native/user-files.mjs`) are promoted and registered in `OWN` (14 entries). Four standalone Node modules remain staged for gateway wiring: `[SharedFile]` archive resolution (`FILES-04`, `lib/native-archives.js`), loose override indexing (`FILES-05`, `lib/native-loose.js`), recursive `.include` discovery (`FILES-06`, `lib/native-cfg-includes.js`), and pinned archive fd pooling (`FILES-28`, `lib/native-archive-handles.js`). Current HTTP route behavior and bounds (`1024` `loose` rows / `32 MiB` total) documented above remain unchanged.
 
 ## WebSocket UDP Relay (`/udp`)
 

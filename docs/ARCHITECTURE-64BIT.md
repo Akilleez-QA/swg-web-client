@@ -126,17 +126,16 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 
 ### Staged standalone file-handling helpers (standalone, not yet wired)
 
-Six standalone helper modules exist and are **not** yet imported
-by `lib/native-app.js` or `public/native/boot.mjs` (nor registered in `OWN`):
+Four standalone Node helper modules exist and are **not** yet imported
+by `lib/native-app.js` or `public/native/boot.mjs` (nor registered in `OWN`);
+`FILES-07` (`public/native/profile-import.mjs`) and `FILES-19` (`public/native/user-files.mjs`) are now promoted and registered in `OWN`:
 
 | ID | Module | Runtime | Ready-for-integration scope |
 | --- | --- | --- | --- |
 | `FILES-04` | `lib/native-archives.js` | Node | Confined `[SharedFile]` `searchTree_*` / `searchTOC_*` resolver (`MAGIC_TRE5` / `MAGIC_TOC1`, `O_NOFOLLOW`, `DEFAULT_MAX_ARCHIVES = 512`). |
 | `FILES-05` | `lib/native-loose.js` | Node | Confined `[SharedFile]` loose override discovery (`historical`/`source`/`hd`; `DEFAULT_LOOSE_POLICY` `16 MiB` file / `256 MiB` total / `4096` files; reconcile against current `loose.json` caps of `1024` rows / `32 MiB` when wiring). |
 | `FILES-06` | `lib/native-cfg-includes.js` | Node | Recursive confined `.include` discovery (`DEFAULT_MAX_DEPTH = 8`, `DEFAULT_MAX_FILES = 64`, `1 MiB` per file / `8 MiB` total) for `readLaunch` / `/native/cfg/<name>`. |
-| `FILES-07` | `lib/native-profile-import.js` | Browser-pure | Zero-import read-only `/swg` profile importer (`planProfileImport`, `applyProfileImport`; ready to move to `public/native/` later with matching `OWN` + module-doc updates). |
-| `FILES-19` | `lib/native-user-files.js` | Browser-pure | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`listUserFiles`, `readUserFilePreview`, `downloadUserFile`, `createUserFilesView`; ready to move to `public/native/` later with matching `OWN` + module-doc updates). |
-| `FILES-28` | `lib/native-archive-handles.js` | Node | Read-only pinned fd pool keyed by `(canonicalPath, stamp)` (`DEFAULT_MAX_HANDLES = 64`, `nlink === 1n`, `handle.stat({ bigint: true })`) for `readAt()` and retired-catalog cleanup (`R2-FILES-08`). |
+| `FILES-28` | `lib/native-archive-handles.js` | Node | Read-only pinned fd pool keyed by `(canonicalPath, stamp)` (`DEFAULT_MAX_HANDLES = 64`, `nlink === 1n`, `handle.stat({ bigint: true })`, optional `verifyPathOnRead`) for `readAt()` and retired-catalog cleanup (`R2-FILES-08`). |
 
 ---
 
@@ -192,9 +191,9 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
 
 ## Browser-safe native modules (`public/native/*.mjs`)
 
-All **11** `.mjs` modules under `public/native/` are zero-dependency, pure ES modules that import
+All **13** `.mjs` modules under `public/native/` are zero-dependency, pure ES modules that import
 cleanly in both modern browsers and Node.js (`>=24`) without DOM, WebGL, or Node-only APIs. Each
-is registered in the `OWN` map of `lib/native-app.js` alongside `native.css` (12 `OWN` entries
+is registered in the `OWN` map of `lib/native-app.js` alongside `native.css` (14 `OWN` entries
 total) and audited by `npm run native:modules`.
 
 | Source file | Route | Size | Exports | Role & wiring |
@@ -206,10 +205,12 @@ total) and audited by `npm run native:modules`.
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 16,057 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
 | `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 18,582 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 37,287 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
+| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | 50,318 B | 16 | Zero-import read-only `/swg` profile importer (`FILES-07`; standalone helper). |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 26,699 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 86,941 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 89,758 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 9,446 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
+| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | 32,024 B | 21 | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`FILES-19`; standalone helper). |
 
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for full export lists and test mappings.
 
@@ -317,7 +318,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run pins` | `node tools/generate-native-pins.mjs` | Writes sidecars | Generate and validate `indices.json` and `loose.json` matching `parsePins()` / `validateLoose()`. |
 | `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` with strict loopback URL checks. |
 | `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark status, UDP stats, and `512 KiB` archive range reads (reference baseline: `246.120 MB/s`, `1.353 ms` p50). |
-| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `11` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()` / `validateGraphV4()`. |
+| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `13` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()` / `validateGraphV4()`. |
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
 | `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only | Report counts across `public/native/*.mjs`, `test/*.test.js`, `docs/*.md`, `tools/*.mjs`, mirror pairs, and `OWN` routes. |
 

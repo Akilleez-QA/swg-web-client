@@ -21,6 +21,8 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | WebGL2 render-graph v3 registry, VRAM budget tables, and DAG validator (schema `3.0.0`) | Standalone helper | `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | WebGL2 render-graph v4 registry, VRAM budget tables, and DAG validator (schema `4.0.0`) | Standalone helper | `test/native-render-graph-v4.test.js`, `test/native-render-graph-v4-route.test.js` |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | Float64 WebGL2 frustum culling, conservative Hi-Z pyramid, and 64-bit `BigInt` sort keys | Standalone helper | `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` |
+| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | Zero-import read-only `/swg` profile importer (`FILES-07`) | Standalone helper | `test/w7-files-07-profile-import.test.js`, `test/w8-fuzz-files-07-19.test.js` |
+| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`FILES-19`) | Standalone helper | `test/w7-files-19-user-files.test.js`, `test/w8-fuzz-files-07-19.test.js` |
 
 Companion static assets in `public/native/`:
 
@@ -174,5 +176,23 @@ node --test --test-isolation=none \
   test/native-frustum-hiz-cull.test.js \
   test/native-frustum-hiz-route.test.js
 ```
+
+### `public/native/profile-import.mjs` — `/native/native-profile-import.mjs`
+
+Zero-dependency, browser-pure read-only `/swg` profile importer (`FILES-07`) with reserved-name blocking (including `display_fit.cfg`), pre-copy byte-budget checks, strict conflict-policy escalation guards, and sanitized error reporting.
+
+- **Exports (16):**
+  - Constants: `ALLOWED_MAIL_EXTENSIONS`, `ALLOWED_PROFILE_EXTENSIONS`, `ALLOWED_ROOT_FILES`, `CONFLICT_POLICIES`, `DEFAULT_CONFLICT_POLICY`, `DEFAULT_MAX_DEPTH`, `DEFAULT_MAX_FILES`, `DEFAULT_MAX_FILE_BYTES`, `DEFAULT_MAX_PATH_LENGTH`, `DEFAULT_MAX_TOTAL_BYTES`, `DEFAULT_MOUNT_POINT`, `FORBIDDEN_FILENAMES`
+  - Functions: `applyProfileImport`, `copyToOwnedArrayBuffer`, `normalizeProfilePath`, `planProfileImport`
+- **Tests:** `test/w7-files-07-profile-import.test.js`, `test/w8-fuzz-files-07-19.test.js`
+
+### `public/native/user-files.mjs` — `/native/native-user-files.mjs`
+
+Zero-dependency, browser-pure `Module.SWGUSERFS` (`/swg`) browsing, preview, safe download naming, and ARIA DOM view helper (`FILES-19`).
+
+- **Exports (21):**
+  - Constants: `DEFAULT_DOWNLOAD_MAX_BYTES`, `DEFAULT_PREVIEW_MAX_BYTES`, `DEFAULT_PREVIEW_MAX_CHARS`, `DEFAULT_REVOKE_DELAY_MS`, `USER_FILES_MOUNT`, `USER_FILE_CATEGORIES`, `USER_FILE_CATEGORY_LABELS`
+  - Functions: `categorizeUserFile`, `createUserFilesView`, `downloadUserFile`, `downloadUserFileBytes`, `groupUserFiles`, `isSafeUserFilePath`, `listUserFiles`, `mimeTypeForUserFile`, `normalizeUserFilePath`, `previewUserFile`, `readUserFilePreview`, `sanitizeDownloadName`, `toAbsoluteUserFilePath`, `toSafeBytes`
+- **Tests:** `test/w7-files-19-user-files.test.js`, `test/w8-fuzz-files-07-19.test.js`
 
 For full gateway security, display contracts, and boot-sequence behavior, see `docs/NATIVE.md` and `lib/native-app.js`. For `/native/*` and `/udp` HTTP/WebSocket route contracts, headers, and status codes, see [NATIVE-HTTP-API.md](NATIVE-HTTP-API.md). For the overall 64-bit client topology, see [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md).

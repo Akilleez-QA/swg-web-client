@@ -20,9 +20,9 @@ import {
   downloadUserFileBytes,
   downloadUserFile,
   createUserFilesView,
-} from '../lib/native-user-files.js';
+} from '../public/native/user-files.mjs';
 
-const MODULE_PATH = fileURLToPath(new URL('../lib/native-user-files.js', import.meta.url));
+const MODULE_PATH = fileURLToPath(new URL('../public/native/user-files.mjs', import.meta.url));
 
 function makeFakeElement(tag) {
   const attrs = new Map();
@@ -583,4 +583,47 @@ test('createUserFilesView renders safely with ARIA labels, filters, previews, do
 
   const allButtons = view.element.queryAll((el) => el.tagName === 'BUTTON');
   assert.ok(allButtons.every((b) => b.listenerCount('click') === 0));
+});
+
+test('W10c-2: sanitizeDownloadName rewrites Windows reserved names and strips trailing dots', () => {
+  const reservedRe = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$)(?:\s*\..*)?$/i;
+  for (const input of [
+    'CON',
+    'PRN',
+    'AUX',
+    'NUL',
+    'COM1',
+    'LPT9',
+    'CON.txt',
+    'nul.cfg',
+    'profiles/alice/com1.foo.bar',
+    'con.txt.',
+    'con .txt',
+  ]) {
+    const out = sanitizeDownloadName(input);
+    assert.ok(out !== null, input);
+    assert.equal(reservedRe.test(out), false, `${input} -> ${out}`);
+    assert.equal(out.endsWith('.'), false, `${input} -> ${out}`);
+  }
+
+  assert.equal(sanitizeDownloadName('report.txt.'), 'report.txt');
+  assert.equal(sanitizeDownloadName('report...'), 'report');
+  assert.equal(sanitizeDownloadName('...'), null);
+  assert.equal(sanitizeDownloadName('/swg/export/my report (1).html'), 'my_report__1.html');
+});
+
+test('W10c-2: mountpoint control chars, aligned invisible format chars, and trimStart drive/slash checks', () => {
+  for (const ch of ['\u00ad', '\u034f', '\u061c', '\u180e']) {
+    assert.equal(normalizeUserFilePath(`notes${ch}.txt`), null);
+    assert.equal(sanitizeDownloadName(`notes${ch}.txt`), null);
+    assert.equal(toAbsoluteUserFilePath('notes.txt', { mountpoint: `/alt${ch}` }), '/swg/notes.txt');
+  }
+
+  assert.equal(toAbsoluteUserFilePath('notes.txt', { mountpoint: '/alt\n' }), '/swg/notes.txt');
+  assert.equal(toAbsoluteUserFilePath('notes.txt', { mountpoint: '/alt\u202e' }), '/swg/notes.txt');
+
+  assert.equal(normalizeUserFilePath(' C:/secret.txt'), null);
+  assert.equal(normalizeUserFilePath('   D:\\windows\\system32'), null);
+  assert.equal(normalizeUserFilePath(' /etc/passwd'), null);
+  assert.equal(normalizeUserFilePath(' /swg/notes.txt'), null);
 });

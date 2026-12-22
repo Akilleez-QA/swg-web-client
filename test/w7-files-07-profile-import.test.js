@@ -17,9 +17,9 @@ import {
   copyToOwnedArrayBuffer,
   planProfileImport,
   applyProfileImport,
-} from '../lib/native-profile-import.js';
+} from '../public/native/profile-import.mjs';
 
-const MODULE_PATH = fileURLToPath(new URL('../lib/native-profile-import.js', import.meta.url));
+const MODULE_PATH = fileURLToPath(new URL('../public/native/profile-import.mjs', import.meta.url));
 const enc = new TextEncoder();
 
 function makeMemoryFs({
@@ -662,4 +662,317 @@ test('AbortSignal aborts planProfileImport and applyProfileImport cleanly', asyn
 
   await assert.rejects(() => applyProfileImport(items, mem.fs, { signal: midAbort.signal }), /user aborted/);
   assert.equal(mem.files.size, 0, 'aborted file must not be written');
+});
+
+test('W10c-2: display_fit.cfg is forbidden and tightened reserved device names are rejected', () => {
+  const hdIdx = FORBIDDEN_FILENAMES.indexOf('hd_environment.cfg');
+  assert.ok(hdIdx >= 0);
+  assert.equal(FORBIDDEN_FILENAMES[hdIdx + 1], 'display_fit.cfg');
+
+  for (const p of ['display_fit.cfg', 'DISPLAY_FIT.CFG', 'profiles/alice/display_fit.cfg', 'profiles/alice/Display_Fit.Cfg']) {
+    const res = normalizeProfilePath(p);
+    assert.equal(res.ok, false, p);
+    assert.equal(res.reason, 'forbidden-name', p);
+  }
+
+  for (const p of [
+    'profiles/alice/CONIN$',
+    'profiles/alice/CONOUT$',
+    'profiles/alice/conin$.txt',
+    'profiles/alice/conout$.cfg',
+    'profiles/alice/CON .txt',
+    'profiles/alice/nul  .cfg',
+    'profiles/alice/prn\t.txt',
+  ]) {
+    const res = normalizeProfilePath(p);
+    assert.equal(res.ok, false, p);
+  }
+});
+
+test('W10c-2: custom plan mountPoint and conflictPolicy cannot override/escalate explicit caller options', async () => {
+  const makeCustomPlan = (overrides = {}) => ({
+    toImport: [{
+      source: makeDescriptor('options.cfg', 'new-disk', { lastModified: 1000 }),
+      rawPath: 'options.cfg',
+      relativePath: 'options.cfg',
+      targetPath: '/swg/options.cfg',
+      size: 8,
+      mtimeMs: 1000,
+    }],
+    skipped: [],
+    rejected: [],
+    totalBytes: 8,
+    conflictPolicy: 'overwrite',
+    mountPoint: '/swg',
+    ...overrides,
+  });
+
+  // Mismatched mountPoint throws RangeError.
+  await assert.rejects(
+    () => applyProfileImport(makeCustomPlan({ mountPoint: '/other' }), makeMemoryFs().fs, { mountPoint: '/swg' }),
+    RangeError,
+  );
+
+  // Equivalent normalized mountPoint succeeds.
+  const sameMountFs = makeMemoryFs();
+  const sameMountRes = await applyProfileImport(
+    makeCustomPlan({
+      mountPoint: '/alt/',
+      toImport: [{
+        source: makeDescriptor('options.cfg', 'ok', { lastModified: 1000 }),
+        rawPath: 'options.cfg',
+        relativePath: 'options.cfg',
+        targetPath: '/alt/options.cfg',
+        size: 2,
+        mtimeMs: 1000,
+      }],
+    }),
+    sameMountFs.fs,
+    { mountPoint: '/alt' },
+  );
+  assert.equal(sameMountRes.imported.length, 1);
+
+  // Custom plan with 'overwrite' cannot escalate explicit caller 'skip-newer'.
+  {
+    const mem = makeMemoryFs();
+    mem.seedFile('/swg/options.cfg', 'newer-browser', 9000);
+    const res = await applyProfileImport(makeCustomPlan({ conflictPolicy: 'overwrite' }), mem.fs, {
+      conflictPolicy: 'skip-newer',
+    });
+    assert.equal(res.imported.length, 0);
+    assert.equal(res.skipped.length, 1);
+    assert.equal(new TextDecoder().decode(mem.files.get('/swg/options.cfg').bytes), 'newer-browser');
+  }
+
+  // Custom plan with 'overwrite' cannot escalate explicit caller 'skip-existing'.
+  {
+    const mem = makeMemoryFs();
+    mem.seedFile('/swg/options.cfg', 'older-browser', 100);
+    const res = await applyProfileImport(makeCustomPlan({ conflictPolicy: 'overwrite' }), mem.fs, {
+      conflictPolicy: 'skip-existing',
+    });
+    assert.equal(res.imported.length, 0);
+    assert.equal(res.skipped.length, 1);
+    assert.equal(res.skipped[0].reason, 'existing-file');
+    assert.equal(new TextDecoder().decode(mem.files.get('/swg/options.cfg').bytes), 'older-browser');
+  }
+
+  // Legitimate flow: plan created with 'overwrite' applied without explicit caller policy still overwrites.
+  {
+    const mem = makeMemoryFs();
+    mem.seedFile('/swg/options.cfg', 'older-browser', 9000);
+    const plan = planProfileImport([makeDescriptor('options.cfg', 'force-disk', { lastModified: 100 })], {
+      conflictPolicy: 'overwrite',
+    });
+    const res = await applyProfileImport(plan, mem.fs);
+    assert.equal(res.imported.length, 1);
+    assert.equal(new TextDecoder().decode(mem.files.get('/swg/options.cfg').bytes), 'force-disk');
+  }
+
+  // Stricter plan policy is preserved when caller passes 'overwrite'.
+  {
+    const mem = makeMemoryFs();
+    mem.seedFile('/swg/options.cfg', 'keep-me', 100);
+    const res = await applyProfileImport(makeCustomPlan({ conflictPolicy: 'skip-existing' }), mem.fs, {
+      conflictPolicy: 'overwrite',
+    });
+    assert.equal(res.imported.length, 0);
+    assert.equal(res.skipped[0].reason, 'existing-file');
+  }
+});
+
+test('W10c-2: pre-copy size checks reject oversized Blobs, strings, and buffers before reading/copying', async () => {
+  let blobReadCalls = 0;
+  let getBytesCalls = 0;
+  const mem = makeMemoryFs();
+
+  const plan = {
+    toImport: [
+      {
+        source: {
+          size: 50,
+          async arrayBuffer() {
+            blobReadCalls++;
+            return new ArrayBuffer(50);
+          },
+        },
+        rawPath: 'profiles/alice/big_blob.txt',
+        relativePath: 'profiles/alice/big_blob.txt',
+        targetPath: '/swg/profiles/alice/big_blob.txt',
+        size: 1, // smaller than src.size to exercise readEntryBytes pre-check
+        mtimeMs: 1000,
+      },
+      {
+        source: {
+          size: 50,
+          async getBytes() {
+            getBytesCalls++;
+            return new Uint8Array(50);
+          },
+        },
+        rawPath: 'profiles/alice/big_get.txt',
+        relativePath: 'profiles/alice/big_get.txt',
+        targetPath: '/swg/profiles/alice/big_get.txt',
+        size: 1,
+        mtimeMs: 1000,
+      },
+      {
+        source: { bytes: 'a'.repeat(50) },
+        rawPath: 'profiles/alice/big_str.txt',
+        relativePath: 'profiles/alice/big_str.txt',
+        targetPath: '/swg/profiles/alice/big_str.txt',
+        size: 1,
+        mtimeMs: 1000,
+      },
+      {
+        // length = 5 <= maxFileBytes(10), but UTF-8 byteLength = 20 > 10.
+        source: { data: '😀😀😀😀😀' },
+        rawPath: 'profiles/alice/emoji_over.txt',
+        relativePath: 'profiles/alice/emoji_over.txt',
+        targetPath: '/swg/profiles/alice/emoji_over.txt',
+        size: 1,
+        mtimeMs: 1000,
+      },
+      {
+        // length = 5 <= maxFileBytes(10), UTF-8 byteLength = 5 <= 10 (must NOT falsely reject on 5*3=15).
+        source: { bytes: 'hello' },
+        rawPath: 'profiles/alice/ascii_ok.txt',
+        relativePath: 'profiles/alice/ascii_ok.txt',
+        targetPath: '/swg/profiles/alice/ascii_ok.txt',
+        size: 5,
+        mtimeMs: 1000,
+      },
+      {
+        source: { bytes: new Uint8Array(25) },
+        rawPath: 'profiles/alice/big_u8.txt',
+        relativePath: 'profiles/alice/big_u8.txt',
+        targetPath: '/swg/profiles/alice/big_u8.txt',
+        size: 1,
+        mtimeMs: 1000,
+      },
+      {
+        // Declared fits remaining (5), actual Uint8Array is 6 -> rejected total-bytes-exceeded.
+        source: { data: new Uint8Array(6) },
+        rawPath: 'profiles/alice/over_rem.txt',
+        relativePath: 'profiles/alice/over_rem.txt',
+        targetPath: '/swg/profiles/alice/over_rem.txt',
+        size: 1,
+        mtimeMs: 1000,
+      },
+    ],
+    skipped: [],
+    rejected: [],
+    totalBytes: 11,
+    conflictPolicy: 'skip-newer',
+    mountPoint: '/swg',
+  };
+
+  const res = await applyProfileImport(plan, mem.fs, { maxFileBytes: 10, maxTotalBytes: 10 });
+  assert.equal(blobReadCalls, 0, 'arrayBuffer() must not be called when src.size exceeds budget');
+  assert.equal(getBytesCalls, 0, 'getBytes() must not be called when src.size exceeds budget');
+  assert.equal(res.failed.length, 0, 'size-limit rejections must route to rejected, not failed');
+  assert.deepEqual(res.imported.map(e => e.relativePath), ['profiles/alice/ascii_ok.txt']);
+  assert.equal(res.writtenBytes, 5);
+  const rejReasons = new Map(res.rejected.map(r => [r.relativePath, r.reason]));
+  assert.equal(rejReasons.get('profiles/alice/big_blob.txt'), 'file-too-large');
+  assert.equal(rejReasons.get('profiles/alice/big_get.txt'), 'file-too-large');
+  assert.equal(rejReasons.get('profiles/alice/big_str.txt'), 'file-too-large');
+  assert.equal(rejReasons.get('profiles/alice/emoji_over.txt'), 'file-too-large');
+  assert.equal(rejReasons.get('profiles/alice/big_u8.txt'), 'file-too-large');
+  assert.equal(rejReasons.get('profiles/alice/over_rem.txt'), 'total-bytes-exceeded');
+});
+
+test('W10c-2: custom plan skipped/rejected/toImport capped by maxScanned and rawPath truncated', async () => {
+  const longBadPath = 'profiles/alice/' + 'x'.repeat(200) + '.txt';
+  const planFromLong = planProfileImport([makeDescriptor(longBadPath, 'a')], { maxPathLength: 32 });
+  assert.equal(planFromLong.rejected.length, 1);
+  assert.equal(planFromLong.rejected[0].reason, 'path-too-long');
+  assert.equal(planFromLong.rejected[0].rawPath.length, 32);
+
+  const mem = makeMemoryFs();
+  const hugeCustomPlan = {
+    toImport: Array.from({ length: 10 }, (_, i) => ({
+      source: makeDescriptor(`profiles/alice/f${i}.txt`, 'x'),
+      rawPath: 'z'.repeat(120),
+      relativePath: `profiles/alice/f${i}.txt`,
+      targetPath: `/swg/profiles/alice/f${i}.txt`,
+      size: 1,
+      mtimeMs: 1000,
+    })),
+    skipped: Array.from({ length: 10 }, (_, i) => ({ relativePath: `s${i}.txt`, reason: 'existing-file' })),
+    rejected: Array.from({ length: 10 }, (_, i) => ({ rawPath: 'r'.repeat(120), relativePath: `r${i}.txt`, reason: 'invalid-path' })),
+    totalBytes: 10,
+    conflictPolicy: 'skip-newer',
+    mountPoint: '/swg',
+    limits: { maxFiles: 1, maxPathLength: 24 },
+  };
+
+  const res = await applyProfileImport(hugeCustomPlan, mem.fs, { maxScanned: 3 });
+  assert.equal(res.imported.length, 1);
+  assert.equal(res.skipped.length, 3);
+  assert.equal(res.rejected.length, 8);
+  assert.equal(res.rejected.filter(r => r.reason === 'max-scanned-exceeded').length, 3);
+  assert.equal(res.rejected.filter(r => r.reason === 'max-files-exceeded').length, 2);
+  for (const r of res.rejected) {
+    if (typeof r.rawPath === 'string') {
+      assert.ok(r.rawPath.length <= 24, `rawPath not truncated: ${r.rawPath.length}`);
+    }
+  }
+});
+
+test('W10c-2: safeErrorMessage guards throwing message/toString getters and redacts host paths/controls', async () => {
+  const evilError = () => {
+    const obj = {};
+    Object.defineProperty(obj, 'message', {
+      get() { throw new Error('getter explosion'); },
+    });
+    obj.toString = () => { throw new Error('toString explosion'); };
+    return obj;
+  };
+  const leakyPathError = new Error('ENOENT: /home/ds9/secret/file.cfg and C:\\Users\\ds9\\key.dat and file:///etc/shadow\u202e\n');
+
+  const mem = makeMemoryFs({
+    onWrite: path => {
+      if (path === '/swg/profiles/alice/write_evil.txt') throw evilError();
+    },
+    onFileWritten: path => {
+      if (path === '/swg/profiles/alice/hook_evil.txt') throw evilError();
+    },
+    onFlush: async () => { throw evilError(); },
+  });
+
+  const items = [
+    {
+      name: 'read_evil.txt',
+      webkitRelativePath: 'profiles/alice/read_evil.txt',
+      size: 1,
+      lastModified: 1000,
+      async arrayBuffer() { throw evilError(); },
+    },
+    {
+      name: 'read_leak.txt',
+      webkitRelativePath: 'profiles/alice/read_leak.txt',
+      size: 1,
+      lastModified: 1000,
+      async arrayBuffer() { throw leakyPathError; },
+    },
+    makeDescriptor('profiles/alice/write_evil.txt', 'a'),
+    makeDescriptor('profiles/alice/hook_evil.txt', 'b'),
+  ];
+
+  const res = await applyProfileImport(items, mem.fs, {
+    onFileWritten: path => {
+      if (path === '/swg/profiles/alice/hook_evil.txt') throw leakyPathError;
+    },
+  });
+
+  assert.equal(res.failed.length, 3);
+  assert.equal(res.failed[0].error, 'Read failed');
+  assert.doesNotMatch(res.failed[1].error, /\/home\/ds9|C:\\Users|file:\/\/|\u202e|\n/);
+  assert.match(res.failed[1].error, /\[path\]/);
+  assert.equal(res.failed[2].error, 'Write failed');
+  assert.equal(res.imported.length, 1);
+  assert.ok(res.imported[0].hookError.startsWith('Hook failed; '));
+  assert.doesNotMatch(res.imported[0].hookError, /\/home\/ds9|C:\\Users|file:\/\/|\u202e|\n/);
+  assert.equal(res.flushError, 'Flush failed');
 });

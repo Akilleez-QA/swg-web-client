@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const NATIVE_DIR = fileURLToPath(new URL('../public/native/', import.meta.url));
 const BOOT_PATH = join(NATIVE_DIR, 'boot.mjs');
 
-// Locked public-API snapshot for all 10 helper modules in public/native/*.mjs.
+// Locked public-API snapshot for all 12 helper modules in public/native/*.mjs.
 // Keys are strictly sorted (Object.keys(mod).sort()); values record exact JS
 // typeof ('function' vs constant 'number' | 'object' | 'string').
 const EXPECTED_HELPER_APIS = Object.freeze({
@@ -93,6 +93,24 @@ const EXPECTED_HELPER_APIS = Object.freeze({
     resolveAlphaState: 'function',
     validateSidecar: 'function',
   }),
+  'profile-import': Object.freeze({
+    ALLOWED_MAIL_EXTENSIONS: 'object',
+    ALLOWED_PROFILE_EXTENSIONS: 'object',
+    ALLOWED_ROOT_FILES: 'object',
+    CONFLICT_POLICIES: 'object',
+    DEFAULT_CONFLICT_POLICY: 'string',
+    DEFAULT_MAX_DEPTH: 'number',
+    DEFAULT_MAX_FILES: 'number',
+    DEFAULT_MAX_FILE_BYTES: 'number',
+    DEFAULT_MAX_PATH_LENGTH: 'number',
+    DEFAULT_MAX_TOTAL_BYTES: 'number',
+    DEFAULT_MOUNT_POINT: 'string',
+    FORBIDDEN_FILENAMES: 'object',
+    applyProfileImport: 'function',
+    copyToOwnedArrayBuffer: 'function',
+    normalizeProfilePath: 'function',
+    planProfileImport: 'function',
+  }),
   'render-graph-slots': Object.freeze({
     FREE_UBO_SLOTS: 'object',
     HARDWARE_LIMITS: 'object',
@@ -171,6 +189,29 @@ const EXPECTED_HELPER_APIS = Object.freeze({
     isScreenshotPath: 'function',
     sanitizeDownloadName: 'function',
     screenshotMimeType: 'function',
+  }),
+  'user-files': Object.freeze({
+    DEFAULT_DOWNLOAD_MAX_BYTES: 'number',
+    DEFAULT_PREVIEW_MAX_BYTES: 'number',
+    DEFAULT_PREVIEW_MAX_CHARS: 'number',
+    DEFAULT_REVOKE_DELAY_MS: 'number',
+    USER_FILES_MOUNT: 'string',
+    USER_FILE_CATEGORIES: 'object',
+    USER_FILE_CATEGORY_LABELS: 'object',
+    categorizeUserFile: 'function',
+    createUserFilesView: 'function',
+    downloadUserFile: 'function',
+    downloadUserFileBytes: 'function',
+    groupUserFiles: 'function',
+    isSafeUserFilePath: 'function',
+    listUserFiles: 'function',
+    mimeTypeForUserFile: 'function',
+    normalizeUserFilePath: 'function',
+    previewUserFile: 'function',
+    readUserFilePreview: 'function',
+    sanitizeDownloadName: 'function',
+    toAbsoluteUserFilePath: 'function',
+    toSafeBytes: 'function',
   }),
 });
 
@@ -256,7 +297,7 @@ function snapshotExports(mod) {
   return out;
 }
 
-test('public/native helper module set matches the 10 locked modules plus boot.mjs', () => {
+test('public/native helper module set matches the 12 locked modules plus boot.mjs', () => {
   const files = readdirSync(NATIVE_DIR, { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith('.mjs'))
     .map(entry => entry.name)

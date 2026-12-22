@@ -8,7 +8,7 @@ import {
   copyToOwnedArrayBuffer,
   planProfileImport,
   applyProfileImport,
-} from '../lib/native-profile-import.js';
+} from '../public/native/profile-import.mjs';
 import {
   USER_FILE_CATEGORIES,
   DEFAULT_PREVIEW_MAX_BYTES,
@@ -25,7 +25,7 @@ import {
   downloadUserFileBytes,
   downloadUserFile,
   createUserFilesView,
-} from '../lib/native-user-files.js';
+} from '../public/native/user-files.mjs';
 
 const enc = new TextEncoder();
 

@@ -42,9 +42,10 @@ export const DEFAULT_REVOKE_DELAY_MS = 1000;
 const CATEGORY_SET = new Set(USER_FILE_CATEGORIES);
 
 const SAFE_DOWNLOAD_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?:\.[A-Za-z0-9]{1,16})?$/;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$)(?:\s*\..*)?$/i;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
 
 const CHAT_LOG_RE = /^profiles\/(?:[^/]+\/)*[^/]+_chatlog\.txt$/i;
 const CRASH_LOG_RE = /(?:crash|\.log$|\.dmp$)/i;
@@ -84,7 +85,12 @@ function normalizeMountpoint(mountpoint = USER_FILES_MOUNT) {
   if (typeof mountpoint !== 'string' || !mountpoint || mountpoint[0] !== '/') {
     return USER_FILES_MOUNT;
   }
-  if (mountpoint.includes('\0') || mountpoint.includes('\\') || mountpoint.includes('..')) {
+  if (
+    mountpoint.includes('\0') ||
+    mountpoint.includes('\\') ||
+    mountpoint.includes('..') ||
+    CONTROL_CHAR_RE.test(mountpoint)
+  ) {
     return USER_FILES_MOUNT;
   }
   const parts = mountpoint.split('/').filter(Boolean);
@@ -99,7 +105,9 @@ function normalizeMountpoint(mountpoint = USER_FILES_MOUNT) {
 export function normalizeUserFilePath(path, options = {}) {
   if (typeof path !== 'string' || !path || !path.trim()) return null;
   if (path.includes('\0') || path.includes('\\') || CONTROL_CHAR_RE.test(path)) return null;
-  if (DRIVE_PREFIX_RE.test(path)) return null;
+  const trimmedStart = path.trimStart();
+  if (DRIVE_PREFIX_RE.test(trimmedStart)) return null;
+  if (trimmedStart.startsWith('/') && !path.startsWith('/')) return null;
 
   const mount = normalizeMountpoint(options?.mountpoint);
   let raw = path;
@@ -186,16 +194,24 @@ export function sanitizeDownloadName(path) {
   const base = sep >= 0 ? path.slice(sep + 1) : path;
   if (!base || !base.trim() || base === '.' || base === '..') return null;
 
-  if (SAFE_DOWNLOAD_NAME_RE.test(base) && !base.includes('..')) {
+  if (
+    SAFE_DOWNLOAD_NAME_RE.test(base) &&
+    !base.includes('..') &&
+    !base.endsWith('.') &&
+    !WINDOWS_RESERVED_NAME_RE.test(base)
+  ) {
     return base;
   }
 
-  const dot = base.lastIndexOf('.');
-  let rawStem = base;
+  const cleanBase = base.replace(/\.+$/, '');
+  if (!cleanBase || !cleanBase.trim() || cleanBase === '.' || cleanBase === '..') return null;
+
+  const dot = cleanBase.lastIndexOf('.');
+  let rawStem = cleanBase;
   let rawExt = '';
-  if (dot > 0 && dot < base.length - 1) {
-    rawStem = base.slice(0, dot);
-    const candidateExt = base.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
+  if (dot > 0 && dot < cleanBase.length - 1) {
+    rawStem = cleanBase.slice(0, dot);
+    const candidateExt = cleanBase.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
     if (candidateExt) rawExt = candidateExt;
   }
 
@@ -207,7 +223,10 @@ export function sanitizeDownloadName(path) {
     .slice(0, 128);
 
   if (!stem) return null;
-  return rawExt ? `${stem}.${rawExt}` : stem;
+  const safeStem = WINDOWS_RESERVED_NAME_RE.test(stem)
+    ? `file_${stem.slice(0, 123)}`
+    : stem;
+  return rawExt ? `${safeStem}.${rawExt}` : safeStem;
 }
 
 /**

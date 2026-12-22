@@ -127,7 +127,7 @@ or the installation currently selected by `GameFiles`.
 
 ### `OWN` built-in route map (`lib/native-app.js`)
 
-The `OWN` map reserves 12 routes served exclusively from `public/native/`:
+The `OWN` map reserves 14 routes served exclusively from `public/native/`:
 
 | Route | Backing file | `Content-Type` |
 | --- | --- | --- |
@@ -137,11 +137,13 @@ The `OWN` map reserves 12 routes served exclusively from `public/native/`:
 | `/native/native-haptics.mjs` | `public/native/haptics.mjs` | `text/javascript` |
 | `/native/native-opfs-import.mjs` | `public/native/opfs-import.mjs` | `text/javascript` |
 | `/native/native-pbr-profile.mjs` | `public/native/pbr-profile.mjs` | `text/javascript` |
+| `/native/native-profile-import.mjs` | `public/native/profile-import.mjs` | `text/javascript` |
 | `/native/native-render-graph-slots.mjs` | `public/native/render-graph-slots.mjs` | `text/javascript` |
 | `/native/native-render-graph-v3.mjs` | `public/native/render-graph-v3.mjs` | `text/javascript` |
 | `/native/native-render-graph-v4.mjs` | `public/native/render-graph-v4.mjs` | `text/javascript` |
 | `/native/native-screenshots.mjs` | `public/native/screenshots.mjs` | `text/javascript` |
 | `/native/native-stock.mjs` | `public/native/stock.mjs` | `text/javascript` |
+| `/native/native-user-files.mjs` | `public/native/user-files.mjs` | `text/javascript` |
 | `/native/native.css` | `public/native/native.css` | `text/css` |
 
 `scanApp(dir)` performs a **one-level** scan of `SWG_NATIVE_APP` at startup and admits only entries
