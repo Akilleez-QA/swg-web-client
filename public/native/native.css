@@ -60,7 +60,7 @@ body { display: flex; flex-direction: column; }
 .swg-user-files-categories button[aria-pressed="true"], .swg-user-files-list button[aria-current="true"] { background: #2c4050; border-color: #f6c678; }
 .swg-user-files-categories button[aria-pressed="true"] { color: #f6c678; }
 .swg-user-files-status { margin: .65rem 0 .4rem; font-size: .85rem; color: #c1cedb; }
-.swg-user-files-list { list-style: none; margin: 0; padding: 0; max-height: 12rem; overflow: auto; display: flex; flex-direction: column; gap: .35rem; }
+.swg-user-files-list { list-style: none; margin: 0; padding: 4px; max-height: 12rem; overflow: auto; display: flex; flex-direction: column; gap: .35rem; }
 .swg-user-files-list button { display: block; width: 100%; text-align: left; padding: .5rem .75rem; font-size: .9rem; overflow-wrap: anywhere; }
 .swg-user-files-preview { margin-top: .75rem; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .5rem; }
 .swg-user-files-preview-meta { margin: 0; font-size: .85rem; color: #c1cedb; overflow-wrap: anywhere; }
@@ -74,7 +74,7 @@ body { display: flex; flex-direction: column; }
   #graphics button:enabled:hover, #files button:enabled:hover { background: #253643; border-color: #f6c678; }
 }
 #graphics button:enabled:active, #files button:enabled:active { background: #2c4050; border-color: #f6c678; }
-#graphics button:focus-visible, #files button:focus-visible, #profile-import-input:focus-visible { outline: 2px solid #f6c678; outline-offset: 2px; }
+#graphics button:focus-visible, #files button:focus-visible, #profile-import-input:focus-visible, .swg-user-files-preview-content:focus-visible, #perf-open:focus-visible, #perf button:focus-visible { outline: 2px solid #f6c678; outline-offset: 2px; }
 #graphics button:disabled, #files button:disabled, #profile-import-input:disabled { opacity: .65; cursor: default; }
 @media (max-height: 580px) {
   #graphics, #files { padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px)); }
@@ -83,15 +83,6 @@ body { display: flex; flex-direction: column; }
   #graphics button { padding: .7rem; margin-top: .6rem; }
   #files > button { padding: .55rem .8rem; margin-top: .6rem; }
   .swg-user-files-list, .swg-user-files-preview-content { max-height: 9rem; }
-}
-@media (forced-colors: active) {
-  #canvas:focus-visible, #graphics button:focus-visible, #files button:focus-visible, #profile-import-input:focus-visible { outline-color: Highlight; }
-  #status.error { border-inline-start: 4px double CanvasText; }
-  #graphics button:disabled, #files button:disabled, #profile-import-input:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
-  .swg-user-files-categories button[aria-pressed="true"], .swg-user-files-list button[aria-current="true"] { border-color: Highlight; }
-}
-@media (forced-colors: active) and (hover: hover) {
-  #graphics button:enabled:hover, #files button:enabled:hover { border-color: Highlight; }
 }
 /* PERF-REC (?perf=1): frame stats button and summary. */
 /* A thin tab on the right edge, half way down: the login, character and game screens keep their
@@ -102,3 +93,15 @@ body { display: flex; flex-direction: column; }
 #perf-open:hover, #perf-open:focus-visible { opacity: 1; }
 #perf pre { font: 12px ui-monospace, monospace; white-space: pre-wrap; margin: 0 0 .75rem; }
 #perf button { margin-right: .5rem; }
+@media (forced-colors: active) {
+  #canvas:focus-visible, #graphics button:focus-visible, #files button:focus-visible, #profile-import-input:focus-visible, .swg-user-files-preview-content:focus-visible, #perf-open:focus-visible, #perf button:focus-visible { outline-color: Highlight; }
+  #graphics::backdrop, #files::backdrop, #perf::backdrop { background: Canvas; }
+  #status.error { border-inline-start: 4px double CanvasText; }
+  #graphics button:disabled, #files button:disabled, #profile-import-input:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+  .swg-user-files-categories button[aria-pressed="true"], .swg-user-files-list button[aria-current="true"],
+  #files .swg-user-files-categories button[aria-pressed="true"], #files .swg-user-files-list button[aria-current="true"] { background: Highlight; color: HighlightText; border-color: Highlight; }
+  #perf-open { opacity: 1; }
+}
+@media (forced-colors: active) and (hover: hover) {
+  #graphics button:enabled:hover, #files button:enabled:hover { border-color: Highlight; }
+}

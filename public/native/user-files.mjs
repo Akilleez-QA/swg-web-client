@@ -631,18 +631,18 @@ export function downloadUserFileBytes(data, path, options = {}) {
     ? mimeType
     : mimeTypeForUserFile(rel, { mountpoint });
 
-  // Copy out of Emscripten HEAP / SharedArrayBuffer views before constructing Blob.
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const blob = new BlobCtor([copy], { type: resolvedMime });
-
   let objectUrl;
+  let ok = false;
   try {
-    objectUrl = urlApi.createObjectURL(blob);
     const anchor = doc.createElement('a');
     if (!anchor || typeof anchor.click !== 'function') {
       return Object.freeze({ ok: false, reason: 'unavailable' });
     }
+    // Copy out of Emscripten HEAP / SharedArrayBuffer views before constructing Blob.
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new BlobCtor([copy], { type: resolvedMime });
+    objectUrl = urlApi.createObjectURL(blob);
     anchor.href = objectUrl;
     anchor.download = filename;
     anchor.rel = 'noopener noreferrer';
@@ -650,6 +650,7 @@ export function downloadUserFileBytes(data, path, options = {}) {
     if (anchor.style) anchor.style.display = 'none';
     // Detached anchor click avoids inserting any DOM overlay over #canvas.
     anchor.click();
+    ok = true;
     return Object.freeze({
       ok: true,
       path: rel,
@@ -661,11 +662,15 @@ export function downloadUserFileBytes(data, path, options = {}) {
     return Object.freeze({ ok: false, reason: 'download_failed' });
   } finally {
     if (objectUrl && typeof urlApi.revokeObjectURL === 'function') {
-      const safeDelay = sanitizeRevokeDelayMs(revokeDelayMs);
-      const timer = setTimeout(() => {
+      if (!ok) {
         try { urlApi.revokeObjectURL(objectUrl); } catch {}
-      }, safeDelay);
-      timer?.unref?.();
+      } else {
+        const safeDelay = sanitizeRevokeDelayMs(revokeDelayMs);
+        const timer = setTimeout(() => {
+          try { urlApi.revokeObjectURL(objectUrl); } catch {}
+        }, safeDelay);
+        timer?.unref?.();
+      }
     }
   }
 }
@@ -807,6 +812,7 @@ export function createUserFilesView(options = {}) {
   const previewMeta = doc.createElement('p');
   previewMeta.className = 'swg-user-files-preview-meta';
   previewMeta.textContent = 'Select a file to preview.';
+  setAttr(previewMeta, 'aria-live', 'polite');
 
   const downloadBtn = doc.createElement('button');
   downloadBtn.type = 'button';
@@ -816,6 +822,8 @@ export function createUserFilesView(options = {}) {
 
   const previewPre = doc.createElement('pre');
   previewPre.className = 'swg-user-files-preview-content';
+  setAttr(previewPre, 'tabindex', '0');
+  setAttr(previewPre, 'role', 'region');
   setAttr(previewPre, 'aria-label', 'File preview content');
 
   previewSection.appendChild(previewMeta);
@@ -842,7 +850,9 @@ export function createUserFilesView(options = {}) {
   }
 
   let listListeners = [];
+  const listButtonPaths = new Map();
   function clearListListeners() {
+    listButtonPaths.clear();
     while (listListeners.length) {
       const [target, type, handler] = listListeners.pop();
       try {
@@ -887,6 +897,12 @@ export function createUserFilesView(options = {}) {
   }
 
   function renderList() {
+    let activeEl = null;
+    try {
+      activeEl = doc.activeElement ?? null;
+    } catch {}
+    const focusedPath = activeEl ? (listButtonPaths.get(activeEl) ?? null) : null;
+
     clearListListeners();
     const visible = activeCategory === 'all'
       ? entries
@@ -897,6 +913,7 @@ export function createUserFilesView(options = {}) {
       : `${visible.length} files`;
 
     const nodes = [];
+    let refocusBtn = null;
     for (const entry of visible) {
       const li = doc.createElement('li');
       const btn = doc.createElement('button');
@@ -904,6 +921,8 @@ export function createUserFilesView(options = {}) {
       btn.textContent = `${entry.path} (${formatBytes(entry.size)})`;
       setAttr(btn, 'aria-current', entry.path === selectedPath ? 'true' : 'false');
       setAttr(btn, 'aria-label', `${entry.path}, ${USER_FILE_CATEGORY_LABELS[entry.category]}, ${formatBytes(entry.size)}`);
+      listButtonPaths.set(btn, entry.path);
+      if (entry.path === focusedPath) refocusBtn = btn;
       const onClick = () => selectFile(entry.path);
       if (typeof btn.addEventListener === 'function') {
         btn.addEventListener('click', onClick);
@@ -913,14 +932,49 @@ export function createUserFilesView(options = {}) {
       nodes.push(li);
     }
     replaceChildrenSafe(listEl, nodes);
+    if (refocusBtn && typeof refocusBtn.focus === 'function') {
+      try {
+        refocusBtn.focus({ preventScroll: true });
+      } catch {
+        try { refocusBtn.focus(); } catch {}
+      }
+    }
+  }
+
+  function readPreviewOrUnavailable(rel) {
+    const preview = readUserFilePreview(userFs, rel, {
+      state,
+      mountpoint,
+      maxBytes: maxPreviewBytes,
+      maxChars: maxPreviewChars,
+    });
+    return preview ?? Object.freeze({
+      kind: 'unavailable',
+      path: rel,
+      category: categorizeUserFile(rel, { mountpoint }),
+      mimeType: mimeTypeForUserFile(rel, { mountpoint }),
+      totalBytes: 0,
+      inspectedBytes: 0,
+      truncated: false,
+      bom: null,
+      encoding: null,
+      text: '',
+      charCount: 0,
+      summary: 'File data unavailable',
+      headerHex: '',
+    });
   }
 
   function refresh() {
     if (destroyed) return [];
     entries = listUserFiles(userFs, { state, mountpoint });
-    if (selectedPath && !entries.some((e) => e.path === selectedPath)) {
-      selectedPath = null;
-      currentPreview = null;
+    if (selectedPath) {
+      if (entries.some((e) => e.path === selectedPath)) {
+        currentPreview = readPreviewOrUnavailable(selectedPath);
+      } else {
+        selectedPath = null;
+        currentPreview = null;
+      }
     }
     renderCategoryButtons();
     renderList();
@@ -943,28 +997,9 @@ export function createUserFilesView(options = {}) {
       onError?.({ reason: 'invalid_path', path });
       return null;
     }
-    const preview = readUserFilePreview(userFs, rel, {
-      state,
-      mountpoint,
-      maxBytes: maxPreviewBytes,
-      maxChars: maxPreviewChars,
-    });
+    const preview = readPreviewOrUnavailable(rel);
     selectedPath = rel;
-    currentPreview = preview ?? Object.freeze({
-      kind: 'unavailable',
-      path: rel,
-      category: categorizeUserFile(rel, { mountpoint }),
-      mimeType: mimeTypeForUserFile(rel, { mountpoint }),
-      totalBytes: 0,
-      inspectedBytes: 0,
-      truncated: false,
-      bom: null,
-      encoding: null,
-      text: '',
-      charCount: 0,
-      summary: 'File data unavailable',
-      headerHex: '',
-    });
+    currentPreview = preview;
     renderList();
     renderPreview();
     onSelect?.(currentPreview);

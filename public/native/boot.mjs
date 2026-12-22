@@ -833,7 +833,7 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
       outerSignal?.removeEventListener?.('abort', onAbort);
     };
     const onClose = () => {
-      if (settled) return;
+      if (settled || panel.open) return;
       settled = true;
       cleanup();
       resolve(panel.returnValue);
@@ -854,7 +854,7 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
       if (panel.open) {
         try { panel.close?.(''); } catch {}
       }
-      panel.addEventListener('close', onClose, { once: true });
+      panel.addEventListener('close', onClose);
       if (!panel.open) panel.showModal();
     } catch (error) {
       if (!settled) {
@@ -992,7 +992,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
         outerSignal?.removeEventListener?.('abort', onAbort);
       };
       const onClose = () => {
-        if (settled) return;
+        if (settled || panel.open) return;
         settled = true;
         cleanup();
         resolve();
@@ -1013,7 +1013,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
         if (panel.open) {
           try { panel.close?.(''); } catch {}
         }
-        panel.addEventListener('close', onClose, { once: true });
+        panel.addEventListener('close', onClose);
         if (!panel.open) panel.showModal();
         doneBtn.focus?.({ preventScroll: true });
       } catch (error) {
@@ -1135,7 +1135,12 @@ function watchRuntimeErrors(config, onFault) {
     if (runtimeFault(e?.reason, undefined, config?.entry)) onFault(e.reason);
   };
   target.addEventListener('error', onError);
-  target.addEventListener('unhandledrejection', onRejection);
+  try {
+    target.addEventListener('unhandledrejection', onRejection);
+  } catch (error) {
+    try { target.removeEventListener?.('error', onError); } catch {}
+    throw error;
+  }
   return () => {
     target.removeEventListener?.('error', onError);
     target.removeEventListener?.('unhandledrejection', onRejection);
@@ -1143,19 +1148,26 @@ function watchRuntimeErrors(config, onFault) {
 }
 function watchContextLoss(canvases, onLost, onRestored) {
   const attached = [];
-  for (const el of new Set(canvases)) {
-    if (typeof el?.addEventListener === 'function') {
-      el.addEventListener('webglcontextlost', onLost);
-      el.addEventListener('webglcontextrestored', onRestored);
-      attached.push(el);
+  const detach = () => {
+    for (const [el, type, fn] of attached) {
+      try { el.removeEventListener?.(type, fn); } catch {}
     }
-  }
-  return () => {
-    for (const el of attached) {
-      el.removeEventListener?.('webglcontextlost', onLost);
-      el.removeEventListener?.('webglcontextrestored', onRestored);
-    }
+    attached.length = 0;
   };
+  try {
+    for (const el of new Set(canvases)) {
+      if (typeof el?.addEventListener === 'function') {
+        el.addEventListener('webglcontextlost', onLost);
+        attached.push([el, 'webglcontextlost', onLost]);
+        el.addEventListener('webglcontextrestored', onRestored);
+        attached.push([el, 'webglcontextrestored', onRestored]);
+      }
+    }
+  } catch (error) {
+    detach();
+    throw error;
+  }
+  return detach;
 }
 
 const hasJspi = (W = globalThis.WebAssembly) =>
@@ -1364,7 +1376,8 @@ export async function boot(doc = document) {
     globalThis.__swgBootTelemetry = telemetry.finalize();
   };
   let unwatchFullscreen = () => {};
-  let unwatchCrash = () => {};
+  let runtimeEnded = false;
+  let unwatchCrash = () => { runtimeEnded = true; };
   let crashedModule;
   // R2-NET-06: a crashed client must let go of its relay sockets, as a native process's
   // ports close when it dies. They live in the network pthread (NET-07/08); ending the
@@ -1506,6 +1519,7 @@ export async function boot(doc = document) {
     onAbort: what => crash(crashedModule, what),
   }));
   crashedModule = Module;
+  if (crashed) endThreads(Module);
   assertCurrent();
   // With signature conversions the JS allocator may return a Number even
   // though the guest uses 64-bit addresses. Keep evidence from the binary.
@@ -1695,34 +1709,45 @@ export async function boot(doc = document) {
     // like an abort instead of becoming an unhandled rejection.
     perf = await startPerfRecorder(Module, doc, { config, fit, terrain, jspi });
     assertCurrent();
+    if (runtimeEnded) perf?.stop();
     const ran = Module.callMain(launchArgs);
-    perf?.mark('running');
+    if (!runtimeEnded) perf?.mark('running');
     if (ran && typeof ran.then === 'function') {
       ran.then(undefined, error => crash(Module, error));
     }
-    const detachRuntime = watchRuntimeErrors(config, what => crash(Module, what));
-    const detachContext = watchContextLoss(
-      [input, draw],
-      () => {
-        if (!isCurrent()) return;
-        stopHaptics();
-        save();
-        say('The graphics context was lost (graphics card reset). Reload the page.', 'error');
-      },
-      () => {
-        if (!isCurrent() || crashed) return;
-        say('The graphics context was restored. Reload the page if the display does not recover.');
-      },
-    );
-    let crashDetached = false;
-    unwatchCrash = () => {
-      if (crashDetached) return;
-      crashDetached = true;
-      detachRuntime();
-      detachContext();
-      if (activeCrashDetach === unwatchCrash) activeCrashDetach = undefined;
-    };
-    activeCrashDetach = unwatchCrash;
+    if (!crashed && !runtimeEnded && isCurrent()) {
+      const detachRuntime = watchRuntimeErrors(config, what => crash(Module, what));
+      let detachContext;
+      try {
+        detachContext = watchContextLoss(
+          [input, draw],
+          () => {
+            if (!isCurrent() || crashed || runtimeEnded) return;
+            stopHaptics();
+            save();
+            say('The graphics context was lost (graphics card reset). Reload the page.', 'error');
+          },
+          () => {
+            if (!isCurrent() || crashed || runtimeEnded) return;
+            say('The graphics context was restored. Reload the page if the display does not recover.');
+          },
+        );
+      } catch (error) {
+        try { detachRuntime(); } catch {}
+        throw error;
+      }
+      let crashDetached = false;
+      unwatchCrash = () => {
+        runtimeEnded = true;
+        if (crashDetached) return;
+        crashDetached = true;
+        detachRuntime();
+        detachContext();
+        if (activeCrashDetach === unwatchCrash) activeCrashDetach = undefined;
+      };
+      if (crashed || runtimeEnded || !isCurrent()) unwatchCrash();
+      else activeCrashDetach = unwatchCrash;
+    }
     return Module;
   } catch (error) {
     if (onPagehide && activePagehide === onPagehide) {
