@@ -58,6 +58,9 @@ function cleanup(immediate = false, forceKill = false) {
           escalate = undefined;
         }
       }
+      if (process.platform !== 'win32' && browser?.pid) {
+        try { process.kill(-browser.pid, 'SIGKILL'); } catch {}
+      }
     } finally {
       server.closeAllConnections();
       if (server.listening) await new Promise(resolve => server.close(resolve));
@@ -72,6 +75,11 @@ const onSignal = signal => {
   if (first) exitSignal = signal;
   cleanup(true, !first).catch(() => {}).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
 };
+const onExit = () => {
+  if (process.platform !== 'win32' && browser?.pid) {
+    try { process.kill(-browser.pid, 'SIGKILL'); } catch {}
+  }
+};
 const server = createServer(async (req, res) => {
   if (req.url?.split('?')[0] === '/favicon.ico') return res.writeHead(204).end();
   try {
@@ -79,6 +87,7 @@ const server = createServer(async (req, res) => {
   } catch { res.destroy(); }
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, onSignal);
+process.on('exit', onExit);
 
 function isTransientContextError(error) {
   const msg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
@@ -186,7 +195,7 @@ try {
   await once(server, 'listening');
   browser = spawn(executable, ['--headless', '--remote-debugging-pipe', '--user-data-dir=' + join(tmp, 'browser'),
     '--mute-audio', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-background-networking',
-    '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+    '--disable-crash-reporter', '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
   send = controller(browser);
   console.log((await send('Browser.getVersion')).product);
@@ -194,5 +203,5 @@ try {
     for (const present of ['canvas', 'draw']) await check(present, dpr);
 } finally {
   try { await cleanup(); }
-  finally { for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal); }
+  finally { for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, onSignal); process.off('exit', onExit); }
 }

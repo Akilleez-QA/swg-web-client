@@ -64,7 +64,13 @@ export function controller(child) {
     }
   });
   child.once('error', error => { closed = true; resetBuffer(); fail(error); });
-  const finish = msg => { closed = true; resetBuffer(); fail(Error(msg)); };
+  const finish = msg => {
+    closed = true;
+    resetBuffer();
+    fail(Error(msg));
+    try { child.stdio[3]?.destroy?.(); } catch {}
+    try { child.stdio[4]?.destroy?.(); } catch {}
+  };
   child.stdio[3].on('error', fail);
   child.stdio[3].once('close', () => finish('Chromium control pipe closed'));
   child.stdio[4].on('error', fail);

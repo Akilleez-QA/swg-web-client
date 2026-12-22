@@ -290,7 +290,7 @@ test('check-native-refresh and check-native-viewport spawn detached and kill pro
     assert.match(src, /if \(!immediate && send\) await send\('Browser\.close'\)/, `${name} missing Browser.close`);
   }
 
-  assert.match(refreshSrc, /try \{ await cleanup\(\); \}\s*finally \{ for \(const signal of \['SIGINT', 'SIGTERM'\]\) process\.off\(signal, onSignal\); \}/);
+  assert.match(refreshSrc, /try \{ await cleanup\(\); \}\s*finally \{ for \(const signal of \['SIGINT', 'SIGTERM'\]\) process\.off\(signal, onSignal\); process\.off\('exit', onExit\); \}/);
   assert.match(refreshSrc, /evaluate\('document\.querySelector\("#status"\)\?\.textContent'\)\.catch\(\(\) => ''\)/);
   assert.match(refreshSrc, /\\x1b\\\[|\\x9b/);
 });
