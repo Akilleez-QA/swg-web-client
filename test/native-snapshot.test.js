@@ -57,7 +57,8 @@ test('an edition change retires old boot requests and opaque file ids before a n
   const name = 'archive/' + JSON.parse(manifest.body).files[0].id;
   assert.equal((await get(name, undefined, 'bytes=0-1')).status, 206);
   state.edition = 'historical';
-  assert.equal((await get(name, undefined, 'bytes=0-1')).status, 404);
+  // R2-FILES-08 (5407e0bc): a running tab keeps reading its own unchanged file; the boot is retired.
+  assert.equal((await get(name, undefined, 'bytes=0-1')).status, 206);
   assert.equal((await get('cfg/client.cfg', a.bootId)).status, 409);
   assert.equal((await get('archive/manifest', a.bootId)).status, 409);
   state.edition = 'hd';

@@ -11,15 +11,28 @@ globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
 
 const { boot } = bootMod;
 
+const savedPerTest = new WeakMap();   // test -> { config } (current boot's config for the one fetch mock)
 async function bootWithEnv(t, { search = '', navigator: nav } = {}) {
-  const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot', 'location', 'navigator']
-    .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
-  t.after(() => {
-    for (const [k, d] of saved) {
-      if (d) Object.defineProperty(globalThis, k, d);
-      else delete globalThis[k];
-    }
-  });
+  // Save the originals once per test: several boots in one test must not restore each other's
+  // stand-ins (after-hooks run first-registered first), or a read-only crossOriginIsolated leaks
+  // into later files of a single-process npm test.
+  if (!savedPerTest.has(t)) {
+    const slot = { config: null };
+    savedPerTest.set(t, slot);
+    // One fetch mock per test: repeated mocks restore each other first-registered first and leak.
+    const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json(slot.config));
+    t.after(() => fetchMock.mock.restore());
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'info', () => {});
+    const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot', 'location', 'navigator']
+      .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    t.after(() => {
+      for (const [k, d] of saved) {
+        if (d) Object.defineProperty(globalThis, k, d);
+        else delete globalThis[k];
+      }
+    });
+  }
   Object.defineProperty(globalThis, 'crossOriginIsolated', { value: true, configurable: true });
   Object.defineProperty(globalThis, 'location', { value: { search }, configurable: true });
   Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true });
@@ -33,8 +46,6 @@ async function bootWithEnv(t, { search = '', navigator: nav } = {}) {
     },
   });
   t.after(() => hooks.deregister());
-  t.mock.method(console, 'warn', () => {});
-  t.mock.method(console, 'info', () => {});
 
   const status = { hidden: false, classList: { toggle() {} } };
   const canvas = { focus() {} };
@@ -49,8 +60,7 @@ async function bootWithEnv(t, { search = '', navigator: nav } = {}) {
     args: ['--'],
     profileNamespace: 'swg-v1-historical-123456789abc',
   };
-  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json(config));
-  t.after(() => fetchMock.mock.restore());
+  savedPerTest.get(t).config = config;
   const mod = await boot({ location: { hash: '', search }, getElementById: id => ({ canvas, draw, status })[id] });
   return mod.options.SWG_KEYBOARD_LAYOUT;
 }
