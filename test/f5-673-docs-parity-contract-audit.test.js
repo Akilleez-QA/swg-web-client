@@ -83,7 +83,7 @@ test('host/PackageClient.ps1 explicit list and folder sweep cover all static run
   }
 
   const packagedSet = new Set(explicitFiles);
-  const packagedDirs = new Set(['lib', 'lib/terrain', 'public', 'public/native']);
+  const packagedDirs = new Set(['lib', 'lib/parity', 'lib/terrain', 'public', 'public/native']);
   const allowedExts = new Set(['.js', '.mjs', '.css', '.html', '.png', '.svg']);
   const isPackaged = (rel) => {
     if (packagedSet.has(rel)) return true;

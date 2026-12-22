@@ -55,7 +55,7 @@ test('host/PackageClient.ps1 packages lib/terrain, public/native, and .mjs files
   assert.doesNotMatch(src, /\bInvoke-Expression\b|\biex\b/i);
 
   // Confirm all static subdir imports from top-level server/lib/public files are covered.
-  const packagedDirs = new Set(['lib', 'lib/terrain', 'public', 'public/native']);
+  const packagedDirs = new Set(['lib', 'lib/parity', 'lib/terrain', 'public', 'public/native']);
   const topFiles = [
     'server.js',
     'check.js',
