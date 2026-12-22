@@ -65,7 +65,8 @@ published.
 | Vivox voice | Not available on native x64 either; the wrapper compiles, no voice service |
 | EverQuest TCG launcher, Qt, Mozilla/Gecko | Not shipped with the native client |
 | Maya, Oracle, Perforce, alienbrain | Tools and server only; not part of the client build |
-| dPVS, Logitech LCD, TrackIR, VTune, DejaInsight | Unused at run time; their remaining headers are listed below |
+| dPVS (visibility culling) | Still used at run time: the renderer culls with it, linked from the graphics set. Not included in this repository. Being replaced by the 32-bit branch's own scene code (portals, clipping, occlusion), not yet in the build |
+| Logitech LCD, TrackIR, VTune, DejaInsight | Unused at run time; their remaining headers are listed below |
 
 ### Still to be replaced
 
