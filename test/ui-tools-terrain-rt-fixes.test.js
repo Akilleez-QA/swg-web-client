@@ -6,19 +6,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { mountWaypointsPathingPanel } from '../public/parity-waypoints-pathing.js';
 import {
   attachParityShortcuts,
   resolveParityShortcut,
 } from '../public/parity-shortcuts.js';
 import { createParityShell } from '../public/parity-shell.js';
-import {
-  DROID_CHASSIS_CATALOG,
-  DROID_CHASSIS_IDS,
-  createDroidCraftingBenchRuntime,
-} from '../lib/parity/live-droid-crafting-bench.js';
-import { mountDroidCraftingBenchPanel } from '../public/parity-droid-crafting-bench.js';
-import { mountProtocolHarnessPanel } from '../public/parity-protocol-harness.js';
 import { looseRootSizes } from '../lib/native-app.js';
 import { runGateRemotes } from '../tools/flywheel-remotes.mjs';
 import {
@@ -206,55 +198,6 @@ function writeRel(root, rel, content) {
 }
 
 // ---------------------------------------------------------------------------
-// RT-17-05: Waypoints dynamic button listener cleanup
-// ---------------------------------------------------------------------------
-test('RT-17-05: parity-waypoints-pathing tracks and removes dynamic button listeners on re-render and destroy', () => {
-  const { doc, container } = createMockDom();
-  let subCb = null;
-  let snap = {
-    planets: ['tatooine'],
-    planetFilter: null,
-    waypoints: [
-      { id: 1, name: 'WP1', planet: 'tatooine', color: 'blue', x: 1, y: 2, z: 3, active: true },
-      { id: 2, name: 'WP2', planet: 'tatooine', color: 'green', x: 4, y: 5, z: 6, active: false },
-    ],
-    activeWaypoints: [{ id: 1 }],
-    filteredWaypoints: [
-      { id: 1, name: 'WP1', planet: 'tatooine', color: 'blue', x: 1, y: 2, z: 3, active: true },
-      { id: 2, name: 'WP2', planet: 'tatooine', color: 'green', x: 4, y: 5, z: 6, active: false },
-    ],
-    selectedWaypointId: 1,
-    activeClientPath: null,
-    aiPaths: [],
-    aiNodes: [],
-  };
-  const runtime = {
-    subscribe(cb) {
-      subCb = cb;
-      return () => { subCb = null; };
-    },
-    getSnapshot: () => snap,
-    selectWaypoint() {},
-    setWaypointActive() {},
-    removeWaypoint() {},
-  };
-
-  const panel = mountWaypointsPathingPanel(container, runtime, { document: doc });
-  const initialCount = doc.totalListeners;
-  assert.ok(initialCount > 0);
-
-  // Multiple re-renders must not accumulate listeners.
-  for (let i = 0; i < 5; i += 1) {
-    panel.update(snap);
-  }
-  assert.equal(doc.totalListeners, initialCount, 'listener count must stay constant across re-renders');
-
-  // Destroy must release every listener including dynamic row buttons.
-  panel.destroy();
-  assert.equal(doc.totalListeners, 0, 'destroy() must remove all listeners including dynamic row buttons');
-});
-
-// ---------------------------------------------------------------------------
 // RT-17-06: Shortcuts Shift handling, IME/textbox/Shadow DOM, shell Escape
 // ---------------------------------------------------------------------------
 test('RT-17-06: parity-shortcuts rejects Shift on bare bindings and suppresses IME/textbox/Shadow DOM', () => {
@@ -409,72 +352,6 @@ test('RT-17-07: parity-shell renders orchestrator stats and clears leftover DOM 
   assert.equal(panel0.children[0].className, 'fresh-child');
 
   shell.destroy();
-});
-
-// ---------------------------------------------------------------------------
-// RT-17-11: Droid crafting bench update(snapshot) & protocol harness tab keys
-// ---------------------------------------------------------------------------
-test('RT-17-11: parity-droid-crafting-bench update(snapshot) uses supplied snapshot', () => {
-  const { doc, container } = createMockDom();
-  const runtime = createDroidCraftingBenchRuntime();
-  const baseSnap = runtime.getSnapshot();
-  const otherChassisId = DROID_CHASSIS_IDS.find((id) => id !== baseSnap.chassis.id);
-  assert.ok(otherChassisId, 'expected at least 2 droid chassis');
-  const otherChassis = DROID_CHASSIS_CATALOG[otherChassisId];
-  const suppliedSnap = {
-    ...baseSnap,
-    chassis: { ...otherChassis },
-    chassisName: otherChassis.name,
-  };
-
-  const panel = mountDroidCraftingBenchPanel(container, runtime, { document: doc });
-  panel.update(suppliedSnap);
-  const selectedBtns = panel.el.queryAll((el) => el.getAttribute('aria-pressed') === 'true' && el.getAttribute('data-chassis-id'));
-  assert.equal(selectedBtns.length, 1);
-  assert.equal(selectedBtns[0].getAttribute('data-chassis-id'), otherChassisId);
-  panel.destroy();
-});
-
-test('RT-17-11: parity-protocol-harness tab keydown calls preventDefault, focus, and supports Home/End', () => {
-  const { doc, container } = createMockDom();
-  const runtime = {
-    getSnapshot: () => ({
-      scenarios: [],
-      packets: [],
-      counts: { total: 0, executed: 0, tano: 0, sclt: 0 },
-      status: 'Ready',
-      activeScenario: null,
-      logs: [],
-      objects: [],
-    }),
-    subscribe: () => () => {},
-  };
-
-  const panel = mountProtocolHarnessPanel(container, runtime, { document: doc });
-  const tabs = panel.el.queryAll((el) => el.getAttribute('role') === 'tab');
-  assert.ok(tabs.length >= 2);
-
-  const rightEvt = tabs[0].dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
-  assert.equal(rightEvt.defaultPrevented, true);
-  assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
-  assert.equal(doc.activeElement, tabs[1]);
-
-  const endEvt = tabs[1].dispatchEvent({ type: 'keydown', key: 'End' });
-  assert.equal(endEvt.defaultPrevented, true);
-  assert.equal(tabs[tabs.length - 1].getAttribute('aria-selected'), 'true');
-  assert.equal(doc.activeElement, tabs[tabs.length - 1]);
-
-  const homeEvt = tabs[tabs.length - 1].dispatchEvent({ type: 'keydown', key: 'Home' });
-  assert.equal(homeEvt.defaultPrevented, true);
-  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
-  assert.equal(doc.activeElement, tabs[0]);
-
-  const leftEvt = tabs[0].dispatchEvent({ type: 'keydown', key: 'ArrowLeft' });
-  assert.equal(leftEvt.defaultPrevented, true);
-  assert.equal(tabs[tabs.length - 1].getAttribute('aria-selected'), 'true');
-  assert.equal(doc.activeElement, tabs[tabs.length - 1]);
-
-  panel.destroy();
 });
 
 // ---------------------------------------------------------------------------

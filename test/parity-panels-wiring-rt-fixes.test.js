@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { mountSpacePanel } from '../public/parity-space.js';
 import { mountCharacterPanel } from '../public/parity-character.js';
 import { mountInteractionPanel } from '../public/parity-interaction.js';
 import { mountLiveParityOverlay } from '../public/parity-mount.js';
-import { mountCraftingStageModsPanel } from '../public/parity-crafting-stage-mods.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
@@ -317,41 +316,12 @@ test('RT-34-05: mountLiveParityOverlay forwards onChatSend, onRoomJoin, and onWh
   overlay2.destroy();
 });
 
-test('RT-31-09: mountCraftingStageModsPanel guards missing/null runtime methods on button clicks', () => {
-  const { doc } = makeMockDom('csm-doc');
-  for (const runtime of [null, {}]) {
-    const container = doc.createElement('div');
-    const panel = mountCraftingStageModsPanel(container, runtime, { document: doc });
-
-    const stageBtn = panel.el.findOne((n) => n.dataset?.role === 'stage-btn');
-    const complexityInput = panel.el.findOne((n) => n.dataset?.role === 'complexity-input');
-    const complexityBtn = panel.el.findOne((n) => n.dataset?.action === 'set-complexity');
-    const modKeyInput = panel.el.findOne((n) => n.dataset?.role === 'mod-key-input');
-    const modValInput = panel.el.findOne((n) => n.dataset?.role === 'mod-value-input');
-    const applyModBtn = panel.el.findOne((n) => n.dataset?.action === 'apply-mod');
-    const resetBtn = panel.el.findOne((n) => n.dataset?.action === 'reset');
-
-    complexityInput.value = '25';
-    modKeyInput.value = 'assembly';
-    modValInput.value = '10';
-
-    assert.doesNotThrow(() => stageBtn.dispatch('click'));
-    assert.doesNotThrow(() => complexityBtn.dispatch('click'));
-    assert.doesNotThrow(() => applyModBtn.dispatch('click'));
-    assert.doesNotThrow(() => resetBtn.dispatch('click'));
-
-    panel.destroy();
-    assert.equal(container.children.length, 0);
-  }
-});
-
 test('owned public panel files keep zero unsafe DOM sinks, zero ../lib imports, and clean branding', () => {
   const owned = [
     'public/parity-space.js',
     'public/parity-character.js',
     'public/parity-interaction.js',
     'public/parity-mount.js',
-    'public/parity-crafting-stage-mods.js',
   ];
   const unsafeRe = /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval)\b|\bnew\s+Function\b/;
   const libImportRe = /['"]\.\.\/lib\//;

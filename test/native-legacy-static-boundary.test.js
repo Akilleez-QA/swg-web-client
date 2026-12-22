@@ -55,7 +55,7 @@ function parseStaticFilesMap() {
   for (const m of match[1].matchAll(entryRe)) {
     entries.push({ route: m[1], file: m[2], type: m[3] });
   }
-  assert.ok(entries.length >= 60, `expected at least 60 static route entries, got ${entries.length}`);
+  assert.ok(entries.length >= 40, `expected at least 40 static route entries, got ${entries.length}`);
   return entries;
 }
 

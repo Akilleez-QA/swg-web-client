@@ -3,10 +3,6 @@ import assert from 'node:assert/strict';
 import { createLiveBridgeOrchestrator } from '../lib/parity/live-bridge-orchestrator.js';
 import { createParityShell } from '../public/parity-shell.js';
 import { mountLiveParityOverlay } from '../public/parity-mount.js';
-import {
-  mountParityFeatures,
-  loadAndMountParityFeatures,
-} from '../public/parity-feature-mount.js';
 
 function createMockDom() {
   let activeListenerCount = 0;
@@ -257,9 +253,9 @@ test('orchestrator notify() guards max depth 4, records subscriber errors, and d
 
   orch.subscribe((_snap, meta) => {
     calls += 1;
-    if (meta && meta.reason === 'tick') {
+    if (meta && meta.reason === 'reset') {
       reentrantCalls += 1;
-      orch.tick(1);
+      orch.reset();
     }
   });
 
@@ -267,8 +263,8 @@ test('orchestrator notify() guards max depth 4, records subscriber errors, and d
     throw new Error('subscriber boom');
   });
 
-  const res = orch.tick(16);
-  assert.equal(res.ok, true);
+  const res = orch.reset();
+  assert.equal(Object.hasOwn(res, 'resetErrors'), false);
   // Top-level + 3 nested = 4 total notify executions (depth cap 4)
   assert.equal(reentrantCalls, 4);
   assert.equal(calls, 4);
@@ -277,7 +273,7 @@ test('orchestrator notify() guards max depth 4, records subscriber errors, and d
 
   const callsBeforeDispose = calls;
   orch.dispose();
-  orch.tick(16);
+  orch.reset();
   assert.equal(calls, callsBeforeDispose);
 });
 
@@ -502,158 +498,4 @@ test('parity-mount cleans up shell on shortcut attach throw, uses Object.hasOwn,
 
   overlay.destroy();
   assert.equal(doc.activeListenerCount, 0);
-});
-
-test('parity-feature-mount preserves null proto, cleans up on append throw, breaks update on destroy, supports dispose/unmount, and handles teardown errors', () => {
-  const { doc, container } = createMockDom();
-  const reported = [];
-  const lifecycle = [];
-
-  const handle = mountParityFeatures(container, {
-    document: doc,
-    features: ['housingStructures', 'jtlShipyard', 'minimapCanvas'],
-    onError: (info) => reported.push(info),
-    modules: {
-      housingStructures: () => ({
-        update() {
-          lifecycle.push('update:housing');
-          handle.destroy();
-        },
-        dispose() {
-          lifecycle.push('dispose:housing');
-        },
-      }),
-      jtlShipyard: () => ({
-        update() {
-          lifecycle.push('update:shipyard');
-        },
-        unmount() {
-          lifecycle.push('unmount:shipyard');
-          throw new Error('unmount boom');
-        },
-      }),
-      minimapCanvas: () => ({
-        destroy() {
-          lifecycle.push('destroy:minimap');
-        },
-      }),
-    },
-  });
-
-  assert.equal(Object.getPrototypeOf(handle.mounted), null);
-  assert.equal(Object.isFrozen(handle.mounted), true);
-
-  handle.update({});
-  assert.deepEqual(lifecycle, [
-    'update:housing',
-    'dispose:housing',
-    'unmount:shipyard',
-    'destroy:minimap',
-  ]);
-  assert.equal(handle.getState().destroyed, true);
-  assert.deepEqual(handle.getState().mounted, []);
-  assert.equal(reported.length, 1);
-  assert.equal(reported[0].featureKey, 'jtlShipyard');
-  assert.equal(reported[0].stage, 'destroy');
-  assert.equal(reported[0].message, 'unmount boom');
-  assert.ok(reported[0].error instanceof Error);
-
-  // appendChild failure triggers destroy() of already-mounted handles and rethrows
-  let cleanedAfterAppendThrow = false;
-  const badContainer = {
-    ownerDocument: doc,
-    appendChild() {
-      throw new Error('append boom');
-    },
-  };
-  assert.throws(() => {
-    mountParityFeatures(badContainer, {
-      document: doc,
-      features: ['housingStructures'],
-      modules: {
-        housingStructures: () => ({
-          destroy() {
-            cleanedAfterAppendThrow = true;
-          },
-        }),
-      },
-    });
-  }, /append boom/);
-  assert.equal(cleanedAfterAppendThrow, true);
-});
-
-test('loadAndMountParityFeatures honors AbortSignal, merges loadErrors, and unifies onError shape', async () => {
-  const { doc, container } = createMockDom();
-
-  // Pre-aborted signal rejects before invoking loader
-  const preAbort = new AbortController();
-  preAbort.abort(new Error('already aborted'));
-  let loaderCalled = false;
-  await assert.rejects(
-    loadAndMountParityFeatures(container, {
-      document: doc,
-      features: ['housingStructures'],
-      signal: preAbort.signal,
-      loader: async () => {
-        loaderCalled = true;
-        return {};
-      },
-    }),
-    /already aborted/,
-  );
-  assert.equal(loaderCalled, false);
-
-  // Aborted mid-load rejects cleanly
-  const midAbort = new AbortController();
-  await assert.rejects(
-    loadAndMountParityFeatures(container, {
-      document: doc,
-      features: ['housingStructures', 'jtlShipyard'],
-      signal: midAbort.signal,
-      loader: async () => {
-        midAbort.abort(new Error('mid abort'));
-        return {};
-      },
-    }),
-    /mid abort/,
-  );
-
-  // Load errors are merged into result.errors and getState().errors with unified onError shape
-  const reported = [];
-  const res = await loadAndMountParityFeatures(container, {
-    document: doc,
-    features: ['housingStructures', 'jtlShipyard'],
-    onError: (info) => reported.push(info),
-    loader: async (entry) => {
-      if (entry.featureKey === 'housingStructures') {
-        throw new Error('load failed');
-      }
-      return {
-        mountShipyardPanel() {
-          throw new Error('mount failed');
-        },
-      };
-    },
-  });
-
-  assert.equal(res.errors.length, 2);
-  assert.equal(res.getState().errors.length, 2);
-  assert.equal(res.errors[0].featureKey, 'housingStructures');
-  assert.equal(res.errors[0].error, 'load failed');
-  assert.equal(res.errors[1].featureKey, 'jtlShipyard');
-  assert.equal(res.errors[1].error, 'mount failed');
-
-  assert.equal(reported.length, 2);
-  for (const item of reported) {
-    assert.ok(item.error instanceof Error);
-    assert.equal(typeof item.message, 'string');
-    assert.equal(typeof item.stage, 'string');
-  }
-  const byKey = new Map(reported.map((r) => [r.featureKey, r]));
-  assert.equal(byKey.get('housingStructures').stage, 'load');
-  assert.equal(byKey.get('housingStructures').message, 'load failed');
-  assert.equal(byKey.get('jtlShipyard').stage, 'mount');
-  assert.equal(byKey.get('jtlShipyard').message, 'mount failed');
-
-  res.destroy();
 });

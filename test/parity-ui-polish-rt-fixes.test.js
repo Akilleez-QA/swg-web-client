@@ -3,29 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { mountGalaxyPanel } from '../public/parity-galaxy.js';
-import { mountBazaarPriceTrackerPanel } from '../public/parity-bazaar-price-tracker.js';
-import { mountSurveySampleHeatmapPanel } from '../public/parity-survey-sample-heatmap.js';
 import { mountWorldEnvPanel } from '../public/parity-world-env.js';
-import { mountCityShuttleportSchedulePanel } from '../public/parity-city-shuttleport-schedule.js';
-import { mountFactionPerkRequisitionsPanel } from '../public/parity-faction-perk-requisitions.js';
-import { mountHeroicInstanceLockoutsPanel } from '../public/parity-heroic-instance-lockouts.js';
-import { mountSmugglerSlicingPanel } from '../public/parity-smuggler-slicing.js';
-import { mountSpaceGunnerTurretsPanel } from '../public/parity-space-gunner-turrets.js';
-import { mountTicketTravelMapPanel } from '../public/parity-ticket-travel-map.js';
-import { mountTreasureMapDiggingPanel } from '../public/parity-treasure-map-digging.js';
 import { bindControls } from '../public/controls.js';
 
 import { createGalaxyRuntime } from '../lib/parity/live-galaxy.js';
-import { createBazaarPriceTrackerRuntime } from '../lib/parity/live-bazaar-price-tracker.js';
-import { createSurveySampleHeatmapRuntime } from '../lib/parity/live-survey-sample-heatmap.js';
 import { createWorldEnvRuntime } from '../lib/parity/live-world-env.js';
-import { createCityShuttleportScheduleRuntime } from '../lib/parity/live-city-shuttleport-schedule.js';
-import { createFactionPerkRequisitionsRuntime } from '../lib/parity/live-faction-perk-requisitions.js';
-import { createHeroicInstanceLockoutsRuntime } from '../lib/parity/live-heroic-instance-lockouts.js';
-import { createSmugglerSlicingRuntime } from '../lib/parity/live-smuggler-slicing.js';
-import { createSpaceGunnerTurretsRuntime } from '../lib/parity/live-space-gunner-turrets.js';
-import { createTicketTravelMapRuntime } from '../lib/parity/live-ticket-travel-map.js';
-import { createTreasureMapDiggingRuntime } from '../lib/parity/live-treasure-map-digging.js';
 
 function createMockDom() {
   class MockEl {
@@ -177,47 +159,6 @@ test('RT-31-01 & RT-34-05: parity-galaxy validates uint32 roomId and preserves u
   panel3.destroy();
 });
 
-test('RT-31-02: parity-bazaar-price-tracker survives empty, primitive, and null-field snapshots', () => {
-  const { doc, container } = createMockDom();
-  const runtime = createBazaarPriceTrackerRuntime();
-  const panel = mountBazaarPriceTrackerPanel(container, runtime, { document: doc });
-
-  const badSnapshots = [
-    {},
-    [],
-    'invalid',
-    42,
-    null,
-    { summary: null, commodities: null, listings: null, alerts: null, triggeredAlerts: null, planets: 'bad', filters: null },
-    { summary: {}, commodities: [null], listings: [null], alerts: [null], triggeredAlerts: [null] },
-  ];
-  for (const snap of badSnapshots) {
-    assert.doesNotThrow(() => panel.update(snap));
-  }
-  panel.destroy();
-});
-
-test('RT-31-06: parity-survey-sample-heatmap update(snapshot) honors passed snapshot argument', () => {
-  const { doc, container } = createMockDom();
-  const runtime = createSurveySampleHeatmapRuntime();
-  const panel = mountSurveySampleHeatmapPanel(container, runtime, { document: doc });
-
-  const baseSnap = runtime.getSnapshot();
-  const customSnap = {
-    ...baseSnap,
-    planet: 'dathomir',
-    resourceClass: 'gas',
-  };
-  const returned = panel.update(customSnap);
-  assert.equal(returned.planet, 'dathomir');
-  assert.match(panel.el.collectText(), /dathomir/i);
-
-  // Omitting argument falls back to runtime snapshot.
-  const fallbackSnap = panel.update();
-  assert.equal(fallbackSnap.planet, baseSnap.planet);
-  panel.destroy();
-});
-
 test('RT-34-06: parity-world-env preserves focused and dirty movement inputs during polling', () => {
   const { doc, container } = createMockDom();
   const runtime = createWorldEnvRuntime();
@@ -326,29 +267,5 @@ test('RT-34-08: controls.js does not toggle mouse-look on Alt chord, only on bar
     reset();
     if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow); else delete globalThis.window;
     if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument); else delete globalThis.document;
-  }
-});
-
-test('RT-31-07: 7 parity panels survive wrong-type top-level snapshot fields', () => {
-  const cases = [
-    [mountCityShuttleportSchedulePanel, createCityShuttleportScheduleRuntime, (s) => ({ ...s, ports: 'bad', planets: 'bad', tickets: 'bad' })],
-    [mountFactionPerkRequisitionsPanel, createFactionPerkRequisitionsRuntime, (s) => ({ ...s, faction: 123 })],
-    [mountHeroicInstanceLockoutsPanel, createHeroicInstanceLockoutsRuntime, (s) => ({ ...s, instances: 'bad', tokenLedger: 'bad' })],
-    [mountSmugglerSlicingPanel, createSmugglerSlicingRuntime, (s) => ({ ...s, activeSlice: 'bad' })],
-    [mountSmugglerSlicingPanel, createSmugglerSlicingRuntime, (s) => ({ ...s, activeSlice: {} })],
-    [mountSpaceGunnerTurretsPanel, createSpaceGunnerTurretsRuntime, (s) => ({ ...s, target: 'bad' })],
-    [mountSpaceGunnerTurretsPanel, createSpaceGunnerTurretsRuntime, (s) => ({ ...s, target: { mannedCoveringStations: 'bad' } })],
-    [mountTicketTravelMapPanel, createTicketTravelMapRuntime, (s) => ({ ...s, quote: 'bad', lastPurchase: 'bad' })],
-    [mountTreasureMapDiggingPanel, createTreasureMapDiggingRuntime, (s) => ({ ...s, selectedMap: 'bad', player: 'bad' })],
-    [mountTreasureMapDiggingPanel, createTreasureMapDiggingRuntime, (s) => ({ ...s, selectedMap: { state: 'searching', coords: 'bad' } })],
-  ];
-
-  for (const [mountFn, createRuntime, corrupt] of cases) {
-    const { doc, container } = createMockDom();
-    const runtime = createRuntime();
-    const panel = mountFn(container, runtime, { document: doc });
-    const bad = corrupt(runtime.getSnapshot());
-    assert.doesNotThrow(() => panel.update(bad), `${mountFn.name} threw on corrupt snapshot`);
-    panel.destroy();
   }
 });

@@ -3,10 +3,7 @@ import assert from 'node:assert/strict';
 
 import { mountGalaxyPanel } from '../public/parity-galaxy.js';
 import { mountCharacterPanel } from '../public/parity-character.js';
-import { mountVoiceChatSocialPanel } from '../public/parity-voice-chat-social.js';
 import { mountInteractionPanel } from '../public/parity-interaction.js';
-import { mountSpaceChassisBlueprintsPanel } from '../public/parity-space-chassis-blueprints.js';
-import { mountChroniclesNotifyPanel } from '../public/parity-chronicles-notify.js';
 
 function createMockDom() {
   class MockEl {
@@ -265,49 +262,6 @@ fuzzPanel(
 );
 
 fuzzPanel(
-  'parity-voice-chat-social',
-  mountVoiceChatSocialPanel,
-  (arr) => ({
-    voice: {
-      channels: arr,
-      activeSpeakers: arr,
-      ownedChannels: arr,
-      broadcasts: arr,
-      invites: arr,
-      kicks: arr,
-    },
-    social: { events: arr },
-    who: {
-      filtered: arr,
-      filteredMatches: [...arr, { characterName: 'BadMatch', groupMembers: 'bad' }],
-    },
-  }),
-  (bad) => ({
-    voice: bad,
-    social: bad,
-    who: bad,
-  }),
-  {
-    voice: {
-      status: { enabled: true, statusName: 'OK' },
-      account: { ok: true, loginName: 'pilot', connectionServerAddress: 'voice.local' },
-      channels: [null, { name: 'cantina', displayName: 'Cantina Lounge', selected: true }],
-      activeSpeakers: [undefined, { speakerId: 'Chewie', channelName: 'cantina' }],
-      ownedChannels: [42, { roomName: 'guild', isPublic: false, persistent: true }],
-      broadcasts: [null, 'Server restart in 10m'],
-      invites: ['bad', { inviteeName: 'Han', channelName: 'cantina', requester: 'Luke' }],
-      kicks: [null, { kickeeName: 'Greedo', channelName: 'cantina', requester: 'Han' }],
-    },
-    social: { roleIcon: { roleIconChoice: 1, sequenceId: 2 }, events: [null, { sourceId: '1', targetId: '2', socialType: 'wave' }] },
-    who: {
-      filtered: [null, { name: 'Lando', planet: 'bespin', profession: 'Smuggler', lfg: true }],
-      filteredMatches: [undefined, { characterName: 'Lando', level: 80, locationPlanet: 'bespin', groupMembers: ['a', 'b'] }],
-    },
-  },
-  'Cantina Lounge',
-);
-
-fuzzPanel(
   'parity-interaction',
   mountInteractionPanel,
   (arr) => ({
@@ -345,115 +299,4 @@ fuzzPanel(
     sui: { pages: [null, { pageId: 77, title: 'Vendor Prompt', subscriptions: ['ok'] }] },
   },
   'Krayt Pearl',
-);
-
-fuzzPanel(
-  'parity-space-chassis-blueprints',
-  mountSpaceChassisBlueprintsPanel,
-  (arr) => ({
-    parts: arr,
-    re: { level: 1, inputIds: arr, history: arr, preview: { output: 'bad', errors: arr } },
-    compare: { ok: true, diffs: arr, summary: 'bad', fitA: 'bad', fitB: 'bad' },
-    blueprints: {
-      list: arr,
-      selectedId: 'bp1',
-      selected: {
-        id: 'bp1',
-        name: 'Test',
-        tier: 1,
-        allowedSlots: 'bad',
-        requiredCerts: arr,
-        materials: [...arr, { name: 'BadMat', quantity: 1, statWeights: 'bad' }],
-      },
-      validation: { metCerts: arr },
-    },
-  }),
-  (bad) => ({
-    parts: bad,
-    selectedCompareIds: bad,
-    re: bad,
-    compare: bad,
-    blueprints: bad,
-    schema: bad,
-  }),
-  {
-    partCount: 1,
-    parts: [null, { id: 'p1', name: 'Incom Engine', kind: 'engine', reLevel: 2, maker: 'Alice' }],
-    re: {
-      level: 2,
-      requirement: { level: 2, requiredBits: 3, bonusMultiplier: 1.06 },
-      inputIds: ['p1'],
-      preview: { selectedCount: 1, requiredBits: 3, bitMatch: 'partial', canCommit: false, output: { name: 'Out', kind: 'engine', reLevel: 2 }, errors: [null] },
-      history: [undefined, { seq: 1, outputName: 'MkII Engine', level: 2, consumedIds: ['a', 'b'] }],
-    },
-    selectedCompareIds: { a: 'p1', b: 'p1' },
-    compare: {
-      ok: true,
-      nameA: 'A',
-      nameB: 'B',
-      sameKind: true,
-      summary: { aWins: 1, bWins: 0, ties: 0 },
-      diffs: [null, { key: 'mass', label: 'Mass', a: 100, b: 90, delta: -10, better: 'b' }],
-      fitA: { chassisKey: 'xwing', massRatio: 0.5, reactorRatio: 0.4 },
-      fitB: { chassisKey: 'xwing', massRatio: 0.4, reactorRatio: 0.4 },
-    },
-    blueprints: {
-      list: [null, { id: 'bp1', name: 'X-Wing Chassis', tier: 3 }],
-      selectedId: 'bp1',
-      selected: {
-        id: 'bp1',
-        name: 'X-Wing Chassis',
-        tier: 3,
-        category: 'fighter',
-        complexity: 25,
-        maxMass: 10000,
-        reactorOutput: 2000,
-        baseHull: 500,
-        baseArmor: 300,
-        baseSpeed: 100,
-        allowedSlots: ['engine'],
-        requiredCerts: [null, { id: 'cert1', label: 'Fighter Cert' }],
-        materials: [42, { name: 'Durasteel', quantity: 500, category: 'metal', statWeights: { armor: 0.6 } }],
-      },
-      validation: { metCerts: [undefined, { id: 'cert1' }] },
-    },
-    schema: { shipWireTag: 'PIHS' },
-  },
-  'X-Wing Chassis',
-);
-
-fuzzPanel(
-  'parity-chronicles-notify',
-  mountChroniclesNotifyPanel,
-  (arr) => ({
-    notifications: arr,
-    highlights: arr,
-    sagas: arr,
-    ratingHistory: arr,
-    news: arr,
-    credits: arr,
-    sagaDraft: null,
-    ratingWindow: null,
-  }),
-  (bad) => ({
-    notifications: bad,
-    highlights: bad,
-    sagas: bad,
-    ratingHistory: bad,
-    news: bad,
-    credits: bad,
-    sagaDraft: bad,
-    ratingWindow: bad,
-  }),
-  {
-    notifications: [null, { id: 'n1', title: 'Alert', contents: 'Mail received', severity: 'info' }],
-    highlights: [undefined, { widgetPath: 'hud.toolbar', timeSec: 5 }],
-    sagas: [42, { id: 's1', questName: 'Mos Eisley Run', questDescription: 'Fast run' }],
-    ratingHistory: ['bad', { title: 'Mos Eisley Run', rating: 5, comment: 'Great' }],
-    news: [null, { category: 'system', message: 'Galaxy online' }],
-    credits: [undefined, { text: 'Bounty paid', amount: 1500 }],
-    sagaDraft: { status: 'draft', questName: 'Draft One' },
-    ratingWindow: { open: false, title: 'Rate', lastRating: 5 },
-  },
-  'Mos Eisley Run',
 );

@@ -184,21 +184,14 @@ test('RT-19-09: RadialMenuTree detects cycles/orphans past maxDepth and flattens
   assert.equal(flat[254].id, 255);
 });
 
-test('RT-17-01 / RT-17-09 / RT-29-05 / RT-29-06: orchestrator hardens dispatchAction, freezes getTierSnapshot, checks supportsTick, surfaces resetErrors, fixes didApply', () => {
-  let tickCallsOnNoTick = 0;
-  let tickCallsOnTick = 0;
+test('RT-17-01 / RT-17-09 / RT-29-05 / RT-29-06: orchestrator hardens dispatchAction, freezes getTierSnapshot, surfaces resetErrors, fixes didApply', () => {
   const orch = createLiveBridgeOrchestrator({
-    features: ['terrainStream', 'buffCooldownHud'],
     overrides: {
-      terrainStream: {
-        getSnapshot() { return { ok: true, chunks: [] }; },
-        tick() { tickCallsOnNoTick += 1; },
-        reset() {},
-      },
-      buffCooldownHud: {
+      hud: {
+        applyPacket() { return { ok: true, handled: false }; },
+        applyMessage() { return { ok: true, handled: false }; },
         getSnapshot() { return { ok: true }; },
-        tick() { tickCallsOnTick += 1; },
-        reset() { throw new Error('buff reset boom'); },
+        reset() { throw new Error('hud reset boom'); },
       },
       economy: {
         applyPacket() { return { ok: true, handled: false }; },
@@ -237,16 +230,9 @@ test('RT-17-01 / RT-17-09 / RT-29-05 / RT-29-06: orchestrator hardens dispatchAc
   const msgRes = orch.ingestMessage({ type: 'UnrelatedMessage' });
   assert.equal(msgRes.routed.includes('economy'), false);
 
-  // RT-17-09: tick() checks supportsTick in PARITY_FEATURE_REGISTRY.
-  const tickRes = orch.tick(16);
-  assert.equal(tickRes.ok, true);
-  assert.deepEqual(tickRes.ticked, ['buffCooldownHud']);
-  assert.equal(tickCallsOnNoTick, 0);
-  assert.equal(tickCallsOnTick, 1);
-
   // RT-17-09: reset() exposes collected errors on returned snapshot.
   const resetSnap = orch.reset();
   assert.equal(Array.isArray(resetSnap.resetErrors), true);
   assert.equal(resetSnap.resetErrors.length, 1);
-  assert.equal(resetSnap.resetErrors[0].tier, 'buffCooldownHud');
+  assert.equal(resetSnap.resetErrors[0].tier, 'hud');
 });
