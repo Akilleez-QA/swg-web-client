@@ -149,6 +149,11 @@ if ($PSBoundParameters.ContainsKey('NativeAppDir')) {
             $files["native-app/$($nativeItem.Name)"] = Assert-ConfinedPath $nativeRoot $nativeItem.FullName "native-app/$($nativeItem.Name)"
         }
     }
+    # Without indices.json /native/ would start with no game archives and then crash: refuse the package.
+    $indicesPath = Join-Path $nativeRoot 'indices.json'
+    if (-not (Test-Path -LiteralPath $indicesPath -PathType Leaf)) {
+        throw 'NativeAppDir has no indices.json. Generate it with tools/generate-native-pins.mjs (npm run pins) before packaging.'
+    }
     foreach ($opt in 'indices.json','loose.json') {
         $optPath = Join-Path $nativeRoot $opt
         if (Test-Path -LiteralPath $optPath -PathType Leaf) {

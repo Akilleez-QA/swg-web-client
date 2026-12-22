@@ -1,5 +1,6 @@
 import manifest from './package.json' with { type: 'json' };
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { clientTarget } from './lib/deployment.js';
@@ -1072,6 +1073,10 @@ if (isMain) {
     // PERF-REC: ?perf=1 frame records stay on this machine, in a folder git never tracks.
     perfDir: process.env.SWG_NATIVE_PERF_DIR || fileURLToPath(new URL('./runtime/perf/', import.meta.url)),
   } : undefined;
+  // A native app without indices.json starts with no game archives and then crashes: say so at once.
+  if (native && !existsSync(join(native.appDir, 'indices.json')))
+    console.error('Native client: %s has no indices.json, so /native/ cannot load game archives. ' +
+      'Generate it with tools/generate-native-pins.mjs (npm run pins).', native.appDir);
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {
     if (!native || previewOnly || watch !== process.argv.lastIndexOf('--native-coverage'))
