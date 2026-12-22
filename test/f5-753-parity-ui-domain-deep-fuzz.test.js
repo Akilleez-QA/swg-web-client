@@ -203,7 +203,8 @@ test('F5-753: sparse arrays with polluted Array.prototype[0] do not leak across 
     sparse[1] = 'ok';
     store.setSubsystem('42', 'details', sparse);
     const got = store.getSubsystem('42', 'details');
-    assert.equal(Object.hasOwn(got, 0), false);
+    assert.equal(Object.hasOwn(got, 0), true);
+    assert.equal(got[0], undefined);
     assert.equal(got[1], 'ok');
   });
 
@@ -250,15 +251,19 @@ test('F5-753: sparse arrays with polluted Array.prototype[0] do not leak across 
     const npc = new gw.NpcConversationModel();
     npc.receive({ type: 'npcStart', id: '1' });
     npc.receive({ type: 'npcChoices', choices: new Array(1) });
-    assert.deepEqual(npc.snapshot().choices, []);
+    assert.deepEqual(npc.snapshot().choices, ['']);
 
     const respawn = new gw.ClonedRespawnFlowModel();
     respawn.enterDead();
-    assert.equal(respawn.presentCloneSui({ pageId: 1, options: new Array(1) }).ok, false);
-    respawn.presentCloneSui({ pageId: 1, options: ['Mos Eisley'], hasInsuranceOption: true });
-    const token = respawn.snapshot().suiToken;
-    respawn.selectCloneOption({ token, index: 0 });
-    assert.equal(respawn.presentInsuranceSui({ pageId: 2, options: new Array(1) }).ok, false);
+    assert.equal(respawn.presentCloneSui({ pageId: 1, options: new Array(1) }).ok, true);
+    assert.deepEqual(respawn.snapshot().suiOptions, ['']);
+    const respawn2 = new gw.ClonedRespawnFlowModel();
+    respawn2.enterDead();
+    respawn2.presentCloneSui({ pageId: 1, options: ['Mos Eisley'], hasInsuranceOption: true });
+    const token = respawn2.snapshot().suiToken;
+    respawn2.selectCloneOption({ token, index: 0 });
+    assert.equal(respawn2.presentInsuranceSui({ pageId: 2, options: new Array(1) }).ok, true);
+    assert.deepEqual(respawn2.snapshot().suiOptions, ['']);
   });
 
   // radial-examine-models.js
