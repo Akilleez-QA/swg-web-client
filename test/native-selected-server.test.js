@@ -431,5 +431,140 @@ test('boot.mjs locks login.cfg in ignoredRootNames only when selectedServer is s
   assert.equal('ignoredRootNames' in attachedOpts, false);
 
   await attachUserProfile(mod, { profileNamespace: baseCfg.profileNamespace, selectedServer: { host: '203.0.113.10', port: 44453 } }, {});
-  assert.deepEqual(attachedOpts.ignoredRootNames, ['login.cfg']);
+  assert.deepEqual(attachedOpts.ignoredRootNames, ['login.cfg', 'client.cfg']);
+});
+
+test('Commit D3b red-team fixes: .255 broadcast, defaultHost DNS bypass, blocked clobber, aborted select, and applyLoginTarget precedence', async t => {
+  const f = makeFixture(t);
+  let dnsAnswers = [];
+  let resolveHook;
+  const { server, port, origin } = await startServer(t, {
+    defaults: { host: '127.0.0.1', port: 41002 },
+    game: f.game,
+    options: {
+      native: { appDir: f.appDir },
+      resolveHost: async host => {
+        if (resolveHook) return resolveHook(host);
+        return dnsAnswers;
+      },
+    },
+  });
+
+  // 1. .255 subnet broadcast addresses must be refused as 'broadcast' (both direct and via DNS).
+  let { token } = await fetchRootToken(port);
+  for (const ip of ['192.168.1.255', '10.0.0.255', '127.0.0.255']) {
+    const r = await postJson(port, origin, '/api/select-server', { token, target: { host: ip, port: 44453 } });
+    assert.equal(r.status, 403, `expected 403 for ${ip}`);
+    assert.equal(r.json.error, 'blockedAddress');
+    assert.equal(r.json.reason, 'broadcast', `expected broadcast reason for ${ip}`);
+    token = r.json.nextToken;
+  }
+
+  // 2. DNS resolving to 169.254.1.1, 224.0.0.1, or 192.168.1.255 must return 403 blockedAddress (not 400 invalidServer).
+  for (const [ip, reason] of [['169.254.1.1', 'link-local'], ['224.0.0.1', 'multicast'], ['192.168.1.255', 'broadcast']]) {
+    dnsAnswers = [{ address: ip, family: 4 }];
+    const r = await postJson(port, origin, '/api/select-server', { token, target: { host: 'bad.example.test', port: 44453 } });
+    assert.equal(r.status, 403, `expected 403 for DNS -> ${ip}`);
+    assert.equal(r.json.error, 'blockedAddress');
+    assert.equal(r.json.reason, reason, `expected ${reason} for DNS -> ${ip}`);
+    token = r.json.nextToken;
+  }
+
+  // 3. With defaultHost=127.0.0.1 and no SWG_UDP_ALLOW:
+  //    DNS resolving to 127.0.0.1 or mixed [203.0.113.10, 127.0.0.1] must be refused.
+  dnsAnswers = [{ address: '127.0.0.1', family: 4 }];
+  const dnsLoop = await postJson(port, origin, '/api/select-server', { token, target: { host: 'rebind.example.test', port: 44453 } });
+  assert.equal(dnsLoop.status, 403);
+  assert.equal(dnsLoop.json.reason, 'loopback');
+  token = dnsLoop.json.nextToken;
+
+  dnsAnswers = [{ address: '203.0.113.10', family: 4 }, { address: '127.0.0.1', family: 4 }];
+  const dnsMixed = await postJson(port, origin, '/api/select-server', { token, target: { host: 'mixed.example.test', port: 44453 } });
+  assert.equal(dnsMixed.status, 403);
+  assert.equal(dnsMixed.json.reason, 'loopback');
+  token = dnsMixed.json.nextToken;
+
+  //    Literal defaults.host (127.0.0.1) is still allowed.
+  const litDefault = await postJson(port, origin, '/api/select-server', { token, target: { host: '127.0.0.1', port: 41002 } });
+  assert.equal(litDefault.status, 200);
+  assert.equal(litDefault.json.selected.ip, '127.0.0.1');
+  token = litDefault.json.nextToken;
+
+  // 4. Aborted POST /api/select-server during DNS lookup must NOT commit selectedServer.
+  const clearRes = await postJson(port, origin, '/api/select-server', { token, clear: true });
+  assert.equal(clearRes.status, 200);
+  token = clearRes.json.nextToken;
+
+  let releaseDns;
+  let dnsStarted;
+  const startedPromise = new Promise(r => { dnsStarted = r; });
+  resolveHook = () => new Promise(resolve => {
+    dnsStarted();
+    releaseDns = () => resolve([{ address: '203.0.113.55', family: 4 }]);
+  });
+  const body = JSON.stringify({ token, target: { host: 'slow.example.test', port: 44453 } });
+  const abortReq = httpRequest({
+    host: '127.0.0.1',
+    port,
+    path: '/api/select-server',
+    method: 'POST',
+    headers: {
+      Host: `127.0.0.1:${port}`,
+      Origin: origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'Content-Type': 'application/json',
+      'Content-Length': String(Buffer.byteLength(body)),
+    },
+  });
+  abortReq.on('error', () => {});
+  abortReq.write(body);
+  abortReq.end();
+  await startedPromise;
+  abortReq.destroy();
+  await new Promise(r => setTimeout(r, 20));
+  releaseDns();
+  await new Promise(r => setTimeout(r, 30));
+  resolveHook = undefined;
+
+  const afterAbort = JSON.parse((await rawHttp(port, '/api/select-server', {
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+  })).text);
+  assert.equal(afterAbort.selected, null);
+
+  // 5. Select a public server; unapprovable IPs (224.0.0.1, 169.254.1.1, 127.0.0.1) must not clobber lastBlocked.
+  token = (await fetchRootToken(port)).token;
+  const selPub = await postJson(port, origin, '/api/select-server', { token, target: { host: '203.0.113.10', port: 44453 } });
+  assert.equal(selPub.status, 200);
+  token = selPub.json.nextToken;
+
+  const ws = await openWs(t, port, origin);
+  await waitFor(() => server.listening);
+  ws.write(clientFrame(Buffer.concat([addrHeader('198.51.100.20', 44463), Buffer.from('a')])));
+  await waitFor(async () => false, 30).catch(() => {});
+  // Now send unapprovable destinations via UDP relay and /native/resolve.
+  ws.write(clientFrame(Buffer.concat([addrHeader('224.0.0.1', 44463), Buffer.from('b')])));
+  ws.write(clientFrame(Buffer.concat([addrHeader('169.254.1.1', 44463), Buffer.from('c')])));
+  ws.write(clientFrame(Buffer.concat([addrHeader('127.0.0.1', 44463), Buffer.from('d')])));
+  dnsAnswers = [{ address: '127.0.0.1', family: 4 }];
+  await rawHttp(port, '/native/resolve?name=evil-conn.example.test', { headers: { Origin: origin } });
+  await waitFor(async () => false, 30).catch(() => {});
+
+  const state = JSON.parse((await rawHttp(port, '/api/select-server', {
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+  })).text);
+  assert.deepEqual(state.blocked, { ip: '198.51.100.20', port: 44463 });
+
+  // POST /api/allow-server refuses 127.0.0.1 even though defaultHost is 127.0.0.1.
+  const allowLoop = await postJson(port, origin, '/api/allow-server', { token, host: '127.0.0.1' });
+  assert.equal(allowLoop.status, 409);
+
+  // 6. applyLoginTarget strips NUL bytes and moves .include "login.cfg" to the END of client.cfg.
+  const overridden = applyLoginTarget(new Map([
+    ['client.cfg', Buffer.from('.include "login.cfg"\n.include "user.cfg"\nloginServerAddress0=1.2.3.4\0\n', 'latin1')],
+  ]), { ip: '203.0.113.10', port: 44453 });
+  const clientOut = overridden.get('client.cfg').toString('latin1');
+  assert.equal(clientOut.includes('\0'), false);
+  assert.equal(clientOut.match(/\.include "login\.cfg"/g)?.length, 1);
+  assert.ok(clientOut.trimEnd().endsWith('.include "login.cfg"'));
+  assert.doesNotMatch(clientOut, /loginServerAddress0=/);
 });

@@ -113,6 +113,8 @@ async function postSelectApi(path, data) {
   return { ok: response.ok, status: response.status, data: result && typeof result === 'object' ? result : {} };
 }
 
+let selectMutationEpoch = 0;
+
 function renderServerChoice() {
   const note = $('server-selected-note');
   const bar = $('blocked-server-bar');
@@ -121,8 +123,12 @@ function renderServerChoice() {
     const extra = selectedServer.connectionIp ? ' · Game: ' + selectedServer.connectionIp : '';
     note.textContent = 'Selected: ' + selectedServer.ip + ':' + selectedServer.port + extra;
     note.hidden = false;
-  } else if (!note.textContent) {
-    note.hidden = true;
+  } else {
+    stopSelectPoll();
+    if (!note.textContent || note.textContent.startsWith('Selected: ')) {
+      note.textContent = '';
+      note.hidden = true;
+    }
   }
   if (blockedServerIp) {
     text.textContent = 'Blocked game server address: ' + blockedServerIp;
@@ -133,10 +139,26 @@ function renderServerChoice() {
   }
 }
 
-async function pollServerChoice() {
-  if (!selectedServer || preset?.previewOnly || document.hidden) return;
+async function syncServerChoice() {
+  if (preset?.previewOnly) return;
+  const myEpoch = selectMutationEpoch;
   try {
     const state = await api('select-server');
+    if (myEpoch !== selectMutationEpoch) return;
+    selectedServer = state.selected ?? null;
+    blockedServerIp = typeof state.blocked?.ip === 'string' ? state.blocked.ip : null;
+    renderServerChoice();
+    if (selectedServer) startSelectPoll();
+    else stopSelectPoll();
+  } catch {}
+}
+
+async function pollServerChoice() {
+  if (!selectedServer || preset?.previewOnly || document.hidden) return;
+  const myEpoch = selectMutationEpoch;
+  try {
+    const state = await api('select-server');
+    if (myEpoch !== selectMutationEpoch) return;
     selectedServer = state.selected ?? null;
     blockedServerIp = typeof state.blocked?.ip === 'string' ? state.blocked.ip : null;
     renderServerChoice();
@@ -167,8 +189,10 @@ async function chooseServerForPlay() {
   }
   const token = selectToken;
   selectToken = '';
+  selectMutationEpoch += 1;
   selectingServer = true;
   $('select-server').disabled = true;
+  $('allow-blocked-server').disabled = true;
   try {
     const res = await postSelectApi('select-server', { token, target });
     if (res.ok && res.data.selected) {
@@ -189,6 +213,7 @@ async function chooseServerForPlay() {
   } finally {
     selectingServer = false;
     $('select-server').disabled = false;
+    $('allow-blocked-server').disabled = false;
   }
 }
 
@@ -196,7 +221,9 @@ async function approveBlockedServer() {
   if (selectingServer || !blockedServerIp || preset?.previewOnly) return;
   const token = selectToken;
   selectToken = '';
+  selectMutationEpoch += 1;
   selectingServer = true;
+  $('select-server').disabled = true;
   $('allow-blocked-server').disabled = true;
   const note = $('server-selected-note');
   try {
@@ -206,7 +233,10 @@ async function approveBlockedServer() {
       blockedServerIp = null;
       renderServerChoice();
     } else {
-      note.textContent = Object.hasOwn(selectErrors, res.data?.error) ? selectErrors[res.data.error] : selectErrors.internal;
+      const msg = res.data?.error === 'blockedAddress' && typeof res.data?.message === 'string'
+        ? res.data.message
+        : (Object.hasOwn(selectErrors, res.data?.error) ? selectErrors[res.data.error] : selectErrors.internal);
+      note.textContent = msg;
       note.hidden = false;
     }
   } catch {
@@ -214,6 +244,7 @@ async function approveBlockedServer() {
     note.hidden = false;
   } finally {
     selectingServer = false;
+    $('select-server').disabled = false;
     $('allow-blocked-server').disabled = false;
   }
 }
@@ -221,6 +252,11 @@ async function approveBlockedServer() {
 $('select-server').onclick = chooseServerForPlay;
 $('allow-blocked-server').onclick = approveBlockedServer;
 if (typeof window.addEventListener === 'function') window.addEventListener('pagehide', stopSelectPoll);
+if (typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !preset?.previewOnly) syncServerChoice();
+  });
+}
 
 let filesReady = false;
 let selectingFolder = false;
@@ -590,6 +626,10 @@ function serverChanged() {
 
 function setServerBusy(busy) {
   for (const control of [host, port, useLocal, editions, $('refresh'), $('check')]) control.disabled = busy;
+  if (!preset?.previewOnly) {
+    $('select-server').disabled = busy || selectingServer;
+    $('allow-blocked-server').disabled = busy || selectingServer;
+  }
   submit.disabled = busy || !filesReady || selectingFolder || Boolean(preset?.previewOnly);
 }
 
@@ -907,6 +947,7 @@ try {
     server.disabled = host.disabled = port.disabled = false;
     $('server-choice').hidden = false;
     $('select-server').disabled = false;
+    await syncServerChoice();
   }
   await setupFiles('status');
   if (preset.host && !login.hidden) await checkConnection();

@@ -381,3 +381,47 @@ dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
   outline: 2px solid var(--gold);
   outline-offset: 2px;
 }
+
+/* Single-target server selection & blocked ConnectionServer approval. */
+#server-choice {
+  margin: 0 0 12px;
+  display: grid;
+  gap: 8px;
+}
+#server-choice[hidden], #server-selected-note[hidden], #blocked-server-bar[hidden] { display: none }
+#select-server { justify-self: start }
+#select-server:disabled, #allow-blocked-server:disabled { opacity: .55; cursor: default }
+#select-server:focus-visible, #allow-blocked-server:focus-visible {
+  outline: 2px solid var(--ivory);
+  outline-offset: 2px;
+}
+#server-selected-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #cedbe7;
+  overflow-wrap: anywhere;
+}
+#blocked-server-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  background: #231618e6;
+  border: 1px solid #d9826c88;
+  border-radius: 6px;
+}
+#blocked-server-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #ffceb6;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  #blocked-server-bar { border-color: CanvasText }
+  #select-server:focus-visible, #allow-blocked-server:focus-visible { outline-color: Highlight }
+  #select-server:disabled, #allow-blocked-server:disabled { opacity: 1 }
+}

@@ -283,9 +283,11 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
     }
     if (hasSelectedServer(config)) {
       if (Array.isArray(options.ignoredRootNames)) {
-        if (!options.ignoredRootNames.includes(LOGIN_CFG)) options.ignoredRootNames.push(LOGIN_CFG);
+        for (const name of [LOGIN_CFG, CLIENT_CFG]) {
+          if (!options.ignoredRootNames.includes(name)) options.ignoredRootNames.push(name);
+        }
       } else {
-        options.ignoredRootNames = [LOGIN_CFG];
+        options.ignoredRootNames = [LOGIN_CFG, CLIENT_CFG];
       }
     }
     await Module.SWGUSERFS.attach(options);
@@ -361,6 +363,7 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
 
 const SAFE_ENTRY = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(?:mjs|js)$/;
 const LOGIN_CFG = 'login.cfg';
+const CLIENT_CFG = 'client.cfg';
 const SERVER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SERVER_HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;

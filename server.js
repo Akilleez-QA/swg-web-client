@@ -312,11 +312,11 @@ function classifyIpv4Local(ip) {
   const b = (addr >>> 16) & 0xff;
   const d = addr & 0xff;
   if (a === 0) return 'reserved';
+  if (addr === 0xffffffff || d === 255) return 'broadcast';
   if (a === 127) return 'loopback';
   if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return 'private';
   if (a === 169 && b === 254) return 'link-local';
   if (a >= 224 && a <= 239) return 'multicast';
-  if (addr === 0xffffffff || d === 255) return 'broadcast';
   if (a >= 240) return 'reserved';
   return 'public';
 }
@@ -342,7 +342,7 @@ function compileExplicitAllow(normalizedList) {
 
 function makeServerChoiceChecker(normalizedList, defaultHost) {
   const inAllowList = compileExplicitAllow(normalizedList);
-  return ip => {
+  return (ip, { allowDefault = false } = {}) => {
     const kind = classifyIpv4Local(ip);
     if (kind === 'invalid') return { ok: false, reason: 'invalid', message: 'Invalid IPv4 address.' };
     if (kind === 'reserved' || kind === 'link-local' || kind === 'multicast' || kind === 'broadcast') {
@@ -355,7 +355,7 @@ function makeServerChoiceChecker(normalizedList, defaultHost) {
       return { ok: true, reason: 'allow-list' };
     }
     if (kind === 'public') return { ok: true, reason: 'public' };
-    if (defaultHost && ip === defaultHost) return { ok: true, reason: 'default' };
+    if (allowDefault && defaultHost && ip === defaultHost) return { ok: true, reason: 'default' };
     return { ok: false, reason: kind, message: `Refused ${kind} address (${ip}). Set SWG_UDP_ALLOW to allow ${kind} servers.` };
   };
 }
@@ -575,15 +575,17 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
   const recordBlocked = (ip, port) => {
     if (!selectedServer || typeof ip !== 'string') return;
     if (ip === selectedServer.ip || ip === selectedServer.connectionIp) return;
-    if (classifyIpv4Local(ip) === 'invalid') return;
+    if (!validHost(ip) || !checkServerIp(ip).ok) return;
     lastBlocked = { ip, port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0, at: Date.now() };
   };
   const effectiveRelayAllow = ip => {
     if (!selectedServer) return baseRelayPolicy(ip);
-    if (ip === selectedServer.ip || ip === selectedServer.connectionIp) {
+    if (ip === selectedServer.ip) {
+      return checkServerIp(ip, { allowDefault: Boolean(defaults.host && selectedServer.host === defaults.host) }).ok;
+    }
+    if (ip === selectedServer.connectionIp) {
       return checkServerIp(ip).ok;
     }
-    recordBlocked(ip, 0);
     return false;
   };
   // The native WebAssembly client is opt-in (SWG_NATIVE_APP); offline previews never offer it.
@@ -795,7 +797,8 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           if (keys.length !== 2 || !Object.hasOwn(data, 'host') || typeof data.host !== 'string') {
             return json(400, { error: 'invalid', message: 'Invalid server approval request.', nextToken: nextToken() });
           }
-          if (!selectedServer || !lastBlocked || data.host !== lastBlocked.ip) {
+          if (pending || choosing) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
+          if (!validHost(data.host) || !selectedServer || !lastBlocked || data.host !== lastBlocked.ip) {
             return json(409, { error: 'noBlockedServer', message: 'No matching blocked game server to allow.', nextToken: nextToken() });
           }
           const verdict = checkServerIp(data.host);
@@ -839,7 +842,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             Object.keys(rawTarget).length === 2 && Object.hasOwn(rawTarget, 'host') && Object.hasOwn(rawTarget, 'port') &&
             typeof rawTarget.host === 'string' && validPort(rawTarget.port) &&
             parseStrictIpv4IntLocal(rawTarget.host) >= 0) {
-          const directVerdict = checkServerIp(rawTarget.host);
+          const directVerdict = checkServerIp(rawTarget.host, { allowDefault: Boolean(defaults.host && rawTarget.host === defaults.host) });
           if (!directVerdict.ok) {
             return json(403, { error: 'blockedAddress', reason: directVerdict.reason, message: directVerdict.message, nextToken: nextToken() });
           }
@@ -855,7 +858,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         let resolved;
         try {
           resolved = await resolveDestination(named, resolveHost, 3000, ip => {
-            const verdict = checkServerIp(ip);
+            const verdict = checkServerIp(ip, { allowDefault: Boolean(defaults.host && named.host === defaults.host && validHost(named.host)) });
             if (!verdict.ok && !blockedVerdict) blockedVerdict = verdict;
             return verdict.ok;
           });
@@ -867,6 +870,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         } finally {
           pending = undefined;
         }
+        if (controller.signal.aborted || res.destroyed) return;
         if (inGame()) return json(409, { error: 'inWorld', message: 'Leave the game first', nextToken: nextToken() });
         if (myEpoch !== selectionEpoch) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
         selectedServer = Object.freeze({ host: named.host, ip: resolved.host, port: resolved.port, connectionIp: null });
