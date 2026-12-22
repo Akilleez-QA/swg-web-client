@@ -273,12 +273,15 @@ function enableReader(m, rows) {
   try {
     if (typeof p !== 'number' && typeof p !== 'bigint') return false;
     const base = Number(p);
-    if (base < 1 || !Number.isSafeInteger(base + 65)) return false;
+    if (!Number.isSafeInteger(base) || base < 1 || base > Number.MAX_SAFE_INTEGER - 65) return false;
+    // Emscripten may wrap malloc/free as Number pointers but leave pin's
+    // i64 argument unwrapped. Keep the original value for free.
+    const address = BigInt(base);
     for (const row of rows) {
       const heap = m.HEAPU8;
       if (!(heap?.byteLength >= base + 65)) return false;
       heap.set(encoder.encode(row.sha256 + '\0'), base);
-      if (m._swg_archive_opfs_pin(row.index, p) !== 1) return false;
+      if (m._swg_archive_opfs_pin(row.index, address) !== 1) return false;
     }
   } finally {
     m._free(p);

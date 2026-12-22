@@ -742,6 +742,46 @@ test('archive copy rejects incomplete responses, stalled handles and unverified 
   }
 });
 
+test('Memory64 cache passes a full-width i64 to raw Wasm pins with either malloc ABI', async () => {
+  // (func (export "pin") (param i32 i64) (result i32)
+  //   local.get 1 i64.const 4294967313 i64.eq)
+  const { pin } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.of(
+    0, 97, 115, 109, 1, 0, 0, 0,
+    1, 7, 1, 0x60, 2, 0x7f, 0x7e, 1, 0x7f,
+    3, 2, 1, 0,
+    7, 7, 1, 3, 112, 105, 110, 0, 0,
+    10, 13, 1, 11, 0, 0x20, 1, 0x42, 0x91, 0x80, 0x80, 0x80, 0x10, 0x51, 0x0b,
+  ))).exports;
+  const pointer = 0x100000011;
+  assert.throws(() => pin(0, pointer), TypeError);
+  assert.equal(pin(0, 17n), 0);
+  const rows = [{ id: 'a'.repeat(32), name: 'a.tre', bytes: 90, sha256: 'b'.repeat(64) }];
+  for (const address of [pointer, BigInt(pointer)]) {
+    for (const invoke of [pin, (slot, p) => pin(slot, BigInt(p))]) {
+      const calls = [];
+      const m = {
+        _malloc(n) { assert.equal(n, 65); return address; },
+        _free(p) { assert.equal(p, address); calls.push('free'); },
+        HEAPU8: { byteLength: pointer + 65, set(view, offset) {
+          assert.equal(offset, pointer);
+          assert.equal(new TextDecoder().decode(view), rows[0].sha256 + '\0');
+          calls.push('write');
+        } },
+        _swg_archive_opfs_pin: invoke,
+        _swg_archive_opfs_enable() { calls.push('enable'); return 1; },
+      };
+      assert.equal(await attachArchiveCache(m, rows, { mode: '1' }), true);
+      assert.deepEqual(calls, ['write', 'free', 'enable']);
+      calls.length = 0;
+      for (const bad of [0, 0n, -1, -1n, 1.1, NaN, Infinity, Number.MAX_SAFE_INTEGER, 1n << 61n, '12']) {
+        const invalid = { ...m, _malloc: () => bad, _free() {}, _swg_archive_opfs_pin: assert.fail };
+        assert.equal(await attachArchiveCache(invalid, rows, { mode: '1' }), false);
+      }
+      assert.deepEqual(calls, []);
+    }
+  }
+});
+
 test('Memory64 cache pins preserve catalog indices across heap growth, cancellation and refused pin calls', async () => {
   const pointer = 0x100000011n;
   const records = [0, 1, 2].map(i => ({
