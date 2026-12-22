@@ -701,3 +701,72 @@ test('FILES-28: verifyPathOnRead rejects post-pin unlink, symlink swap, and hard
   assert.equal(pool.stats().open, 0);
   assert.equal(pool.stats().closes, pool.stats().opens);
 });
+
+test('Commit 11a: readAt accepts null options, bounds errors keep healthy fd cached, and saturated pin fails fast', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'swg-11a-pool-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const payload = Buffer.from('0123456789abcdef');
+  const f1 = makeArchiveFile(dir, 'one.tre', payload);
+  const f2 = makeArchiveFile(dir, 'two.tre', payload);
+
+  let opens = 0;
+  let releaseRead;
+  let readEntered;
+  const entered = new Promise((r) => { readEntered = r; });
+  const gate = new Promise((r) => { releaseRead = r; });
+  const pool = createArchiveHandlePool({
+    maxHandles: 1,
+    verifyPathOnRead: true,
+    openFn: async (p, flags) => {
+      opens += 1;
+      const fh = await open(p, flags);
+      const origRead = fh.read.bind(fh);
+      return new Proxy(fh, {
+        get(target, prop) {
+          if (prop === 'read') {
+            return async (...args) => {
+              if (p === f1.path && readEntered) {
+                const notify = readEntered;
+                readEntered = null;
+                notify();
+                await gate;
+              }
+              return origRead(...args);
+            };
+          }
+          const v = target[prop];
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+    },
+  });
+  t.after(() => pool.closeAll());
+
+  const k1 = await pool.pin({ path: f1.path, stamp: f1.stamp, length: f1.length }, 'cat-1');
+  assert.equal(opens, 1);
+
+  // 1. readAt with null options does not throw TypeError.
+  const inflight = pool.readAt(k1, 0, 4, null);
+  await entered;
+
+  // 2. Saturated pin rejects with ERR_ARCHIVE_POOL_EXHAUSTED without evicting active read.
+  await assert.rejects(
+    () => pool.pin({ path: f2.path, stamp: f2.stamp, length: f2.length }, 'cat-2'),
+    { code: 'ERR_ARCHIVE_POOL_EXHAUSTED' },
+  );
+
+  releaseRead();
+  assert.equal((await inflight).toString('ascii'), '0123');
+  const opensAfterBurst = opens;
+
+  // 3. ERR_ARCHIVE_BOUNDS and ERR_ARCHIVE_SIZE must not retire the healthy cached fd.
+  await assert.rejects(() => pool.readAt(k1, 100, 4), { code: 'ERR_ARCHIVE_BOUNDS' });
+  await assert.rejects(
+    () => pool.readAt({ path: f1.path, stamp: f1.stamp, length: f1.length + 1 }, 0, 4),
+    { code: 'ERR_ARCHIVE_SIZE' },
+  );
+  assert.equal(pool.stats().poolSize, 1);
+  assert.equal(opens, opensAfterBurst);
+  assert.equal((await pool.readAt(k1, 4, 4)).toString('ascii'), '4567');
+  assert.equal(opens, opensAfterBurst, 'healthy fd must remain reused after caller bounds/size error');
+});

@@ -492,3 +492,82 @@ test('W10/6: nativeRoute(req, res, signal) short-circuits on aborted signal and 
   assert.equal(await route(normal.req, normal.res), true);
   assert.equal(normal.status, 200);
 });
+
+test('Commit 11a: selection() throws map to 409, missing req.socket does not throw, and appEntityTag coalesces', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'swg-11a-app-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const appDir = join(dir, 'app');
+  mkdirSync(appDir);
+  writeFileSync(join(appDir, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
+  writeFileSync(join(appDir, 'SwgClient.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+
+  const game = {
+    status: async () => { throw new Error('status boom'); },
+    requireAssets: async () => ({ edition: 'historical' }),
+  };
+  const route = createNativeApp({ appDir, game });
+  t.after(() => route?.close?.());
+
+  // 1. Throwing game.status() returns 409 (never 502/uncaught) on all 4 routes.
+  for (const [url, headers, expectedStatus] of [
+    ['/native/archive/manifest', { 'x-swg-archive': 'range-v1' }, 409],
+    ['/native/terrain.cfg', { 'x-swg-boot': 'a'.repeat(32) }, 409],
+    ['/native/cfg/client.cfg', {}, 409],
+    ['/native/archive/' + '0'.repeat(32), { 'x-swg-archive': 'range-v1', range: 'bytes=0-1' }, 409],
+  ]) {
+    const m = makeMockReqRes({ url, headers });
+    assert.equal(await route(m.req, m.res), true, url);
+    assert.equal(m.status, expectedStatus, url);
+  }
+
+  // 2. Undefined req.socket does not throw TypeError.
+  const noSock = makeMockReqRes({ url: '/native/config.json' });
+  noSock.req.socket = undefined;
+  let destroyed = false;
+  noSock.res.destroy = () => { destroyed = true; noSock.res.destroyed = true; };
+  assert.equal(await route(noSock.req, noSock.res), true);
+  assert.equal(destroyed, true);
+
+  // 3. appEntityTag coalesces concurrent calls for identical stamp and rejects mid-hash identity change.
+  const { appEntityTag } = await import('../lib/native-app.js');
+  const data = Buffer.from('hello-coalesce-1234');
+  let readCalls = 0;
+  let statSeq = 0;
+  let flipAfter = false;
+  const fakeHandle = {
+    async read(buf, offset, len, pos) {
+      readCalls += 1;
+      await new Promise(r => setTimeout(r, 15));
+      const slice = data.subarray(pos, pos + len);
+      slice.copy(buf, offset);
+      return { bytesRead: slice.length };
+    },
+    async stat() {
+      statSeq += 1;
+      return {
+        isFile: () => true,
+        isSymbolicLink: () => false,
+        dev: 1n,
+        ino: flipAfter ? 99n : 42n,
+        nlink: 1n,
+        size: BigInt(data.length),
+        mtimeNs: 1n,
+        ctimeNs: 1n,
+      };
+    },
+  };
+  const stampOk = '1:42:19:1:1';
+  const [tagA, tagB] = await Promise.all([
+    appEntityTag(fakeHandle, stampOk, data.length),
+    appEntityTag(fakeHandle, stampOk, data.length),
+  ]);
+  assert.equal(tagA, tagB);
+  assert.equal(readCalls, 1, 'concurrent appEntityTag calls must share one read pass');
+  assert.equal(statSeq, 1);
+
+  flipAfter = true;
+  await assert.rejects(
+    () => appEntityTag(fakeHandle, '1:43:19:1:1', data.length),
+    /changed while hashing/,
+  );
+});
