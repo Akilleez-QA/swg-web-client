@@ -469,10 +469,17 @@ test('Mulberry32 adversarial FrameReader fuzz: malformed, truncated, oversized, 
       // Oversized 64-bit header (including reserved MSB set) split at random boundary before byte 10.
       const ext = Buffer.alloc(8);
       ext.writeBigUInt64BE(oversizeLengths[i % oversizeLengths.length], 0);
-      const hdr = makeRawHeader({ opcode: randInt(rng, 0, 15), fin: rng() < 0.5, rsv: (i & 7) << 4, masked: true, code: 127, ext });
+      const opcode = randInt(rng, 0, 15);
+      const rsv = (i & 7) << 4;
+      const hdr = makeRawHeader({ opcode, fin: rng() < 0.5, rsv, masked: true, code: 127, ext });
       const cut = randInt(rng, 1, 9);
       assert.deepEqual(reader.push(hdr.subarray(0, cut)), []);
-      assert.throws(() => reader.push(hdr.subarray(cut)), /frame/, `mutation oversize #${i}`);
+      const expectProtocol = rsv !== 0 || (opcode >= 3 && opcode <= 7) || opcode >= 8;
+      assert.throws(
+        () => reader.push(hdr.subarray(cut)),
+        err => (expectProtocol ? err?.closeCode === 1002 : /frame/.test(err?.message) && err?.closeCode === 1009),
+        `mutation oversize #${i}`,
+      );
     } else if (kind === 2) {
       // Cumulative multi-fragment overflow (> MAX_FRAME_BYTES) split across 3..5 chunks.
       const parts = randInt(rng, 3, 5);

@@ -195,6 +195,33 @@ export function displayOptions(config, input, draw) {
  */
 const profileDetach = new WeakMap();
 
+function stopUserFs(userFs, mountpoint = '/swg') {
+  if (!userFs || typeof userFs !== 'object') return;
+  try {
+    if (typeof userFs.detach === 'function') {
+      userFs.detach(mountpoint);
+      return;
+    }
+    const mounts = userFs.mounts;
+    if (!Array.isArray(mounts)) return;
+    for (const m of mounts) {
+      if (!m || typeof m !== 'object' || m.mountpoint !== mountpoint) continue;
+      try { m.tracking = false; } catch {}
+      try {
+        if (m.timer) {
+          clearTimeout?.(m.timer);
+          m.timer = 0;
+        }
+      } catch {}
+      try {
+        if (Array.isArray(m.ops)) m.ops.length = 0;
+      } catch {}
+    }
+  } catch (error) {
+    console.warn('native client: userfs detach failed:', safeErrorText(error));
+  }
+}
+
 function hasRootInput(inputs, name) {
   if (!inputs || typeof inputs !== 'object') return false;
   const lower = name.toLowerCase();
@@ -239,21 +266,35 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
   const FS = Module.FS;
   const hasIdbfs = Boolean(FS && Module.IDBFS);
   if (hasIdbfs) {
+    const useSymlink = Boolean(ns && typeof FS.symlink === 'function');
+    const mountDir = useSymlink ? '/profile-' + ns : '/profile';
+    let dirCreated = false;
+    let mounted = false;
+    let symlinkCreated = false;
     try {
-      if (ns && typeof FS.symlink === 'function') {
-        const mountDir = '/profile-' + ns;
-        FS.mkdir(mountDir);
-        FS.mount(Module.IDBFS, {}, mountDir);
+      FS.mkdir(mountDir);
+      dirCreated = true;
+      FS.mount(Module.IDBFS, {}, mountDir);
+      mounted = true;
+      if (useSymlink) {
         FS.symlink(mountDir, '/profile');
-      } else {
-        FS.mkdir('/profile');
-        FS.mount(Module.IDBFS, {}, '/profile');
+        symlinkCreated = true;
       }
       await new Promise((ok, bad) => FS.syncfs(true, e => e ? bad(e) : ok()));
     } catch (error) {
-      if (typeof detachScreenshots === 'function') {
-        try { detachScreenshots(); } catch (error) { console.warn('native client: screenshot detach failed:', safeErrorText(error)); }
+      if (symlinkCreated && typeof FS.unlink === 'function') {
+        try { FS.unlink('/profile'); } catch {}
       }
+      if (mounted && typeof FS.unmount === 'function') {
+        try { FS.unmount(mountDir); } catch {}
+      }
+      if (dirCreated && typeof FS.rmdir === 'function') {
+        try { FS.rmdir(mountDir); } catch {}
+      }
+      if (typeof detachScreenshots === 'function') {
+        try { detachScreenshots(); } catch (err) { console.warn('native client: screenshot detach failed:', safeErrorText(err)); }
+      }
+      if (hasUserFs) stopUserFs(Module.SWGUSERFS, '/swg');
       throw error;
     }
   }
@@ -274,7 +315,17 @@ export async function attachUserProfile(Module, config, inputs, { screenshots } 
       }
     },
   };
-  if (typeof detachScreenshots === 'function') profileDetach.set(profile, detachScreenshots);
+  if (typeof detachScreenshots === 'function' || hasUserFs) {
+    let detached = false;
+    profileDetach.set(profile, () => {
+      if (detached) return;
+      detached = true;
+      if (typeof detachScreenshots === 'function') {
+        try { detachScreenshots(); } catch (err) { console.warn('native client: screenshot detach failed:', safeErrorText(err)); }
+      }
+      if (hasUserFs) stopUserFs(Module.SWGUSERFS, '/swg');
+    });
+  }
   return profile;
 }
 
@@ -468,6 +519,7 @@ export function createBootTelemetry(now = defaultTelemetryNow) {
 function setNativeStatus(status, text, state) {
   status.textContent = text;
   status.classList.toggle('error', state === 'error');
+  status.setAttribute?.('role', state === 'error' ? 'alert' : 'status');
   status.hidden = state === 'running';
 }
 
@@ -834,7 +886,7 @@ export async function boot(doc = document) {
   telemetry.setConfig(config);
   async function confirmSelection() {
     assertCurrent();
-    const latest = await getJson(BASE + 'config.json', {}, undefined, bootSignal);
+    const latest = await getJson(BASE + 'config.json', { 'X-SWG-Boot': config.bootId }, undefined, bootSignal);
     assertCurrent();
     if (!sameLaunch(config, latest))
       throw Error('The game selection changed. Reload the page.');

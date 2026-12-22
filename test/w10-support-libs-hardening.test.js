@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { deflateSync } from 'node:zlib';
+import { clientTarget, dockerTarget } from '../lib/deployment.js';
+import { openLibrary, selection, verifyArchive } from '../lib/hd-library.js';
+import { addRockSheet, selectRockSource } from '../lib/rock-orm.js';
+import { rockArchiveReader } from '../lib/rock-trees.js';
+
+const sha = data => createHash('sha256').update(data).digest('hex');
+const u32 = (...vals) => {
+  const b = Buffer.alloc(vals.length * 4);
+  vals.forEach((v, i) => b.writeUInt32LE(v >>> 0, i * 4));
+  return b;
+};
+
+function makeTre(entries) {
+  const packed = [];
+  const table = [];
+  const names = [];
+  let offset = 36;
+  let pos = 0;
+  for (const [name, raw, opts = {}] of entries) {
+    const method = opts.method ?? 2;
+    const baseData = method === 2 ? deflateSync(raw) : raw;
+    const data = opts.extraTail ? Buffer.concat([baseData, opts.extraTail]) : baseData;
+    const key = Buffer.from(name + '\0');
+    packed.push(data);
+    names.push(key);
+    table.push(u32(0, raw.length, offset, method, method ? data.length : 0, pos));
+    offset += data.length;
+    pos += key.length;
+  }
+  return Buffer.concat([
+    Buffer.from('EERT5000'),
+    u32(table.length, offset, 0, table.length * 24, 0, pos, pos),
+    ...packed,
+    ...table,
+    ...names,
+  ]);
+}
+
+function makeTemp(t, prefix = 'w10-hardening-') {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function writeValidDeployment(dir, { bomPorts = false, bomCfg = false } = {}) {
+  const ports = (bomPorts ? '\uFEFF' : '') + JSON.stringify({
+    public_udp: { login: [49153], connection: [49154] },
+  });
+  const cfg = (bomCfg ? '\uFEFF' : '') + '[LoginServer]\r\nvalidateStationKey=false\r\ndoSessionLogin=false\r\n';
+  writeFileSync(join(dir, 'ports.json'), ports);
+  writeFileSync(join(dir, 'runtime.cfg'), cfg);
+}
+
+test('W10 deployment: parseUniqueJson, BOM stripping, absolute dir, realpath, nlink, empty file, own-keys, error wrapping, and explicit dir warning', async t => {
+  const canary = 'SYN_W10_DEPLOY_HOST_CANARY';
+  const root = makeTemp(t, `w10-dep-${canary}-`);
+  const depDir = join(root, 'dep');
+  mkdirSync(depDir);
+  writeValidDeployment(depDir, { bomPorts: true, bomCfg: true });
+
+  // Leading UTF-8 BOM accepted consistently in both ports.json and runtime.cfg.
+  assert.deepEqual(await dockerTarget(depDir), { host: '127.0.0.1', port: 49153, gamePort: 49154 });
+
+  // Relative directory rejected.
+  await assert.rejects(() => dockerTarget('relative/dep'), /SWG_DEPLOYMENT/);
+
+  // Duplicate keys rejected in ports.json and server-address.json.
+  writeFileSync(
+    join(depDir, 'ports.json'),
+    '{"public_udp":{"login":[49153],"login":[49155],"connection":[49154]}}',
+  );
+  await assert.rejects(() => dockerTarget(depDir), /ports manifest/i);
+
+  const preset = join(root, 'server-address.json');
+  writeFileSync(preset, '\uFEFF{"host":"192.0.2.10","host":"192.0.2.11","port":49153}');
+  await assert.rejects(() => clientTarget(undefined, preset), /preset/i);
+
+  // Valid BOM-prefixed preset still loads.
+  writeFileSync(preset, '\uFEFF{"host":"192.0.2.10","port":49153}');
+  assert.deepEqual(await clientTarget(undefined, preset), { host: '192.0.2.10', port: 49153 });
+
+  // Symlinked parent directory rejected by realpathSync.native check.
+  const linkDir = join(root, 'dep-link');
+  symlinkSync(depDir, linkDir);
+  writeValidDeployment(depDir);
+  await assert.rejects(() => dockerTarget(linkDir), /Invalid local deployment file/);
+
+  // Hardlinked ports.json and preset rejected (nlink !== 1n).
+  const hardPorts = join(root, 'hard-ports.json');
+  linkSync(join(depDir, 'ports.json'), hardPorts);
+  await assert.rejects(() => dockerTarget(depDir), /Invalid local deployment file/);
+  rmSync(hardPorts);
+
+  const hardPreset = join(root, 'hard-preset.json');
+  linkSync(preset, hardPreset);
+  await assert.rejects(() => clientTarget(undefined, preset), /Invalid local deployment file/);
+  rmSync(hardPreset);
+  rmSync(preset);
+
+  // Empty (0-byte) ports.json rejected.
+  writeFileSync(join(depDir, 'ports.json'), '');
+  await assert.rejects(() => dockerTarget(depDir), /Invalid local deployment file/);
+
+  // FS error wrapping preserves error.code and strips host paths.
+  const missingDep = join(root, 'missing-dep');
+  await assert.rejects(
+    () => dockerTarget(missingDep),
+    err => err.code === 'ENOENT' && !err.message.includes(canary) && !err.message.includes(missingDep),
+  );
+
+  // Prototype pollution on Object.prototype / Array.prototype cannot satisfy own-property checks.
+  writeValidDeployment(depDir);
+  const missingUdpDir = join(root, 'no-udp');
+  mkdirSync(missingUdpDir);
+  writeFileSync(join(missingUdpDir, 'ports.json'), '{}');
+  writeFileSync(join(missingUdpDir, 'runtime.cfg'), '[LoginServer]\nvalidateStationKey=false\ndoSessionLogin=false\n');
+  const savedUdp = Object.getOwnPropertyDescriptor(Object.prototype, 'public_udp');
+  const savedZero = Object.getOwnPropertyDescriptor(Array.prototype, 0);
+  try {
+    Object.defineProperty(Object.prototype, 'public_udp', {
+      value: { login: [49153], connection: [49154] },
+      configurable: true,
+    });
+    await assert.rejects(() => dockerTarget(missingUdpDir), /ports manifest/i);
+
+    writeFileSync(join(missingUdpDir, 'ports.json'), '{"public_udp":{"login":[],"connection":[]}}');
+    Object.defineProperty(Array.prototype, 0, { value: 49153, writable: true, configurable: true });
+    await assert.rejects(() => dockerTarget(missingUdpDir), /ports manifest/i);
+  } finally {
+    if (savedUdp) Object.defineProperty(Object.prototype, 'public_udp', savedUdp);
+    else delete Object.prototype.public_udp;
+    if (savedZero) Object.defineProperty(Array.prototype, 0, savedZero);
+    else delete Array.prototype[0];
+  }
+
+  // Explicit directory !== undefined emits warning on ENOENT even when SWG_DEPLOYMENT is unset;
+  // undefined directory emits no warning.
+  const savedEnv = process.env.SWG_DEPLOYMENT;
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+  try {
+    delete process.env.SWG_DEPLOYMENT;
+    assert.deepEqual(await clientTarget(undefined, join(root, 'absent-preset.json')), { host: '', port: '' });
+    assert.equal(warnings.length, 0);
+    assert.deepEqual(await clientTarget(missingDep, join(root, 'absent-preset.json')), { host: '', port: '' });
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0][1], 'ENOENT');
+  } finally {
+    console.warn = origWarn;
+    if (savedEnv === undefined) delete process.env.SWG_DEPLOYMENT;
+    else process.env.SWG_DEPLOYMENT = savedEnv;
+  }
+});
+
+test('W10 hd-library: verifyArchive own-property checks, string alias values, and post-read realpathSync.native', async t => {
+  const root = makeTemp(t, 'w10-hd-');
+  const data = makeTre([['texture/panel.dds', Buffer.from('pixels')]]);
+  const row = { name: 'akilleez_hd_web_starter.tre', bytes: data.length, files: 1, sha256: sha(data) };
+  const archive = join(root, row.name);
+  writeFileSync(archive, data);
+
+  // Prototype-inherited row fields rejected by Object.hasOwn.
+  for (const field of ['name', 'bytes', 'sha256']) {
+    const own = { ...row };
+    delete own[field];
+    const proto = { [field]: row[field] };
+    const inherited = Object.assign(Object.create(proto), own);
+    assert.throws(() => verifyArchive(archive, inherited), /HD library changed or incomplete/);
+  }
+
+  // Valid row still verifies.
+  assert.equal(typeof verifyArchive(archive, row), 'string');
+
+  // Non-string / malformed alias values rejected in selection(); string and {path, sha256} accepted.
+  for (const badVal of [42, null, [], {}, { path: 'shader/b.sht' }, { path: 'shader/b.sht', sha256: 'bad' }]) {
+    const badCatalog = {
+      tag: 'test',
+      starter: [row],
+      aliases: { starter: { 'shader/a.sht': badVal } },
+    };
+    assert.throws(() => selection('starter', badCatalog), /HD library changed or incomplete/);
+  }
+  const objAlias = { path: 'shader/b.sht', sha256: 'a'.repeat(64) };
+  assert.deepEqual(selection('starter', {
+    tag: 'test',
+    starter: [row],
+    aliases: { starter: { 'shader/a.sht': objAlias } },
+  }).aliases['shader/a.sht'], objAlias);
+
+  const okCatalog = {
+    tag: 'test',
+    starter: [row],
+    aliases: { starter: { 'shader/a.sht': 'shader/b.sht' } },
+  };
+  assert.equal(selection('starter', okCatalog).aliases['shader/a.sht'], 'shader/b.sht');
+
+  // Post-read realpathSync.native drift inside opened() must fail verification.
+  const origNative = realpathSync.native;
+  const receiptPath = join(root, 'receipt.json');
+  writeFileSync(receiptPath, JSON.stringify({
+    version: 1,
+    root,
+    tier: 'starter',
+    id: selection('starter', okCatalog).id,
+    stamps: [verifyArchive(archive, row)],
+  }));
+  let seen = 0;
+  Object.defineProperty(realpathSync, 'native', {
+    value(p) {
+      if (p === archive) {
+        seen++;
+        if (seen >= 2) return join(root, 'swapped.tre');
+      }
+      return origNative.call(this, p);
+    },
+    configurable: true,
+  });
+  try {
+    assert.throws(() => verifyArchive(archive, row), /HD library changed or incomplete/);
+    assert.ok(seen >= 2);
+    seen = 0;
+    assert.throws(() => openLibrary(receiptPath, okCatalog), /HD library changed or incomplete/);
+    assert.ok(seen >= 2);
+  } finally {
+    Object.defineProperty(realpathSync, 'native', { value: origNative, configurable: true });
+  }
+});
+
+test('W10 rock-orm: Object.hasOwn env gating, realpathSync.native post-read check, wrapped fs errors, and rockBytes reuse', t => {
+  const canary = 'SYN_W10_ROCK_HOST_CANARY';
+  const root = makeTemp(t, `w10-rock-${canary}-`);
+
+  // Prototype-inherited env variables must be ignored by selectRockSource.
+  const inheritedRoot = Object.create({ SWG_HD_ROCK_ORM_ROOT: root });
+  assert.equal(selectRockSource(inheritedRoot), undefined);
+  const inheritedPair = Object.create({
+    SWG_HD_ROCK_ORM_TRE_ROOT: root,
+    SWG_HD_ROCK_ORM_TRE_SEAL: join(root, 'seal.json'),
+  });
+  assert.equal(selectRockSource(inheritedPair), undefined);
+
+  // Source uses rockBytes (no duplicated 5592560 literal in addRockSheet) and realpathSync.native.
+  const ormSrc = readFileSync(new URL('../lib/rock-orm.js', import.meta.url), 'utf8');
+  assert.equal((ormSrc.match(/5592560/g) ?? []).length, 1);
+  assert.match(ormSrc, /bytes\?\.length!==rockBytes/);
+  assert.match(ormSrc, /realpathSync\.native\(name\)/);
+  assert.doesNotMatch(ormSrc, /\brealpathSync\(/);
+
+  // Missing loose file still never throws out of addRockSheet and wrapped errors leak no path.
+  const parts = [{ fixture: { family: 'a_simple_bump' } }];
+  const images = new Map();
+  assert.doesNotThrow(() =>
+    addRockSheet(root, 'tree:appearance/mesh/rock_endr_mossyrock_lg_l0.msh', parts, () => Buffer.alloc(0), images));
+  assert.equal(images.size, 0);
+
+  // Verify wrapped error format inside looseSheet via error wrapping helper check.
+  assert.match(ormSrc, /catch\(error\)\{throw fileError\(error\);\}/);
+  assert.match(ormSrc, /Unable to read optional HD rock sheet\./);
+});
+
+test('W10 rock-trees: realpathSync.native post-read, inflateSync info bytesWritten check, isAbsolute(root), and exact seal/pin schema', t => {
+  const root = makeTemp(t, 'w10-trees-');
+  const seal = join(root, 'seal.json');
+
+  // Relative root rejected cleanly.
+  assert.equal(rockArchiveReader('relative/rock', seal, [])('w4_rock_endr_mossyrock_lg_l0'), undefined);
+
+  // Extra top-level field on seal JSON rejected by exact().
+  writeFileSync(seal, JSON.stringify({
+    version: 1,
+    root,
+    files: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [
+      `akilleez_hd_pbr_orm_${String(i + 1).padStart(2, '0')}.tre`,
+      { stamp: '1:2:3:4:5', sha: '0'.repeat(64) },
+    ])),
+    extra: true,
+  }));
+  assert.equal(rockArchiveReader(root, seal, [])('w4_rock_endr_mossyrock_lg_l0'), undefined);
+
+  // Verify source invariants: realpathSync.native pre & post read, inflateSync info:true bytesWritten check, exact() on seal & pin.
+  const treesSrc = readFileSync(new URL('../lib/rock-trees.js', import.meta.url), 'utf8');
+  assert.equal((treesSrc.match(/realpathSync\.native\(path\)===path/g) ?? []).length, 2);
+  assert.doesNotMatch(treesSrc, /\brealpathSync\(/);
+  assert.match(treesSrc, /inflateSync\(data,\{maxOutputLength:5592560,info:true\}\)/);
+  assert.match(treesSrc, /inflated\.engine\.bytesWritten===row\.packed/);
+  assert.match(treesSrc, /isAbsolute\(root\)/);
+  assert.match(treesSrc, /exact\(checked,\['version','root','files'\]\)/);
+  assert.match(treesSrc, /exact\(pin,\['stamp','sha'\]\)&&typeof pin\.stamp==='string'/);
+});

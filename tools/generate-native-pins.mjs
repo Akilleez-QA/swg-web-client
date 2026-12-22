@@ -295,7 +295,7 @@ function main() {
         rawBase = parseUniqueJson(baseText);
       } catch (err) {
         if (err instanceof SyntaxError) throw Error('Base indices contains invalid JSON');
-        throw Error('Base indices contains duplicate JSON keys');
+        throw Error('Base indices contains invalid JSON number or duplicate key');
       }
       if (Array.isArray(rawBase)) {
         for (const row of rawBase) {
@@ -360,7 +360,7 @@ function main() {
         rawLoose = parseUniqueJson(baseLooseText);
       } catch (err) {
         if (err instanceof SyntaxError) throw Error('Base loose contains invalid JSON');
-        throw Error('Base loose contains duplicate JSON keys');
+        throw Error('Base loose contains invalid JSON number or duplicate key');
       }
       const rows = validateLoose(rawLoose, 'hd');
       for (const { name } of rows) {

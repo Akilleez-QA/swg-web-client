@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // Rapid local CPU-only flywheel evaluator for the 64-bit HD Remaster web client fork.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGateRemotes } from './flywheel-remotes.mjs';
 import { gateway } from '../server.js';
 import { looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
+import { parseUniqueJson } from '../lib/native-artwork.js';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const defaultReport = join(repoRoot, '.local', 'flywheel', 'latest.json');
@@ -99,7 +100,58 @@ function countFilesRecursive(dir) {
   return { files, patches, scripts, reports };
 }
 
-function readRegularFileUtf8(path, label) {
+const MAX_INPUT_FILE_BYTES = 8 * 1024 * 1024;
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const OS_ROOT_PREFIX_DIRS = new Set(['/var', '/tmp', '/etc']);
+
+function isInsideDir(baseDir, targetPath) {
+  const rel = relative(baseDir, targetPath);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function buildParentStopRoots(targetPath, explicit) {
+  const roots = new Set();
+  const add = p => {
+    const r = resolve(p);
+    roots.add(r);
+    try { roots.add(realpathSync(r)); } catch {}
+  };
+  if (explicit) {
+    const tmpBase = resolve(tmpdir());
+    add(tmpBase);
+    if (!isInsideDir(tmpBase, targetPath)) {
+      if (isInsideDir(resolve(repoRoot), targetPath)) add(repoRoot);
+      if (!isAbsolute(explicit) && isInsideDir(resolve(process.cwd()), targetPath)) add(process.cwd());
+    }
+  } else {
+    add(repoRoot);
+  }
+  return roots;
+}
+
+function assertNoSymlinkParent(targetPath, label, stopRoots) {
+  let cur = dirname(targetPath);
+  while (true) {
+    if (stopRoots.has(cur)) break;
+    let st;
+    try {
+      st = lstatSync(cur, { throwIfNoEntry: false });
+    } catch (err) {
+      if (err?.code === 'ELOOP') throw Error(`${label} parent directory must not be a symlink`);
+      throw err;
+    }
+    if (st) {
+      if (st.isSymbolicLink()) throw Error(`${label} parent directory must not be a symlink`);
+      if (!st.isDirectory()) throw Error(`${label} parent path is not a directory`);
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    if (parent === '/' && OS_ROOT_PREFIX_DIRS.has(cur)) break;
+    cur = parent;
+  }
+}
+
+function readRegularFileUtf8(path, label, maxBytes = MAX_INPUT_FILE_BYTES) {
   let fd;
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
@@ -113,7 +165,22 @@ function readRegularFileUtf8(path, label) {
       throw Object.assign(Error(`EISDIR: illegal operation on a directory, read '${label}'`), { code: 'EISDIR' });
     }
     if (!st.isFile()) throw Error(`${label} path is not a regular file`);
-    return readFileSync(fd, 'utf8');
+    if (st.size > maxBytes) throw Error(`${label} file exceeds ${maxBytes} bytes`);
+    const chunks = [];
+    const block = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
+    let total = 0;
+    while (total <= maxBytes) {
+      const got = readSync(fd, block, 0, Math.min(block.length, maxBytes + 1 - total), total);
+      if (got <= 0) break;
+      total += got;
+      if (total > maxBytes) throw Error(`${label} file exceeds ${maxBytes} bytes`);
+      chunks.push(Buffer.from(block.subarray(0, got)));
+    }
+    try {
+      return UTF8_FATAL.decode(Buffer.concat(chunks, total));
+    } catch {
+      throw Error(`${label} file contains invalid UTF-8`);
+    }
   } finally {
     closeSync(fd);
   }
@@ -298,6 +365,9 @@ async function runGateTests(repoRoot) {
   const env = { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa' };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
+  delete env.NODE_PATH;
+  delete env.LD_PRELOAD;
+  delete env.LD_LIBRARY_PATH;
   const testDir = join(repoRoot, 'test');
   const testDirStat = lstatSync(testDir, { throwIfNoEntry: false });
   if (!testDirStat || testDirStat.isSymbolicLink() || !testDirStat.isDirectory()) {
@@ -549,7 +619,7 @@ function runGatePins(indicesPath, loosePath) {
     result.indices = { path: indicesPath, count: rows.length, hdCount: rows.filter(r => r.role === 'hd').length };
   }
   if (loosePath) {
-    const rows = validateLoose(JSON.parse(readRegularFileUtf8(loosePath, '--loose')), 'hd');
+    const rows = validateLoose(parseUniqueJson(readRegularFileUtf8(loosePath, '--loose')), 'hd');
     result.loose = { path: loosePath, count: rows.length };
   }
   return result;
@@ -563,8 +633,11 @@ async function main() {
   const indicesPath = args.indices || null;
   const loosePath = args.loose || null;
   const historyPath = join(dirname(reportPath), 'history.jsonl');
+  const reportStopRoots = buildParentStopRoots(reportPath, args.report);
 
   // Reject a bad request before running the suite or touching the last report.
+  assertNoSymlinkParent(reportPath, '--report', reportStopRoots);
+  assertNoSymlinkParent(historyPath, 'history.jsonl', reportStopRoots);
   const reportStat = lstatSync(reportPath, { throwIfNoEntry: false });
   if (reportStat) {
     if (reportStat.isDirectory()) throw Error('--report path is a directory');
@@ -578,10 +651,11 @@ async function main() {
     if (err?.code !== 'ENOENT') throw err;
   }
   const pins = runGatePins(indicesPath, loosePath);
-  const parity = countsPath ? JSON.parse(readRegularFileUtf8(countsPath, '--counts')) : null;
+  const parity = countsPath ? parseUniqueJson(readRegularFileUtf8(countsPath, '--counts')) : null;
   const testsGate = await runGateTests(repoRoot);
   if (testsGate.parentSignal) {
-    process.exit(testsGate.parentSignal === 'SIGINT' ? 130 : 143);
+    process.exitCode = testsGate.parentSignal === 'SIGINT' ? 130 : 143;
+    return;
   }
   const gates = {
     tests: testsGate,
@@ -607,6 +681,8 @@ async function main() {
     waves,
   };
 
+  assertNoSymlinkParent(reportPath, '--report', reportStopRoots);
+  assertNoSymlinkParent(historyPath, 'history.jsonl', reportStopRoots);
   mkdirSync(dirname(reportPath), { recursive: true });
   writeFileAtomic(reportPath, JSON.stringify(scorecard, null, 2) + '\n');
   appendRegularFileUtf8(historyPath, JSON.stringify({
@@ -634,10 +710,10 @@ async function main() {
     gates.tests.todo ? `todo=${gates.tests.todo}` : '',
   ].filter(Boolean).join(' ');
   console.log(`flywheel: ${ok ? 'PASS' : 'FAIL'} head=${scorecard.head} branch=${scorecard.branch} tests=${gates.tests.pass}/${gates.tests.tests} fail=${gates.tests.fail} skip=${gates.tests.skipped}${extraCounts ? ' ' + extraCounts : ''} nativeProbe=${gates.nativeProbe.ok} remotes=${gates.remotes.ok} pins=${gates.pins.indices?.count ?? 0} loose=${gates.pins.loose?.count ?? 0} report=${reportPath}`);
-  process.exit(ok ? 0 : 1);
+  process.exitCode = ok ? 0 : 1;
 }
 
 main().catch(err => {
   console.error('flywheel error:', redactSecrets(err?.message || String(err)));
-  process.exit(1);
+  process.exitCode = 1;
 });

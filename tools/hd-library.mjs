@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Explicit offline installer. No network code is imported by the gateway.
-import { constants as fs, realpathSync } from 'node:fs';
+import { constants as fs, lstatSync, realpathSync } from 'node:fs';
 import { copyFile, link, lstat, mkdir, open, realpath, rename, statfs, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -173,6 +173,7 @@ async function receive(temp, row, url, fetcher, log) {
 }
 
 const noLink = code => ['EXDEV','EPERM','EACCES','ENOTSUP','EOPNOTSUPP','ENOSYS','EINVAL','UNKNOWN'].includes(code);
+const postCreateCopyError = code => ['ENOSPC','EDQUOT','EIO','EFBIG','EPIPE','EREMOTEIO'].includes(code);
 
 // exFAT and some Windows/network drives cannot publish a verified partial
 // with a hard link. Use a private probe only if that affects the decision.
@@ -263,8 +264,9 @@ async function acquire(root, row, options, seen) {
     const beforeCopy = await stat(path);
     try { await copyFile(temp,path,fs.COPYFILE_EXCL); }
     catch (copyError) {
-      if (!beforeCopy && !['EEXIST','EACCES','EPERM','EROFS','EISDIR'].includes(copyError?.code)) {
-        await unlink(path).catch(() => {});
+      if (!beforeCopy && postCreateCopyError(copyError?.code)) {
+        const partial = await stat(path).catch(() => null);
+        if (regular(partial,row.bytes)) await unlink(path).catch(() => {});
       }
       throw copyError;
     }
@@ -288,16 +290,36 @@ async function acquire(root, row, options, seen) {
   return stamp(final);
 }
 
-async function readRegularFile(file, max, errorMessage, optional = false) {
+function assertRealParent(file, errorMessage, optional = false) {
   const abs = resolve(file);
-  const parent = dirname(abs);
-  let realParent;
-  try { realParent = realpathSync.native(parent); }
-  catch (error) {
-    if (optional && error.code === 'ENOENT') return;
-    throw Error(errorMessage);
+  let dir = dirname(abs);
+  for (;;) {
+    let realDir;
+    try { realDir = realpathSync.native(dir); }
+    catch (error) {
+      if (optional && error.code === 'ENOENT') {
+        let entry;
+        try { entry = lstatSync(dir, { throwIfNoEntry: false }); }
+        catch { throw Error(errorMessage); }
+        if (entry) throw Error(errorMessage);
+        const up = dirname(dir);
+        if (up === dir) throw Error(errorMessage);
+        dir = up;
+        continue;
+      }
+      throw Error(errorMessage);
+    }
+    if (realDir !== dir) throw Error(errorMessage);
+    let entry;
+    try { entry = lstatSync(dir, { throwIfNoEntry: false }); }
+    catch { throw Error(errorMessage); }
+    if (!entry?.isDirectory()) throw Error(errorMessage);
+    return dir === dirname(abs);
   }
-  if (realParent !== parent) throw Error(errorMessage);
+}
+
+async function readRegularFile(file, max, errorMessage, optional = false) {
+  if (!assertRealParent(file, errorMessage, optional)) return;
   const prior = await stat(file);
   if (!prior) {
     if (optional) return;
@@ -553,11 +575,6 @@ async function main(args) {
   let result;
   if (['verify','status','detach'].includes(action)) {
     if (Object.keys(values).length) throw Error(help);
-    if (!await stat(file)) {
-      if (action === 'verify') throw Error('Install an HD library first.');
-      console.log('No managed HD library selected.');
-      return;
-    }
     const loaded = await readSettings(file);
     if (!loaded) {
       if (action === 'verify') throw Error('Install an HD library first.');
