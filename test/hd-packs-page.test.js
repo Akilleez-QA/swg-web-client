@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
-import { createHdPacks, releaseBase } from '../lib/hd-recipe-packs.js';
+import { createHdPacks, insideFolder, releaseBase } from '../lib/hd-recipe-packs.js';
 import { rows, startLabel, summary } from '../public/hd-packs/page.mjs';
 import { randomBytes } from 'node:crypto';
 import { recipeBytes, sha, simplePack, tre } from './hd-recipe-fixture.mjs';
@@ -393,6 +393,19 @@ test('hd packs: our folders inside the game installation are refused', async t =
     await packs.idle();
   }
   assert.deepEqual(await snapshot(o.game), before);
+});
+
+test('hd packs: a folder still to be made inside the installation is recognized through a link', t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hd-inside-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const game = join(dir, 'game'), link = join(dir, 'link');
+  mkdirSync(game);
+  symlinkSync(game, link, 'junction');
+  assert.equal(insideFolder(join(link, 'hd'), game), true);
+  assert.equal(insideFolder(join(link, 'new', 'hd'), game), true);
+  assert.equal(insideFolder(join(game, 'hd'), link), true);
+  assert.equal(insideFolder(join(dir, 'packs', 'hd'), game), false);
+  assert.equal(insideFolder(join(dir, 'game2'), link), false);
 });
 
 // A made-up settings file standing in for the release's new-player graphics settings.
