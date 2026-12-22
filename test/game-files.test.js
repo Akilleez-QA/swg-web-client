@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -254,3 +254,98 @@ test('cancelling a legacy picker releases setup and the in-app picker runs witho
     assert.equal(calls, 1);
   }
 });
+
+// Runs one block as if the gateway were on another system. Only this package's own
+// process.platform checks see it; Node's fs keeps the real platform.
+async function onPlatform(platform, run) {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...real, value: platform });
+  try { return await run(); }
+  finally { Object.defineProperty(process, 'platform', real); }
+}
+
+async function folderApi(t, game) {
+  const server = gateway({ host: '127.0.0.1', port: 49153 }, game);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  return (data, origin = base) => fetch(base + '/api/game-files', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(data),
+  });
+}
+
+test('POSIX paste accepts absolute paths and rejects relative, traversal, network and control forms', () => {
+  const posix = value => installationFolder(value, 'linux');
+  for (const [value, expected] of [
+    ['/games/SWG', '/games/SWG'], ['  "/games/My SWG/"  ', '/games/My SWG'], ["'/games/My SWG'", '/games/My SWG'],
+    ['/games//SWG///', '/games/SWG'], ['/games/SWG/SKU0_client.toc', '/games/SWG'], ['/', '/'],
+    ['/games/SWG: old?', '/games/SWG: old?'],
+  ]) {
+    assert.equal(posix(value), expected, value);
+    assert.equal(installationFolder(value, 'darwin'), expected, value);
+    assert.equal(installationFolder(value, 'win32'), undefined, value);
+    assert.equal(installationFolder(value), undefined, value);
+  }
+  for (const value of [undefined, null, {}, [], 7, '', ' ', 'SWG', './SWG', '~/SWG', '../SWG', '/games/../etc', '/games/..',
+    '/games/./SWG', '"/games/../etc"', '//server/share', '///server/share', '\\\\server\\share', 'smb://server/share',
+    'file:///games/SWG', 'C:\\SWG', 'C:/SWG', '/games\\..\\etc', '/games/SWG\0', '/games/SWG\n', '/games/\x7f',
+    '/' + 'x'.repeat(1024)]) {
+    assert.equal(posix(value), undefined, String(value));
+  }
+});
+
+test('the folder API takes the path form of its own platform and only Windows lists drives', async t => {
+  const chosen = [];
+  const post = await folderApi(t, {
+    close() {},
+    choose: async (_signal, folder) => { chosen.push(folder); return { ready: false, issue: 'folder' }; },
+  });
+  const windows = 'C:/Games/SWG', posix = '/games/SWG';
+  for (const [platform, good, saved, foreign] of [
+    ['win32', windows, 'C:\\Games\\SWG', posix], ['darwin', posix, posix, windows], ['linux', posix, posix, windows],
+  ]) await onPlatform(platform, async () => {
+    chosen.length = 0;
+    assert.equal((await post({ action: 'use', folder: good })).status, 200, platform);
+    assert.deepEqual(chosen, [saved], platform);
+    assert.equal((await post({ action: 'use', folder: good }, 'https://example.invalid')).status, 403);
+    for (const action of ['use', 'browse']) {
+      for (const data of [{ action, folder: foreign }, { action, folder: good + '/../x' }, { action, folder: '//server/share' },
+        { action, folder: good + '\0' }, { action, folder: good, path: 'extra' }, { action }]) {
+        const res = await post(data);
+        assert.equal(res.status, 400, platform + ' ' + JSON.stringify(data));
+        assert.deepEqual(await res.json(), { error: 'invalid' });
+      }
+    }
+    assert.equal((await post({ action: 'use', folder: '' })).status, 400);
+    // Windows answers with its drives (or, off Windows, an honest failure to list them).
+    assert.equal((await post({ action: 'browse', folder: '' })).status, platform === 'win32' ? 200 : 400, platform);
+    assert.deepEqual(chosen, [saved], platform);
+  });
+});
+
+test('a pasted path is browsed, verified and saved on Mac and Linux',
+  { skip: process.platform === 'win32' && 'needs POSIX paths on disk' }, async t => {
+    const { dir, file, game } = await fixture(t, () => assert.fail('no native picker'));
+    const client = await install(join(dir, 'SWG Files'));
+    await symlink(client, join(dir, 'link'));
+    const post = await folderApi(t, game);
+    const send = async data => (await post(data)).json();
+    assert.deepEqual((await send({ action: 'browse', folder: dir })).folders, ['SWG Files']);
+    assert.deepEqual(await send({ action: 'browse', folder: client }), { folder: client, parent: dir, folders: [], index: true });
+    for (const name of ['link', 'missing', 'game-folders.json', 'SWG Files/demo.tre']) {
+      assert.deepEqual(await send({ action: 'browse', folder: join(dir, name) }), { issue: 'folder' }, name);
+      const res = await send({ action: 'use', folder: join(dir, name) });
+      assert.equal(res.ready, false, name);
+      assert.equal(res.issue, 'folder', name);
+    }
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+    const result = await send({ action: 'use', folder: '"' + join(client, 'sku0_client.toc') + '"' });
+    assert.equal(result.ready, true);
+    assert.equal(result.folder, client);
+    assert.equal(JSON.parse(await readFile(file)).client, client);
+    const bad = await send({ action: 'use', folder: dir });
+    assert.equal(bad.issue, 'index');
+    assert.equal(bad.folder, client);
+    assert.equal(JSON.parse(await readFile(file)).client, client);
+  });

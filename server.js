@@ -928,8 +928,9 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             throw new LoginError('invalid');
         } else if (data.action === 'use' || data.action === 'browse') {
           const drives = data.action === 'browse' && data.folder === '';
-          folder = drives ? '' : installationFolder(data.folder);
-          if (folder === undefined || Object.keys(data).length !== 2 || process.platform !== 'win32') {
+          folder = drives ? '' : installationFolder(data.folder, process.platform);
+          // Only Windows has a drive list to start from.
+          if (folder === undefined || Object.keys(data).length !== 2 || (drives && process.platform !== 'win32')) {
             throw new LoginError('invalid');
           }
         } else if (Object.keys(data).length !== 1 || !['status', 'choose', 'recheck'].includes(data.action)) {

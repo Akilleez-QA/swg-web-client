@@ -271,7 +271,7 @@ function fileIssue({ issue, detail, ready }) {
       ? 'The remaster could not load. Check the HD installer or select Historical Preservation.'
       : 'Check the HD files and select Check again. If the library is unavailable, use Historical Preservation once the game folder is ready.',
     noRemaster: 'No HD library found. Run Install HD.cmd (or node tools/hd-library.mjs starter), then restart the gateway.',
-    invalid: 'Paste the full path to your game installation.',
+    invalid: 'That is not a full folder path. Paste the whole path, starting with a drive letter on Windows or / on Mac and Linux.',
     drives: 'Could not list drives. Paste the installation path from File Explorer.',
     folder: 'That folder is unavailable. Reconnect the drive or choose another installation.',
     index: 'Could not read ' + detail + '. Select the folder containing the game archives.',
@@ -438,6 +438,8 @@ const folderList = $('folder-list');
 const feedback = $('folder-feedback');
 let listing;
 let folderRequest;
+// Mac and Linux gateways have no drive list, so the drive button is hidden there.
+const rooted = path => typeof path === 'string' && path.startsWith('/');
 
 function folderMessage(message, state = '') {
   feedback.className = state;
@@ -448,7 +450,7 @@ function folderControls() {
   const verifying = installation.readOnly;
   const path = installation.value.trim();
   $('folder-home').disabled = verifying;
-  $('folder-up').disabled = verifying || !listing?.folder;
+  $('folder-up').disabled = verifying || !listing?.folder || (rooted(listing.folder) && !listing.parent);
   $('browse-folder').disabled = verifying || !path;
   $('use-folder').disabled = verifying || !path || (!listing && Boolean(folderRequest)) ||
     (path === listing?.folder && !listing.index);
@@ -459,13 +461,15 @@ function showFolders(result) {
   listing = result;
   const currentFolder = typeof result.folder === 'string' ? result.folder : '';
   installation.value = currentFolder;
+  if (rooted(currentFolder)) $('folder-home').hidden = true;
   const rows = document.createDocumentFragment();
   const folders = Array.isArray(result.folders) ? result.folders.filter(n => typeof n === 'string') : [];
   for (const name of folders) {
     const row = element('button');
     row.type = 'button';
     row.append(icon(currentFolder ? 'folder-icon' : 'drive-icon'), element('span', name), icon('right'));
-    row.onclick = () => openFolder(currentFolder ? currentFolder.replace(/\\$/, '') + '\\' + name : name);
+    row.onclick = () => openFolder(!currentFolder ? name : rooted(currentFolder)
+      ? currentFolder.replace(/\/$/, '') + '/' + name : currentFolder.replace(/\\$/, '') + '\\' + name);
     rows.append(row);
   }
   if (!folders.length) rows.append(element('p', currentFolder ? 'No subfolders' : 'No drives found'));
@@ -516,11 +520,15 @@ async function openFolder(folder, verify = false) {
     if (controller.signal.aborted || !folderDialog.open) return;
     const fallback = verify ? 'internal' : folder ? 'folder' : 'drives';
     const issue = error?.message === 'invalid' || Object.hasOwn(errors, error?.message) ? error.message : fallback;
-    folderMessage(fileIssue({ issue }), 'error');
+    if (!verify && !folder && issue === 'invalid') {
+      $('folder-home').hidden = true;
+      folderMessage('Paste the full folder path above, for example /Games/SWG, then select “Use folder”.');
+    } else folderMessage(fileIssue({ issue }), 'error');
   } finally {
     if (folderRequest === controller) folderRequest = undefined;
   }
-  if (!verify) folderList.replaceChildren(element('p', 'Choose This PC to see your drives.'));
+  if (!verify) folderList.replaceChildren(element('p', $('folder-home').hidden
+    ? 'Folders appear here after you open a path.' : 'Choose This PC to see your drives.'));
   installation.readOnly = false;
   folderControls();
   installation.focus();

@@ -26,7 +26,7 @@ const PORTRAIT_STUB_URL = 'data:text/javascript,' + encodeURIComponent(
 async function importWithPublicStubs(specifier) {
   const hooks = registerHooks({
     resolve(spec, context, nextResolve) {
-      if (spec === './world.js' && context.parentURL === CLIENT_FIXTURE_URL) {
+      if (spec === './world.js' && context.parentURL?.startsWith(CLIENT_FIXTURE_URL)) {
         return { url: WORLD_FIXTURE_URL, shortCircuit: true };
       }
       if (spec === './inventory.js' && context.parentURL === WORLD_FIXTURE_URL) {
@@ -634,6 +634,72 @@ test('public/client.js: reset() aborts openFolder, stale loadRoster cannot resur
     }
   }
 });
+
+for (const system of ['posix', 'win32']) {
+  test('public/client.js: the folder dialog offers what the gateway supports on ' + system, async () => {
+    const { doc, win, get } = createDomHarness();
+    const posix = system === 'posix';
+    const root = posix ? '/' : 'C:\\', game = posix ? '/Games' : 'C:\\Games';
+    const sent = [];
+    const savedGlobals = ['document', 'window', 'location', 'history', 'fetch']
+      .map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.location = { hash: '', pathname: '/' };
+    globalThis.history = { replaceState() {} };
+    const reply = (body, status = 200) => new Response(JSON.stringify(body), {
+      status, headers: { 'Content-Type': 'application/json' },
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (url === '/api/target') return reply({ host: '', port: '' });
+      if (url !== '/api/game-files') return reply({ error: 'internal' }, 500);
+      if (body.action === 'status') return reply({ ready: false, issue: 'missing' });
+      sent.push([body.action, body.folder]);
+      if (body.folder === '') return posix ? reply({ error: 'invalid' }, 400) : reply({ folder: '', folders: [root] });
+      if (body.folder === root) return reply({ folder: root, parent: '', folders: ['Games'], index: false });
+      if (body.folder === game) return reply({ folder: game, parent: root, folders: ['SWG'], index: false });
+      return reply({ error: 'invalid' }, 400);
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 10));
+    try {
+      await importWithPublicStubs(CLIENT_FIXTURE_URL + '-folder-' + system);
+      await settle();
+      get('choose-folder').click();
+      await settle();
+      assert.equal(get('folder-home').hidden, posix);
+      if (posix) {
+        assert.match(get('folder-feedback').textContent, /Paste the full folder path.*Use folder/);
+        assert.equal(get('folder-feedback').className, '');
+        assert.doesNotMatch(get('folder-list').children[0].textContent, /This PC|drives/);
+      } else assert.match(get('folder-feedback').textContent, /^Choose a drive/);
+
+      // Rows and the parent button follow the separator of the listed path.
+      get('installation').value = root;
+      get('browse-folder').click();
+      await settle();
+      assert.equal(get('folder-up').disabled, posix, 'only Windows has a drive list above the root');
+      get('folder-list').children[0].childNodes[0].click();
+      await settle();
+      assert.deepEqual(sent.at(-1), ['browse', game]);
+      assert.equal(get('folder-up').disabled, false);
+      get('folder-list').children[0].childNodes[0].click();
+      await settle();
+      assert.deepEqual(sent.at(-1), ['browse', game + (posix ? '/' : '\\') + 'SWG']);
+
+      get('installation').value = 'SWG';
+      get('folder-form').onsubmit({ preventDefault() {} });
+      await settle();
+      assert.deepEqual(sent.at(-1), ['use', 'SWG']);
+      assert.match(get('folder-feedback').textContent, /not a full folder path/);
+    } finally {
+      for (const [k, desc] of savedGlobals) {
+        if (desc) Object.defineProperty(globalThis, k, desc);
+        else delete globalThis[k];
+      }
+    }
+  });
+}
 
 test('public/world.js: slash command ignores post-abort resolution and stream cancels on abort', async () => {
   const { doc, win, get } = createDomHarness();

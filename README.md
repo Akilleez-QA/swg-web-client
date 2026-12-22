@@ -19,17 +19,25 @@ npm ci --ignore-scripts
 node server.js
 ```
 
+On case-insensitive disks (the default on Mac and Windows), Git may warn about colliding paths under `native/`; this is harmless for the web client.
+
 Open the local link printed by the gateway. Keep the terminal open while playing. Press Ctrl+C to stop the gateway after signing out.
 
 ### Choose and check game files
 
-1. On Windows, select **Choose client folder**. Find the installation containing `sku0_client.toc` and the `.tre` archives. You can browse from **This PC** or paste the full folder path.
+1. On Windows, select **Choose client folder**. Find the installation containing `sku0_client.toc` and the `.tre` archives. You can browse from **This PC** or paste the full folder path. On Mac or Linux, select **Choose client folder** and paste the full path, such as `/Games/SWG`; there is no system folder window. In Finder, select the folder and press Option+Command+C to copy its path.
 2. Select **Use folder** and wait for **Game files ready**. The client checks the archives and samples models, textures and floor data. It keeps the last working folder if a replacement fails.
 3. Select **Explore in 3D** for the offline walkthrough. Choose **End preview** to return to sign-in.
 
 Use **Change folder** to switch installations. If a drive disconnects or files are missing, restore access and select **Check again**. The downloaded web client and extracted data alone do not include the game archives.
 
-If the picker is unavailable, set `SWG_CLIENT` to the absolute installation folder before starting the gateway. You can also set `client` in the local `game-folders.json` file. For optional extracted data, use `SWG_CLIENT_DATA` or the `clientdata` field. Saved paths take precedence. Restart the gateway after editing the file.
+If the picker is unavailable, set `SWG_CLIENT` to the absolute installation folder before starting the gateway. You can also set `client` in the local `game-folders.json` file, next to `server.js`:
+
+```json
+{ "client": "/Games/SWG" }
+```
+
+On Windows, double each backslash: `"C:\\Games\\SWG"`. For optional extracted data, use `SWG_CLIENT_DATA` or the `clientdata` field. Saved paths take precedence. Restart the gateway after editing the file.
 
 **Optional server and seasonal archives (`swgsource_3.0.tre`, `disable_wayfar_dearic_snow.tre`):** Neither archive is part of the clean Akilleez HD Remaster packs, and **Historical Preservation** intentionally ignores non-stock archives so original retail catalogs remain unchanged. If your installation does not include them:
 
@@ -68,6 +76,8 @@ Git ignores the local server, game folder and HD library settings. Keep them pri
 To build a Windows package, install the source dependencies on Windows x64 and run [PackageClient.ps1](host/PackageClient.ps1) with a new output filename. By default, the package contains no server settings. Only include a preset when preparing a private package for a specific group.
 
 ## Play on the native WebAssembly client (`/native/`)
+
+The native client is not in any release yet, and this repository alone cannot build it: [native/](native/README.md) needs a separate SWG client source tree. The web client above works without it.
 
 If you have the optional Emscripten `SwgClient` bundle (`SwgClient.mjs`, `SwgClient.wasm`, and `indices.json`), the gateway serves it at `http://127.0.0.1:<port>/native/` alongside the WebGL 2 client.
 
