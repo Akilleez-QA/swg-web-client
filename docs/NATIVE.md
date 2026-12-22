@@ -187,17 +187,20 @@ The profile is synced out on exit and on `pagehide`.
   keep their existing headers.
 - No path comes from the client. App files are looked up in the startup allow-list. Cfgs come from a fixed name list
   joined to the folder `GameFiles` has selected. Archives are reached only through opaque ids from the current catalog.
-  Anything else returns 404. Symlinked cfgs and archives are refused (`lstat`, `O_NOFOLLOW`, realpath equality).
+  Anything else returns 404. HD packs, loose files and app files must match their pins; every read checks that the file is still the same.
 - The local gateway sets `followGame` (`lib/player-archives.js`): the client gets what the native program would use. It starts at `client.cfg`,
   follows its includes and serves the archives the `[SharedFile]` lines name, with their priorities, plus the archives listed inside a mounted `.toc`.
   Any server's archives work; no name is required. Upper and lower case in names do not matter. Like the native program, it skips a search line whose
   file is absent or whose priority is above `maxSearchPriority`. Without HD this is the `source` edition; `hd` adds the packs, which always have to match
   their pins. `indices.json` is only a reference for these archives, and the gateway starts without it.
+- Folder choice (`lib/game-files.js`, `native: true` when a native app is installed): any folder the client can start from is accepted. The browser
+  view's own checks only leave a `note`. A link to the folder, or to an archive or settings file in it, is followed once to the real file; a folder one
+  level too high or too low leads to the game folder. A folder without a usable `client.cfg` is refused with the names of the missing files.
 - 409 before the start, where the native program would stop too: `archives` (an archive a `.toc` needs is absent; named), `damaged` (named), `noMounts`.
 - `X-SWG-Game-Files` on the manifest is URI-encoded JSON: `clash` (names that differ only in case; one is used), `skipped` (names the client cannot
   open), `altered` (differ from the pins), `serverTable` (no server archive has the table without which this client stops). The page says the first
   two while the game runs, and all of them if it stops.
-- Still not accepted: links, paths outside the game folder, names with other characters than `a-z 0-9 _ . -`, archives of 2 GiB or more, more than
+- Still not accepted: paths outside the game folder in settings files, network paths (`\\\\server\\...`), names with other characters than `a-z 0-9 _ . -`, archives of 2 GiB or more, more than
   512 archives, settings files over 1 MiB. Loose files next to the archives, which the native program reads, are not served.
 - Catalog admission mirrors the archive adapter. Only rows for the chosen edition are included: `historical` = stock only (excluding `source` and `hd` rows);
   `hd` adds `source` (when present in the install and pinned) and `hd` rows; the GameFiles `historical`/`hd` choice maps directly. Server and seasonal `source` archives are not part of the clean HD packs: without `swgsource_3.0.tre`, SWG Source servers are missing server-specific strings, objects, and datatables (which come from that server's own files); without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar). Each file must exist with the pinned size,

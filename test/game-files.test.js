@@ -331,11 +331,12 @@ test('a pasted path is browsed, verified and saved on Mac and Linux',
     await symlink(client, join(dir, 'link'));
     const post = await folderApi(t, game);
     const send = async data => (await post(data)).json();
-    assert.deepEqual((await send({ action: 'browse', folder: dir })).folders, ['SWG Files']);
+    assert.deepEqual((await send({ action: 'browse', folder: dir })).folders, ['link', 'SWG Files']);
+    assert.equal((await send({ action: 'browse', folder: join(dir, 'link') })).folder, client);
     assert.deepEqual(await send({ action: 'browse', folder: client }), { folder: client, parent: dir, folders: [], index: true });
-    for (const name of ['link', 'missing', 'game-folders.json', 'SWG Files/demo.tre']) {
+    for (const name of ['missing', 'game-folders.json', 'SWG Files/demo.tre']) {
       assert.deepEqual(await send({ action: 'browse', folder: join(dir, name) }),
-        { issue: 'folder', ...(name === 'link' && { detail: 'symbolic link' }) }, name);
+        { issue: 'folder' }, name);
       const res = await send({ action: 'use', folder: join(dir, name) });
       assert.equal(res.ready, false, name);
       assert.equal(res.issue, 'folder', name);

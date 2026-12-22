@@ -1,4 +1,4 @@
-// A linked game folder stays refused, and the page says that the link is the reason.
+// A linked game folder is followed once, to the real folder; the page names that one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
@@ -11,7 +11,7 @@ const source = readFileSync('public/client.js', 'utf8');
 const start = source.indexOf('function fileIssue(');
 const fileIssue = runInNewContext('const errors = {};' + source.slice(start, source.indexOf('\n}\n', start) + 3) + 'fileIssue');
 
-test('a symlinked game folder is refused and the message says to choose the real one', async t => {
+test('a symlinked game folder leads to the real one', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'swg-linked-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'game'));
@@ -19,10 +19,11 @@ test('a symlinked game folder is refused and the message says to choose the real
   const files = new GameFiles({ file: join(root, 'game-folders.json'), client: '' });
   t.after(() => files.close());
   for (const result of [await files.choose(undefined, join(root, 'link')), await listFolders(join(root, 'link'))]) {
-    assert.equal(result.issue, 'folder');
-    assert.ok(!result.ready && !result.folders, 'still refused');
-    assert.match(fileIssue(result), /is a link to another folder.*Choose the real folder/);
+    assert.equal(result.folder, realpathSync.native(join(root, 'game')));
+    assert.notEqual(result.issue, 'folder');
   }
+  assert.match(fileIssue({ issue: 'startup', detail: 'client.cfg' }), /has no client\.cfg/);
+  assert.match(fileIssue({ issue: 'startup', detail: 'a.tre' }), /names? no game archive that is there\. Missing: a\.tre\./);
   const absent = await files.choose(undefined, join(root, 'absent'));
   assert.equal(absent.issue, 'folder');
   assert.match(fileIssue(absent), /^That folder is unavailable\. Reconnect the drive/);

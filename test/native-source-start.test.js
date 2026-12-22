@@ -5,12 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
 import { SERVER_TABLE } from '../lib/player-archives.js';
-import { GameFiles } from '../lib/game-files.js';
+import { GameFiles, listFolders } from '../lib/game-files.js';
 import { checkLaunch, launchText } from '../public/native/boot.mjs';
 
 const { blockedServerText, fatalLine, stopReason, watchBlockedServer } = launchText;
@@ -39,20 +39,23 @@ const usual = () => ({
   'sku0_client.toc': toc(['data_00.tre']), 'data_00.tre': member(), [USUAL]: tre([SERVER_TABLE]),
 });
 
-async function start(t, files = usual(), { edition = 'historical', savedEdition, pins = usual(), change } = {}) {
+async function start(t, files = usual(), { edition = 'historical', savedEdition, pins = usual(), packs = {}, change } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'swg-source-start-'));
   const app = join(root, 'app'), folder = join(root, 'game');
   mkdirSync(app); mkdirSync(folder);
   writeFileSync(join(app, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
   for (const [name, data] of Object.entries(files)) writeFileSync(join(folder, name), data);
   change?.(folder, root);
-  if (pins) writeFileSync(join(app, 'indices.json'), JSON.stringify(Object.entries(pins).filter(([n]) => !n.endsWith('.cfg')).map(([name, b]) => {
+  const library = join(root, 'library');
+  mkdirSync(library);
+  for (const [name, data] of Object.entries(packs)) writeFileSync(join(library, name), data);
+  if (pins) writeFileSync(join(app, 'indices.json'), JSON.stringify(Object.entries({ ...pins, ...packs }).filter(([n]) => !n.endsWith('.cfg')).map(([name, b]) => {
     const size = name.endsWith('.toc') ? b.length : 36;
-    return { name, role: name === USUAL ? 'source' : 'stock', priority: null, bytes: b.length, head: size, sha256: sha(b.subarray(0, size)) };
+    return { name, role: packs[name] ? 'hd' : name === USUAL ? 'source' : 'stock', priority: packs[name] ? 61 : null, bytes: b.length, head: size, sha256: sha(b.subarray(0, size)) };
   })));
   const state = { ready: true, folder, edition, ...(savedEdition && { savedEdition }) };
   const srv = gateway({ host: '127.0.0.1', port: 41002 }, { status: async () => state, requireAssets: async () => ({ edition }) },
-    { native: { appDir: app, present: 'canvas', followGame: true } });
+    { native: { appDir: app, present: 'canvas', followGame: true, hdLibrary: () => library } });
   srv.listen(0, '127.0.0.1');
   await once(srv, 'listening');
   t.after(() => { srv.closeAllConnections(); srv.close(); rmSync(root, { recursive: true, force: true }); });
@@ -62,7 +65,7 @@ async function start(t, files = usual(), { edition = 'historical', savedEdition,
     const text = await r.text(), notes = r.headers.get('X-SWG-Game-Files');
     return { status: r.status, body: /json/.test(r.headers.get('content-type')) ? JSON.parse(text) : text, notes: notes && JSON.parse(decodeURIComponent(notes)) };
   };
-  return Object.assign(get, { folder, launch: async () => {
+  return Object.assign(get, { folder, origin, launch: async () => {
     const { body: config } = await get('/native/config.json');
     checkLaunch(config);
     return { config, ...await get('/native/archive/manifest') };
@@ -146,6 +149,20 @@ test('extra archives and another load order', async t => {
   assert.deepEqual(notes.skipped, ['my archive.tre', '../outside.tre']);
 });
 
+test('HD packs from the library folder go with any server\'s archives', async t => {
+  const HD = 'akilleez_hd_core_tex_01.tre', files = usual();
+  delete files[USUAL];
+  files['MyServer.tre'] = tre([SERVER_TABLE]);
+  files['client.cfg'] = mounts(['searchTOC_00_0=sku0_client.toc', 'searchTree_00_8=myserver.tre']);
+  const get = await start(t, files, { edition: 'hd', packs: { [HD]: tre(['texture/a.dds']) } });
+  const { config, status, body } = await get.launch();
+  assert.equal(config.edition, 'hd');
+  assert.equal(status, 200);
+  assert.deepEqual(served(body), { 'sku0_client.toc': 0, 'data_00.tre': null, 'myserver.tre': 8, [HD]: 61 });
+  assert.deepEqual(body.mount, [{ name: HD, priority: 61 }]);
+  assert.equal(body.maxSearchPriority, 99);
+});
+
 test('changed settings files make a new archive list', async t => {
   const get = await start(t);
   await get.launch();
@@ -166,30 +183,71 @@ test('said before the start, because the game would stop: a missing .toc member,
   assert.deepEqual([none.status, none.body], [409, { error: 'noMounts' }]);
 });
 
-test('links stay refused', { skip: process.platform === 'win32' }, async t => {
+test('linked archives and settings files are used; a link to nothing is an absent file', async t => {
   for (const link of [symlinkSync, linkSync]) {
-    const files = usual();
+    const files = usual(), main = files['client.cfg'];
     delete files[USUAL];
-    const { status, body } = await (await start(t, files, { change: (folder, root) => {
-      writeFileSync(join(root, 'outside.tre'), tre([SERVER_TABLE]));
-      link(join(root, 'outside.tre'), join(folder, USUAL));
-    } })).launch();
-    assert.deepEqual([status, body], [409, { error: 'damaged', missing: [USUAL] }]);
+    delete files['client.cfg'];
+    const get = await start(t, files, { change: (folder, root) => {
+      writeFileSync(join(root, 'elsewhere.tre'), tre([SERVER_TABLE]));
+      writeFileSync(join(root, 'elsewhere.cfg'), main);
+      link(join(root, 'elsewhere.tre'), join(folder, USUAL));
+      link(join(root, 'elsewhere.cfg'), join(folder, 'client.cfg'));
+      if (link === symlinkSync) symlinkSync(join(root, 'nothing.tre'), join(folder, 'gone.tre'));
+    } });
+    const { status, body, notes } = await get.launch();
+    assert.equal(status, 200);
+    assert.equal(notes, null);
+    const { id, bytes } = body.files.find(f => f.name === USUAL);
+    const r = await fetch(get.origin + '/native/archive/' + id, { headers: { Origin: get.origin, 'Sec-Fetch-Site': 'same-origin',
+      'X-SWG-Archive': 'range-v1', Range: `bytes=0-${bytes - 1}` } });
+    assert.equal(r.status, 206);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), tre([SERVER_TABLE]));
   }
 });
 
-test('a folder only the native client can use is kept for it', async t => {
-  const files = usual();
-  delete files['sku0_client.toc'];
-  delete files['data_00.tre'];
-  files['client.cfg'] = mounts(['searchTree_00_8=' + USUAL]);
-  const get = await start(t, files);
-  const game = new GameFiles({ file: join(get.folder, '..', 'settings.json'), client: '' });
-  t.after(() => game.close?.());
-  const state = await game.choose(undefined, get.folder);
-  assert.equal(state.ready, false);
-  assert.equal(state.playable, true);
-  assert.equal(state.folder, get.folder);
+const files = (t, root) => { const g = new GameFiles({ file: join(root, 'settings.json'), client: '', native: true }); t.after(() => g.close()); return g; };
+
+test('with the native client, any folder it can start from is accepted, also through a link', async t => {
+  const plain = { [USUAL]: tre([SERVER_TABLE]), 'client.cfg': mounts(['searchTree_00_8=' + USUAL, 'searchTree_00_9=optional.tre']) };
+  const { folder } = await start(t, plain, { change: (folder, root) => symlinkSync(folder, join(root, 'link'), 'junction') });
+  const root = join(folder, '..');
+  for (const path of [folder, join(root, 'link')]) {
+    const state = await files(t, root).choose(undefined, path);
+    assert.equal(state.ready, true);
+    assert.equal(state.folder, realpathSync.native(folder));
+    assert.equal(state.issue, undefined);
+    assert.equal(state.note, 'index');   // only the browser view would need sku0_client.toc
+  }
+  const listed = await listFolders(root);
+  assert.deepEqual(listed.folders, ['app', 'game', 'library', 'link']);
+  assert.equal((await listFolders(join(root, 'link'))).folder, realpathSync.native(folder));
+});
+
+test('a folder one level too high or too low leads to the game folder', async t => {
+  const { folder } = await start(t, usual(), { change: folder => mkdirSync(join(folder, 'texture')) });
+  const root = join(folder, '..');
+  for (const path of [root, join(folder, 'texture')])
+    assert.equal((await files(t, root).choose(undefined, path)).folder, realpathSync.native(folder));
+});
+
+test('a damaged or unwritable game-folders.json does not block a new choice', async t => {
+  const { folder } = await start(t);
+  const root = join(folder, '..');
+  writeFileSync(join(root, 'settings.json'), '{ broken');
+  assert.equal((await files(t, root).choose(undefined, folder)).ready, true);
+  rmSync(join(root, 'settings.json'));
+  mkdirSync(join(root, 'settings.json'));
+  assert.equal((await files(t, root).choose(undefined, folder)).ready, true);
+});
+
+test('a folder the game cannot start from is refused with the missing file', async t => {
+  const { folder } = await start(t, { 'client.cfg': mounts(['searchTree_00_8=theirs.tre']) });
+  const root = join(folder, '..');
+  const state = await files(t, root).choose(undefined, folder);
+  assert.deepEqual([state.ready, state.issue, state.detail], [false, 'startup', 'theirs.tre']);
+  const empty = await files(t, root).choose(undefined, join(root, 'library'));
+  assert.deepEqual([empty.ready, empty.issue, empty.detail], [false, 'startup', 'client.cfg']);
 });
 
 test('a saved Historical choice does not reach the client, and the page is told', async t => {

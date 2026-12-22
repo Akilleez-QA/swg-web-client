@@ -279,7 +279,7 @@ test('address safety & SWG_UDP_ALLOW ceiling refuse link-local/multicast/broadca
   // The player's own computer and home network, typed as an address or a local name: accepted, like the native client.
   dnsAnswers = [{ address: '192.168.1.7', family: 4 }];
   for (const [host, ip] of [['10.0.0.5', '10.0.0.5'], ['172.16.0.5', '172.16.0.5'], ['192.168.1.5', '192.168.1.5'], ['127.0.0.3', '127.0.0.3'],
-    ['mypc', '192.168.1.7'], ['server.lan', '192.168.1.7']]) {
+    ['localhost', '127.0.0.1'], ['server.lan', '192.168.1.7']]) {
     const r = await postJson(port, origin, '/api/select-server', { token, target: { host, port: 44453 } });
     assert.equal(r.status, 200, host);
     assert.deepEqual(r.json.allowedHosts, [ip]);

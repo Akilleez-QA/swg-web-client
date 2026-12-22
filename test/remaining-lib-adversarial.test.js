@@ -357,7 +357,7 @@ test('installationFolder rejects traversal, device, and control-char inputs', ()
   }
 });
 
-test('listFolders excludes symlinks and dotfiles', async t => {
+test('listFolders lists linked folders and leaves out dotfiles', async t => {
   const root = withTempDir(t, 'f5-356-list-');
   const target = join(root, 'outside');
   const base = join(root, 'base');
@@ -366,6 +366,6 @@ test('listFolders excludes symlinks and dotfiles', async t => {
   mkdirSync(join(base, '.hidden'), { recursive: true });
   symlinkSync(target, join(base, 'LinkedDir'));
   const res = await listFolders(base);
-  assert.deepEqual(res.folders, ['Real']);
+  assert.deepEqual(res.folders, ['LinkedDir', 'Real']);
 });
 

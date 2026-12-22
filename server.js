@@ -242,7 +242,7 @@ function compileExplicitAllow(normalizedList) {
 // picked: the player chose this server on our own page (same origin, page token), so it may be on their computer or home
 // network, as with the native client. Only that one address opens. An operator's SWG_UDP_ALLOW still limits it.
 // A public name that points at such an address stays refused: its owner, not the player, chose where it leads.
-const LOCAL_NAME = /^(?:[a-z0-9-]+|(?:[a-z0-9-]+\.)+(?:localhost|local|lan|home|internal|home\.arpa))\.?$/i;
+const LOCAL_NAME = /^(?:[a-z0-9-]+\.)+(?:localhost|local|lan|home|internal|home\.arpa)\.?$/i;
 const pickedLocally = host => parseStrictIpv4IntLocal(host) >= 0 || LOCAL_NAME.test(host);
 function makeServerChoiceChecker(normalizedList) {
   const inAllowList = compileExplicitAllow(normalizedList);
@@ -778,7 +778,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         }
         if (inGame()) return json(409, { error: 'inWorld', message: 'Leave the game first', nextToken: nextToken() });
         if (pending || choosing) return json(409, { error: 'busy', message: 'Another request is in progress.', nextToken: nextToken() });
-        const rawTarget = data.target;
+        const rawTarget = data.target?.host === 'localhost' ? { ...data.target, host: '127.0.0.1' } : data.target;
         if (rawTarget && typeof rawTarget === 'object' && !Array.isArray(rawTarget) &&
             Object.keys(rawTarget).length === 2 && Object.hasOwn(rawTarget, 'host') && Object.hasOwn(rawTarget, 'port') &&
             typeof rawTarget.host === 'string' && validPort(rawTarget.port) &&
@@ -999,7 +999,8 @@ if (isMain) {
   if (!['three.module.js', 'three.core.js'].every(name => existsSync(join(THREE_DIR, name))))
     throw new Error('Three.js is missing. Run this command in the client folder, then start again: npm ci --ignore-scripts\n' +
       'If you use the Windows package, extract the whole archive again.');
-  game = previewOnly ? new GameFiles({file:process.env.SWG_PREVIEW_SETTINGS}) : new GameFiles();
+  game = previewOnly ? new GameFiles({file:process.env.SWG_PREVIEW_SETTINGS})
+    : new GameFiles({ native: Boolean(process.argv.includes('--native-app') || process.env.SWG_NATIVE_APP) });
   // Native WebAssembly client: --native-app <dir> or SWG_NATIVE_APP. Unset leaves /native off.
   const flag = process.argv.indexOf('--native-app');
   if (flag > 0 && flag !== process.argv.lastIndexOf('--native-app')) {

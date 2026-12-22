@@ -268,7 +268,7 @@ if (typeof document.addEventListener === 'function') {
 let filesReady = false;
 let selectingFolder = false;
 
-function fileIssue({ issue, detail, ready, playable }) {
+function fileIssue({ issue, detail, ready }) {
   const messages = {
     invalidRemaster: ready
       ? 'The remaster could not load. The original artwork is in use. Check the HD installer.'
@@ -276,9 +276,9 @@ function fileIssue({ issue, detail, ready, playable }) {
     noRemaster: 'No HD library found. Run Install HD.cmd (or node tools/hd-library.mjs starter), then restart the gateway.',
     invalid: 'That is not a full folder path. Paste the whole path, starting with a drive letter on Windows or / on Mac and Linux.',
     drives: 'Could not list drives. Paste the installation path from File Explorer.',
-    folder: detail === 'symbolic link'
-      ? 'That folder is a link to another folder, and links are not accepted. Choose the real folder it points to.'
-      : 'That folder is unavailable. Reconnect the drive or choose another installation.',
+    folder: 'That folder is unavailable. Reconnect the drive or choose another installation.',
+    startup: detail === 'client.cfg' ? 'That folder has no client.cfg. Choose the folder your game starts from.'
+      : 'The game cannot start from that folder: its settings files name no game archive that is there.' + (detail ? ' Missing: ' + detail + '.' : ''),
     index: 'Could not read ' + detail + '. Select the folder containing the game archives.',
     archive: 'Missing or incomplete archive ' + detail + '. Choose a complete SWG installation.',
     assets: 'Could not load .' + detail + ' assets from these archives. Check the game installation.',
@@ -290,8 +290,7 @@ function fileIssue({ issue, detail, ready, playable }) {
   };
   const error = (Object.hasOwn(messages, issue) ? messages[issue] : undefined) || (Object.hasOwn(errors, issue) ? errors[issue] : undefined);
   if (issue === 'noRemaster' || issue === 'invalidRemaster') return error;
-  return error ? error + (playable ? ' The browser view needs these files. The full game client can still start from this folder.' : '')
-    + (ready ? ' Your current folder is still in use.' : '') : '';
+  return error ? error + (ready ? ' Your current folder is still in use.' : '') : '';
 }
 
 function displayFiles(result) {
@@ -424,7 +423,7 @@ function showFolders(result) {
   folderList.replaceChildren(rows);
   folderList.scrollTop = 0;
   if (!result.folder) folderMessage('Choose a drive to browse or paste a folder path.');
-  else if (result.index) folderMessage('Found sku0_client.toc. Select “Use folder” to check the archives.', 'found');
+  else if (result.index) folderMessage('Found the game files. Select “Use folder” to check the archives.', 'found');
   else folderMessage('Open the folder containing sku0_client.toc.');
   folderControls();
   folderList.querySelector('button')?.focus({ preventScroll: true });

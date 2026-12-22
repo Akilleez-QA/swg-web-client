@@ -167,7 +167,7 @@ test('W9: VisualMounts rejects hardlinked config/files and uses O_DIRECTORY/O_NO
   assert.equal(vmSym.resolve('texture/secret.dds'), undefined);
 });
 
-test('W9: GameFiles hardlink, duplicate JSON, mode 0o600, symlink root, installationFolder, listFolders', async t => {
+test('W9: GameFiles hardlink, duplicate JSON, mode 0o600, linked root, installationFolder, listFolders', async t => {
   const root = makeTemp(t);
   const settingsFile = join(root, 'game-folders.json');
   const client = makeInstall(join(root, 'client'));
@@ -180,8 +180,8 @@ test('W9: GameFiles hardlink, duplicate JSON, mode 0o600, symlink root, installa
   assert.equal(installationFolder('  "C:/Games/SWG/."  '), undefined);
   assert.equal(installationFolder('  "C:/Games/SWG"  '), 'C:\\Games\\SWG');
 
-  // listFolders rejects symlinked target and quoted '..' paths; on non-win32 rejects drive paths.
-  assert.equal((await listFolders(linkClient)).issue, 'folder');
+  // listFolders follows a linked target and rejects quoted '..' paths; on non-win32 rejects drive paths.
+  assert.equal((await listFolders(linkClient)).folder, client);
   assert.equal((await listFolders(`"${root}/../etc"`)).issue, 'folder');
   if (process.platform !== 'win32') {
     assert.equal((await listFolders('C:\\Games\\SWG')).issue, 'folder');
@@ -204,11 +204,11 @@ test('W9: GameFiles hardlink, duplicate JSON, mode 0o600, symlink root, installa
   t.after(() => gameDup.close());
   assert.equal((await gameDup.reload()).issue, 'settings');
 
-  // Symlinked installation root is rejected by GameFiles.#open (lstatSync).
+  // A linked installation root is followed once; the real folder is kept.
   const saveFile = join(root, 'saved.json');
   const game = new GameFiles({ file: saveFile, client: '' });
   t.after(() => game.close());
-  assert.equal((await game.choose(undefined, linkClient)).issue, 'folder');
+  assert.equal((await game.choose(undefined, linkClient)).folder, client);
 
   // Valid choose saves settings file with mode 0o600 on POSIX.
   const ok = await game.choose(undefined, client);

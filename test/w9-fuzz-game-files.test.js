@@ -258,7 +258,7 @@ test('W9 fuzz: installationFolder rejects traversal, dots, reserved names, contr
   assert.equal(installationFolder('D:\\Games\\SWG\\\\\\'), 'D:\\Games\\SWG');
 });
 
-test('W9 fuzz: listFolders blocks traversal, symlinks (incl. trailing slash), controls, and bad types', async t => {
+test('W9 fuzz: listFolders blocks traversal, controls and bad types, and follows a linked folder once', async t => {
   const rng = mulberry32(0x9a000002);
   const root = makeTemp(t);
   const realDir = join(root, 'real');
@@ -279,7 +279,7 @@ test('W9 fuzz: listFolders blocks traversal, symlinks (incl. trailing slash), co
   writeFileSync(outsideToc, 'fake');
   symlinkSync(outsideToc, join(realDir, 'sku0_client.toc'));
 
-  // Trailing slash on symlinked target must still be rejected (resolve() strips trailing slash before lstat).
+  // A linked folder leads to the real one, however it is written.
   for (const p of [
     symDir,
     `${symDir}/`,
@@ -288,15 +288,15 @@ test('W9 fuzz: listFolders blocks traversal, symlinks (incl. trailing slash), co
     `"${symDir}/"`,
     `  "${symDir}/"  `,
   ]) {
-    assert.equal((await listFolders(p)).issue, 'folder', `symlink target should be rejected: ${p}`);
+    assert.equal((await listFolders(p)).folder, realDir, p);
   }
 
-  // Normal target lists only non-symlink, non-hidden directories; symlinked TOC does not set index=true.
+  // Hidden directories are left out.
   const ok = await listFolders(`  "${realDir}///"  `);
   assert.equal(ok.issue, undefined);
   assert.equal(ok.folder, realDir);
-  assert.deepEqual(ok.folders, ['alpha', 'beta2']);
-  assert.equal(ok.index, false);
+  assert.deepEqual(ok.folders, ['alpha', 'beta2', 'sym-sub']);
+  assert.equal(ok.index, true);
 
   // Regular TOC file sets index=true.
   rmSync(join(realDir, 'sku0_client.toc'));

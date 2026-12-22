@@ -185,7 +185,7 @@ async function folder(port) {
       return 1;
     }
   }
-  const files = new GameFiles();
+  const files = new GameFiles({ native: nativeAppArgs(ROOT).length > 0 });
   try {
     const previous = await files.status();
     const result = await files.choose(undefined, path);
