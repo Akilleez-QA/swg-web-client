@@ -268,7 +268,7 @@ if (typeof document.addEventListener === 'function') {
 let filesReady = false;
 let selectingFolder = false;
 
-function fileIssue({ issue, detail, ready }) {
+function fileIssue({ issue, detail, ready, playable }) {
   const messages = {
     invalidRemaster: ready
       ? 'The remaster could not load. The original artwork is in use. Check the HD installer.'
@@ -290,7 +290,8 @@ function fileIssue({ issue, detail, ready }) {
   };
   const error = (Object.hasOwn(messages, issue) ? messages[issue] : undefined) || (Object.hasOwn(errors, issue) ? errors[issue] : undefined);
   if (issue === 'noRemaster' || issue === 'invalidRemaster') return error;
-  return error ? error + (ready ? ' Your current folder is still in use.' : '') : '';
+  return error ? error + (playable ? ' The browser view needs these files. The full game client can still start from this folder.' : '')
+    + (ready ? ' Your current folder is still in use.' : '') : '';
 }
 
 function displayFiles(result) {

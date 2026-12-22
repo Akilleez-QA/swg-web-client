@@ -1,111 +1,208 @@
-// Starting the native client without HD packs: original files plus the server archives (source), a clear message
-// for a missing archive before launch, the reason after a stop, and the reason for a blocked game server address.
+// The native client gets what the player's own settings files name, like the native program: any server's archives,
+// any case, any load order. Only what stops the game anyway is said before the start. Also: the reason after a stop,
+// and the reason for a blocked game server address.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
-import { NATIVE_REQUIRED_ARCHIVES } from '../lib/native-app.js';
+import { SERVER_TABLE } from '../lib/player-archives.js';
+import { GameFiles } from '../lib/game-files.js';
 import { checkLaunch, launchText } from '../public/native/boot.mjs';
 
 const { blockedServerText, fatalLine, stopReason, watchBlockedServer } = launchText;
 
-const NEEDED = 'swgsource_3.0.tre';
+const USUAL = 'swgsource_3.0.tre';
 const sha = b => createHash('sha256').update(b).digest('hex');
-const tre = (fill, size = 4096) => {
-  const b = Buffer.alloc(size, fill);
-  b.write('EERT5000', 0, 'latin1');
-  [1, 100, 0, 20, 0, 20, 40].forEach((v, i) => b.writeUInt32LE(v, 8 + 4 * i));
-  return b;
-};
+// A .tre whose directory holds these names, uncompressed.
+function tre(names = [], fill = 1) {
+  const list = Buffer.from(names.map(n => n + '\0').join(''), 'latin1'), table = Buffer.alloc(24 * names.length);
+  const head = Buffer.alloc(36);
+  head.write('EERT5000', 0, 'latin1');
+  [names.length, 100, 0, table.length, 0, list.length, list.length].forEach((v, i) => head.writeUInt32LE(v, 8 + 4 * i));
+  return Buffer.concat([head, Buffer.alloc(64, fill), table, list]);
+}
+function toc(members) {
+  const list = Buffer.from(members.map(n => n + '\0').join(''), 'latin1'), head = Buffer.alloc(36);
+  head.write(' COT1000', 0, 'latin1');
+  head.writeUInt32LE(members.length, 28);
+  head.writeUInt32LE(list.length, 32);
+  return Buffer.concat([head, list]);
+}
+const member = () => { const b = tre(['a']); b.write('EERT6000', 0, 'latin1'); return b; };
+const mounts = lines => '[SharedFile]\n' + lines.join('\n') + '\n';
+const usual = () => ({
+  'client.cfg': mounts(['searchTOC_00_0=sku0_client.toc', 'searchTree_00_8=' + USUAL]),
+  'sku0_client.toc': toc(['data_00.tre']), 'data_00.tre': member(), [USUAL]: tre([SERVER_TABLE]),
+});
 
-async function start(t, { edition = 'historical', savedEdition, inFolder = true, listed = true, change } = {}) {
+async function start(t, files = usual(), { edition = 'historical', savedEdition, pins = usual(), change } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'swg-source-start-'));
   const app = join(root, 'app'), folder = join(root, 'game');
   mkdirSync(app); mkdirSync(folder);
   writeFileSync(join(app, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
-  const toc = Buffer.alloc(64, 'TOC '), server = tre(1), hd = tre(2);
-  writeFileSync(join(folder, 'sku0_client.toc'), toc);
-  if (inFolder) writeFileSync(join(folder, NEEDED), server);
-  writeFileSync(join(folder, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\nsearchTree_00_8=' + NEEDED + '\n');
-  for (const name of ['custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']) writeFileSync(join(folder, name), '[X]\na=1\n');
-  const row = (name, role, priority, b, head = 36) => ({ name, role, priority, bytes: b.length, head, sha256: sha(b.subarray(0, head)) });
-  writeFileSync(join(app, 'indices.json'), JSON.stringify([row('sku0_client.toc', 'stock', 0, toc, toc.length),
-    ...(listed ? [row(NEEDED, 'source', 8, server)] : []), row('hd_sample_00.tre', 'hd', 60, hd)]));
-  change?.(folder);
+  for (const [name, data] of Object.entries(files)) writeFileSync(join(folder, name), data);
+  change?.(folder, root);
+  if (pins) writeFileSync(join(app, 'indices.json'), JSON.stringify(Object.entries(pins).filter(([n]) => !n.endsWith('.cfg')).map(([name, b]) => {
+    const size = name.endsWith('.toc') ? b.length : 36;
+    return { name, role: name === USUAL ? 'source' : 'stock', priority: null, bytes: b.length, head: size, sha256: sha(b.subarray(0, size)) };
+  })));
   const state = { ready: true, folder, edition, ...(savedEdition && { savedEdition }) };
   const srv = gateway({ host: '127.0.0.1', port: 41002 }, { status: async () => state, requireAssets: async () => ({ edition }) },
-    { native: { appDir: app, present: 'canvas', requiredArchives: NATIVE_REQUIRED_ARCHIVES } });
+    { native: { appDir: app, present: 'canvas', followGame: true } });
   srv.listen(0, '127.0.0.1');
   await once(srv, 'listening');
   t.after(() => { srv.closeAllConnections(); srv.close(); rmSync(root, { recursive: true, force: true }); });
   const origin = 'http://127.0.0.1:' + srv.address().port;
-  return async path => {
+  const get = async path => {
     const r = await fetch(origin + path, { headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'X-SWG-Archive': 'range-v1' } });
-    return { status: r.status, body: await r.json(), altered: r.headers.get('X-SWG-Game-Files') };
+    const text = await r.text(), notes = r.headers.get('X-SWG-Game-Files');
+    return { status: r.status, body: /json/.test(r.headers.get('content-type')) ? JSON.parse(text) : text, notes: notes && JSON.parse(decodeURIComponent(notes)) };
   };
+  return Object.assign(get, { folder, launch: async () => {
+    const { body: config } = await get('/native/config.json');
+    checkLaunch(config);
+    return { config, ...await get('/native/archive/manifest') };
+  } });
 }
+const served = body => Object.fromEntries(body.files.map(f => [f.name, f.priority]));
 
-test('without HD packs the client gets the original files plus the server archives, and no remaster settings', async t => {
-  const get = await start(t);
-  const { body: config } = await get('/native/config.json');
+test('the usual game without HD packs: the archives client.cfg names, and nothing to remark', async t => {
+  const { config, status, body, notes } = await (await start(t)).launch();
   assert.equal(config.edition, 'source');
   assert.deepEqual(config.args, ['--']);
   assert.deepEqual(config.cfgs, ['client.cfg']);
-  assert.equal(config.historicalNotUsed, undefined);
-  checkLaunch(config);
-  const { status, body } = await get('/native/archive/manifest');
   assert.equal(status, 200);
-  assert.deepEqual(body.files.map(f => f.name).sort(), ['sku0_client.toc', NEEDED].sort());
+  assert.deepEqual(served(body), { 'sku0_client.toc': 0, 'data_00.tre': null, [USUAL]: 8 });
+  assert.equal(notes, null);
+});
+
+test('a client folder without indices.json starts too', async t => {
+  const { config, status, notes } = await (await start(t, usual(), { pins: null })).launch();
+  assert.equal(config.archives, true);
+  assert.equal(status, 200);
+  assert.equal(notes, null);
+});
+
+test('a server with its own replacement archive starts', async t => {
+  const files = usual();
+  delete files[USUAL];
+  files['myserver_main.tre'] = tre([SERVER_TABLE]);
+  files['client.cfg'] = mounts(['searchTOC_00_0=sku0_client.toc', 'searchTree_00_8=myserver_main.tre']);
+  const { status, body, notes } = await (await start(t, files)).launch();
+  assert.equal(status, 200);
+  assert.equal(served(body)['myserver_main.tre'], 8);
+  assert.deepEqual(notes, { altered: ['myserver_main.tre'], of: 1 });
+});
+
+test('without the server table the game still starts, and the page knows what is missing', async t => {
+  const files = usual();
+  files[USUAL] = tre(['datatables/other.iff']);
+  const own = await (await start(t, files)).launch();
+  assert.equal(own.status, 200);
+  assert.equal(own.notes.serverTable, SERVER_TABLE);
+  delete files[USUAL];
+  const none = await (await start(t, files)).launch();   // the game skips a search entry whose file is absent
+  assert.equal(none.status, 200);
+  assert.equal(none.notes.serverTable, SERVER_TABLE);
+});
+
+test('capital letters in archives, settings files and their names', async t => {
+  const files = {
+    'Client.CFG': '.include "Login.cfg"\n.include "MyServer.cfg" // ours\n',
+    'login.cfg': '[ClientGame]\nloginServerPort0=44453\n',
+    'myserver.CFG': mounts(['searchTOC_00_0=SKU0_client.toc', 'searchTree_00_9=MyServer_Main.TRE']),
+    'sku0_Client.toc': toc(['Data_00.tre']), 'data_00.TRE': member(), 'MyServer_main.tre': tre([SERVER_TABLE]),
+  };
+  const get = await start(t, files);
+  const { config, status, body } = await get.launch();
+  assert.deepEqual(config.cfgs, ['client.cfg', 'login.cfg', 'myserver.cfg']);
+  assert.equal((await get('/native/cfg/client.cfg')).body, '.include "login.cfg"\n.include "myserver.cfg" // ours\n');
+  assert.equal((await get('/native/cfg/myserver.cfg')).status, 200);
+  assert.equal(status, 200);
+  assert.deepEqual(served(body), { 'sku0_client.toc': 0, 'data_00.tre': null, 'myserver_main.tre': 9 });
+});
+
+test('two files that differ only in case are named', async t => {
+  const get = await start(t, { ...usual(), 'SWGSource_3.0.tre': tre(['x']) });
+  const { status, body, notes } = await get.launch();
+  assert.equal(status, 200);
+  assert.equal(body.files.length, 3);
+  assert.deepEqual(notes, { clash: [USUAL] });
+});
+
+test('extra archives and another load order', async t => {
+  const files = usual();
+  Object.assign(files, { 'extra_a.tre': tre(['b']), 'extra_b.tre': tre(['c']), 'too_high.tre': tre(['d']), 'my archive.tre': tre(['e']) });
+  files['client.cfg'] = mounts(['maxSearchPriority=30', 'searchTree_00_30=extra_b.tre', 'searchTree_00_2=' + USUAL, 'searchTree_00_31=too_high.tre',
+    'searchTree_00_12=extra_a.tre', 'searchTree_00_13=not_there.tre', 'searchTree_00_14=my archive.tre', 'searchTree_00_15=../outside.tre', 'searchTOC_00_25=sku0_client.toc']);
+  const { status, body, notes } = await (await start(t, files)).launch();
+  assert.equal(status, 200);
+  assert.deepEqual(served(body), { 'extra_b.tre': 30, [USUAL]: 2, 'extra_a.tre': 12, 'sku0_client.toc': 25, 'data_00.tre': null });
+  assert.deepEqual(notes.altered, ['extra_a.tre', 'extra_b.tre']);
+  assert.deepEqual(notes.skipped, ['my archive.tre', '../outside.tre']);
+});
+
+test('changed settings files make a new archive list', async t => {
+  const get = await start(t);
+  await get.launch();
+  writeFileSync(join(get.folder, 'other.tre'), tre(['z']));
+  writeFileSync(join(get.folder, 'client.cfg'), mounts(['searchTOC_00_0=sku0_client.toc', 'searchTree_00_8=' + USUAL, 'searchTree_00_9=other.tre']));
+  const { body } = await get.launch();
+  assert.equal(served(body)['other.tre'], 9);
+});
+
+test('said before the start, because the game would stop: a missing .toc member, a damaged archive, no mounts', async t => {
+  const missing = usual();
+  delete missing['data_00.tre'];
+  const gone = await (await start(t, missing)).launch();
+  assert.deepEqual([gone.status, gone.body], [409, { error: 'archives', missing: ['data_00.tre'] }]);
+  const bad = await (await start(t, { ...usual(), [USUAL]: Buffer.alloc(4096, 7) })).launch();
+  assert.deepEqual([bad.status, bad.body], [409, { error: 'damaged', missing: [USUAL] }]);
+  const none = await (await start(t, { ...usual(), 'client.cfg': '[ClientGame]\na=1\n' })).launch();
+  assert.deepEqual([none.status, none.body], [409, { error: 'noMounts' }]);
+});
+
+test('links stay refused', { skip: process.platform === 'win32' }, async t => {
+  for (const link of [symlinkSync, linkSync]) {
+    const files = usual();
+    delete files[USUAL];
+    const { status, body } = await (await start(t, files, { change: (folder, root) => {
+      writeFileSync(join(root, 'outside.tre'), tre([SERVER_TABLE]));
+      link(join(root, 'outside.tre'), join(folder, USUAL));
+    } })).launch();
+    assert.deepEqual([status, body], [409, { error: 'damaged', missing: [USUAL] }]);
+  }
+});
+
+test('a folder only the native client can use is kept for it', async t => {
+  const files = usual();
+  delete files['sku0_client.toc'];
+  delete files['data_00.tre'];
+  files['client.cfg'] = mounts(['searchTree_00_8=' + USUAL]);
+  const get = await start(t, files);
+  const game = new GameFiles({ file: join(get.folder, '..', 'settings.json'), client: '' });
+  t.after(() => game.close?.());
+  const state = await game.choose(undefined, get.folder);
+  assert.equal(state.ready, false);
+  assert.equal(state.playable, true);
+  assert.equal(state.folder, get.folder);
 });
 
 test('a saved Historical choice does not reach the client, and the page is told', async t => {
-  const get = await start(t, { savedEdition: 'historical' });
-  const { body: config } = await get('/native/config.json');
+  const { config } = await (await start(t, usual(), { savedEdition: 'historical' })).launch();
   assert.equal(config.edition, 'source');
   assert.equal(config.historicalNotUsed, true);
-  checkLaunch(config);
-});
-
-test('a missing or unlisted required archive is named before the game starts', async t => {
-  const gone = await (await start(t, { inFolder: false }))('/native/archive/manifest');
-  assert.equal(gone.status, 409);
-  assert.deepEqual(gone.body, { error: 'archives', missing: [NEEDED] });
-  const unlisted = await (await start(t, { listed: false }))('/native/archive/manifest');
-  assert.equal(unlisted.status, 409);
-  assert.deepEqual(unlisted.body, { error: 'unlisted', missing: [NEEDED] });
-});
-
-test('another game version starts with its own archives, and they are named', async t => {
-  const get = await start(t, { change: folder => {
-    writeFileSync(join(folder, NEEDED), tre(3, 5000));
-    writeFileSync(join(folder, 'myserver_01.tre'), tre(4, 6000));
-    writeFileSync(join(folder, 'broken_01.tre'), 'not an archive, but long enough to be read as one');
-    writeFileSync(join(folder, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\nsearchTree_00_8=' + NEEDED +
-      '\nsearchTree_00_9=myserver_01.tre\nsearchTree_00_10=broken_01.tre\nsearchTree_00_11=../outside.tre\nsearchTree_00_60=akilleez_hd_x.tre\n');
-  } });
-  await get('/native/config.json');
-  const { status, body, altered } = await get('/native/archive/manifest');
-  assert.equal(status, 200);
-  assert.deepEqual(body.files.map(f => [f.name, f.bytes, f.priority]), [['sku0_client.toc', 64, 0], [NEEDED, 5000, 8], ['myserver_01.tre', 6000, 9]]);
-  assert.equal(altered, 'altered=myserver_01.tre,' + NEEDED + ';of=2');
-});
-
-test('a damaged archive still stops before the game starts', async t => {
-  const get = await start(t, { change: folder => writeFileSync(join(folder, NEEDED), Buffer.alloc(4096, 7)) });
-  const { status, body } = await get('/native/archive/manifest');
-  assert.equal(status, 409);
-  assert.deepEqual(body, { error: 'damaged', missing: [NEEDED] });
 });
 
 test('source launches are checked as strictly as the others', () => {
   const base = { ready: true, bootId: '1'.repeat(32), edition: 'source', profileNamespace: 'swg-v1-source-123456789abc',
     cfgs: ['client.cfg'], args: ['--'], entry: 'client.mjs', present: 'canvas' };
   checkLaunch(base);
-  for (const change of [{ profileNamespace: 'swg-v1-historical-123456789abc' }, { cfgs: ['historical.cfg'] }, { cfgs: ['custom.cfg'] },
+  for (const change of [{ profileNamespace: 'swg-v1-historical-123456789abc' }, { cfgs: ['historical.cfg'] }, { cfgs: ['hd_packs.cfg'] }, { cfgs: ['../a.cfg'] },
     { args: ['--', '@custom.cfg'] }]) assert.throws(() => checkLaunch({ ...base, ...change }), /selection/);
 });
 

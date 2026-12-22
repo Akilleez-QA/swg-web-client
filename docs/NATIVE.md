@@ -69,7 +69,8 @@ the GPU frame rate or visual parity.
 
 ## Create the archive list
 
-`indices.json` lists the game archives the client may read. Make the first one from your game folder:
+`indices.json` pins the HD packs and names the usual game archives for comparison. The local gateway starts the original game without it.
+Make the first one from your game folder:
 
 ```sh
 npm run pins -- --stock-dir "$GAME_DIR" --out-indices "$APP_DIR/indices.json"
@@ -187,11 +188,17 @@ The profile is synced out on exit and on `pagehide`.
 - No path comes from the client. App files are looked up in the startup allow-list. Cfgs come from a fixed name list
   joined to the folder `GameFiles` has selected. Archives are reached only through opaque ids from the current catalog.
   Anything else returns 404. Symlinked cfgs and archives are refused (`lstat`, `O_NOFOLLOW`, realpath equality).
-- The local gateway passes `requiredArchives` (`swgsource_3.0.tre`): without HD the client runs in the `source` edition (original files plus the
-  server archives, the game's own settings, no `custom.cfg` or `remaster_gfx.cfg`), never in `historical`, which it cannot start with. A missing
-  required archive answers 409 `archives` with its name. An original or server archive that differs from its pin is used if it is a readable archive;
-  archives the game's settings files mount without a pin are added. Both are named in `X-SWG-Game-Files`, and in the message if the client stops.
-  An unreadable one answers 409 `damaged` with its name. HD packs always have to match their pins.
+- The local gateway sets `followGame` (`lib/player-archives.js`): the client gets what the native program would use. It starts at `client.cfg`,
+  follows its includes and serves the archives the `[SharedFile]` lines name, with their priorities, plus the archives listed inside a mounted `.toc`.
+  Any server's archives work; no name is required. Upper and lower case in names do not matter. Like the native program, it skips a search line whose
+  file is absent or whose priority is above `maxSearchPriority`. Without HD this is the `source` edition; `hd` adds the packs, which always have to match
+  their pins. `indices.json` is only a reference for these archives, and the gateway starts without it.
+- 409 before the start, where the native program would stop too: `archives` (an archive a `.toc` needs is absent; named), `damaged` (named), `noMounts`.
+- `X-SWG-Game-Files` on the manifest is URI-encoded JSON: `clash` (names that differ only in case; one is used), `skipped` (names the client cannot
+  open), `altered` (differ from the pins), `serverTable` (no server archive has the table without which this client stops). The page says the first
+  two while the game runs, and all of them if it stops.
+- Still not accepted: links, paths outside the game folder, names with other characters than `a-z 0-9 _ . -`, archives of 2 GiB or more, more than
+  512 archives, settings files over 1 MiB. Loose files next to the archives, which the native program reads, are not served.
 - Catalog admission mirrors the archive adapter. Only rows for the chosen edition are included: `historical` = stock only (excluding `source` and `hd` rows);
   `hd` adds `source` (when present in the install and pinned) and `hd` rows; the GameFiles `historical`/`hd` choice maps directly. Server and seasonal `source` archives are not part of the clean HD packs: without `swgsource_3.0.tre`, SWG Source servers are missing server-specific strings, objects, and datatables (which come from that server's own files); without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar). Each file must exist with the pinned size,
   and its pinned head (whole TOCs, TRE headers) and optional index block must match SHA-256. Each Range read checks

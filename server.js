@@ -13,7 +13,7 @@ import { exchange } from './lib/exchange.js';
 import { World } from './lib/world.js';
 import { attachUdpRelay, parseRelayAllowList, relayPolicy } from './lib/udp-relay.js';
 import { createServerNamed } from './lib/server-named.js';
-import { DEFAULT_NATIVE_PRESENT, NATIVE_REQUIRED_ARCHIVES, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
+import { DEFAULT_NATIVE_PRESENT, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { recipes as recipeCatalog } from './lib/hd-release.js';
 import { libraryRoot } from './lib/hd-library.js';
@@ -1014,7 +1014,7 @@ if (isMain) {
     }
   }
   const native = nativeApp ? {
-    requiredArchives: NATIVE_REQUIRED_ARCHIVES, appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
+    followGame: true, appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
     artworkUrl: process.env.SWG_NATIVE_ARTWORK_URL,
     // Archive ids stay valid across gateway restarts while their files are unchanged.
     archiveIdSecret: loadArchiveIdSecret(process.env.SWG_NATIVE_ID_KEY ||
@@ -1031,10 +1031,9 @@ if (isMain) {
     // The HD packs a player downloaded (npm run hd -- <tier> --use) stay in their HD library folder.
     hdLibrary: () => libraryRoot(),
   } : undefined;
-  // A native app without indices.json starts with no game archives and then crashes: say so at once.
+  // Without indices.json the client uses what the player's settings files name; only the HD packs need the list.
   if (native && !previewOnly && !existsSync(join(native.appDir, 'indices.json')))
-    console.error('Native client: the native app folder has no indices.json, so /native/ cannot load game archives. ' +
-      'Create it with: npm run pins -- --stock-dir <game folder> --out-indices <native app folder>/indices.json');
+    console.error('Native client: the native app folder has no indices.json. The game starts without HD packs.');
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {
     if (!native || previewOnly || watch !== process.argv.lastIndexOf('--native-coverage'))

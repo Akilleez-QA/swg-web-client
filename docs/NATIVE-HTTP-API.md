@@ -141,7 +141,7 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 | `args` | `string[]` (≥ 1) | `["--"]` (+ `"@historical.cfg"` if present) for historical; `["--", "@custom.cfg", "@remaster_gfx.cfg"]` for HD (never `"@nextgen.cfg"`, as the native launchers) |
 | `profileNamespace` | `string` | Matches `^swg-v1-(historical\|hd)-[0-9a-f]{12}$` (hash prefix of resolved folder path; never exposes the path) |
 | `udp` | `string` | Exact `"ws://127.0.0.1:<port>/udp"` |
-| `archives` | `boolean` | `true` if `indices.json` (or `pins` option) is loaded (when `false`, `boot.mjs` refuses to start with a plain-language message unless `globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES === true` is set by stub tests) |
+| `archives` | `boolean` | `true` with the local gateway (`followGame`), otherwise if `indices.json` (or `pins` option) is loaded (when `false`, `boot.mjs` refuses to start with a plain-language message unless `globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES === true` is set by stub tests) |
 | `bootId` | `string` | 32 lowercase hex chars (`randomBytes(16)`) |
 | `udpAllow` | optional `string[]` | When `selectedServer` is active, narrowed to `["<ip>/32"]` (plus `"<connectionIp>/32"` when approved via `/api/allow-server`); otherwise normalized `SWG_UDP_ALLOW` entries (`"a.b.c.d/n"`). Emitted on ready `config.json` responses (including `X-SWG-Boot` probes) when non-empty |
 | `selectedServer` | optional `{ host, port }` | Pinned login target (`host` is the resolved IPv4 string, `port` is `1..65535`) from `POST /api/select-server`; emitted on committed ready responses and on matching `X-SWG-Boot` probes |
@@ -342,7 +342,7 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
   - `416` (`application/octet-stream`, empty): `Range` header present.
   - `409` JSON `{ "error": "gameFiles" }`: no game folder selected.
   - `409` JSON `{ "error": "selection" }`: active game selection changed while building the catalog.
-  - `503` JSON `{ "error": "noCatalog" }`: `indices.json` absent.
+  - `409` JSON `{ "error": "archives" | "damaged", "missing": [names] }`: named archives absent or unreadable; `noMounts`: the settings files name none.
   - `409` JSON `{ "error": "archives" }`: pin/loose validation, symlink check, size, or SHA-256 verification failed.
   - `409` JSON `{ "error": "artwork" }`: artwork overlay verification failed.
   - `409` (`application/octet-stream`, empty): `X-SWG-Boot` mismatch or post-artwork catalog/`bootId` change.

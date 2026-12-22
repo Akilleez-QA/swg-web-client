@@ -60,6 +60,8 @@ const ARCHIVE_NAME_RE = /^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre|toc)$/;
 const HEX32_RE = /^[0-9a-f]{32}$/;
 const PROFILE_NS_HD_RE = /^swg-v1-hd-[0-9a-f]{12}$/;
 const PROFILE_NS_HISTORICAL_RE = /^swg-v1-historical-[0-9a-f]{12}$/;
+const PLAYER_CFG_RE = /^[a-z0-9_][a-z0-9_.-]{0,60}\.(cfg|inc)$/;
+const PAGE_CFGS = new Set(['historical.cfg', 'hd_packs.cfg', 'hd_environment.cfg', 'display_fit.cfg', 'start_page_sign_in.cfg']);
 const PROFILE_NS_SOURCE_RE = /^swg-v1-source-[0-9a-f]{12}$/;
 
 // Same checks as the archive adapter's install.mjs: one sealed, immutable table
@@ -225,9 +227,8 @@ function manifestError(error, edition) {
   }
   if (code === 'damaged' && error?.missing?.length)
     return Error(`This game file cannot be read: ${error.missing[0]}. It may be damaged or a link. Copy it again from your installation, then reload the page.`);
-  if (code === 'unlisted') {
-    return Error(`The list of game archives (indices.json) in the client folder has no entry for ${error?.missing?.join(', ') || 'a required archive'}. Use the indices.json that came with the client.`);
-  }
+  if (code === 'noMounts')
+    return Error('Your game folder has no client.cfg, or it names no game archives, so the game would not find its files. Choose the folder your game starts from.');
   if (code === 'noCatalog') {
     return Error('The native client folder is missing indices.json, the list of game archives. Use a package that includes it.');
   }
@@ -311,7 +312,8 @@ export async function attachUserProfile(Module, config, inputs, { screenshots, s
       options.mapRestoredFile = mapStockRestore;
     }
     if (config.edition === 'source')
-      options.ignoredRootNames = ['historical.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg', TERRAIN_CFG, DISPLAY_CFG, ACCOUNT_CFG];
+      options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG, DISPLAY_CFG, ACCOUNT_CFG,
+        ...['custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg'].filter(name => !config.cfgs?.includes(name))];
     if (config.edition === 'hd') {
       options.ignoredRootNames = ['historical.cfg', TERRAIN_CFG, DISPLAY_CFG, ACCOUNT_CFG];
       // Both @files are in the HD command line even when removed from the
@@ -511,6 +513,8 @@ export function checkLaunch(config) {
   const allowed = ['client.cfg', 'login.cfg', 'live.cfg', 'preload.cfg', 'options.cfg', 'user.cfg'];
   if (hd) allowed.push('custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg');
   else if (edition !== 'source') allowed.push('historical.cfg');
+  // The player's own settings files may include others.
+  const mayServe = n => allowed.includes(n) || (edition !== 'historical' && PLAYER_CFG_RE.test(n) && !PAGE_CFGS.has(n));
   const expected = hd ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'];
   if (!hd && Array.isArray(cfgs) && cfgs.includes('historical.cfg')) expected.push('@historical.cfg');
   const denseStrings = (list, ok) => {
@@ -527,7 +531,7 @@ export function checkLaunch(config) {
       (present !== undefined && !SAFE_PRESENT.has(present)) ||
       !validUdpUrl(udp) ||
       !validSelectedServer(selectedServer) ||
-      !denseStrings(cfgs, n => allowed.includes(n)) || cfgs.length !== new Set(cfgs).size ||
+      !denseStrings(cfgs, mayServe) || cfgs.length !== new Set(cfgs).size ||
       (selectedServer !== undefined && selectedServer !== null && !cfgs.includes(LOGIN_CFG)) ||
       !denseStrings(args) || !sameStringList(args, expected))
     throw Error('Invalid native selection. Reload the page.');
@@ -736,13 +740,21 @@ function setNativeStatus(status, text, state) {
 export function artworkNotice(config, headers) {
   return artworkUpdateNotice(config, headers) + modelsNotice(config, headers) + builtNotice(config, headers);
 }
-// The player's game version has other archives than the usual ones. Said when the client stops, since it may be the cause.
-function alteredFiles(headers) {
-  const m = /^altered=([a-z0-9_.,-]+);of=(\d{1,3})$/.exec(headers?.get?.('X-SWG-Game-Files') ?? '');
-  const names = m ? m[1].split(',').filter(n => ARCHIVE_NAME_RE.test(n)) : [];
-  if (!names.length) return '';
-  const more = Number(m[2]) - Math.min(names.length, 3);
-  return 'Your game files differ from the ones this client was tested with: ' + names.slice(0, 3).join(', ') + (more > 0 ? ` and ${more} more` : '') + '.';
+// What differs from the usual game, from the gateway's X-SWG-Game-Files. start: said while the game runs.
+// stop: said after it stopped, since it may be the cause.
+function gameFileNotes(headers) {
+  let notes;
+  try { notes = JSON.parse(decodeURIComponent(headers?.get?.('X-SWG-Game-Files') ?? '')); } catch { return { start: '', stop: '' }; }
+  const names = list => Array.isArray(list) ? list.filter(n => typeof n === 'string' && n.length <= 90 && /^[\w .()+&\\/-]+$/.test(n)) : [];
+  const list = (all, of = all.length) => all.slice(0, 3).join(', ') + (of > 3 ? ` and ${of - 3} more` : '');
+  const start = [], stop = [];
+  const clash = names(notes?.clash), skipped = names(notes?.skipped), altered = names(notes?.altered);
+  if (clash.length) start.push(`Your game folder has files whose names differ only in upper and lower case: ${list(clash)}. Only one of each is used; remove the other.`);
+  if (skipped.length) start.push(`Your settings files name files this page cannot use: ${list(skipped)}. The game starts without them.`);
+  if (notes?.serverTable === 'datatables/commodity/advanced_search_attribute.iff')
+    stop.push('None of your server archives has ' + notes.serverTable + '. The usual one with it is swgsource_3.0.tre.');
+  if (altered.length) stop.push('Your game files differ from the ones this client was tested with: ' + list(altered, Number.isInteger(notes.of) ? notes.of : altered.length) + '.');
+  return { start: start.join(' '), stop: [...start, ...stop].join(' ') };
 }
 // HD packs built from recipes that could not be used: the game starts without them.
 const BUILT_NAME_RE = /^akilleez_hd_[a-z0-9_]{1,48}\.tre$/;
@@ -1842,7 +1854,7 @@ export async function boot(doc = document) {
   if (!isCurrent()) return null;
   activeBootAbort = bootAbort;
   const status = doc.getElementById('status');
-  let notice = '', altered = '';
+  let notice = '', gameFiles = { start: '', stop: '' };
   const say = (text, state) => {
     if (isCurrent()) setNativeStatus(status, text + notice, state);
   };
@@ -1884,8 +1896,8 @@ export async function boot(doc = document) {
         getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId },
           headers => {
             if (!isCurrent()) return;
-            altered = alteredFiles(headers);
-            if (altered) console.warn('native client: ' + altered);
+            gameFiles = gameFileNotes(headers);
+            if (gameFiles.stop) console.warn('native client: ' + gameFiles.stop);
             const models = modelsNotice(config, headers) + builtNotice(config, headers);
             notice = artworkNotice(config, headers);
             if (notice && headers.get('X-SWG-Artwork') === 'offline') {
@@ -1965,7 +1977,7 @@ export async function boot(doc = document) {
       stopHaptics();
       save();
     }
-    say('The native client stopped: ' + stopReason(what, fatal) + (altered ? ' ' + altered : ''), 'error');
+    say('The native client stopped: ' + stopReason(what, fatal) + (gameFiles.stop ? ' ' + gameFiles.stop : ''), 'error');
   };
   const klid = await klidPromise;
   assertCurrent();
@@ -2193,9 +2205,9 @@ export async function boot(doc = document) {
       console.warn('native client:' + notice + ' TRE archives are not bound.');
     }
     FS.chdir('/swg');
-    if (!crashed && !runtimeEnded) say(config.edition === 'source'
-      ? 'Running.' + (config.historicalNotUsed ? ' Historical Preservation applies to the browser view only: this client cannot start without swgsource_3.0.tre, so it uses it.' : '')
-      : 'Running (' + config.edition + ').', 'running');
+    if (!crashed && !runtimeEnded) say((config.edition === 'source'
+      ? 'Running.' + (config.historicalNotUsed ? ' Historical Preservation applies to the browser view only: this client needs your server archives, so it uses them.' : '')
+      : 'Running (' + config.edition + ').') + (gameFiles.start ? ' ' + gameFiles.start : ''), 'running');
     if (config.selectedServer) watchBlockedServer(() => isCurrent() && !crashed && !runtimeEnded, text => say(text, 'error'));
     publishTelemetry();
     if (config.present === 'draw') {
