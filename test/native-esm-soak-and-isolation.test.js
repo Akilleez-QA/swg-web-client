@@ -13,11 +13,15 @@ const EXPECTED_MODULES = Object.freeze([
   'boot.mjs',
   'frustum-hiz-cull.mjs',
   'haptics.mjs',
+  'opfs-import.mjs',
   'pbr-profile.mjs',
+  'profile-import.mjs',
   'render-graph-slots.mjs',
   'render-graph-v3.mjs',
   'render-graph-v4.mjs',
   'screenshots.mjs',
+  'stock.mjs',
+  'user-files.mjs',
 ]);
 
 const PROTECTED_TARGETS = Object.freeze([
@@ -377,11 +381,15 @@ async function importAllNativeModules(modules, querySuffix = '') {
     boot: loaded.get('boot.mjs'),
     cull: loaded.get('frustum-hiz-cull.mjs'),
     haptics: loaded.get('haptics.mjs'),
+    opfsImport: loaded.get('opfs-import.mjs'),
     pbr: loaded.get('pbr-profile.mjs'),
+    profileImport: loaded.get('profile-import.mjs'),
     rgSlots: loaded.get('render-graph-slots.mjs'),
     rgV3: loaded.get('render-graph-v3.mjs'),
     rgV4: loaded.get('render-graph-v4.mjs'),
     screenshots: loaded.get('screenshots.mjs'),
+    stock: loaded.get('stock.mjs'),
+    userFiles: loaded.get('user-files.mjs'),
   };
 }
 
@@ -394,6 +402,7 @@ function createSharedScratch() {
     shotBytes[i] = (i * 7 + 3) & 0xff;
   }
   const stagingBuffer = new Uint8Array(512);
+  const stockBytes = new TextEncoder().encode('[ClientGame]\nsafe=1\n[NextGen]\nenabled=1\n');
   const sampleObjects = [
     {
       id: 1,
@@ -426,7 +435,7 @@ function createSharedScratch() {
       lodLevel: 2,
     },
   ];
-  return { depth, shotBytes, stagingBuffer, sampleObjects };
+  return { depth, shotBytes, stagingBuffer, stockBytes, sampleObjects };
 }
 
 function exerciseAllModulesSync(mods, scratch, iteration, { rejectHaptic = false } = {}) {
@@ -624,6 +633,49 @@ function exerciseAllModulesSync(mods, scratch, iteration, { rejectHaptic = false
   detach();
   assert.equal('onFileWritten' in mockUserFs, false);
   checksum += ortho[0] > 0 ? 1 : 0;
+
+  // 10. opfs-import.mjs (export shape checks only; avoid worker/OPFS I/O in sync soak)
+  assert.equal(typeof mods.opfsImport.importArchives, 'function');
+  assert.equal(typeof mods.opfsImport.attachArchiveCache, 'function');
+  checksum += 2;
+
+  // 11. profile-import.mjs (pure path validation + dry-run planner)
+  const profOk = mods.profileImport.normalizeProfilePath('options.cfg');
+  const profBad = mods.profileImport.normalizeProfilePath('../client.cfg');
+  assert.equal(profOk.ok, true);
+  assert.equal(profBad.ok, false);
+  const profPlan = mods.profileImport.planProfileImport([
+    { path: 'options.cfg', size: 12, lastModified: 1000 },
+    { path: 'client.cfg', size: 12, lastModified: 1000 },
+  ]);
+  assert.equal(profPlan.toImport.length, 1);
+  assert.equal(profPlan.rejected.length, 1);
+  checksum += profPlan.toImport.length;
+
+  // 12. stock.mjs (pure config filter + restore mapper)
+  const stockClean = mods.stock.filterStockConfig('options.cfg', '[ClientGame]\nsafe=1\n[NextGen]\nenabled=1\n');
+  assert.equal(stockClean.includes('safe=1'), true);
+  assert.equal(stockClean.includes('enabled=1'), false);
+  const stockMapped = mods.stock.mapStockRestore('OPTIONS.CFG', scratch.stockBytes);
+  assert.ok(stockMapped instanceof Uint8Array);
+  checksum += mods.stock.stockLines(stockClean).length;
+
+  // 13. user-files.mjs (pure path confinement, listing, and preview)
+  const ufRel = mods.userFiles.normalizeUserFilePath('/swg/screenshots/shot_01.tga');
+  assert.equal(ufRel, 'screenshots/shot_01.tga');
+  assert.equal(mods.userFiles.categorizeUserFile(ufRel), 'screenshots');
+  assert.equal(mods.userFiles.normalizeUserFilePath('/swg/../evil.txt'), null);
+  assert.equal(mods.userFiles.sanitizeDownloadName('../evil/note.txt'), 'note.txt');
+  const ufList = mods.userFiles.listUserFiles({
+    list: () => [
+      { path: 'profiles/test_chatlog.txt', size: 8, mtime: 100 },
+      { path: '../escape.txt', size: 4, mtime: 50 },
+    ],
+  });
+  assert.equal(ufList.length, 1);
+  const ufPreview = mods.userFiles.previewUserFile(scratch.shotBytes.subarray(0, 16), { path: ufRel });
+  assert.equal(ufPreview.kind, 'binary');
+  checksum += ufList.length;
 
   return checksum;
 }

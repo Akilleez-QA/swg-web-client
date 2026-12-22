@@ -6,12 +6,15 @@ import * as audioZones from '../public/native/audio-zones.mjs';
 import * as bootMod from '../public/native/boot.mjs';
 import * as frustumCull from '../public/native/frustum-hiz-cull.mjs';
 import * as hapticsMod from '../public/native/haptics.mjs';
+import * as opfsImportMod from '../public/native/opfs-import.mjs';
 import * as pbrProfile from '../public/native/pbr-profile.mjs';
+import * as profileImportMod from '../public/native/profile-import.mjs';
 import * as rgSlots from '../public/native/render-graph-slots.mjs';
 import * as rgV3 from '../public/native/render-graph-v3.mjs';
 import * as rgV4 from '../public/native/render-graph-v4.mjs';
 import * as screenshotsMod from '../public/native/screenshots.mjs';
 import * as stockMod from '../public/native/stock.mjs';
+import * as userFilesMod from '../public/native/user-files.mjs';
 
 const SCREENSHOTS_URL = new URL('../public/native/screenshots.mjs', import.meta.url).href;
 const { boot, attachUserProfile, bindArchives, checkLaunch, artworkNotice, screenSnapshot } = bootMod;
@@ -359,10 +362,10 @@ const MATERIALS_SUFFIX = [
   'masonryDistrictTrim', 'masonryDistricts', 'lampEmissionShoulder',
 ].map(key => `${key}=1\n`).join('');
 
-test('full 10-module public/native graph exports cleanly with zero timers or listeners on import', () => {
+test('full 13-module public/native graph exports cleanly with zero timers or listeners on import', () => {
   const modules = [
-    audioZones, bootMod, frustumCull, hapticsMod, pbrProfile,
-    rgSlots, rgV3, rgV4, screenshotsMod, stockMod,
+    audioZones, bootMod, frustumCull, hapticsMod, opfsImportMod, pbrProfile,
+    profileImportMod, rgSlots, rgV3, rgV4, screenshotsMod, stockMod, userFilesMod,
   ];
   for (const mod of modules) {
     assert.ok(Object.keys(mod).length > 0);
@@ -915,4 +918,103 @@ test('deterministic cross-module fuzz: stock + audio-zones + haptics + pbr + fru
   for (let i = 0; i < 16; i++) {
     assert.equal(rgV3.TEXTURE_UNITS_V3[i].canonicalResource, rgV4.TEXTURE_UNITS_V4[i].canonicalResource);
   }
+
+  // 6. opfs-import.mjs: deterministic validation and no-op guards without OPFS/Worker I/O
+  const opfsReaderMock = {
+    _malloc: () => 16,
+    _free: () => {},
+    _swg_archive_opfs_pin: () => 1,
+    _swg_archive_opfs_enable: () => 1,
+    HEAPU8: new Uint8Array(128),
+  };
+  const validArchive = { id: 'a'.repeat(32), name: 'sku0_client.toc', bytes: 1024 };
+  assert.equal(await opfsImportMod.attachArchiveCache(opfsReaderMock, [validArchive], { mode: 'invalid' }), false);
+  assert.equal(await opfsImportMod.attachArchiveCache({}, [validArchive], { mode: '1' }), false);
+  assert.equal(await opfsImportMod.attachArchiveCache(opfsReaderMock, [validArchive], { mode: '1' }), false);
+  let verifiedHashes = null;
+  assert.equal(
+    await opfsImportMod.importArchives([validArchive], null, null, () => {}, {
+      verified: values => { verifiedHashes = values; },
+    }),
+    0,
+  );
+  assert.deepEqual(verifiedHashes, []);
+  await assert.rejects(
+    () => opfsImportMod.importArchives([{ id: 'b'.repeat(32), name: '../evil.tre', bytes: 1024 }], null, null),
+    /Bad archive record/,
+  );
+
+  // 7. profile-import.mjs: deterministic path confinement and dry-run conflict planning
+  const rejectedPaths = [
+    '../options.cfg',
+    '/swg/options.cfg',
+    'C:\\swg\\options.cfg',
+    'client.cfg',
+    'profiles/alice/CON.txt',
+    'profiles/alice/bad.exe',
+  ];
+  for (const badPath of rejectedPaths) {
+    assert.equal(profileImportMod.normalizeProfilePath(badPath).ok, false, badPath);
+  }
+  const acceptedPaths = [
+    ['options.cfg', 'root-option'],
+    ['profiles/alice/ui.opt', 'profile'],
+    ['mail_bria_alice/12345', 'mail'],
+  ];
+  for (const [goodPath, expectedCategory] of acceptedPaths) {
+    const res = profileImportMod.normalizeProfilePath(goodPath);
+    assert.equal(res.ok, true, goodPath);
+    assert.equal(res.category, expectedCategory, goodPath);
+  }
+  const profileEntries = [
+    { path: 'options.cfg', size: 64, lastModified: 2000 },
+    { path: 'options.cfg', size: 64, lastModified: 3000 },
+    { path: 'user.cfg', size: 32, lastModified: 500 },
+    { path: 'client.cfg', size: 16, lastModified: 5000 },
+    { path: 'profiles/alice/macros.inc', size: 48, lastModified: 1500 },
+  ];
+  const existingProfile = { 'options.cfg': { mtimeMs: 1000, size: 64 }, 'user.cfg': { mtimeMs: 1000, size: 32 } };
+  const skipNewerPlan = profileImportMod.planProfileImport(profileEntries, {
+    existing: existingProfile,
+    conflictPolicy: 'skip-newer',
+  });
+  assert.deepEqual(skipNewerPlan.toImport.map(e => e.relativePath), ['options.cfg', 'profiles/alice/macros.inc']);
+  assert.deepEqual(skipNewerPlan.skipped.map(e => e.relativePath), ['user.cfg']);
+  assert.equal(skipNewerPlan.rejected.length, 2);
+  const overwritePlan = profileImportMod.planProfileImport(profileEntries, {
+    existing: existingProfile,
+    conflictPolicy: 'overwrite',
+  });
+  assert.equal(overwritePlan.toImport.length, 3);
+  assert.equal(overwritePlan.skipped.length, 0);
+
+  // 8. user-files.mjs: deterministic confinement, categorization, MIME hardening, listing, and preview
+  for (const badUserPath of ['/etc/passwd', '/swg/../secret.txt', 'C:\\swg\\note.txt', 'a\\b.txt', 'bad\0.txt']) {
+    assert.equal(userFilesMod.normalizeUserFilePath(badUserPath), null, badUserPath);
+  }
+  assert.equal(userFilesMod.toAbsoluteUserFilePath('screenshots/s1.tga'), '/swg/screenshots/s1.tga');
+  assert.equal(userFilesMod.categorizeUserFile('/swg/profiles/alice_chatlog.txt'), 'chat_logs');
+  assert.equal(userFilesMod.categorizeUserFile('export/dump.html'), 'exports');
+  assert.equal(userFilesMod.mimeTypeForUserFile('export/dump.html'), 'application/octet-stream');
+  assert.equal(userFilesMod.mimeTypeForUserFile('export/pic.svg'), 'application/octet-stream');
+  assert.equal(userFilesMod.sanitizeDownloadName('../evil/CON.txt'), 'file_CON.txt');
+  const ufMockFs = {
+    list: () => [
+      { path: '/swg/profiles/alice_chatlog.txt', size: 12, mtime: 200 },
+      { path: '/swg/screenshots/shot.tga', size: 40, mtime: 300 },
+      { path: '/swg/../escape.txt', size: 10, mtime: 400 },
+      { path: 'export/report.csv', size: 20, mtime: 100 },
+    ],
+  };
+  const listed = userFilesMod.listUserFiles(ufMockFs, { sortBy: 'mtime' });
+  assert.deepEqual(listed.map(e => e.path), ['screenshots/shot.tga', 'profiles/alice_chatlog.txt', 'export/report.csv']);
+  const grouped = userFilesMod.groupUserFiles(listed);
+  assert.equal(grouped.screenshots.length, 1);
+  assert.equal(grouped.chat_logs.length, 1);
+  assert.equal(grouped.exports.length, 1);
+  const textPreview = userFilesMod.previewUserFile(new TextEncoder().encode('hello user'), { path: 'notes.txt' });
+  assert.equal(textPreview.kind, 'text');
+  assert.equal(textPreview.text, 'hello user');
+  const binaryPreview = userFilesMod.previewUserFile(new Uint8Array([0x00, 0x01, 0x02]), { path: 'screenshots/shot.tga' });
+  assert.equal(binaryPreview.kind, 'binary');
 });

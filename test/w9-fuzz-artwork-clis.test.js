@@ -892,12 +892,10 @@ test('fuzz generate-native-pins: malformed JSON SyntaxError masking and duplicat
     { encoding: 'utf8', env: CPU_ENV, timeout: 10000 },
   );
   assert.equal(rDupIdx.status, 1);
-  assert.equal(rDupIdx.stderr.trim(), 'Base indices contains duplicate JSON keys');
+  assert.equal(rDupIdx.stderr.trim(), 'Base indices contains invalid JSON number or duplicate key');
   assert.ok(!rDupIdx.stderr.includes(secretDup));
 
   // Non-finite JSON number (1e309) fails closed without leaking secret.
-  // Note: generate-native-pins catches non-SyntaxError from parseUniqueJson and reports
-  // 'contains duplicate JSON keys' (minor message inaccuracy, still fails closed).
   const nfIdx = join(work, 'nf-idx.json');
   writeFileSync(nfIdx, `[{"name":"a.tre","bytes":1e309,"note":"${secretDup}"}]`, 'utf8');
   const rNf = spawnSync(
@@ -1070,16 +1068,15 @@ test('fuzz hd-library: nlink > 1n and parent-dir / grandparent-dir symlink rejec
   assert.equal(rSymSettingsExisting.status, 1);
   assert.match(rSymSettingsExisting.stderr, /Unexpected file at HD settings path/);
 
-  // Real finding characterization (tools/hd-library.mjs:556-560):
-  // When SWG_HD_LIBRARY does not exist inside a symlinked parent dir, status/detach exit 0
-  // because `if (!await stat(file))` returns before `readSettings(file)` checks realpathSync.native(parent).
+  // Hardened (Wave 10b-3): status/detach go straight through readSettings(file) -> assertRealParent(),
+  // so missing SWG_HD_LIBRARY inside a symlinked parent dir is rejected with exit 1.
   const rSymSettingsMissing = spawnSync(
     process.execPath,
     [TOOL('hd-library.mjs'), 'status'],
     { encoding: 'utf8', env: { ...CPU_ENV, SWG_HD_LIBRARY: join(symParent, 'nested', 'missing-hd.json') }, timeout: 10000 },
   );
-  assert.equal(rSymSettingsMissing.status, 0);
-  assert.match(rSymSettingsMissing.stdout, /No managed HD library selected/);
+  assert.equal(rSymSettingsMissing.status, 1);
+  assert.match(rSymSettingsMissing.stderr, /Unexpected file at HD settings path/);
 
   // Hardlinked .part file in install() is rejected.
   const row = release.starter[0];
@@ -1207,15 +1204,16 @@ test('fuzz hd-library: copyFile non-EEXIST non-unlink safety and ENOENT race cha
       assert.equal(unlinkedDest, false, `i=${i} code=${code} must NOT unlink destPath`);
       assert.equal(existsSync(destPath), true, `i=${i} code=${code} must preserve existing destPath`);
     } else {
-      // Partial-write failure codes (ENOSPC/EIO) when beforeCopy was falsy do clean up destPath.
-      assert.equal(unlinkedDest, true, `i=${i} code=${code} cleans up failed copy`);
+      // Partial-write failure codes (ENOSPC/EIO) when beforeCopy was falsy unlink destPath
+      // only if a strictly partial regular file actually exists at destPath (Wave 10b-3 / 10c-2c).
+      assert.equal(unlinkedDest, raceCreatesDest, `i=${i} code=${code} unlinks only partial destPath when present`);
     }
   }
 
-  // Real finding probe (documented, not masked):
+  // Hardened (Wave 10b-3 / 10c-2c):
   // On Linux libuv, copyFile(missingSrc, existingDst, COPYFILE_EXCL) checks src first and throws ENOENT.
-  // Because 'ENOENT' is NOT in hd-library.mjs's non-unlink skip list ['EEXIST','EACCES','EPERM','EROFS','EISDIR'],
-  // if temp disappears AND another process creates path between stat(path) and copyFile(), acquire() unlinks path!
+  // Because acquire() only unlinks on postCreateCopyError() codes (ENOSPC/EDQUOT/EIO/EFBIG/EPIPE/EREMOTEIO),
+  // ENOENT now preserves the concurrent winner at raceDest.
   const raceDir = join(work, 'enoent-race');
   mkdirSync(raceDir);
   const racePart = join(raceDir, `.swg-hd-${validRow.sha256}.part`);
@@ -1253,6 +1251,6 @@ test('fuzz hd-library: copyFile non-EEXIST non-unlink safety and ENOENT race cha
   } finally {
     delete globalThis[hookVar];
   }
-  assert.equal(raceUnlinked, true, 'documents real ENOENT race bug in hd-library.mjs:266');
-  assert.equal(existsSync(raceDest), false, 'documents concurrent dest deleted on ENOENT from COPYFILE_EXCL');
+  assert.equal(raceUnlinked, false, 'ENOENT race must NOT unlink concurrent dest (postCreateCopyError guard)');
+  assert.equal(existsSync(raceDest), true, 'concurrent dest preserved on ENOENT from COPYFILE_EXCL');
 });

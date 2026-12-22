@@ -1,20 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import vm from 'node:vm';
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -266,4 +271,302 @@ test('W9 #20: unused spawnSync import is removed while pass > 0 gate semantics s
   assert.equal(sc.gates.tests.tests, 1);
   assert.equal(sc.gates.tests.pass, 0);
   assert.equal(sc.gates.tests.skipped, 1);
+});
+
+function extractFunctionVm(fnNames, extraGlobals = {}) {
+  const src = readFileSync(FLYWHEEL_SRC, 'utf8');
+  const lines = src.split('\n');
+  const chunks = [];
+  for (const fnName of fnNames) {
+    const start = lines.findIndex((line) => line.startsWith(`function ${fnName}(`) || line.startsWith(`async function ${fnName}(`));
+    assert.ok(start >= 0, `flywheel-eval.mjs missing ${fnName}`);
+    let depth = 0;
+    for (let i = start; i < lines.length; i++) {
+      for (const ch of lines[i]) {
+        if (ch === '{') depth++;
+        if (ch === '}') depth--;
+      }
+      chunks.push(lines[i]);
+      if (depth === 0 && i >= start) break;
+    }
+  }
+  const returnName = fnNames[fnNames.length - 1];
+  chunks.push(returnName);
+  const ctx = Object.assign(Object.create(null), extraGlobals);
+  return vm.runInNewContext(chunks.join('\n'), ctx, { filename: 'flywheel-eval.mjs' });
+}
+
+test('W10-EVAL #1: buildParentStopRoots rejects symlinked TMPDIR and symlinked cwd', (t) => {
+  const { root, repo, script } = makeFakeRepo(t);
+  const realDir = join(root, 'real-tmp');
+  mkdirSync(realDir, { recursive: true });
+  const symTmp = join(root, 'sym-tmp');
+  symlinkSync(realDir, symTmp, 'dir');
+
+  // 1. Symlinked TMPDIR with report directly inside symlinked TMPDIR must fail.
+  const r1 = runEval(repo, script, ['--report', join(symTmp, 'latest.json')], { TMPDIR: symTmp });
+  assert.equal(r1.status, 1);
+  assert.match(r1.stderr, /parent directory must not be a symlink/);
+  assert.deepEqual(readdirSync(realDir), []);
+
+  // 2. Symlinked TMPDIR with nested nonexistent subdir must fail before mkdirSync.
+  const r2 = runEval(repo, script, ['--report', join(symTmp, 'sub', 'latest.json')], { TMPDIR: symTmp });
+  assert.equal(r2.status, 1);
+  assert.match(r2.stderr, /parent directory must not be a symlink/);
+  assert.equal(existsSync(join(realDir, 'sub')), false);
+
+  // 3. Symlinked cwd with relative --report: verify both CLI behavior and
+  // buildParentStopRoots + assertNoSymlinkParent with an unresolved symlinked cwd.
+  const realCwd = join(root, 'real-cwd');
+  mkdirSync(realCwd, { recursive: true });
+  const symCwd = join(root, 'sym-cwd');
+  symlinkSync(realCwd, symCwd, 'dir');
+  const { buildParentStopRoots, assertNoSymlinkParent } = (() => {
+    const src = readFileSync(FLYWHEEL_SRC, 'utf8');
+    const start = src.indexOf('const OS_ROOT_PREFIX_DIRS =');
+    const end = src.indexOf('function readRegularFileUtf8(', start);
+    assert.ok(start > 0 && end > start);
+    return vm.runInNewContext(
+      `${src.slice(start, end)}\n({ buildParentStopRoots, assertNoSymlinkParent })`,
+      Object.assign(Object.create(null), {
+        relative,
+        resolve,
+        sep,
+        isAbsolute,
+        dirname,
+        realpathSync,
+        lstatSync,
+        tmpdir: () => symTmp,
+        repoRoot: repo,
+        process: { cwd: () => symCwd },
+      }),
+    );
+  })();
+  const symTmpRoots = buildParentStopRoots(join(symTmp, 'latest.json'), join(symTmp, 'latest.json'));
+  assert.equal(symTmpRoots.has(symTmp), false, 'unresolved symlinked TMPDIR must not be in stopRoots');
+  assert.equal(symTmpRoots.has(realpathSync(symTmp)), true, 'resolved TMPDIR should be in stopRoots');
+  assert.throws(
+    () => assertNoSymlinkParent(join(symTmp, 'latest.json'), '--report', symTmpRoots),
+    /parent directory must not be a symlink/,
+  );
+  const symCwdRoots = buildParentStopRoots(join(symCwd, 'out', 'latest.json'), './out/latest.json');
+  assert.equal(symCwdRoots.has(symCwd), false, 'unresolved symlinked cwd must not be in stopRoots');
+  assert.throws(
+    () => assertNoSymlinkParent(join(symCwd, 'out', 'latest.json'), '--report', symCwdRoots),
+    /parent directory must not be a symlink/,
+  );
+
+  // 4. Real target directory still succeeds even when TMPDIR points to a symlink to it.
+  const okReport = join(realDir, 'ok.json');
+  const r4 = runEval(repo, script, ['--report', okReport], { TMPDIR: symTmp });
+  assert.equal(r4.status, 0, r4.stderr || r4.stdout);
+  assert.equal(JSON.parse(readFileSync(okReport, 'utf8')).ok, true);
+});
+
+test('W10-EVAL #2: --indices uses parseUniqueJson before parsePins and rejects duplicate keys', (t) => {
+  const { root, repo, script, reportPath } = makeFakeRepo(t);
+  const sha = createHash('sha256').update(Buffer.alloc(64, 1)).digest('hex');
+
+  const dupIndices = join(root, 'dup-indices.json');
+  writeFileSync(
+    dupIndices,
+    `[{"name":"bad.toc","name":"sku0_client.toc","role":"stock","priority":0,"bytes":64,"head":64,"sha256":"${sha}","indexHash":null}]`,
+    'utf8',
+  );
+  const rDup = runEval(repo, script, ['--indices', dupIndices, '--report', reportPath]);
+  assert.equal(rDup.status, 1);
+  assert.match(rDup.stderr, /flywheel error:/);
+  assert.equal(existsSync(reportPath), false);
+
+  const dupNestedIndices = join(root, 'dup-nested-indices.json');
+  writeFileSync(
+    dupNestedIndices,
+    `[{"name":"sku0_client.toc","role":"stock","priority":0,"bytes":64,"head":64,"sha256":"${sha}","indexHash":{"a":1,"a":2}}]`,
+    'utf8',
+  );
+  const rNested = runEval(repo, script, ['--indices', dupNestedIndices, '--report', reportPath]);
+  assert.equal(rNested.status, 1);
+  assert.match(rNested.stderr, /flywheel error:/);
+  assert.equal(existsSync(reportPath), false);
+
+  const okIndices = join(root, 'ok-indices.json');
+  writeFileSync(
+    okIndices,
+    JSON.stringify([{ name: 'sku0_client.toc', role: 'stock', priority: 0, bytes: 64, head: 64, sha256: sha, indexHash: null }]),
+    'utf8',
+  );
+  const rOk = runEval(repo, script, ['--indices', okIndices, '--report', reportPath]);
+  assert.equal(rOk.status, 0, rOk.stderr || rOk.stdout);
+  const sc = JSON.parse(readFileSync(reportPath, 'utf8'));
+  assert.deepEqual(sc.gates.pins.indices, { path: okIndices, count: 1, hdCount: 0 });
+});
+
+test('W10-EVAL #3: runGateNativeProbe returns ok:false cleanly on null srv, non-200 HTTP, malformed JSON, and missing fields', async () => {
+  const makeStubProbe = (gatewayImpl, httpGetImpl) => {
+    const tmpDirs = [];
+    const probe = extractFunctionVm(['runGateNativeProbe'], {
+      mkdtempSync: (prefix) => {
+        const d = mkdtempSync(prefix);
+        tmpDirs.push(d);
+        return d;
+      },
+      tmpdir,
+      join,
+      rmSync,
+      mkdirSync,
+      writeFileSync,
+      Buffer,
+      process: Object.assign(new EventEmitter(), { exit: () => {} }),
+      sha256: (b) => createHash('sha256').update(b).digest('hex'),
+      looseRootSizes: new Map([
+        ['a.cfg', 1],
+        ['b.cfg', 1],
+        ['c.cfg', 1],
+        ['d.cfg', 1],
+      ]),
+      validateLoose: () => {},
+      gateway: gatewayImpl,
+      httpGet: httpGetImpl,
+    });
+    return { probe, cleanup: () => tmpDirs.forEach(d => rmSync(d, { recursive: true, force: true })) };
+  };
+
+  const makeMockServer = (addressVal) => {
+    const s = new EventEmitter();
+    s.listening = true;
+    s.listen = (_port, _host, cb) => cb();
+    s.address = () => addressVal;
+    s.close = (cb) => cb();
+    s.closeAllConnections = () => {};
+    return s;
+  };
+
+  // Case A: gateway returns null.
+  {
+    const { probe, cleanup } = makeStubProbe(() => null, async () => { throw Error('should not be called'); });
+    try {
+      const res = await probe();
+      assert.equal(res.ok, false);
+      assert.deepEqual(Object.keys(res.checks), []);
+    } finally { cleanup(); }
+  }
+
+  // Case B: srv.address() returns null.
+  {
+    const { probe, cleanup } = makeStubProbe(() => makeMockServer(null), async () => { throw Error('should not be called'); });
+    try {
+      const res = await probe();
+      assert.equal(res.ok, false);
+      assert.deepEqual(Object.keys(res.checks), []);
+    } finally { cleanup(); }
+  }
+
+  // Case C: HTTP 500 with HTML body (non-200) must not throw SyntaxError.
+  {
+    const { probe, cleanup } = makeStubProbe(
+      () => makeMockServer({ port: 12345 }),
+      async () => ({ status: 500, headers: {}, body: Buffer.from('<html>500</html>') }),
+    );
+    try {
+      const res = await probe();
+      assert.equal(res.ok, false);
+      assert.equal(res.checks.cfg200, false);
+      assert.equal(res.checks.manifest200, false);
+      assert.equal(res.checks.stockArgs, false);
+      assert.equal(res.checks.stockOnly, false);
+      assert.equal(res.checks.hdRestored, false);
+    } finally { cleanup(); }
+  }
+
+  // Case D: HTTP 200 with malformed JSON and missing files/args must not throw.
+  {
+    let n = 0;
+    const responses = [
+      { status: 200, headers: {}, body: Buffer.from('{not-json') }, // cfg
+      { status: 200, headers: {}, body: Buffer.from('{"edition":"hd"}') }, // manifest missing files
+      { status: 200, headers: {}, body: Buffer.from('{"edition":"historical"}') }, // stock missing args
+      { status: 200, headers: {}, body: Buffer.from('{"edition":"historical"}') }, // stockMan missing files
+    ];
+    const { probe, cleanup } = makeStubProbe(
+      () => makeMockServer({ port: 12345 }),
+      async (_port, path) => {
+        if (path === '/native/config.json' || path === '/native/archive/manifest') {
+          return responses[n++] ?? { status: 200, headers: {}, body: Buffer.from('null') };
+        }
+        return { status: 200, headers: {}, body: Buffer.from('') };
+      },
+    );
+    try {
+      const res = await probe();
+      assert.equal(res.ok, false);
+      assert.equal(res.checks.editionHd, false);
+      assert.equal(res.checks.stockArgs, false);
+      assert.equal(res.checks.stockOnly, false);
+      assert.equal(res.checks.hdRestored, false);
+    } finally { cleanup(); }
+  }
+});
+
+test('W10-EVAL #4: runTestSuite clears outChunks/errChunks on overflow to avoid doubling buffer allocation', (t) => {
+  const src = readFileSync(FLYWHEEL_SRC, 'utf8');
+  const overflowStart = src.indexOf('const onOverflow = () => {');
+  assert.ok(overflowStart > 0);
+  const overflowBody = src.slice(overflowStart, src.indexOf('};', overflowStart));
+  assert.match(overflowBody, /outChunks\.length = 0;/);
+  assert.match(overflowBody, /errChunks\.length = 0;/);
+  assert.match(src, /stdout: overflowed \? '' : Buffer\.concat\(outChunks\)\.toString\('utf8'\)/);
+  assert.match(src, /stderr: overflowed \? '' : Buffer\.concat\(errChunks\)\.toString\('utf8'\)/);
+
+  const { repo, script, reportPath } = makeFakeRepo(t, {
+    testSrc: "import test from 'node:test'; test('flood', () => { const c = 'x'.repeat(65536); for (let i = 0; i < 300; i++) process.stdout.write(c); });\n",
+  });
+  const res = runEval(repo, script, ['--report', reportPath]);
+  assert.equal(res.status, 1);
+  const sc = JSON.parse(readFileSync(reportPath, 'utf8'));
+  assert.equal(sc.ok, false);
+  assert.equal(sc.gates.tests.ok, false);
+  assert.equal(sc.gates.tests.error, 'ENOBUFS');
+});
+
+test('W10-EVAL #5: redactSecrets redacts session=, security_token=, and apostrophe-containing quoted paths in linear time', () => {
+  const redact = extractFunctionVm(['safeText', 'redactSecrets']);
+
+  assert.equal(redact('session=sessSecret999'), 'session=[REDACTED]');
+  assert.equal(redact('--session=sessSecret999'), '--session=[REDACTED]');
+  assert.equal(redact('security_token=secTok999'), 'security_token=[REDACTED]');
+  assert.equal(redact('--security_token=secTok999'), '--security_token=[REDACTED]');
+  assert.equal(redact('?session=qsSess1&security_token=qsSec2'), '?session=[REDACTED]&security_token=[REDACTED]');
+
+  assert.equal(
+    redact("ENOENT: no such file or directory, open '/tmp/o'connor/secret.json'"),
+    "ENOENT: no such file or directory, open '[PATH]'",
+  );
+  assert.equal(
+    redact("EACCES: permission denied, symlink '/tmp/a'b/x' -> '/tmp/c'd/y'"),
+    "EACCES: permission denied, symlink '[PATH]' -> '[PATH]'",
+  );
+
+  // Linear-time check on 50k adversarial apostrophe inputs.
+  for (const [label, input] of [
+    ['50k-apostrophe-pairs', ", read '/" + "a'".repeat(25000)],
+    ['50k-apostrophes', ", read '/" + "'".repeat(50000)],
+    ['50k-unclosed-path', ", read '/" + 'a'.repeat(49990)],
+    ['50k-session-assign', 'session='.repeat(6250)],
+    ['50k-sectok-assign', 'security_token='.repeat(3333)],
+  ]) {
+    redact('warmup');
+    const t0 = performance.now();
+    const out = redact(input);
+    const dt = performance.now() - t0;
+    assert.equal(typeof out, 'string');
+    assert.ok(dt < 15, `redactSecrets took ${dt.toFixed(2)} ms on ${label}`);
+  }
+
+  // CLI smoke check for session= and security_token=.
+  const r1 = spawnSync(process.execPath, [FLYWHEEL_SRC, '--session=cliSessSecret999'], { encoding: 'utf8', env: CPU_ENV, timeout: 5000 });
+  assert.equal(r1.status, 1);
+  assert.doesNotMatch(r1.stderr, /cliSessSecret999/);
+  const r2 = spawnSync(process.execPath, [FLYWHEEL_SRC, '--security_token=cliSecTok999'], { encoding: 'utf8', env: CPU_ENV, timeout: 5000 });
+  assert.equal(r2.status, 1);
+  assert.doesNotMatch(r2.stderr, /cliSecTok999/);
 });

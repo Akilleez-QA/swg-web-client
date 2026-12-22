@@ -43,9 +43,9 @@ function redactSecrets(text) {
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
-    .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
+    .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|session|security_token|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/])(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'");
 }
 
 function parseArgs(argv) {
@@ -105,32 +105,37 @@ const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const OS_ROOT_PREFIX_DIRS = new Set(['/var', '/tmp', '/etc']);
 
 function isInsideDir(baseDir, targetPath) {
-  const rel = relative(baseDir, targetPath);
+  const rel = relative(resolve(baseDir), resolve(targetPath));
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function realpathOrNull(p) {
+  try { return realpathSync(resolve(p)); } catch { return null; }
 }
 
 function buildParentStopRoots(targetPath, explicit) {
   const roots = new Set();
-  const add = p => {
-    const r = resolve(p);
-    roots.add(r);
-    try { roots.add(realpathSync(r)); } catch {}
-  };
+  const resolvedTarget = resolve(targetPath);
   if (explicit) {
-    const tmpBase = resolve(tmpdir());
-    add(tmpBase);
-    if (!isInsideDir(tmpBase, targetPath)) {
-      if (isInsideDir(resolve(repoRoot), targetPath)) add(repoRoot);
-      if (!isAbsolute(explicit) && isInsideDir(resolve(process.cwd()), targetPath)) add(process.cwd());
+    const tmpBase = realpathOrNull(tmpdir());
+    if (tmpBase) roots.add(tmpBase);
+    if (!tmpBase || !isInsideDir(tmpBase, resolvedTarget)) {
+      const repoReal = realpathOrNull(repoRoot);
+      if (repoReal && isInsideDir(repoReal, resolvedTarget)) roots.add(repoReal);
+      if (!isAbsolute(explicit)) {
+        const cwdReal = realpathOrNull(process.cwd());
+        if (cwdReal && isInsideDir(cwdReal, resolvedTarget)) roots.add(cwdReal);
+      }
     }
   } else {
-    add(repoRoot);
+    const repoReal = realpathOrNull(repoRoot);
+    if (repoReal) roots.add(repoReal);
   }
   return roots;
 }
 
 function assertNoSymlinkParent(targetPath, label, stopRoots) {
-  let cur = dirname(targetPath);
+  let cur = dirname(resolve(targetPath));
   while (true) {
     if (stopRoots.has(cur)) break;
     let st;
@@ -263,6 +268,8 @@ function runTestSuite(repoRoot, files, env) {
     const onOverflow = () => {
       if (overflowed) return;
       overflowed = true;
+      outChunks.length = 0;
+      errChunks.length = 0;
       spawnErr = Object.assign(Error('Test output exceeded maxBuffer'), { code: 'ENOBUFS' });
       child.stdout.destroy();
       child.stderr.destroy();
@@ -292,8 +299,8 @@ function runTestSuite(repoRoot, files, env) {
         signal,
         parentSignal,
         error: spawnErr,
-        stdout: Buffer.concat(outChunks).toString('utf8'),
-        stderr: Buffer.concat(errChunks).toString('utf8'),
+        stdout: overflowed ? '' : Buffer.concat(outChunks).toString('utf8'),
+        stderr: overflowed ? '' : Buffer.concat(errChunks).toString('utf8'),
       });
     });
   });
@@ -529,15 +536,31 @@ async function runGateNativeProbe() {
     };
     if (interruptedSignal) return { ok: false, checks: {} };
     srv = gateway({ host: '127.0.0.1', port: 41002 }, gameApi, { native: { appDir: app, present: 'draw' } });
+    if (!srv || interruptedSignal) return { ok: false, checks: {} };
     await new Promise((ok, bad) => {
+      const s = srv;
       const onError = err => bad(err);
-      srv.once('error', onError);
-      srv.listen(0, '127.0.0.1', () => {
-        srv?.off('error', onError);
+      s.once('error', onError);
+      s.listen(0, '127.0.0.1', () => {
+        s.off('error', onError);
         ok();
       });
     });
-    const port = srv.address().port;
+    const addr = srv?.address();
+    if (!addr || typeof addr !== 'object' || !Number.isInteger(addr.port) || interruptedSignal) {
+      return { ok: false, checks: {} };
+    }
+    const port = addr.port;
+
+    const parseJson200 = res => {
+      if (res?.status !== 200) return null;
+      try {
+        const value = JSON.parse(res.body.toString('utf8'));
+        return value && typeof value === 'object' ? value : null;
+      } catch {
+        return null;
+      }
+    };
 
     const checks = {};
     const html = await httpGet(port, '/native/');
@@ -554,53 +577,61 @@ async function runGateNativeProbe() {
     checks.css100vh = /#stage\s*\{[^}]*height:\s*100vh;/.test(css.body.toString('utf8'));
 
     const cfgRes = await httpGet(port, '/native/config.json');
-    const cfg = JSON.parse(cfgRes.body.toString('utf8'));
+    const cfg = parseJson200(cfgRes);
     checks.cfg200 = cfgRes.status === 200;
-    checks.editionHd = cfg.edition === 'hd';
-    checks.hasProfileNs = /^swg-v1-hd-[0-9a-f]{12}$/.test(cfg.profileNamespace ?? '');
+    checks.editionHd = cfg?.edition === 'hd';
+    checks.hasProfileNs = /^swg-v1-hd-[0-9a-f]{12}$/.test(cfg?.profileNamespace ?? '');
     // R2-HDNG-02: like the native launchers, HD never passes @nextgen.cfg.
-    checks.noNextgenArg = Array.isArray(cfg.args) && !cfg.args.includes('@nextgen.cfg');
+    checks.noNextgenArg = Array.isArray(cfg?.args) && !cfg.args.includes('@nextgen.cfg');
 
-    const manifest = launch => httpGet(port, '/native/archive/manifest',
-      { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': launch.bootId });
-    const cfgRead = (launch, name) => httpGet(port, '/native/cfg/' + name, { 'X-SWG-Boot': launch.bootId });
-    const readFirst = file => httpGet(port, '/native/archive/' + file.id,
-      { 'X-SWG-Archive': 'range-v1', Range: 'bytes=0-0' });
+    const manifest = launch => launch?.bootId
+      ? httpGet(port, '/native/archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': launch.bootId })
+      : Promise.resolve({ status: 0, headers: {}, body: Buffer.alloc(0) });
+    const cfgRead = (launch, name) => launch?.bootId
+      ? httpGet(port, '/native/cfg/' + name, { 'X-SWG-Boot': launch.bootId })
+      : Promise.resolve({ status: 0, headers: {}, body: Buffer.alloc(0) });
+    const readFirst = file => file?.id
+      ? httpGet(port, '/native/archive/' + file.id, { 'X-SWG-Archive': 'range-v1', Range: 'bytes=0-0' })
+      : Promise.resolve({ status: 0, headers: {}, body: Buffer.alloc(0) });
     const manRes = await manifest(cfg);
-    const man = JSON.parse(manRes.body.toString('utf8'));
+    const man = parseJson200(manRes);
+    const manFiles = Array.isArray(man?.files) ? man.files : [];
     checks.manifest200 = manRes.status === 200;
-    checks.manifestLoose4 = Array.isArray(man.loose) && man.loose.length === 4;
+    checks.manifestLoose4 = Array.isArray(man?.loose) && man.loose.length === 4;
 
-    const overlay = man.files.find(file => file.name === 'detail.tre');
+    const overlay = manFiles.find(file => file?.name === 'detail.tre');
     const first = overlay && await readFirst(overlay);
     checks.overlayRange = first?.status === 206 && first.body.equals(detail.subarray(0, 1));
 
     // Switch editions in the same gateway, including the return trip. The previous profile
     // does not follow the switch; opaque file handles stay valid while their files are unchanged.
     edition = 'historical';
-    const readConfig = async () => JSON.parse((await httpGet(port, '/native/config.json')).body);
+    const readConfig = async () => parseJson200(await httpGet(port, '/native/config.json'));
     const stock = await readConfig();
-    checks.stockProfile = stock.edition === 'historical' &&
-      /^swg-v1-historical-[0-9a-f]{12}$/.test(stock.profileNamespace) && stock.bootId !== cfg.bootId;
-    checks.stockArgs = stock.args.join(' ') === '-- @historical.cfg';
-    checks.retiredBoot = (await manifest(cfg)).status === 409 && (await cfgRead(cfg, 'custom.cfg')).status === 409;
-    const stockMan = JSON.parse((await manifest(stock)).body);
-    checks.stockOnly = stockMan.edition === 'historical' && !stockMan.loose &&
-      stockMan.files.length === 1 && stockMan.files[0].name === 'sku0_client.toc';
+    checks.stockProfile = stock?.edition === 'historical' &&
+      /^swg-v1-historical-[0-9a-f]{12}$/.test(stock.profileNamespace ?? '') && stock.bootId !== cfg?.bootId;
+    checks.stockArgs = Array.isArray(stock?.args) && stock.args.join(' ') === '-- @historical.cfg';
+    checks.retiredBoot = !!cfg?.bootId && (await manifest(cfg)).status === 409 && (await cfgRead(cfg, 'custom.cfg')).status === 409;
+    const stockMan = parseJson200(await manifest(stock));
+    const stockFiles = Array.isArray(stockMan?.files) ? stockMan.files : [];
+    checks.stockOnly = stockMan?.edition === 'historical' && !stockMan.loose &&
+      stockFiles.length === 1 && stockFiles[0]?.name === 'sku0_client.toc';
     // R2-FILES-08: a running HD client keeps its unchanged overlay after another tab switches.
     checks.retiredOverlay = !!overlay && (await readFirst(overlay)).status === 206;
     const mounts = await cfgRead(stock, 'historical.cfg');
     checks.stockMounts = mounts.status === 200 && mounts.body.toString() ===
       '[SharedFile]\nmaxSearchPriority=0\nsearchTOC_00_0=sku0_client.toc\n';
-    checks.noHdConfig = (await cfgRead(stock, 'nextgen.cfg')).status === 404;
+    checks.noHdConfig = !!stock?.bootId && (await cfgRead(stock, 'nextgen.cfg')).status === 404;
 
     edition = 'hd';
     const again = await readConfig();
-    const restored = JSON.parse((await manifest(again)).body);
-    checks.hdRestored = again.profileNamespace === cfg.profileNamespace && again.bootId !== cfg.bootId &&
+    const restored = parseJson200(await manifest(again));
+    const restoredFiles = Array.isArray(restored?.files) ? restored.files : [];
+    checks.hdRestored = !!again && !!cfg && !!stock &&
+      again.profileNamespace === cfg.profileNamespace && again.bootId !== cfg.bootId &&
       (await manifest(stock)).status === 409 && (await cfgRead(again, 'nextgen.cfg')).status === 200 &&
-      restored.loose?.length === 4 && restored.files.some(file => file.name === 'detail.tre' && file.id !== overlay?.id) &&
-      (await readFirst(stockMan.files[0])).status === 206;
+      restored?.loose?.length === 4 && restoredFiles.some(file => file?.name === 'detail.tre' && file.id !== overlay?.id) &&
+      stockFiles.length === 1 && (await readFirst(stockFiles[0])).status === 206;
 
     const ok = Object.values(checks).every(Boolean);
     return { ok, checks };
@@ -616,7 +647,9 @@ async function runGateNativeProbe() {
 function runGatePins(indicesPath, loosePath) {
   const result = { ok: true, indices: null, loose: null };
   if (indicesPath) {
-    const rows = parsePins(readRegularFileUtf8(indicesPath, '--indices'));
+    const raw = readRegularFileUtf8(indicesPath, '--indices');
+    parseUniqueJson(raw);
+    const rows = parsePins(raw);
     result.indices = { path: indicesPath, count: rows.length, hdCount: rows.filter(r => r.role === 'hd').length };
   }
   if (loosePath) {
