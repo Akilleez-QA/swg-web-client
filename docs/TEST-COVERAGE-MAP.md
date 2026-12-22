@@ -89,6 +89,7 @@ TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, ma
 | `test/game-files.test.js` | TOC/TRE archive verification, folder selection, and worker switching |
 | `test/generate-native-pins.test.js` | Deterministic `indices.json` pin generation and base-row preservation |
 | `test/hd-library.test.js` | Managed HD library tier totals, verification, and CLI helpers |
+| `test/hd-model-packs.test.js` | HD model packs wave2_geom 01-04: release pins, all-or-none mounting, plain missing/changed notices |
 | `test/historical.test.js` | Historical edition gating to archival scene data and artwork |
 | `test/index-release-artwork.test.js` | Release artwork indexing CLI (`tools/index-release-artwork.mjs`) |
 | `test/native-archive-manifest-fuzz.test.js` | Archive manifest schema, pin, and loose-entry fuzzing |

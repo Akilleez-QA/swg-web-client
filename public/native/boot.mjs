@@ -665,7 +665,11 @@ function setNativeStatus(status, text, state) {
 
 // Keep update messages out of the canvas. The headers carry no asset paths,
 // publisher URLs, raw errors or game-provided text.
+// The artwork notice, followed by what is missing of the HD model packs (if anything).
 export function artworkNotice(config, headers) {
+  return artworkUpdateNotice(config, headers) + modelsNotice(config, headers);
+}
+function artworkUpdateNotice(config, headers) {
   if (config?.edition !== 'hd' || config?.memory64 !== true) return '';
   const source = headers?.get?.('X-SWG-Artwork');
   const count = headers?.get?.('X-SWG-Artwork-Count');
@@ -677,6 +681,23 @@ export function artworkNotice(config, headers) {
   if (count === '0') return ' Using installed artwork.';
   const label = source === 'local' ? 'local' : 'verified';
   return ' Selected ' + count + ' ' + label + ' artwork file' + (count === '1' ? '' : 's') + '.';
+}
+
+// HD model packs (wave2_geom 01-04): the gateway mounts all four or none. Say plainly which
+// are missing or changed; the game still runs with HD textures on the original models.
+function modelsNotice(config, headers) {
+  if (config?.edition !== 'hd') return '';
+  const value = headers?.get?.('X-SWG-HD-Models');
+  if (typeof value !== 'string' || value === 'complete') return '';
+  const m = /^missing=((?:0[1-4](?:,0[1-4]){0,3})?);changed=((?:0[1-4](?:,0[1-4]){0,3})?)$/.exec(value);
+  if (!m || (!m[1] && !m[2])) return '';
+  const name = n => 'akilleez_hd_wave2_geom_' + n + '.tre';
+  const list = s => s.split(',').map(name).join(', ');
+  const parts = [];
+  if (m[1]) parts.push((m[1].length === 11 ? 'The HD model packs are not installed (' : 'Missing HD model pack' +
+    (m[1].includes(',') ? 's: ' : ': ')) + list(m[1]) + (m[1].length === 11 ? ').' : '.'));
+  if (m[2]) parts.push('Not the released file' + (m[2].includes(',') ? 's' : '') + ': ' + list(m[2]) + '.');
+  return ' ' + parts.join(' ') + ' Using HD textures on the original models.';
 }
 
 const TERRAIN_CFG = 'hd_environment.cfg';
@@ -1527,6 +1548,8 @@ export async function boot(doc = document) {
         getJson(BASE + 'archive/manifest', { 'X-SWG-Archive': 'range-v1', 'X-SWG-Boot': config.bootId },
           headers => {
             if (!isCurrent()) return;
+            const models = modelsNotice(config, headers);
+            if (models) console.warn('native client:' + models);
             notice = artworkNotice(config, headers);
             if (notice && headers.get('X-SWG-Artwork') === 'offline') {
               setBootTitle('SWG native client — artwork update unavailable');
