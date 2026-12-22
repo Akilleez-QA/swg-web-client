@@ -100,7 +100,7 @@ body { display: flex; flex-direction: column; }
   #graphics button:disabled, #files button:disabled, #profile-import-input:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
   .swg-user-files-categories button[aria-pressed="true"], .swg-user-files-list button[aria-current="true"],
   #files .swg-user-files-categories button[aria-pressed="true"], #files .swg-user-files-list button[aria-current="true"] { background: Highlight; color: HighlightText; border-color: Highlight; }
-  #perf-open { opacity: 1; }
+  #perf-open { opacity: 1; border: 1px solid ButtonBorder; }
 }
 @media (forced-colors: active) and (hover: hover) {
   #graphics button:enabled:hover, #files button:enabled:hover { border-color: Highlight; }
