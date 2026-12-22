@@ -211,6 +211,16 @@ const files = new Map([
   ['/parity-space-pilot-training.js', ['parity-space-pilot-training.js', 'text/javascript']],
   ['/parity-survey-sample-heatmap.js', ['parity-survey-sample-heatmap.js', 'text/javascript']],
   ['/parity-vendor-tax-economics.js', ['parity-vendor-tax-economics.js', 'text/javascript']],
+  ['/parity-combat-med-buff-queue.js', ['parity-combat-med-buff-queue.js', 'text/javascript']],
+  ['/parity-faction-perk-requisitions.js', ['parity-faction-perk-requisitions.js', 'text/javascript']],
+  ['/parity-guild-city-elections.js', ['parity-guild-city-elections.js', 'text/javascript']],
+  ['/parity-image-designer-studio.js', ['parity-image-designer-studio.js', 'text/javascript']],
+  ['/parity-merchant-tent-barker.js', ['parity-merchant-tent-barker.js', 'text/javascript']],
+  ['/parity-museum-curator-displays.js', ['parity-museum-curator-displays.js', 'text/javascript']],
+  ['/parity-ranger-tracking-camp.js', ['parity-ranger-tracking-camp.js', 'text/javascript']],
+  ['/parity-space-gunner-turrets.js', ['parity-space-gunner-turrets.js', 'text/javascript']],
+  ['/parity-squad-leader-tactics.js', ['parity-squad-leader-tactics.js', 'text/javascript']],
+  ['/parity-tailor-wearables-dyes.js', ['parity-tailor-wearables-dyes.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
