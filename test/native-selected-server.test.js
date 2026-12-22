@@ -285,6 +285,18 @@ test('address safety & SWG_UDP_ALLOW ceiling refuse link-local/multicast/broadca
     assert.deepEqual(r.json.allowedHosts, [ip]);
     token = r.json.nextToken;
   }
+  // The bare name of a computer. It means what this computer's own name lookup says; a number is no name.
+  for (const host of ['GAMEPC', 'game-pc2']) {
+    const r = await postJson(port, origin, '/api/select-server', { token, target: { host, port: 44453 } });
+    assert.equal(r.status, 200, host);
+    assert.deepEqual(r.json.allowedHosts, ['192.168.1.7']);
+    token = r.json.nextToken;
+  }
+  for (const host of ['0x7f000001', '2130706433', 'game pc', 'a/b', '-pc']) {
+    const r = await postJson(port, origin, '/api/select-server', { token, target: { host, port: 44453 } });
+    assert.equal(r.status, 400, host);
+    token = r.json.nextToken;
+  }
   // Another website cannot do it: wrong origin, or no page token.
   const other = await postJson(port, 'http://evil.example.test', '/api/select-server', { token, target: { host: '127.0.0.3', port: 44453 } });
   assert.equal(other.status, 403);

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
+import * as gameFiles from '../lib/game-files.js';
 import { GameFiles, installationFolder, listFolders } from '../lib/game-files.js';
 import { gateway } from '../server.js';
 
@@ -138,6 +139,20 @@ test('a missing, truncated or unreadable archive fails even with loose files in 
   assert.equal((await game.reload()).ready, true);
   await writeFile(archive, 'short');
   await assert.rejects(game.requireAssets(), { code: 'gameFiles' });
+});
+
+test('the native client also takes a game folder in a Windows share', () => {
+  const share = '\\\\Game-PC\\Games\\SWG';
+  for (const value of [share, '"' + share + '"', share + '\\', '//Game-PC/Games/SWG', share + '\\sku0_client.toc'])
+    assert.equal(installationFolder(value, 'win32', true), share, value);
+  for (const value of ['\\\\?\\C:\\SWG', '\\\\.\\pipe\\SWG', '\\\\Game-PC', '\\\\Game-PC\\', share + '\\..\\x', '\\\\\\Game-PC\\Games'])
+    assert.equal(installationFolder(value, 'win32', true), undefined, value);
+  assert.equal(installationFolder('X:\\SWG', 'win32', true), 'X:\\SWG');
+  assert.equal(gameFiles.allowedRoot(share, 'win32', true), true);
+  assert.equal(gameFiles.allowedRoot(share, 'win32', false), false);
+  assert.equal(gameFiles.allowedRoot('\\\\?\\C:\\SWG', 'win32', true), false);
+  assert.equal(gameFiles.allowedRoot('X:\\SWG', 'win32', false), true);
+  assert.equal(gameFiles.allowedRoot('//server/share', 'linux', true), false);
 });
 
 test('paste accepts Explorer paths and rejects relative, UNC, device and stream names', () => {

@@ -195,12 +195,12 @@ The profile is synced out on exit and on `pagehide`.
   their pins. `indices.json` is only a reference for these archives, and the gateway starts without it.
 - Folder choice (`lib/game-files.js`, `native: true` when a native app is installed): any folder the client can start from is accepted. The browser
   view's own checks only leave a `note`. A link to the folder, or to an archive or settings file in it, is followed once to the real file; a folder one
-  level too high or too low leads to the game folder. A folder without a usable `client.cfg` is refused with the names of the missing files.
+  level too high or too low leads to the game folder. On Windows it may be in a share (`\\computer\share\SWG`) or on a network drive. A folder without a usable `client.cfg` is refused with the names of the missing files.
 - 409 before the start, where the native program would stop too: `archives` (an archive a `.toc` needs is absent; named), `damaged` (named), `noMounts`.
 - `X-SWG-Game-Files` on the manifest is URI-encoded JSON: `clash` (names that differ only in case; one is used), `skipped` (names the client cannot
   open), `altered` (differ from the pins), `serverTable` (no server archive has the table without which this client stops). The page says the first
   two while the game runs, and all of them if it stops.
-- Still not accepted: paths outside the game folder in settings files, network paths (`\\\\server\\...`), names with other characters than `a-z 0-9 _ . -`, archives of 2 GiB or more, more than
+- Still not accepted: paths outside the game folder in settings files, names with other characters than `a-z 0-9 _ . -`, archives of 2 GiB or more, more than
   512 archives, settings files over 1 MiB.
 - Separate game files in the folder (`texture/x.dds`) win over every archive, as in the native program. The manifest lists them in `playerFiles`: names
   in subfolders with a file type the game's own archives hold, at most 3,584, never from `profiles/` or `screenshots/`. Folders of `searchPath` lines

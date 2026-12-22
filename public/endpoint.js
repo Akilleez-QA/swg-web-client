@@ -17,6 +17,11 @@ export function validHostName(name) {
     labels.every(l => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
 }
 
+// For the server the native client joins: also the bare name of a computer in the player's own network.
+export function validServerName(name) {
+  return validHostName(name) || typeof name === 'string' && /^(?!0x)(?=.*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(name);
+}
+
 export function validPort(port) {
   return Number.isInteger(port) && port > 0 && port <= 65535;
 }

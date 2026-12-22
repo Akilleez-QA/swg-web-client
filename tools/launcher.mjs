@@ -179,7 +179,7 @@ async function folder(port) {
   const { GameFiles, installationFolder } = await import('../lib/game-files.js');
   let path;
   if (answer) {
-    path = installationFolder(answer);
+    path = installationFolder(answer, 'win32', nativeAppArgs(ROOT).length > 0);
     if (!path) {
       console.error('That is not a full folder path (a drive letter, then the folders).');
       return 1;

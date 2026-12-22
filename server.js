@@ -6,7 +6,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { clientTarget } from './lib/deployment.js';
 import { connectionHost, destination, resolveDestination } from './lib/destination.js';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { validHost, validPort } from './public/endpoint.js';
+import { validHost, validPort, validServerName } from './public/endpoint.js';
 import { fileURLToPath } from 'node:url';
 import { LoginError } from './lib/login.js';
 import { exchange } from './lib/exchange.js';
@@ -242,7 +242,7 @@ function compileExplicitAllow(normalizedList) {
 // picked: the player chose this server on our own page (same origin, page token), so it may be on their computer or home
 // network, as with the native client. Only that one address opens. An operator's SWG_UDP_ALLOW still limits it.
 // A public name that points at such an address stays refused: its owner, not the player, chose where it leads.
-const LOCAL_NAME = /^(?:[a-z0-9-]+\.)+(?:localhost|local|lan|home|internal|home\.arpa)\.?$/i;
+const LOCAL_NAME = /^(?:[a-z0-9-]+\.)+(?:localhost|local|lan|home|internal|home\.arpa)\.?$|^[^.]+$/i;
 const pickedLocally = host => parseStrictIpv4IntLocal(host) >= 0 || LOCAL_NAME.test(host);
 function makeServerChoiceChecker(normalizedList) {
   const inAllowList = compileExplicitAllow(normalizedList);
@@ -789,7 +789,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           }
         }
         let named;
-        try { named = destination(null, rawTarget); }
+        try { named = destination(null, rawTarget, validServerName); }
         catch {
           return json(400, { error: 'invalidServer', message: 'Enter an IPv4 address or host name and a UDP port from 1 to 65535.', nextToken: nextToken() });
         }
@@ -802,7 +802,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             const verdict = checkServerIp(ip, { picked: pickedLocally(named.host) });
             if (!verdict.ok && verdict.reason !== 'invalid' && !blockedVerdict) blockedVerdict = verdict;
             return verdict.ok;
-          });
+          }, validServerName);
         } catch {
           if (controller.signal.aborted || res.destroyed) return;
           if (blockedVerdict) {
@@ -850,7 +850,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             throw new LoginError('invalid');
         } else if (data.action === 'use' || data.action === 'browse') {
           const drives = data.action === 'browse' && data.folder === '';
-          folder = drives ? '' : installationFolder(data.folder, process.platform);
+          folder = drives ? '' : installationFolder(data.folder, process.platform, Boolean(native));
           // Only Windows has a drive list to start from.
           if (folder === undefined || Object.keys(data).length !== 2 || (drives && process.platform !== 'win32')) {
             throw new LoginError('invalid');
@@ -862,7 +862,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (active) return json(409, { error: 'inWorld' });
         if (choosing || (pending && pending !== '/api/check')) return json(409, { error: 'busy' });
         if (data.action === 'browse') {
-          const listing = await listFolders(folder, controller.signal);
+          const listing = await listFolders(folder, controller.signal, Boolean(native));
           if (!res.destroyed) json(200, listing);
           return;
         }

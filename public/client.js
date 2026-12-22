@@ -1,5 +1,5 @@
 import { enterWorld } from './world.js';
-import { validHost, validHostName, validPort } from './endpoint.js';
+import { validHost, validHostName, validPort, validServerName } from './endpoint.js';
 
 const $ = id => document.getElementById(id);
 const panel = $('panel');
@@ -572,7 +572,7 @@ function formTarget() {
 
 function serverChanged() {
   const target = formTarget();
-  host.setCustomValidity(validHost(target.host) || validHostName(target.host) ? '' : 'Enter the server address or host name supplied by the operator.');
+  host.setCustomValidity(validHost(target.host) || (preset?.native ? validServerName : validHostName)(target.host) ? '' : 'Enter the server address or host name supplied by the operator.');
   port.setCustomValidity(/^\d{1,5}$/.test(port.value.trim()) && validPort(target.port)
     ? '' : 'Enter a UDP port from 1 to 65535.');
   useLocal.hidden = !preset?.host || matchesPreset(target);
