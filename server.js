@@ -149,6 +149,12 @@ const files = new Map([
   ['/parity-space-group-launch.js', ['parity-space-group-launch.js', 'text/javascript']],
   ['/parity-space-mining-salvage.js', ['parity-space-mining-salvage.js', 'text/javascript']],
   ['/parity-zone-transition-startloc.js', ['parity-zone-transition-startloc.js', 'text/javascript']],
+  ['/parity-appearance-tab-wardrobe.js', ['parity-appearance-tab-wardrobe.js', 'text/javascript']],
+  ['/parity-datapad-pcd-manager.js', ['parity-datapad-pcd-manager.js', 'text/javascript']],
+  ['/parity-entertainer-band.js', ['parity-entertainer-band.js', 'text/javascript']],
+  ['/parity-jedi-force-frs.js', ['parity-jedi-force-frs.js', 'text/javascript']],
+  ['/parity-lfg-community-search.js', ['parity-lfg-community-search.js', 'text/javascript']],
+  ['/parity-vendor-marketplace-mgmt.js', ['parity-vendor-marketplace-mgmt.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
