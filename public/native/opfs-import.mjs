@@ -266,7 +266,12 @@ function importInWorker(rows, signal, progress, WorkerClass, fit) {
 
 // Called after _swg_archive_seal. The engine copies the hex strings in
 // catalog order, skipping unpinned rows. Never remap a mount by priority.
+const hasReaderExports = m =>
+  typeof m?._malloc === 'function' && typeof m?._free === 'function' &&
+  typeof m?._swg_archive_opfs_pin === 'function' && typeof m?._swg_archive_opfs_enable === 'function';
+
 function enableReader(m, rows) {
+  if (!hasReaderExports(m)) return false;
   const encoder = new TextEncoder();
   const p = m._malloc(65);
   if (!p) return false;
@@ -294,8 +299,7 @@ function enableReader(m, rows) {
 export async function attachArchiveCache(m, files, {
   mode, signal, progress, beforeEnable, consent, onSelection, WorkerClass = globalThis.Worker,
 } = {}) {
-  if ((mode !== '1' && mode !== 'import' && mode !== 'fit') || signal?.aborted ||
-      typeof m?._swg_archive_opfs_pin !== 'function' || typeof m?._swg_archive_opfs_enable !== 'function')
+  if ((mode !== '1' && mode !== 'import' && mode !== 'fit') || signal?.aborted || !hasReaderExports(m))
     return false;
   const rows = eligible(files);
   if (!rows.length) return false;
