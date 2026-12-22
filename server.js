@@ -3,7 +3,8 @@ import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { clientTarget } from './lib/deployment.js';
-import { connectionHost, destination } from './lib/destination.js';
+import { connectionHost, destination, resolveDestination } from './lib/destination.js';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { validHost, validPort } from './public/endpoint.js';
 import { fileURLToPath } from 'node:url';
 import { LoginError } from './lib/login.js';
@@ -416,7 +417,7 @@ const ERROR_STATUS = new Map([
   ['offline', 504], ['incomplete', 504], ['internal', 500],
 ]);
 
-export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow, relayLog } = {}) {
+export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { previewOnly = false, survey, fixtures, native, udpAllow, relayLog, resolveHost = dnsLookup } = {}) {
   // NET-01: operator allow-list of extra relay destinations (default deny outside loopback/RFC 1918).
   const udpAllowList = parseRelayAllowList(udpAllow);
   const surveyEditions=previewOnly?['historical','hd'].filter(e=>studyFor(survey,e)):[];
@@ -640,10 +641,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       // Support the packaged client's "server" field and the original "target" API.
       const { server: selected, target: original, ...payload } = data;
       if (selected !== undefined && original !== undefined) throw new LoginError('invalidServer');
-      const target = destination(defaults, selected === undefined ? original : selected);
+      const named = destination(defaults, selected === undefined ? original : selected);
       if (req.url === '/api/check' && Object.keys(payload).length) throw new LoginError('invalid');
       pending = req.url;
       try {
+        const target = await resolveDestination(named, resolveHost);
         const assets = req.url === '/api/check' ? undefined : await sceneAssets();
         if (req.url === '/api/enter') {
           const { id, galaxyId, ...credentials } = payload;

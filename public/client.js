@@ -1,6 +1,6 @@
 import { enterWorld } from './world.js';
 import { previewProfile, previewRatio } from './visual-profile.js';
-import { validHost, validPort } from './endpoint.js';
+import { validHost, validHostName, validPort } from './endpoint.js';
 
 const $ = id => document.getElementById(id);
 const panel = $('panel');
@@ -27,7 +27,7 @@ const errors = {
   protocol: 'This server sent an unsupported login response.',
   version: 'LoginServer requires a different client version.',
   rejected: 'LoginServer declined this account. Check the account name and whether the server supports password-free login.',
-  invalidServer: 'Enter an IPv4 address and a UDP port from 1 to 65535.',
+  invalidServer: 'Enter an IPv4 address or host name and a UDP port from 1 to 65535.',
   invalid: 'Enter an account name of up to 64 bytes.',
   busy: 'Another check is in progress. Try again in a moment.',
   inWorld: 'A character session is already open. Leave the world in the other tab first.',
@@ -430,7 +430,7 @@ function formTarget() {
 
 function serverChanged() {
   const target = formTarget();
-  host.setCustomValidity(validHost(target.host) ? '' : 'Enter the numeric server address supplied by the operator.');
+  host.setCustomValidity(validHost(target.host) || validHostName(target.host) ? '' : 'Enter the server address or host name supplied by the operator.');
   port.setCustomValidity(/^\d{1,5}$/.test(port.value.trim()) && validPort(target.port)
     ? '' : 'Enter a UDP port from 1 to 65535.');
   useLocal.hidden = !preset?.host || matchesPreset(target);
