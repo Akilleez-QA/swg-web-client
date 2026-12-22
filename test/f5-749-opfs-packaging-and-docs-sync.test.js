@@ -132,11 +132,6 @@ test('F5-749: module count, OWN table order, opfs-import exports, and fileSha256
   assert.ok(tb.includes(`On the current ${moduleCount}-module set documented in [NATIVE-MODULES.md](NATIVE-MODULES.md)`));
   assert.ok(tb.includes(`passes \`${moduleCount}/${moduleCount}\` modules`));
 
-  // docs/WASM64-FLYWHEEL.md
-  const fw = readUtf8('docs/WASM64-FLYWHEEL.md');
-  assert.ok(fw.includes(`audits all ${moduleCount}\n  \`public/native/*.mjs\` modules`) || fw.includes(`audits all ${moduleCount} \`public/native/*.mjs\` modules`));
-  assert.ok(fw.includes('`/native/native-opfs-import.mjs`'));
-
   // docs/NATIVE-HTTP-API.md
   const httpDoc = readUtf8('docs/NATIVE-HTTP-API.md');
   const httpRoutes = extractOwnTableRoutes(httpDoc, '## Built-in Assets (`OWN` Allow-List)');

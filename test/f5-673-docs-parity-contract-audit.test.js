@@ -34,7 +34,6 @@ test('native HTTP/WS and security docs stay aligned with lib/native-app.js and l
   const apiDoc = readUtf8('docs/NATIVE-HTTP-API.md');
   const secDoc = readUtf8('docs/SECURITY-ISOLATION.md');
   const archDoc = readUtf8('docs/ARCHITECTURE-64BIT.md');
-  const fwDoc = readUtf8('docs/WASM64-FLYWHEEL.md');
 
   // lib/native-app.js contracts reflected across docs.
   assert.match(nativeApp, /return json\(409,\s*\{\s*error:\s*'changed'\s*\}\);/);
@@ -51,8 +50,8 @@ test('native HTTP/WS and security docs stay aligned with lib/native-app.js and l
   assert.match(apiDoc, /`404` `\{ "error": "unavailable" \}`/);
 
   assert.match(nativeApp, /\.\.\.\(commit && launch\.memory64 && \{ memory64: true \}\)/);
-  assert.match(fwDoc, /`bootId`, plus optional `memory64: true` hint/);
-  assert.match(fwDoc, /`\/native\/terrain\.cfg` \/ `\/native\/materials\.cfg`/);
+  assert.match(apiDoc, /\| `memory64` \| optional `true` \|/);
+  assert.match(apiDoc, /`GET \/native\/terrain\.cfg` and `GET \/native\/materials\.cfg`/);
   assert.match(secDoc, /\/native\/terrain\.cfg` and `\/native\/materials\.cfg`/);
 
   // lib/udp-relay.js contracts reflected in NATIVE-HTTP-API.md and SECURITY-ISOLATION.md.

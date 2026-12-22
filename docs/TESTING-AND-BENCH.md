@@ -4,10 +4,8 @@ This guide indexes the automated test suites, read-only health and diagnostic CL
 benchmark figures for the `Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For `/native/`
 route architecture see [NATIVE.md](NATIVE.md); for the overall 64-bit topology see
 [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the 14-module `public/native/` reference see
-[NATIVE-MODULES.md](NATIVE-MODULES.md); for shipping and pin generation see
-[WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md); for security and isolation guarantees see
-[SECURITY-ISOLATION.md](SECURITY-ISOLATION.md); for a subsystem index of test suites see
-[TEST-COVERAGE-MAP.md](TEST-COVERAGE-MAP.md); for full CLI flags, exit codes, and mutation
+[NATIVE-MODULES.md](NATIVE-MODULES.md); for security and isolation guarantees see
+[SECURITY-ISOLATION.md](SECURITY-ISOLATION.md); for full CLI flags, exit codes, and mutation
 guarantees across `tools/*.mjs` see [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md).
 
 All commands target Node.js `>=24` and run strictly CPU-only without game archives or a GPU:
@@ -23,7 +21,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 
 | Command | Entrypoint | Mode | Purpose |
 | --- | --- | --- | --- |
-| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all 385 repository unit and integration test suites. |
+| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all unit and integration tests. |
 | `npm run flywheel` | `tools/flywheel-eval.mjs` | Writes scorecard | Run the four-gate CPU-only evaluator and record `latest.json` / `history.jsonl`. |
 | `npm run flywheel:doctor` | `tools/flywheel-doctor.mjs` | Read-only | Run 7 fast health checks (Node, remotes, `/native/` assets, tokens, tracked files, syntax). |
 | `npm run flywheel:summary` | `tools/flywheel-summary.mjs` | Read-only | Print a Markdown summary table of recent flywheel runs and `origin=no_push` status. |
@@ -33,7 +31,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run native:graph` | `tools/native-render-graph-summary.mjs --check` | Read-only | Summarize and validate `public/native/render-graph-v4.mjs` (passes, texture units, UBOs, VRAM, `validateGraphV4()`). |
 
 Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm run flywheel:ship`,
-`npm run pins`) are covered in [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) and the root
+`npm run pins`) are covered in [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) and the root
 [README.md](../README.md).
 
 - `npm run native:summary` (`tools/native-repo-summary.mjs --check`) — zero-dependency, read-only CLI reporting deterministic Markdown or `--json` counts (`public/native/*.mjs`, `test/*.test.js`, `docs/*.md` links, `tools/*.mjs`, `native/platform/`–`native/replacement/` mirror pairs, and `OWN` routes). Flags: `--json`, `--check`, `--root <dir>`, `-h` / `--help`; exits `0` in `--check` mode only when docs are present with `0` broken links and `0` symlinks, all mirror pairs are valid with `0` symlinks, and all `OWN` routes exist as non-symlink regular files under a non-symlink `public/` (`1` on check failure, `2` on invalid args).
@@ -41,7 +39,7 @@ Other `package.json` scripts (`npm start`, `npm run preview`, `npm run hd`, `npm
 ## Test Suites (`npm test`)
 
 Run the full suite from the repository root with `npm test`, or isolate individual files with
-`node --test test/<name>.test.js`. The 385 `test/*.test.js` files use synthetic fixtures and
+`node --test test/<name>.test.js`. The `test/*.test.js` files use synthetic fixtures and
 loopback services. Key suites added for the 64-bit native route, flywheel tooling, and UDP relay:
 
 ### Flywheel Tooling & Remote Safety
@@ -91,7 +89,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 
 Runs `tools/flywheel-eval.mjs` with CPU-only environment overrides and enforces four gates:
 
-1. `tests` — executes all 385 `test/*.test.js` files via `node --test --test-isolation=process --test-concurrency=12` (capped to `min(12, max(1, files.length))`). Measured wall time dropped from `90.5 s` (`012036e`, 1,946 tests) / `43.2 s` (`964607a`, 1,956 tests) to `20.7–29.3 s` after `--test-concurrency=12` (`fcc9a88`); at `a8f4e52` the gate ran **2,024** tests (`2,013` pass, `0` fail, `11` skipped) in **`25.2 s`**.
+1. `tests` — executes all `test/*.test.js` files via `node --test --test-isolation=process --test-concurrency=12` (capped to `min(12, max(1, files.length))`). Measured wall time dropped from `90.5 s` (`012036e`, 1,946 tests) / `43.2 s` (`964607a`, 1,956 tests) to `20.7–29.3 s` after `--test-concurrency=12` (`fcc9a88`); at `a8f4e52` the gate ran **2,024** tests (`2,013` pass, `0` fail, `11` skipped) in **`25.2 s`**.
 2. `nativeProbe` — launches a temporary loopback `gateway()` with synthetic HD fixtures (`present: 'draw'`) and checks `/native/`, COOP/COEP headers, `userfs+idbfs` boot support, `#stage { height: 100vh; }`, `/native/config.json` (`edition: 'hd'`, `profileNamespace`, no `@nextgen.cfg` arg), and `/native/archive/manifest` (4 loose entries).
 3. `remotes` — runs `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
 4. `pins` — when `--indices` or `--loose` is provided, validates each sidecar via `parsePins()` / `validateLoose()` from `lib/native-app.js`.

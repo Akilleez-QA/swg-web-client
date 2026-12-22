@@ -375,20 +375,10 @@ test('docs counts match lib/native-app.js OWN routes, tools/*.mjs, and flywheel-
   }
   assert.match(cliRef, /--test-concurrency=12/);
 
-  const flywheelDoc = readUtf8('docs/WASM64-FLYWHEEL.md');
-  assert.match(flywheelDoc, /--test-concurrency=12/);
-  assert.doesNotMatch(flywheelDoc, /\b170-suite\b/);
-
   const archDoc = readUtf8('docs/ARCHITECTURE-64BIT.md');
   assert.doesNotMatch(archDoc, /Run all `304`/);
 
   const tbDoc = readUtf8('docs/TESTING-AND-BENCH.md');
+  assert.match(tbDoc, /--test-concurrency=12/);
   assert.doesNotMatch(tbDoc, /\b312\b|\ball 304\b/);
-
-  const covMap = readUtf8('docs/TEST-COVERAGE-MAP.md');
-  const rows = [...covMap.matchAll(/^\|\s*\[[^\]]+\]\(#[^)]+\)\s*\|\s*(\d+)\s*\|/gm)];
-  const rowSum = rows.reduce((acc, m) => acc + Number(m[1]), 0);
-  const totalMatch = /^\|\s*\*\*Total\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|/m.exec(covMap);
-  assert.ok(totalMatch, 'Missing Total row in TEST-COVERAGE-MAP.md');
-  assert.equal(rowSum, Number(totalMatch[1]), `TEST-COVERAGE-MAP.md Area Summary sum (${rowSum}) != Total (${totalMatch[1]})`);
 });

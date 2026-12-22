@@ -13,7 +13,6 @@ Companion documents:
 - [NATIVE-HTTP-API.md](NATIVE-HTTP-API.md) — `/native/*` and `/udp` HTTP/WebSocket API contract, headers, bounds, and status codes.
 - [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md) — full gateway, module, and native overlay topology.
 - [NATIVE-MODULES.md](NATIVE-MODULES.md) — browser-safe `public/native/*.mjs` module contracts.
-- [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) — fork workflow, pin generation, and `origin=no_push` setup.
 - [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) — test suites, diagnostics, and loopback benchmarks.
 
 ---

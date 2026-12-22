@@ -57,111 +57,11 @@ function makeMinimalValidRepo(t) {
   return dir;
 }
 
-test('docs/TEST-COVERAGE-MAP.md internal counts, suite paths, and Wave 5 coverage stay consistent', () => {
-  const mapText = readFileSync(join(REPO_ROOT, 'docs/TEST-COVERAGE-MAP.md'), 'utf8');
-  const lines = mapText.split('\n');
-
-  const actualTests = new Set(
-    readdirSync(TEST_DIR).filter((name) => name.endsWith('.test.js')),
-  );
-
-  // Extract Area Summary counts and Total row.
-  const areaRows = [];
-  let totalRow = null;
-  for (const line of lines) {
-    const areaMatch = /^\|\s*\[([^\]]+)\]\([^)]+\)\s*\|\s*(\d+)\s*\|/.exec(line);
-    if (areaMatch) {
-      areaRows.push({ label: areaMatch[1], count: Number(areaMatch[2]) });
-      continue;
-    }
-    const totMatch = /^\|\s*\*\*Total\*\*\s*\|\s*\*\*(\d+)\*\*/.exec(line);
-    if (totMatch) {
-      totalRow = Number(totMatch[1]);
-    }
+test('docs state no fixed number of test files', () => {
+  for (const rel of ['docs/ARCHITECTURE-64BIT.md', 'docs/TESTING-AND-BENCH.md']) {
+    const text = readFileSync(join(REPO_ROOT, rel), 'utf8');
+    assert.doesNotMatch(text, /[Rr]un all `?\d+`? |\b\d+ `test\/\*\.test\.js` files/, rel);
   }
-  assert.ok(areaRows.length >= 10, 'Expected Area Summary rows');
-  assert.ok(Number.isInteger(totalRow), 'Expected Total row');
-  const areaSum = areaRows.reduce((sum, row) => sum + row.count, 0);
-  assert.equal(areaSum, totalRow, 'Area Summary counts must sum to Total row');
-
-  const introMatch = /organizes all \*\*(\d+)\*\* `test\/\*\.test\.js` suites/.exec(mapText);
-  assert.ok(introMatch, 'Expected suite total in intro sentence');
-  assert.equal(Number(introMatch[1]), totalRow, 'Intro total must match Total row');
-
-  // Verify each H2 section claimed count matches its listed suites and Area Summary row.
-  const areaMap = new Map(areaRows.map((row) => [row.label, row.count]));
-  let cur = null;
-  let curH3 = null;
-  const seen = new Map();
-  for (const line of lines) {
-    const h2 = /^## (.+)$/.exec(line);
-    if (h2) {
-      if (cur && cur.claimed !== null) {
-        assert.equal(cur.suites.length, cur.claimed, `H2 "${cur.title}" suite count mismatch`);
-        assert.equal(areaMap.get(cur.title), cur.claimed, `Area Summary mismatch for "${cur.title}"`);
-      }
-      cur = { title: h2[1], claimed: null, suites: [] };
-      curH3 = null;
-      continue;
-    }
-    if (!cur || cur.title === 'Area Summary' || cur.title === 'Adding a New Suite') continue;
-    const h3 = /^### (.+?) \((\d+)\)$/.exec(line);
-    if (h3) {
-      if (curH3) {
-        assert.equal(curH3.suites.length, curH3.claimed, `H3 "${curH3.title}" suite count mismatch`);
-      }
-      curH3 = { title: h3[1], claimed: Number(h3[2]), suites: [] };
-      continue;
-    }
-    const claimedMatch = /\(\*\*(\d+)\*\*\s+suites?\)/.exec(line);
-    if (claimedMatch) cur.claimed = Number(claimedMatch[1]);
-    for (const m of line.matchAll(/`test\/([^`]+\.test\.js)`/g)) {
-      const name = m[1];
-      cur.suites.push(name);
-      if (curH3) curH3.suites.push(name);
-      seen.set(name, (seen.get(name) ?? 0) + 1);
-    }
-  }
-  if (cur && cur.claimed !== null) {
-    assert.equal(cur.suites.length, cur.claimed, `H2 "${cur.title}" suite count mismatch`);
-    assert.equal(areaMap.get(cur.title), cur.claimed, `Area Summary mismatch for "${cur.title}"`);
-  }
-  if (curH3) {
-    assert.equal(curH3.suites.length, curH3.claimed, `H3 "${curH3.title}" suite count mismatch`);
-  }
-
-  assert.equal(seen.size, totalRow, 'Unique listed suites must match Total row');
-  const duplicates = [...seen.entries()].filter(([, count]) => count > 1);
-  assert.deepEqual(duplicates, [], `Duplicate suites in TEST-COVERAGE-MAP.md: ${JSON.stringify(duplicates)}`);
-
-  const phantom = [...seen.keys()].filter((name) => !actualTests.has(name));
-  assert.deepEqual(phantom, [], `Missing suites referenced by TEST-COVERAGE-MAP.md: ${JSON.stringify(phantom)}`);
-
-  for (const required of [
-    'f5-503-browser-server-assets-residual.test.js',
-    'f5-504-parity-remaining-deep-fuzz.test.js',
-    'f5-506-lib-core-residual-fuzz.test.js',
-    'f5-509-native-runtime-state-fuzz.test.js',
-    'f5-514-public-pkg-docs-audit.test.js',
-    'f5-516-parity-snapshot-immutability.test.js',
-    'f5-517-parity-final4-deep-fuzz.test.js',
-    'f5-519-native-csp-fetch-warnings.test.js',
-    'f5-521-parity-rules-ui-codecs-residual.test.js',
-    'f5-528-native-stock-and-visual-tools.test.js',
-    'f5-530-archive-regex-consistency.test.js',
-  ]) {
-    assert.ok(seen.has(required), `Expected Wave 5 suite in TEST-COVERAGE-MAP.md: ${required}`);
-  }
-
-  // Companion docs must not fall behind the TEST-COVERAGE-MAP.md total.
-  const arch = readFileSync(join(REPO_ROOT, 'docs/ARCHITECTURE-64BIT.md'), 'utf8');
-  assert.match(arch, new RegExp(`Run all \`${totalRow}\` unit and integration test suites`));
-  const bench = readFileSync(join(REPO_ROOT, 'docs/TESTING-AND-BENCH.md'), 'utf8');
-  assert.match(bench, new RegExp(`Run all ${totalRow} repository unit and integration test suites`));
-  assert.match(bench, new RegExp(`The ${totalRow} \`test/\\*\\.test\\.js\` files`));
-  assert.match(bench, new RegExp(`executes all ${totalRow} \`test/\\*\\.test\\.js\` files`));
-  const fw = readFileSync(join(REPO_ROOT, 'docs/WASM64-FLYWHEEL.md'), 'utf8');
-  assert.match(fw, new RegExp(`full ${totalRow}-suite command index`));
 });
 
 test('all test/f5-*.test.js suites obey hygiene invariants (no Math.random, tmpdir scans, fixed ports, host paths, or stacked fetch mocks)', () => {

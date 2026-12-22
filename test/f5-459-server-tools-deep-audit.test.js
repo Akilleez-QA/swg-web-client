@@ -352,8 +352,6 @@ test('docs/ byte sizes and HTTP materials/terrain endpoints match current source
   assert.match(api, /GET \/native\/terrain\.cfg/);
   assert.match(api, /GET \/native\/materials\.cfg/);
 
-  const mapDoc = readFileSync(join(REPO_ROOT, 'docs/TEST-COVERAGE-MAP.md'), 'utf8');
-  assert.doesNotMatch(mapDoc, /\*\*296\*\*/);
   const benchDoc = readFileSync(join(REPO_ROOT, 'docs/TESTING-AND-BENCH.md'), 'utf8');
   assert.doesNotMatch(benchDoc, /\b296\b/);
 });

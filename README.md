@@ -1,282 +1,63 @@
 # SWG web client
 
-This **proof of concept** renders Star Wars Galaxies in a WebGL 2 browser. A gateway on your computer reads files from your installed game and handles communication with a compatible test server.
+Play Star Wars Galaxies in a web browser with your own copy of the game. A small program on your computer, the gateway, reads your game files and talks to the game server. The browser draws the game.
 
-Start with the offline walkthrough: run `npm run preview`, or [Preview Offline.cmd](Preview%20Offline.cmd) on Windows. You can walk through an interior, talk to a character, use a terminal and try on clothing offline. Connected play supports indoor movement, chat and mail. Live inventory is read-only. Outdoor travel, combat and quests are incomplete.
+There are two clients, started by the same gateway:
 
-See the [implementation plan](IMPLEMENTATION-PLAN.md) for upcoming features and acceptance tests.
+- **The original game client**, the C++ client compiled to WebAssembly so that it runs in a browser. Its source is in [native/](native/README.md).
+- **The web client**, a new client in JavaScript, started by Cekis. It covers a small part of the game so far: signing in, walking around, talking to characters, items, chat and mail. Combat, quests and crafting are missing.
 
-## Start the client
+This is an early test version.
 
-Use a WebGL 2 browser and an installed copy of the game. Keep the browser and gateway on the same computer. Keep the gateway private.
+## What you need
 
-**Windows package** — Extract the entire archive to a writable folder. Run [Start Web Client.cmd](Start%20Web%20Client.cmd) to open the client in your browser. The package includes Node.js and Three.js. You supply the game files.
+- **Your own game folder**, the one your game starts from. No game files are included, and yours are only read.
+- **[Node.js](https://nodejs.org/) 24 or newer.** The Windows package brings its own.
+- **A browser.** The original client needs Chrome or Edge 133 or newer; Safari cannot run it and Firefox is untested. The web client needs WebGL 2.
+- **A server** that lets you play with this client. It may run on your own computer or in your home network.
 
-**From source** — Install Node.js 24 or newer. From the project directory, run the following commands.
+## Start
+
+**Windows package:** download it from [Releases](https://github.com/Akilleez-QA/swg-web-client/releases), extract all of it to a folder you can write to, and run **Start Web Client.cmd**. Use **Stop Web Client.cmd** to stop.
+
+**From source,** on Windows, Mac or Linux: clone or download this repository, then in its folder:
 
 ```sh
 npm ci --ignore-scripts
 node server.js
 ```
 
-On case-insensitive disks (the default on Mac and Windows), Git may warn about colliding paths under `native/`; this is harmless for the web client.
+Open the address it prints, normally `http://127.0.0.1:8787/`. Press Ctrl+C to stop.
 
-Open the local link printed by the gateway. Keep the terminal open while playing. Press Ctrl+C to stop the gateway after signing out.
-
-### Choose and check game files
-
-1. On Windows, select **Choose client folder**. Find the installation containing `sku0_client.toc` and the `.tre` archives. You can browse from **This PC** or paste the full folder path. On Mac or Linux, select **Choose client folder** and paste the full path, such as `/Games/SWG`; there is no system folder window. In Finder, select the folder and press Option+Command+C to copy its path.
-2. Select **Use folder** and wait for **Game files ready**. The client checks the archives and samples models, textures and floor data. It keeps the last working folder if a replacement fails.
-3. Enter the server address and port. Enter your account name and select **Sign in**.
-
-Use **Change folder** to switch installations. If a drive disconnects or files are missing, restore access and select **Check again**. The downloaded web client and extracted data alone do not include the game archives.
-
-If the picker is unavailable, set `SWG_CLIENT` to the absolute installation folder before starting the gateway. You can also set `client` in the local `game-folders.json` file, next to `server.js`:
-
-```json
-{ "client": "/Games/SWG" }
-```
-
-On Windows, double each backslash: `"C:\\Games\\SWG"`. For optional extracted data, use `SWG_CLIENT_DATA` or the `clientdata` field. Saved paths take precedence. Restart the gateway after editing the file.
-
-**Optional server and seasonal archives (`swgsource_3.0.tre`, `disable_wayfar_dearic_snow.tre`):** Neither archive is part of the clean Akilleez HD Remaster packs, and **Historical Preservation** intentionally ignores non-stock archives so original retail catalogs remain unchanged. If your installation does not include them:
-
-- Without `swgsource_3.0.tre` (a server-specific archive, not part of the HD pack), connecting to a server that relies on SWG Source additions will be missing server-specific strings, objects, and datatables — those come from that server's own files, not the HD pack.
-- Without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar).
-
-## Server selection and sign-in
-
-Use a trusted test server. The prototype relies on the server to restrict access and cannot verify a player's identity. Ask the operator to confirm compatibility before signing in. Keep sensitive information out of the form.
-
-1. Ask the operator for the current connection settings. If you run the server, start its login and world services and use the settings from your deployment.
-2. Review the settings on the sign-in screen. Enter the supplied values or correct any prefilled ones.
-3. Select the server indicator and choose **Check connection**. You can run this check before choosing game files. A successful check confirms that the login service responded. The galaxy may still be starting.
-4. Once your game files are ready, choose **Sign in** using the test account assigned to you. Select an available character on an online galaxy and choose **Enter world**. This can interrupt an existing session. Movement during live play changes the character’s saved position.
-5. To finish, choose **Leave world** and keep the tab open until logout completes. Choose **Sign out** at the roster before switching servers. If you used the Windows launcher, run [Stop Web Client.cmd](Stop%20Web%20Client.cmd) to stop the gateway.
-
-### Troubleshooting
-
-- **No reply** — Check the values with the operator, confirm the login service is running and try **Check connection** again.
-- **Login responds but world entry fails** — Check galaxy status and ask the operator to confirm that both services are reachable on the same host. A successful login check does not test world entry.
-- **Session interrupted** — Confirm that your character has logged out before trying again. Closing the tab during play can interrupt logout.
-
-### Local settings and packaging
-
-You can enter the settings each time you start the client. To reuse them, run `node check.js --setup` in the project folder and follow the prompts. In the Windows package, run `runtime\node.exe check.js --setup` instead. Restart the gateway after changing saved settings.
-
-| Setting | Where to manage it |
-| --- | --- |
-| Default server | The setup command creates `server-address.json`. Move that file aside to choose a new default. A saved server takes precedence over deployment detection. |
-| Game files | The folder picker saves your choice in `game-folders.json`. Use **Change folder** to switch installations. |
-| Optional local deployment | Set `SWG_DEPLOYMENT` to the folder containing the generated server configuration before launch. |
-| Browser link already in use | Set `SWG_WEB_PORT` before launch and follow the link printed by the gateway. |
-
-Git ignores the local server, game folder and HD library settings. Keep them private and leave them out of shared packages.
-
-To build a Windows package, install the source dependencies on Windows x64 and run [PackageClient.ps1](host/PackageClient.ps1) with a new output filename. By default, the package contains no server settings. Only include a preset when preparing a private package for a specific group.
-
-## Play on the native WebAssembly client (`/native/`)
-
-The native client is not in any release yet, and this repository alone cannot build it: [native/](native/README.md) needs a separate SWG client source tree. The web client above works without it.
-
-If you have the optional Emscripten `SwgClient` bundle (`SwgClient.mjs`, `SwgClient.wasm`, and `indices.json`), the gateway serves it at `http://127.0.0.1:<port>/native/` alongside the WebGL 2 client.
-
-- **From source:** Pass `--native-app` (or set `SWG_NATIVE_APP`) when starting the gateway:
+**With the original client:** its built files belong in a folder named `native-app` next to `server.js`. The Windows start file finds that folder by itself. From source, start with:
 
 ```sh
-node server.js --native-app path/to/native-app
+node server.js --native-app native-app
 ```
 
-- **Windows package:** When a portable archive includes a `native-app` folder containing `SwgClient.mjs` and `SwgClient.wasm`, [Start Web Client.cmd](Start%20Web%20Client.cmd) ([tools/launcher.mjs](tools/launcher.mjs)) and [Start Web Client Direct.cmd](Start%20Web%20Client%20Direct.cmd) (both run Node directly, no PowerShell scripts, so they work under the default Windows script policy; [WebClient.ps1](WebClient.ps1) remains for PowerShell users) detect it and pass `--native-app` automatically. [Preview Offline.cmd](Preview%20Offline.cmd) (`--preview-only`) leaves `/native/` disabled.
-- Choose your game folder in the main web client (`/`), via `SWG_CLIENT`, or with [Set Game Folder.cmd](Set%20Game%20Folder.cmd) before opening `/native/`. With the native client installed, **Sign in** on `/` selects the server you entered, opens the client and signs you in. If that fails, the game shows its own sign-in screen. If you leave the server fields empty, the client uses `login.cfg` from your game folder.
-- **Browser support:** Requires shared 64-bit WebAssembly memory (`memory64`). Use Chrome or Edge 133 or newer (137 or newer recommended). Safari cannot run it; Firefox is untested.
-- **Server address (`login.cfg` vs. server choice on `/`):** The `/` WebGL 2 client reads its server target from the browser sign-in form (or `server-address.json` / `SWG_DEPLOYMENT`) and ignores `login.cfg`. For `/native/`, choosing a server on `/` with **Use server for play** overrides the served `login.cfg` snapshot in memory (without modifying files on disk) and pins the relay to that server; when no server is chosen on `/`, `/native/` falls back to `login.cfg` in your selected game folder. Reload `/native/` after changing your server choice or editing `login.cfg`.
-- **Server relay & optional `SWG_UDP_ALLOW`:** You do not need to set `SWG_UDP_ALLOW` for normal play—choose the server on `/` to pin that one address, also on your own computer or home network (link-local, multicast, broadcast, and reserved addresses are refused, and so is a public name that points at a private address: enter the number instead). If a galaxy uses a separate game server address, `/` shows the blocked address so you can allow that one address explicitly. `SWG_UDP_ALLOW` remains an optional hard ceiling / override for operators (comma- or space-separated exact IPv4 addresses or canonical `/16`–`/32` CIDR blocks, up to 32 unicast entries; invalid entries stop the gateway at startup):
+No release contains the built files yet. Without them you get the web client.
 
-```sh
-SWG_UDP_ALLOW="203.0.113.10,203.0.113.11" node server.js --native-app path/to/native-app
-```
+## Play
 
-See [the native client guide](docs/NATIVE.md) and [the native HTTP/WS API reference](docs/NATIVE-HTTP-API.md) for graphics profiles (`#graphics`), profile import (`#files`), and diagnostics.
+1. Select **Choose client folder**, open your game folder and select **Use folder**. Wait for **Game files ready**.
+2. Enter the server address and login port. With the original client you can leave both empty; it then uses the server in your game folder's `login.cfg`.
+3. Enter your account name and password and select **Sign in**. The original client opens and signs you in, so you do this only once. The web client shows your characters instead; it works only with accounts that have no password.
 
-### HD packs built on your computer (not released yet)
+The game folder can be any folder the original client can start from. No archive is required by name: the client uses the ones your game's own settings files list, and separate files in the folder too. The web client is stricter: it needs `sku0_client.toc` and the archives it names.
 
-Behind `SWG_HD_RECIPES=1`, and only once a release publishes recipes, `/native/` first shows a page listing the HD
-packs that are not built yet, the download size and the disk space needed (packs plus recipes plus 1 GB). Nothing is
-downloaded until you press **Download and build**. Small recipe files come from this project's GitHub release and are
-checked against pinned SHA-256 digests; each pack is then built from your own game files.
+## HD packs (optional)
 
-**Your game installation is not changed.** Your game files are only read. The packs, the recipes and the list of
-built packs (`registered.json`) are kept in this client's own folders: `runtime/hd-packs/` and `runtime/hd-recipes/`
-(or `SWG_HD_PACK_DIR` and `SWG_HD_RECIPE_DIR`, which must not be inside the game installation). Only a pack that
-passed its final check is listed. The native client mounts listed packs from there at the mount priority the release
-gives them, in the same order as today's packs; a built pack with the name of an installed one is used instead of it,
-and the installed file stays where it is. If a listed pack is later deleted or changed, the game starts without it,
-says so, and the HD packs page offers to build it again. If the disk fills up while a pack is being written, the page
-says so plainly; the work so far is kept, and Start continues it once there is space.
+You can play without them. Stop the gateway, run **Install HD.cmd** or `npm run hd -- starter`, and start again. The packs go into their own folder, the HD library, and are used from there. Your game folder is not changed. Starter is 376 MiB; Core (53 GiB) and Full (72 GiB) are much larger.
 
-**Graphics settings for new players.** When the release includes them, Start also downloads the remaster's graphics
-settings (`remaster_gfx.cfg`, a few KB, checked against its pinned SHA-256) into the HD pack folder, and the game is
-given them from there as `remaster_gfx.cfg`, the name its start line already uses. If your game folder already has a
-`remaster_gfx.cfg`, yours is used, unchanged, and ours is not downloaded. Without screen size settings the window size
-is fitted against the remaster's 3840x2160 at interface scale 2.0.
+## Guides
 
-**How a pack is checked.** A complete pack must match the released archive's SHA-256 byte for byte. If an original
-game file is missing or modified in your game folder, only the files that need it are left out; the rest of the pack is
-built. Such a pack cannot match the released checksum, so it is checked instead file by file: every file in it matches
-its own SHA-256 from the recipe, and the list of files left out (and of the originals they need) is written to
-`<pack>.partial.json` beside the pack, with the pack's own SHA-256. The page names up to five of them. After you repair
-your game folder, press **Try again**: the kept recipe is used again, and the pack is rebuilt only when one of the
-originals it lacked has appeared or changed. With the right originals it becomes the complete, released pack.
+- [Playing and settings](docs/PLAYING.md): controls, servers, HD packs, settings and troubleshooting
+- [Original client in the browser](docs/NATIVE.md) and its [C++ source](native/README.md)
+- [What the web client still lacks](docs/PARITY.md) and its [early plan](IMPLEMENTATION-PLAN.md)
+- [How it fits together](docs/ARCHITECTURE-64BIT.md), [security](docs/SECURITY-ISOLATION.md) and [tests](docs/TESTING-AND-BENCH.md)
+- [Why the game was built this way](docs/design-decisions/README.md)
 
-## Choose a visual edition
-
-The start page has no edition control. The gateway uses the HD Remaster when an HD library is installed, and the original artwork otherwise. To force one, set `"edition"` to `"historical"` or `"hd"` in `game-folders.json` while the gateway is stopped; a saved choice wins. HD presets and settings are in the game's own graphics options. Restart the gateway after changing installed archives.
-
-* **Historical Preservation** reads the original SKU catalogs. It ignores loose artwork, project overlays and HD-only rendering settings. Stock water, clouds, vegetation and actor materials can still be detailed. Use a clean installation with all four original catalogs for a stock comparison. The reader cannot authenticate a custom repack under an original filename.
-* **Akilleez HD Remaster** uses the selected HD library. Originals fill the gaps. Without a managed library, the reader can also use an existing project installation. Explicit project entries in `custom.cfg` take precedence over auto-discovery in that case.
-* The browser renders its own WebGL scene. The desktop client's native renderer, saved preset, drivers and post-processing do not transfer in a TRE. Keep the menu and scene tests separate from the results of a connected game.
-
-### Install Akilleez HD
-
-Use [Releases](https://github.com/Akilleez-QA/swg-web-client/releases) for the portable Windows client and the optional HD packs. The **Starter** release is the smallest. GitHub's automatic source archives omit the art and Windows runtime. You still need your own installed game for every edition.
-
-1. Stop the gateway. On Windows, extract the portable client to a writable folder and open **Install HD.cmd**. Select a pack and press Enter to download. Choose a **separate folder** for the HD archives. Keep your game folder unchanged.
-2. Run **Preview Offline.cmd**, follow the local link and select your game folder. For a regular gateway you can also use **Start Web Client.cmd**. Wait for **Game files ready**.
-3. The interior opens by itself. No sign-in is needed.
-
-| Pack | TREs | Virtual files | Archive size | What it adds |
-| --- | ---: | ---: | ---: | --- |
-| Starter | 1 | 378 | 376.17 MiB | A small selection of remastered surfaces, models and materials for the previews |
-| Core | 30 | 56,190 | 52.88 GiB | The larger texture, shader metadata and qualified geometry library |
-| Full | 40 | 74,810 | 72.44 GiB | Core and ten additional material archives |
-
-Availability follows the published release assets. Only download one pack to begin. Starter is self-contained as an overlay and is separate from Core. Selecting Full in the same library folder as Core reuses its 30 verified archives. The client loads particular maps only where it supports their material and geometry. Starter includes 18 selected material maps. Core focuses on textures and models and omits those maps. Full covers both and adds the remaining material archives. All three tiers contain web artwork only. Keep them separate from native game clients.
-
-**From source** — After `npm ci --ignore-scripts`, use the following from the project directory.
-
-```sh
-npm run hd -- starter
-npm run hd -- status
-npm run preview
-```
-
-Replace `starter` with `core` or `full` for the larger releases. Use `--to "path/to/HD"` to choose a folder on a different drive. The default lives in `.swg-web-client` under your user profile. The small `hd-library.json` file beside the gateway stores this selection. To use separate client installations, set `SWG_HD_LIBRARY` to the same absolute settings filename for the installer and gateway.
-
-**Upgrading an existing library?** Close the gateway. Choose the new pack in **Install HD.cmd** and press A to keep using the current folder. On the command line, pass the same folder with `--to`. The installer verifies existing archives and downloads only missing ones. Core to Full adds 19.56 GiB. Starter is a separate 376 MiB sampler with selected material maps, so it cannot replace a Core archive. Changing tiers leaves earlier files in place. On drives without hard links, allow up to 2 GiB extra for temporary copies. If the download stops, rerun the same choice. Your previous selection stays active until verification succeeds.
-
-**Already downloaded the files?** Put every TRE for your selection in one directory. In **Install HD.cmd** choose the tier, then **U**. Alternatively, run `npm run hd -- starter --use "path/to/HD"`. This verifies existing files without downloading, extracting or copying them.
-
-**Changing or repairing the library**
-
-* Close the gateway and any open client tabs first. Repeating the install resumes partial downloads where supported, validates each archive with SHA-256 and activates the selection only after all required files pass. Move a damaged archive aside before retrying. Retained `.bad-*` files are diagnostic copies.
-* `npm run hd -- verify` rereads every selected archive and updates the local settings. Use **V** on Windows. Restart the gateway and open a fresh browser tab after changing the pack. For a moved folder, use **U** or `--use` again.
-* `npm run hd -- detach` or **D** removes the selection and keeps the archives. Historical Preservation ignores the HD library. To reclaim space, detach and remove only your dedicated download folder.
-* Operators may supply `--mirror https://example.org/packs/` or `--links private.json` containing filename-to-HTTPS-URL pairs. Keep signed links private. The pinned sizes and digests are identical for all sources.
-
-#### Preview rendering
-
-**Starter, Core and Full** choose which artwork is installed. The offline HD preview always renders at High: up to 3840 × 2160, 2048 shadow map, 16× filtering.
-
-Inside supported rooms it uses depth to shade nearby corners and project stationary props onto flat floors. If a browser cannot allocate the extra depth buffers, it draws the room directly.
-
-### Optional HD rock materials
-
-The source checkout and the Windows package include an offline verifier for a specific ten-archive companion package. Run it on the same computer that hosts the gateway. It streams the archives once and records their local file identities. It also tests the four eligible mossy rock maps through the gateway reader. It requires the four matching JSON manifests and about 20 GiB of archive reads. No download occurs. Use the real absolute paths to the archives and a new private file outside the game and source folders.
-
-```sh
-node tools/seal-rock-trees.mjs "$COMPANION_DIR" "$LAB_DIR/rocks.json"
-```
-
-After a successful check, set `SWG_HD_ROCK_ORM_TRE_ROOT` to `$COMPANION_DIR` and `SWG_HD_ROCK_ORM_TRE_SEAL` to `$LAB_DIR/rocks.json` on the gateway. Generate a fresh receipt after moving or replacing files. Keep the receipt local. For a loose comparison, unset both variables and point `SWG_HD_ROCK_ORM_ROOT` at the directory containing `texture/pbr/orm`. Mixed inputs, mismatched geometry and missing media leave the ordinary material in place. Historical ignores these options. The companion stays separate from the general asset search path.
-
-## Explore the scene
-
-| Control | Action |
-| --- | --- |
-| W / A / S / D | Run forward, left, backward or right relative to the camera. Combine keys to move diagonally. The first direction key activates mouse look. |
-| Move the mouse | Turn the camera and guide the character. The view stops turning as soon as the mouse stops. No mouse button is needed. |
-| Alt | Switch between mouse look and a free cursor for the interface. Press Alt from the scene to look around while standing still. |
-| Hold Shift while moving | Walk |
-| Release the last direction, click Stop or press Esc | Stop immediately. Esc also releases the cursor. |
-| Left-drag in cursor mode | Orbit your character in third person or look around in first person |
-| Right-drag in cursor mode | Turn with the camera. The browser context menu stays available in text fields. |
-| V or the camera button | Switch between the default third-person camera and first person |
-| Scroll wheel in third person | Adjust camera distance |
-| Click / tap | Select under the center reticle while the mouse is captured, or under the pointer in cursor mode. Click empty floor to clear. |
-| Right-click / R / Menu | Open the target’s radial menu. Use arrow keys and Enter, or click an action. |
-| Tab / Shift+Tab | Cycle visible targets while the 3D view has focus |
-| E / Examine | Inspect the selected target |
-| I / Inventory | Show your character, worn equipment and bags. Press I or Esc to close. |
-| N / eye button | Show or hide nearby names |
-| Enter | Open nearby chat |
-| Esc | Back out of a submenu, close the open panel or chat, then clear the target |
-
-On touch screens, tap a target and use its Menu or Examine button. The crosshair button under the radar cycles targets. Hold the directional buttons and drag the scene to look around. Starting a conversation, typing, losing focus or hiding the tab stops movement. The keyboard has a two-second safety timeout that renews on key repeat. With repeat disabled, a long hold may need a fresh press. The map shows nearby floor triangles, your heading and nearby actors. The live coordinates are in world X/Y/Z order. The preview uses coordinates relative to the building.
-
-Walking requires an indoor cell with a matching portal layout and walkable floor. The gateway checks connected rooms, slopes and floor boundaries. Furniture and moving actors have no separate collision model here. The server can correct a move. Outdoor terrain, interactive doors, specialized terminal screens, combat and live item changes remain unfinished.
-
-## Targeting, radial menus and Examine
-
-When the browser allows mouse capture, you can keep turning without reaching the screen edge. If capture is unavailable, move over the scene to turn or use Alt and right-drag.
-
-Select a guard and watch the gold ring, distance and radar marker follow the displayed pose. **Center view** points the camera at the selection once. **Track** keeps it in view until you move, drag the camera, switch targets or choose **Stop tracking**. These are local camera controls. They never start movement or combat.
-
-**Examine** shows the available name, description, type, level or condition, location and current range. The client requests extra attributes from the game server. An empty list is a valid response. **Refresh** requests a fresh list and **Retry** is available when the server does not respond. Object names and labels use English strings from the local installation when available.
-
-A **Live menu** shows the server’s combined actions. A lock marks an unsupported, disabled or out-of-range action. Hover or focus it to see why. A timeout falls back to Examine. Static scenery and interactive objects can look alike. Only the latter supply a target and menu.
-
-### Conversations and terminals
-
-- Approach within six metres. Right-click a speaker and choose **Converse**, or choose **Use** on a terminal. The menu must offer that action. Some guards only allow Examine.
-- The speech bubble follows the speaker’s head. Available replies appear beside the speaker or stack on small screens. Click or tap a reply, press **1–9**, or use **↑** and **↓** followed by **Enter**. If the speaker offers no replies, only the speech bubble appears. Closing lines linger briefly.
-- You can move with **WASD** and turn the camera while talking. The bubbles hide when the speaker is out of view. Press **Esc**, click **×** or move beyond six metres to end the conversation.
-- Standard scripted messages, confirmations, lists and text entry are supported. Check the prompt before submitting. **Live choices and even Use itself can change game state.** Some terminals respond through game messages. Unsupported windows can be dismissed locally without submitting a choice. Custom interfaces such as banking and transfers are outside this release.
-- In the offline walkthrough, talk to Kara Sen. Use the Station Terminal, choose **Request a visitor pass**, then **Continue**. Enter a callsign, choose **Review**, **Issue pass** and **Done**. Talk to Kara again. That sample pass lasts only for the preview.
-
-
-Selection works on rendered character and object geometry. Walls and closed surfaces block clicks where their meshes are present. Static furnishings without an interactive object ID are scenery. Unloaded models, missing surfaces, unsupported template types and some special appearances can affect picking.
-
-## Inventory, equipment and status
-
-Open **Inventory** with **I** or the backpack button. Drag the character to rotate it, or use the arrow buttons. Choose **Equipped** to inspect worn items. Search and sort within a bag, open a container and use the path above the list to return. The up and down arrows navigate items.
-
-**During live play**, this panel is read only. It uses the current character’s replicated inventory, worn items, names, condition and counts. The client reads slots and volume limits from local shared templates. A capacity is a template limit. Contents and volume totals reflect only items received so far. Unreported values appear as a dash or are omitted. A bag with no reported items might still contain items that require a server open request. This version sends no such request. Live coverage has not been checked on a character.
-
-**In the offline walkthrough**, choose **Long Formal Jacket** and **Equip**. Inspect the model, then choose **Restore outfit**. The **Field Pack** holds a second jacket and a **Supply Pouch**. Try moving the rations between bags, splitting or combining stacks, and reading the **Transit Datacard**. The sample trousers and boots stay equipped. The preview uses sample balances, status, item descriptions and counts. All changes stay in that preview session.
-
-## Character appearance and movement
-
-The gateway reads the actor template, directly equipped clothing and hair, and supported appearance values from the game stream. It combines those with local body shapes, clothing layers and dyes. NPC outfits can also come from their client data files. Missing outfits and unsupported appearances fall back to fitted clothing or another model from the installation. Some specialized shaders, facial details, accessories and live appearance changes are still approximate. The client does not edit the saved appearance.
-
-Each actor has a separate skeleton. Idle, walk and run animations blend according to rendered speed when matching clips are available. Nearby actors and their radar dots follow buffered server positions. This adds a small visual delay to smooth uneven packets. Long gaps can still cause a pause or correction. Only the server determines where a live NPC goes.
-
-## Communication
-
-- **Chat** sends nearby speech and displays incoming speech, room messages and plain-text system notices. The server echoes your speech. The browser does not run slash commands.
-- **Tells** uses a single character’s first name on this galaxy. Select a sender to address a reply. A server acknowledgment confirms acceptance, not that the recipient read it.
-- **Mail** lists headers as the server sends them. Opening a letter requests its contents and may mark it read in game. Write or reply to a single character by first name. Attachments, mass mail and deletion are outside this version.
-- If a message times out, check before resending. The client does not automatically resubmit it. Chat history and mail are held in memory for the session.
-
-## Checks
-
-Run `npm test` from the source directory. The suite uses synthetic game files and simulated services for automated checks. It also covers movement, targeting, inventory, conversations and session cleanup.
-
-Use **Check Server.cmd** or `node check.js` to test a configured default. Use **Check connection** in the browser to test the current form values. Neither check signs you in.
-
-## Protocol notes
-
-The gateway uses version 2 SOE transport. The browser uses `POST /api/enter` for a newline-delimited JSON event stream. Actions use `POST /api/action` with a temporary session key from that stream's response header. The key stops working when the stream closes.
-
-The game channel handles reliable sequences, acknowledgments, packet retries, fragments, clock replies and idle traffic. The client waits for the matching scene, the character's baseline data and the server's ready response before enabling chat. An explicit `LogoutMessage` is required for a successful logout notice.
-
-The gateway reads scene transforms, containment and cell baselines. The browser supplies direction, heading and the run modifier. The gateway computes each step on the matching floor and uses the synchronized game clock for movement updates. It sends a stop when input expires and acknowledges server repositioning. A negative resynchronization sequence is acknowledged without moving the camera to the origin.
-
-The entity index retains signed network IDs and assigns each creation a unique lifetime across scenes. The gateway checks the requested lifetime, readiness, containment and current authoritative range against the visible set. Menu requests and replies use controller messages 326 and 327. The server returns the combined menu. Attribute requests use the fixed `getattributesbatch` command and `AttributeListMessage` replies. The gateway coalesces requests per object, keeps short-lived revisioned results and clears outstanding work on scene reset or logout. The browser discards replies for superseded panels.
-
-NPC controller messages 221–224 supply the speaker, closing line, dialogue and choices. A response belongs to a single revision of the current conversation. For a server-notified menu selection the gateway returns only the approved item type and target. Standard scripted pages use the server’s ordered event subscriptions. The gateway validates the current page, distance, text bounds and row, then assembles the requested properties itself. The client never evaluates a script or automatically retries a choice.
-
-The roster reader supports two galaxy status layouts. One ends with player limits and the other includes two extra flags. Unknown species keep their numeric identifiers.
+Run `npm test` before you send a change. The tests need no game files and no server.
 
 ## Third-party licenses and notices
 

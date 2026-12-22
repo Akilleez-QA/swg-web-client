@@ -10,7 +10,7 @@ const utf8Fatal = new TextDecoder('utf-8', { fatal: true });
 
 const DOC_FILES = [
   'docs/TESTING-AND-BENCH.md',
-  'docs/WASM64-FLYWHEEL.md',
+  'docs/TOOLS-CLI-REFERENCE.md',
 ];
 
 const TARGET_SCRIPT_RE = /^(?:flywheel|native:)/;
@@ -147,9 +147,9 @@ test('docs-scripts sync check catches drift, handles wrapped lines, and ignores 
       'utf8',
     );
     writeFileSync(
-      join(tmpRoot, 'docs/WASM64-FLYWHEEL.md'),
+      join(tmpRoot, 'docs/TOOLS-CLI-REFERENCE.md'),
       [
-        '# Flywheel',
+        '# Tools',
         '- `npm run flywheel:ghost`',
         '- `npm run flywheel-hyphen`',
         '- `npm run native:bogus`',
@@ -171,10 +171,10 @@ test('docs-scripts sync check catches drift, handles wrapped lines, and ignores 
     assert.deepEqual(
       res.unknownDocumented.map((u) => `${u.file}:${u.line}:${u.script}`),
       [
-        'docs/WASM64-FLYWHEEL.md:2:flywheel:ghost',
-        'docs/WASM64-FLYWHEEL.md:3:flywheel-hyphen',
-        'docs/WASM64-FLYWHEEL.md:4:native:bogus',
-        'docs/WASM64-FLYWHEEL.md:5:native:missing-wrap',
+        'docs/TOOLS-CLI-REFERENCE.md:2:flywheel:ghost',
+        'docs/TOOLS-CLI-REFERENCE.md:3:flywheel-hyphen',
+        'docs/TOOLS-CLI-REFERENCE.md:4:native:bogus',
+        'docs/TOOLS-CLI-REFERENCE.md:5:native:missing-wrap',
       ],
     );
   } finally {

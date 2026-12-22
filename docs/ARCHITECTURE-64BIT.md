@@ -9,13 +9,11 @@ Memory64 WebAssembly execution). It complements the focused reference docs:
 - [NATIVE-MODULES.md](NATIVE-MODULES.md) — detailed export reference for `public/native/*.mjs`.
 - [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md) — security boundaries, COOP/COEP/CSP headers, UDP confinement, and push safety.
 - [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) — test suites, CLI flags, exit codes, and benchmark baselines.
-- [TEST-COVERAGE-MAP.md](TEST-COVERAGE-MAP.md) — contributor index of test suites grouped by subsystem.
 - [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) — CLI flags, exit codes, and mutation guarantees for `tools/*.mjs`.
-- [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md) — shipping workflow, pin generation, and per-edition profile layout.
 - [PARITY.md](PARITY.md) — native x64 client parity tracking against the browser client.
 - [../native/README.md](../native/README.md) — `native/` Emscripten Memory64 overlay and build pipeline.
 - [../native/HELD.md](../native/HELD.md) — inventory of upstream-derived files held outside this repository.
-- [../README.md](../README.md) — general web client setup and offline preview guide.
+- [../README.md](../README.md) — what this is and how to start; [PLAYING.md](PLAYING.md) has the details for players.
 
 ## High-level topology
 
@@ -328,7 +326,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
 | `npm run preview` | `node server.js --preview-only` | Offline server | Run the offline preview UI with `/native/` and `/udp` disabled. |
 | `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
-| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Synthetic tests | Run all `385` unit and integration test suites. |
+| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Synthetic tests | Run all unit and integration tests. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests` via `--test-isolation=process` and `--test-concurrency=12`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Publish helper | Verify remotes, commit staged changes (`-m`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `Akilleez-QA/swg-web-client`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only | Run 7 health checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`, `trackedFiles`, `syntax` covering `tools/*.mjs`, `lib/*.js`, `public/native/*.mjs`, `public/*.js`, `server.js`, and `check.js`). |

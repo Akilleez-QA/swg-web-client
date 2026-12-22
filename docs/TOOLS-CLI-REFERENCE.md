@@ -5,7 +5,7 @@ Covers each script's purpose, `package.json` alias (when wired), CLI flags, exit
 read-only vs. mutation guarantee.
 
 For related guides see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md),
-[WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md), [NATIVE.md](NATIVE.md),
+[NATIVE.md](NATIVE.md),
 [NATIVE-MODULES.md](NATIVE-MODULES.md), [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md), and
 [README.md](../README.md).
 

@@ -70,9 +70,6 @@ test('native-repo-summary --check contract mentions OWN routes in USAGE and docs
 
   const benchDoc = readFileSync(join(REPO_ROOT, 'docs/TESTING-AND-BENCH.md'), 'utf8');
   assert.match(benchDoc, /exits `0` in `--check` mode only when[\s\S]{0,140}OWN` routes exist/);
-
-  const fwDoc = readFileSync(join(REPO_ROOT, 'docs/WASM64-FLYWHEEL.md'), 'utf8');
-  assert.match(fwDoc, /exiting `0` only when[\s\S]{0,140}OWN` routes exist/);
 });
 
 test('parseArgs helpers redact credentials and file URLs directly before throwing', () => {

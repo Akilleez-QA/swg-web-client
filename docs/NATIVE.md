@@ -174,6 +174,36 @@ and the console and exit message give the reason. This does not verify game data
 an incomplete adapter or a failed archive registration stops startup before the native client runs.
 The profile is synced out on exit and on `pagehide`.
 
+## Per-edition profile layout and HD launch args
+
+- **Namespace derivation:** `lib/native-app.js` derives an opaque per-edition namespace as
+  `swg-v1-<edition>-<sha256(realpath(folder))[0..12]>`. Local filesystem paths never leave the
+  gateway, and `historical` and `hd` installs (or separate game folders) stay isolated.
+  `source` shares the `hd` name, so settings stay when HD packs are added or removed.
+- **`SWGUSERFS` at `/swg`:** When `Module.SWGUSERFS.attach` and `profileNamespace` are present,
+  `attachUserProfile()` in `public/native/boot.mjs` attaches `SWGUSERFS`
+  (`native/platform/wasm/userfs/library_swg_userfs.js`) at `/swg` with `namespace: profileNamespace`
+  and the fetched cfg `inputs`. `SWGUSERFS` persists client writes to IndexedDB, preserves
+  case-insensitive NTFS-style lookups, bumps `swg_userfs_generation` for `OsFile`, and hosts the
+  `native-screenshots.mjs` `onFileWritten` hook.
+- **`IDBFS` at `/profile-<ns>`:** When `Module.IDBFS` and `FS.symlink` are available with a
+  `profileNamespace`, `attachUserProfile()` creates `/profile-<profileNamespace>`, mounts `IDBFS`
+  there, and symlinks `/profile` to `/profile-<profileNamespace>` so registry data persists per
+  edition without sharing a global `/profile` store. Without `FS.symlink` or a namespace, it falls
+  back to mounting `IDBFS` directly at `/profile`. Both stores sync in before `callMain()` and flush
+  on exit and `pagehide`.
+- **Boot telemetry:** `public/native/boot.mjs` records stage timings, `profileMode`
+  (`userfs+idbfs`, `userfs`, or `idbfs`), `edition`, `present`, `memory64`, `archiveCount`, and
+  `cfgCount` on `globalThis.__swgBootTelemetry` with allow-listed fields only.
+- **HD args (no `@nextgen.cfg`):** `historical` launches pass `['--']` and expose only the 6 stock
+  cfgs (`client.cfg`, `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`). `hd`
+  launches add `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list, start with
+  `['--', '@custom.cfg', '@remaster_gfx.cfg']`, and never pass
+  `'@nextgen.cfg'` (as the native launchers; `nextgen.cfg` stays staged and writable). For HD launches below the installed size, `public/native/boot.mjs` appends a page-written `@display_fit.cfg` (reserved root name) setting `[ClientGraphics] screenWidth/screenHeight` to stage CSS size × `devicePixelRatio` (at most the installed size) and `[ClientUserInterface] uiScalingFactor` in proportion to the height (`?render=WxH` picks a size and wins; saved window layouts are carried to the start size, since CuiSettings `load_form_0006` resets them on any size mismatch; Historical keeps `options.cfg`). `checkLaunch()` and `sameLaunch()` enforce this
+  contract before `callMain()`, and `X-Swg-Boot` pins manifest, cfg, and optional
+  `/native/terrain.cfg` / `/native/materials.cfg` fetches (missing or mismatched returns `409`) to
+  the same `bootId`.
+
 ## Security model
 
 - Every request still passes the gateway's checks first: peer 127.0.0.1 and `Host` exactly `127.0.0.1:<port>`.

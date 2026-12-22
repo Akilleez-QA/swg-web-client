@@ -75,7 +75,7 @@ The web client needs your game installation. No base game files are included.
 
 The installer checks the archives and saves a local selection. Run it
 again to resume a transfer or D to detach and keep the downloaded files.
-Read README.md for details. Keep this prototype on your own computer.
+Read docs/PLAYING.md for details. Keep this prototype on your own computer.
 
 Third-party licenses and notices:
 - THIRD-PARTY-NOTICES.txt — notices for Three.js and optional /native/ components

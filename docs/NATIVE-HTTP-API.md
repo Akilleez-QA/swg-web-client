@@ -217,7 +217,7 @@ the switch and a published catalog, nothing below is served and every other resp
   installed pack of the same name, or as a new archive listed in `manifest.mount`, for which the page writes
   `hd_packs.cfg` (`[SharedFile] searchTree_00_<priority>=<name>`). A listed pack that is gone or changed is left out
   and named in `X-SWG-HD-Built: missing=…;changed=…`; the page says the game starts without it. A file whose original game file is missing or modified is left
-  out and named; the rest of the pack is built (see the README for how such a pack is checked). A disk that fills
+  out and named; the rest of the pack is built (see [PLAYING.md](PLAYING.md) for how such a pack is checked). A disk that fills
   up while writing (`ENOSPC`, `EFBIG`, `EDQUOT`) gives a plain message; the work so far is kept. The settings file is
   fetched the same way, written to the pack folder, and served as `GET /native/cfg/remaster_gfx.cfg` only while the
   game folder has none and our copy matches its pin.
