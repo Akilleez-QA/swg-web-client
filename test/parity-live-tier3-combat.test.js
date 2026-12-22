@@ -434,7 +434,7 @@ test('live-combat runs full incap -> death -> clone SUI -> insurance SUI -> resp
   assert.equal(snap.respawn.selectedInsurance.label, 'Insure All');
 
   // Snapshot immutability & reset
-  snap.spam.push({ fake: true });
+  assert.throws(() => { snap.spam.push({ fake: true }); }, TypeError);
   assert.equal(runtime.getSnapshot().spam.length, 0);
   runtime.reset();
   assert.equal(runtime.getSnapshot().respawn.state, 'alive');

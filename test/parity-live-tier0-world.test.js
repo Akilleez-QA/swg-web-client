@@ -401,9 +401,9 @@ test('runtime rejects malformed packets safely, isolates snapshots, and resets c
   runtime.applyPacket(encodeServerTimeMessage('1800'));
   runtime.applyPacket(encodeServerWeatherMessage({ index: 1, windVelocity: { x: 2, y: 0, z: 0 } }));
   const snap = runtime.getSnapshot();
-  snap.weather.wind[0] = 9999;
-  snap.movement.position.x = 9999;
-  snap.scene.sceneName = 'corrupted';
+  assert.throws(() => { snap.weather.wind[0] = 9999; }, TypeError);
+  assert.throws(() => { snap.movement.position.x = 9999; }, TypeError);
+  assert.throws(() => { snap.scene.sceneName = 'corrupted'; }, TypeError);
 
   const fresh = runtime.getSnapshot();
   assert.equal(fresh.weather.wind[0], 2);

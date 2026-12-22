@@ -361,10 +361,10 @@ test('volume clamping, mute toggle, unknown buses, snapshot isolation, and reset
   snap = runtime.getSnapshot();
   assert.equal(snap.effectiveGains.sfx, 0.5);
 
-  // Snapshot mutation isolation.
-  snap.buses.music = 0.01;
-  snap.listener.position.x = 999;
-  snap.zone.efx.wetGain = 99;
+  // Snapshot immutability & isolation.
+  assert.throws(() => { snap.buses.music = 0.01; }, TypeError);
+  assert.throws(() => { snap.listener.position.x = 999; }, TypeError);
+  assert.throws(() => { snap.zone.efx.wetGain = 99; }, TypeError);
   const fresh = runtime.getSnapshot();
   assert.equal(fresh.buses.music, 1.0);
   assert.equal(fresh.listener.position.x, 0);
