@@ -27,12 +27,14 @@ if not defined NODE_EXE (
 )
 set "NATIVE_DIR_ATTR="
 set "NATIVE_FILE_ATTR="
-if exist "native-app\" if exist "native-app\SwgClient.mjs" if not exist "native-app\SwgClient.mjs\" (
+set "NATIVE_WASM_ATTR="
+if exist "native-app\" if exist "native-app\SwgClient.mjs" if not exist "native-app\SwgClient.mjs\" if exist "native-app\SwgClient.wasm" if not exist "native-app\SwgClient.wasm\" (
     for %%I in ("native-app") do set "NATIVE_DIR_ATTR=%%~aI"
     for %%I in ("native-app\SwgClient.mjs") do set "NATIVE_FILE_ATTR=%%~aI"
+    for %%I in ("native-app\SwgClient.wasm") do set "NATIVE_WASM_ATTR=%%~aI"
 )
 set "USE_NATIVE="
-if defined NATIVE_DIR_ATTR if defined NATIVE_FILE_ATTR if /i "%NATIVE_DIR_ATTR%"=="%NATIVE_DIR_ATTR:l=%" if /i "%NATIVE_FILE_ATTR%"=="%NATIVE_FILE_ATTR:l=%" set "USE_NATIVE=1"
+if defined NATIVE_DIR_ATTR if defined NATIVE_FILE_ATTR if defined NATIVE_WASM_ATTR if /i "%NATIVE_DIR_ATTR%"=="%NATIVE_DIR_ATTR:l=%" if /i "%NATIVE_FILE_ATTR%"=="%NATIVE_FILE_ATTR:l=%" if /i "%NATIVE_WASM_ATTR%"=="%NATIVE_WASM_ATTR:l=%" set "USE_NATIVE=1"
 echo Open the local link below in your browser. Press Ctrl+C here to stop.
 if defined USE_NATIVE (
     "%NODE_EXE%" "server.js" --native-app "native-app"

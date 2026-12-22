@@ -73,8 +73,11 @@ $nativeDirCandidate = Join-Path $PSScriptRoot 'native-app'
 Assert-NotReparsePoint $nativeDirCandidate 'native-app'
 $nativeEntryCandidate = Join-Path $nativeDirCandidate 'SwgClient.mjs'
 Assert-NotReparsePoint $nativeEntryCandidate 'native-app/SwgClient.mjs'
-if ((Test-Path -LiteralPath $nativeDirCandidate -PathType Container) -and (Test-Path -LiteralPath $nativeEntryCandidate -PathType Leaf)) {
+$nativeWasmCandidate = Join-Path $nativeDirCandidate 'SwgClient.wasm'
+Assert-NotReparsePoint $nativeWasmCandidate 'native-app/SwgClient.wasm'
+if ((Test-Path -LiteralPath $nativeDirCandidate -PathType Container) -and (Test-Path -LiteralPath $nativeEntryCandidate -PathType Leaf) -and (Test-Path -LiteralPath $nativeWasmCandidate -PathType Leaf)) {
     $resolvedNativeEntry = Assert-ConfinedPath $PSScriptRoot $nativeEntryCandidate 'native-app/SwgClient.mjs'
+    Assert-ConfinedPath $PSScriptRoot $nativeWasmCandidate 'native-app/SwgClient.wasm' | Out-Null
     $nativeAppDir = Split-Path -Parent $resolvedNativeEntry
     $nativeDriveRoot = [IO.Path]::GetPathRoot($nativeAppDir)
     if ($nativeAppDir.Length -gt $nativeDriveRoot.Length) {

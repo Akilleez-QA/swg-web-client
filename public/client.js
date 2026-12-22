@@ -270,7 +270,7 @@ function fileIssue({ issue, detail, ready }) {
     invalidRemaster: ready
       ? 'The remaster could not load. Check the HD installer or select Historical Preservation.'
       : 'Check the HD files and select Check again. If the library is unavailable, use Historical Preservation once the game folder is ready.',
-    noRemaster: 'No HD library found. Run Install HD.cmd or npm run hd -- starter, then restart the gateway.',
+    noRemaster: 'No HD library found. Run Install HD.cmd (or node tools/hd-library.mjs starter), then restart the gateway.',
     invalid: 'Paste the full path to your game installation.',
     drives: 'Could not list drives. Paste the installation path from File Explorer.',
     folder: 'That folder is unavailable. Reconnect the drive or choose another installation.',
