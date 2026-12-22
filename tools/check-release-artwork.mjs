@@ -35,7 +35,7 @@ export function releaseScenario() {
 }
 
 async function withTempDir(prefix, fn) {
-  const root = mkdtempSync(join(tmpdir(), prefix));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   const cleanup = () => rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   const onSignal = signal => {
     try { cleanup(); } catch {}

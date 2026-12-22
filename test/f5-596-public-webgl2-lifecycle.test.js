@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { createRoriSky } from '../public/rori-sky.js';
 import { previewRatio, visualProfile } from '../public/visual-profile.js';
@@ -22,7 +23,7 @@ async function loadRiver() {
 }
 const { river } = await loadRiver();
 
-const REPO_ROOT = resolve(new URL('..', import.meta.url).pathname);
+const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 function makeElement(tag = 'div', id = '', opts = {}) {
   const attrs = new Map();

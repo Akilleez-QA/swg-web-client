@@ -7,14 +7,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { stageArtwork } from '../lib/native-artwork-store.js';
 import { sanitizeFailureReason } from '../tools/check-release-artwork.mjs';
 import { exportArtwork } from '../tools/export-native-artwork.mjs';
 import { remoteFor } from '../tools/hd-library.mjs';
 
-const ROOT = join(dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TOOL = name => join(ROOT, 'tools', name);
 const LIB = name => join(ROOT, 'lib', name);
 const sha256Hex = buf => createHash('sha256').update(buf).digest('hex');

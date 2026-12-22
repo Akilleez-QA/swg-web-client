@@ -437,7 +437,7 @@ test('flywheel-ship preserves pre-existing clean paused rebase instead of aborti
   h.git(h.repo, ['commit', '-q', '-m', 'second commit']);
 
   const seqEditor = join(h.root, 'seq.sh');
-  writeFileSync(seqEditor, '#!/bin/sh\nsed -i "s/^pick/edit/" "$1"\n', 'utf8');
+  writeFileSync(seqEditor, '#!/bin/sh\nsed "s/^pick/edit/" "$1" > "$1.new" && mv "$1.new" "$1"\n', 'utf8');
   chmodSync(seqEditor, 0o755);
   h.git(h.repo, ['-c', `sequence.editor=${seqEditor}`, 'rebase', '-i', h.initialHead]);
   assert.equal(existsSync(join(h.repo, '.git', 'rebase-merge')), true);

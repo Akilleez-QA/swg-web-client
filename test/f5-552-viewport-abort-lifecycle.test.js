@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const REPO_ROOT = process.env.F5_552_REPO
   ? resolve(process.env.F5_552_REPO)
-  : resolve(new URL('..', import.meta.url).pathname);
+  : resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 function makeElement(tag = 'div', id = '', opts = {}) {
   const attrs = new Map();

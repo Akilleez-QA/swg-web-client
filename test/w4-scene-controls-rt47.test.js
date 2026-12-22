@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { screenTracks } from '../public/materials.js';
 import { portalShell, previewDoors } from '../public/navigation.js';
@@ -11,7 +12,7 @@ import { placementPanel } from '../public/placement.js';
 import { bindControls, movementInput } from '../public/controls.js';
 import { panels } from '../public/panels.js';
 
-const REPO_ROOT = resolve(new URL('..', import.meta.url).pathname);
+const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 function makeElement(tag = 'div', id = '') {
   const attrs = new Map();

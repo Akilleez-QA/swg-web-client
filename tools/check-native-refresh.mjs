@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -19,7 +19,7 @@ const [, , flag, executable] = process.argv;
 if (flag !== '--chromium' || !executable || !isAbsolute(executable) || process.argv.length !== 4)
   throw Error('Supply --chromium and an absolute path to Chromium.');
 
-const tmp = await mkdtemp(join(tmpdir(), 'native-art-test-'));
+const tmp = await realpath(await mkdtemp(join(tmpdir(), 'native-art-test-')));
 const app = join(tmp, 'app'), folder = join(tmp, 'game'), from = join(tmp, 'source');
 const state = { edition: 'hd', ready: true, folder };
 let route, browser, send, cleanupPromise, escalate, exitSignal;

@@ -3,12 +3,13 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { activityGraphic } from '../tools/activity-graphic.mjs';
 import { measure, parseChanges, summarize } from '../tools/flywheel-activity.mjs';
 
 const head = (t, h = 'a'.repeat(40)) => '\x00' + h + '\x00' + t + '\x00';
-const cliPath = new URL('../tools/flywheel-activity.mjs', import.meta.url).pathname;
+const cliPath = fileURLToPath(new URL('../tools/flywheel-activity.mjs', import.meta.url));
 
 function makeReport(data = head(1797810218) + '\n10\t2\tsrc/app.js\x00') {
   return { base: '0'.repeat(40), tip: '1'.repeat(40), ...summarize(parseChanges(data)) };

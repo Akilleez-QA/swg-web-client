@@ -8,11 +8,11 @@ import { Agent, request as httpRequest } from 'node:http';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO_ROOT = process.env.SWG_WEB_CLIENT_DIR
   ? resolve(process.env.SWG_WEB_CLIENT_DIR)
-  : resolve(new URL('..', import.meta.url).pathname);
+  : resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 const { gateway } = await import(pathToFileURL(join(REPO_ROOT, 'server.js')).href);
 const { MAX_RANGE } = await import(pathToFileURL(join(REPO_ROOT, 'lib/native-app.js')).href);
@@ -426,6 +426,8 @@ test('F5-570 live loopback soak: 200 concurrent HTTP + 30 WS /udp sessions with 
   };
 
   for (let i = 0; i < 200; i++) {
+    // macOS caps the listen backlog at 128 (kern.ipc.somaxconn) and resets the overflow.
+    if (process.platform === 'darwin' && i === 100) await Promise.allSettled(httpTasks);
     const slot = i % 20;
     if (slot < 4) {
       // Valid /native/* assets (HTML, OWN mjs, app mjs, 256 KiB wasm stream).

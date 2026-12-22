@@ -396,6 +396,8 @@ async function runGateTests(repoRoot) {
   delete env.NODE_PATH;
   delete env.LD_PRELOAD;
   delete env.LD_LIBRARY_PATH;
+  // macOS TMPDIR sits behind the /var symlink, which the readers under test refuse.
+  if (process.platform === 'darwin') env.TMPDIR = realpathSync(tmpdir());
   const testDir = join(repoRoot, 'test');
   const testDirStat = lstatSync(testDir, { throwIfNoEntry: false });
   if (!testDirStat || testDirStat.isSymbolicLink() || !testDirStat.isDirectory()) {

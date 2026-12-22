@@ -174,13 +174,14 @@ test('unselected default preserves legacy /api/target, config.json, localhost re
   assert.equal(resv.status, 200);
   assert.deepEqual(JSON.parse(resv.text), ['127.0.0.1']);
 
+  const relayIp = process.platform === 'darwin' ? '127.0.0.1' : '127.0.0.2'; // macOS configures only 127.0.0.1
   const echo = createSocket('udp4');
-  await new Promise(r => echo.bind(0, '127.0.0.2', r));
+  await new Promise(r => echo.bind(0, relayIp, r));
   t.after(() => echo.close());
   echo.on('message', (msg, rinfo) => echo.send(msg, rinfo.port, rinfo.address));
 
   const ws = await openWs(t, port, origin);
-  ws.write(clientFrame(Buffer.concat([addrHeader('127.0.0.2', echo.address().port), Buffer.from('ok')])));
+  ws.write(clientFrame(Buffer.concat([addrHeader(relayIp, echo.address().port), Buffer.from('ok')])));
   const reply = await new Promise(resolve => ws.once('data', resolve));
   assert.ok(reply.includes(Buffer.from('ok')));
 });

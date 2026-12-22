@@ -114,6 +114,8 @@ test('NET-05: closed primary loopback UDP port emits exact SWG-ICMP/1 unreach co
   assert.equal(relay.stats().activeSessions, 1);
 
   // Repeated send still emits control frame without tearing down session.
+  // macOS reports about one refusal per 100 ms on a socket.
+  if (process.platform === 'darwin') await new Promise(r => setTimeout(r, 150));
   client.ws.send(Buffer.concat([addrHeader('127.0.0.1', closedPort), Buffer.from('again')]));
   const frame2 = await client.nextFrame();
   assert.deepEqual(frame2, expectedFrame);

@@ -910,6 +910,7 @@ test('repeated mixed bursts and partial-header aborts remain bounded in open han
 
 test(
   'aborted mid-stream /native/SwgClient.wasm downloads close their fs.ReadStream fd',
+  { skip: process.platform === 'darwin' && 'macOS has no /proc/self/fd' },
   async t => {
     const f = makeFixture(t, { wasmBytes: 256 * 1024 });
     const { port, host } = await startGateway(t, f);
