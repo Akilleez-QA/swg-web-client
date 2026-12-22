@@ -881,12 +881,18 @@ function installedDisplay(texts) {
 }
 
 // The interface factor follows the drawing height (2.0 at 2160, 1.0 at 1080 for the installed 2.0
-// at 2160), never so large that the options window (651x622 units, top at 22) leaves the screen,
-// within the engine's 0.5 to 4 (ConfigClientUserInterface). Rounded down to 0.001 so it still fits.
+// at 2160) but never drops below 1.0 while the screen has at least MIN_LAYOUT_HEIGHT pixels: text keeps
+// its original size there. Below that the layout stays MIN_LAYOUT_HEIGHT units tall (factor = height /
+// MIN_LAYOUT_HEIGHT), the smallest height at which the login, galaxy and character screens are complete
+// at factor 1.0 (measured on the live server: the galaxy name and Change Galaxy collapse at 720 units,
+// complete at 768). Never so large that the options window (651x622 units, top at 22) leaves the
+// screen, within the engine's 0.5 to 4 (ConfigClientUserInterface). Rounded down to 0.001 so it still fits.
 const OPTIONS_WINDOW = Object.freeze({ width: 651, height: 622, top: 22, minWidth: 630, minHeight: 490 });
 function uiFactor(width, height, installed = {}) {
+  const MIN_LAYOUT_HEIGHT = 768;
   const base = installed.uiScale > 0 && installed.height > 0 ? installed.uiScale / installed.height : 1 / 1080;
-  const f = Math.min(height * base, width / OPTIONS_WINDOW.width, height / (OPTIONS_WINDOW.top + OPTIONS_WINDOW.height));
+  const byHeight = height >= MIN_LAYOUT_HEIGHT ? Math.max(1, height * base) : height / MIN_LAYOUT_HEIGHT;
+  const f = Math.min(byHeight, width / OPTIONS_WINDOW.width, height / (OPTIONS_WINDOW.top + OPTIONS_WINDOW.height));
   return Math.min(4, Math.max(0.5, Math.floor(f * 1000 + 1e-6) / 1000));
 }
 

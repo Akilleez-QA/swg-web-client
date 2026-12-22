@@ -55,16 +55,16 @@ const windows = [{ name: 'chat', size: [500, 300], at: [10, 700] }, { name: 'opt
   { name: 'radar', size: [250, 250], at: [1660, 10] }, { name: 'toolbar', size: [400, 80], at: [1510, 990] }, { name: 'pos-only', at: [5, 5] }];
 const names = fs => [...fs.map.keys()].sort();
 
-test('layouts: first session in a 1280x720 window, then 4K full screen: the layout comes along, the original is kept', () => {
-  const original = layout(1280, 720, windows), fs = memFs({ [FILE]: original });
+test('layouts: first session in a 2560x1440 window, then 4K full screen: the layout comes along, the original is kept', () => {
+  const original = layout(2560, 1440, windows), fs = memFs({ [FILE]: original });
   assert.deepEqual(carryLayouts(fs, { width: 3840, height: 2160 }, installed), [FILE]);
-  assert.deepEqual(names(fs), [FILE, FILE + '.1280x720.fit', FILE + '.pre-fit.bak']);
+  assert.deepEqual(names(fs), [FILE, FILE + '.2560x1440.fit', FILE + '.pre-fit.bak']);
   assert.deepEqual(fs.map.get(FILE + '.pre-fit.bak'), original);
-  assert.deepEqual(fs.map.get(FILE + '.1280x720.fit'), original);
-  // 1280x720 at factor 0.666 is 1922x1081 units; 4K at 2.0 is 1920x1080: every window keeps its place within 2 units
+  assert.deepEqual(fs.map.get(FILE + '.2560x1440.fit'), original);
+  // 2560x1440 at factor 1.333 is 1920x1080 units (1280x720 now keeps 768 units, MIN_LAYOUT_HEIGHT); 4K at 2.0 is 1920x1080: every window keeps its place
   const now = read(fs.map.get(FILE));
   assert.deepEqual(now.reso, [3840, 2160]);
-  assert.deepEqual(now.windows.map(w => w.at), [[10, 699], [633, 22], [1658, 10], [1508, 989], [5, 5]]);
+  assert.deepEqual(now.windows.map(w => w.at), [[10, 700], [634, 22], [1660, 10], [1510, 990], [5, 5]]);
   assert.deepEqual(now.windows.map(w => w.size), [[500, 300], [651, 622], [250, 250], [400, 80], null]);
   // nothing else in the file changed
   const a = fs.map.get(FILE), b = original;
@@ -134,8 +134,8 @@ test('layouts: a window larger than the new screen is kept on it', () => {
 });
 
 test('layouts: a damaged file is left exactly as it is; a chat history file is carried like a settings file', () => {
-  const bad = layout(1280, 720, windows); bad[bad.length - 30] = 0xff; bad[46] = 0xff;   // an OWNE length past the end
-  const cht = layout(1280, 720, windows, 'UIST', '0003');
+  const bad = layout(2560, 1440, windows); bad[bad.length - 30] = 0xff; bad[46] = 0xff;   // an OWNE length past the end
+  const cht = layout(2560, 1440, windows, 'UIST', '0003');
   const fs = memFs({ [FILE]: bad, '/swg/profiles/acct/cluster/123.cht': cht, '/swg/profiles/acct/cluster/notes.txt': new Uint8Array(50) });
   carryLayouts(fs, { width: 3840, height: 2160 }, installed);
   assert.deepEqual(fs.map.get(FILE), bad);
@@ -156,7 +156,7 @@ test('layouts: at 4K with layouts made at 4K, or with nothing saved, nothing is 
 });
 
 test('layouts: a copy that cannot be confirmed leaves the live file untouched', () => {
-  const original = layout(1280, 720, windows), fs = memFs({ [FILE]: original });
+  const original = layout(2560, 1440, windows), fs = memFs({ [FILE]: original });
   const write = fs.writeFile;
   fs.writeFile = (p, d) => write.call(fs, p, p.endsWith('.fit') ? d.slice(0, 10) : d);   // a copy that comes back short
   carryLayouts(fs, { width: 3840, height: 2160 }, installed);

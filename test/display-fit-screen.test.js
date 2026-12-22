@@ -41,8 +41,8 @@ test('display fit: the installed values are read from the HD cfgs, last value wi
 test('display fit: every common screen draws at its own pixels and the options window fits', () => {
   const rows = [
     // CSS width, height, devicePixelRatio -> drawing size, interface factor
-    [1280, 720, 1, 1280, 720, '0.666'],
-    [1366, 768, 1, 1366, 768, '0.711'],
+    [1280, 720, 1, 1280, 720, '0.937'],          // below 768 rows: the layout stays 768 units tall
+    [1366, 768, 1, 1366, 768, '1.000'],          // from 768 rows up the factor never drops below 1.0
     [1920, 1080, 1, 1920, 1080, '1.000'],
     [2560, 1440, 1, 2560, 1440, '1.333'],
     [3440, 1440, 1, 3440, 1440, '1.333'],
@@ -104,7 +104,7 @@ test('display fit: very small windows keep the factor where the options window f
     assert.ok(fits(fit, fit.width, fit.height), `${w}x${h}`);
   }
   assert.equal(uiFactor(100000, 100000, installed), 4);
-  assert.equal(uiFactor(640, 480, {}), 0.5);
+  assert.equal(uiFactor(640, 480, {}), 0.625);
 });
 
 test('display fit: changing the window while the game runs keeps this start\'s size; the next start uses the new one', async () => {
@@ -123,7 +123,7 @@ test('display fit: without installed values (no remaster_gfx.cfg) the remaster r
   assert.deepEqual(none, {});
   const at = (w, h, dpr = 1, search = '') => fitDisplay(renderSize(hd, stage(w, h), { devicePixelRatio: dpr, search }), none);
   // the same factors as with the installed file ...
-  for (const [w, h, f] of [[1280, 720, 0.666], [1920, 1080, 1], [2560, 1440, 1.333]]) {
+  for (const [w, h, f] of [[1280, 720, 0.937], [1920, 1080, 1], [2560, 1440, 1.333]]) {
     const fit = at(w, h);
     assert.deepEqual([fit.width, fit.height, fit.uiScale], [w, h, f]);
     assert.ok(fits(fit, w, h));
@@ -133,5 +133,18 @@ test('display fit: without installed values (no remaster_gfx.cfg) the remaster r
   assert.deepEqual([at(5120, 2880).width, at(5120, 2880).height], [3840, 2160]);
   // only a factor: the reference size; only a size: the engine's default factor 1.0 at that size
   assert.deepEqual(fitDisplay(renderSize(hd, stage(1920, 1080), { devicePixelRatio: 1, search: '' }), { uiScale: 2 }).uiScale, 1);
-  assert.deepEqual(fitDisplay(renderSize(hd, stage(1920, 1080), { devicePixelRatio: 1, search: '' }), { width: 2560, height: 1440 }).uiScale, 0.75);
+  assert.deepEqual(fitDisplay(renderSize(hd, stage(1920, 1080), { devicePixelRatio: 1, search: '' }), { width: 2560, height: 1440 }).uiScale, 1);
+});
+
+test('display fit: text keeps its size from 768 rows up, and no screen gets a layout under 768 units (the empty galaxy panel)', () => {
+  // Live server, build F, 2026-12-22: at factor 1.0 the galaxy screen's name and Change Galaxy button collapse at
+  // 720 layout units and are complete at 768; with the installed 2.0 kept at 1920x1080 (540 units) the panel was empty.
+  for (const [w, h, f] of [[1280, 720, 0.937], [1366, 768, 1], [1600, 900, 1], [1920, 1080, 1], [2560, 1440, 1.333], [3840, 2160, 2]]) {
+    const got = uiFactor(w, h, installed);
+    assert.equal(got, f, `${w}x${h}`);
+    assert.ok(h / got >= 768 - 1, `${w}x${h}: ${Math.round(h / got)} layout units`);
+  }
+  // the 1080-rows rule alone (factor 0.666 at 720) shrank text by a third; a fixed 1.0 left 720 units: both rejected
+  assert.ok(uiFactor(1280, 720, installed) > 720 / 1080);
+  assert.ok(720 / uiFactor(1280, 720, installed) >= 767);
 });
