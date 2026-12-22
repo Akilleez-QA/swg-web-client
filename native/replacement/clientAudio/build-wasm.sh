@@ -13,7 +13,7 @@ EXTRA="-DSWG_MINIAUDIO" ./build.sh clientAudio client
 source ${EMSDK}/emsdk_env.sh >/dev/null 2>&1
 source $M/flags.sh   # SWG_BLD / SWG_W64FLAGS (wasm64 when SWG_WASM64=1)
 GA=$R/engine/client/library/clientAudio/src/win32/GameAudio.cpp   # integrator: the frozen tree's copy when SWG_SRC_TREE is set
-[ -e $M/.proposed ] && B=$SWG_BLD-proposed || B=$SWG_BLD
+[ -e $R/.proposed ] && B=$SWG_BLD-proposed || B=$SWG_BLD   # integrator 22 Dec: the tree marks a proposed build, as in build.sh (was $M/.proposed, never set)
 O=$B/obj/client/clientAudio; A=$B/lib/clientAudio.a; T=$A.tmp.$$
 trap 'rm -f "$T"' EXIT
 em++ -std=gnu++17 -O2 -DNDEBUG -pthread -fwasm-exceptions -msimd128 $SWG_W64FLAGS -DSWG_MINIAUDIO -DSWG_WEB_AUDIO_WORKLET -Wno-deprecated-pragma -I$MA -c $GA -o $O/GameAudio_miniaudio.o
