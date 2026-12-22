@@ -184,7 +184,10 @@ async function getJson(url, headers = {}, inspect, outerSignal = null) {
         throw Error(String(r.status));
       }
       const body = await r.json().catch(() => null);
-      throw Error((body && typeof body === 'object' && typeof body.error === 'string' && body.error) || String(r.status));
+      const error = Error((body && typeof body === 'object' && typeof body.error === 'string' && body.error) || String(r.status));
+      // Missing archive names (file names only) for the player-facing message.
+      if (Array.isArray(body?.missing)) error.missing = body.missing.filter(n => typeof n === 'string' && ARCHIVE_NAME_RE.test(n)).slice(0, 20);
+      throw error;
     }
     if (hasUnexpectedMime(r, 'application/json')) {
       await cancelBody(r);
@@ -209,6 +212,11 @@ function configError(error) {
 // Unknown error strings pass through untouched for sanitization and contract tests.
 function manifestError(error, edition) {
   const code = safeErrorText(error);
+  if (code === 'archives' && error?.missing?.length) {
+    const one = error.missing.length === 1;
+    const names = error.missing.slice(0, 5).join(', ') + (error.missing.length > 5 ? ` and ${error.missing.length - 5} more` : '');
+    return Error(`Your game folder is missing ${one ? 'this file' : 'these files'}: ${names}. Add ${one ? 'it' : 'them'}, or choose the folder that has ${one ? 'it' : 'them'}.`);
+  }
   if (code === 'archives') {
     return edition === 'hd'
       ? Error('The HD game archives could not be verified. Check that the selected folder contains the unmodified HD pack files matching indices.json and loose.json (no symlinks), or switch to Historical Preservation.')

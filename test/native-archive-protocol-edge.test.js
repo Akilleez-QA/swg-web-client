@@ -565,7 +565,8 @@ test('priority ordering, role filtering (stock/source/hd), and manifest schema a
   partialSrv.state.edition = 'hd';
   const partialHd = await partialSrv.archive('manifest');
   assert.equal(partialHd.status, 409);
-  assert.deepEqual(await partialHd.json(), { error: 'archives' });
+  // The answer names the missing archives (file names only, never a path) for the page's message.
+  assert.deepEqual(await partialHd.json(), { error: 'archives', missing: ['hd_edge_00.tre', 'source_edge_00.tre'] });
 });
 
 test('modified-file mid-read detection returns 409 empty body with zero partial data and closes fd', async t => {

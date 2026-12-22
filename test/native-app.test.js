@@ -318,7 +318,8 @@ test('the catalog follows the edition and refuses a changed install', async t =>
   writeFileSync(join(f.game, 'data_test_00.tre'), Buffer.alloc(f.tre.length));
   assert.equal((await archive(id, { Range: 'bytes=0-1' })).status, 409);
   state.folder = join(f.root, 'missing');
-  assert.deepEqual(await (await archive('manifest')).json(), { error: 'archives' });
+  // Names only (never a path): the page tells the player which files are missing.
+  assert.deepEqual(await (await archive('manifest')).json(), { error: 'archives', missing: ['data_test_00.tre', 'sku0_client.toc'] });
   state.ready = false;
   const r = await archive('manifest');
   assert.equal(r.status, 409);

@@ -578,7 +578,7 @@ test('present=draw validation, 120-step fuzz with missing folder, 403 archive ga
       assert.equal(cfgRes.status, 409);
       assert.deepEqual(JSON.parse(cfgRaw), { error: 'selection' });
       assert.equal(manRes.status, 409);
-      assert.deepEqual(JSON.parse(manRaw), { error: 'archives' });
+      { const { missing, ...rest } = JSON.parse(manRaw); assert.deepEqual(rest, { error: 'archives' }); assert.ok(missing === undefined || missing.every(n => /^[\w.-]+\.(tre|toc)$/.test(n))); }
     } else {
       assert.equal(cfgRes.status, 200);
       const cfg = JSON.parse(cfgRaw);
@@ -678,7 +678,7 @@ test('loose.json and indices.json tamper fuzzing across edition switches', async
     const badRes = await gw.archive('manifest');
     assert.equal(badRes.status, 409, `tamper ${label}: hd must return 409`);
     const badRaw = await badRes.text();
-    assert.deepEqual(JSON.parse(badRaw), { error: 'archives' });
+    { const { missing, ...rest } = JSON.parse(badRaw); assert.deepEqual(rest, { error: 'archives' }); assert.ok(missing === undefined || missing.every(n => /^[\w.-]+\.(tre|toc)$/.test(n))); }
     assertNoHostPathLeak(badRaw, `tamper ${label}`, ws.forbidden);
   }
 

@@ -119,6 +119,20 @@ test('RC-2: boot() translates manifest 409 archives and 503 noCatalog to player-
     return true;
   });
 
+  // The gateway names missing archives; the page passes the names on, and drops anything that is not one.
+  {
+    const named = makeMockFetch('hd', 409, 'archives');
+    globalThis.fetch = async url => {
+      if (url.endsWith('/config.json')) return named(url);
+      return new Response(JSON.stringify({ error: 'archives', missing: ['data_texture_04.tre', '../y.tre', 'patch_14.tre'] }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } });
+    };
+    await assert.rejects(() => boot(makeDoc()), err => {
+      assert.equal(err.message, 'Your game folder is missing these files: data_texture_04.tre, patch_14.tre. Add them, or choose the folder that has them.');
+      return true;
+    });
+  }
+
   globalThis.fetch = makeMockFetch('historical', 409, 'archives');
   await assert.rejects(() => boot(makeDoc()), err => {
     assert.notEqual(err.message, 'archives');
