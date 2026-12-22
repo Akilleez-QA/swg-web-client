@@ -62,6 +62,28 @@ Git ignores the local server, game folder and HD library settings. Keep them pri
 
 To build a Windows package, install the source dependencies on Windows x64 and run [PackageClient.ps1](host/PackageClient.ps1) with a new output filename. By default, the package contains no server settings. Only include a preset when preparing a private package for a specific group.
 
+## Play on the native WebAssembly client (`/native/`)
+
+If you have the optional Emscripten `SwgClient` bundle (`SwgClient.mjs`, `SwgClient.wasm`, and `indices.json`), the gateway serves it at `http://127.0.0.1:<port>/native/` alongside the WebGL 2 client.
+
+- **From source:** Pass `--native-app` (or set `SWG_NATIVE_APP`) when starting the gateway:
+
+```sh
+node server.js --native-app path/to/native-app
+```
+
+- **Windows package:** When a portable archive includes a `native-app` folder containing `SwgClient.mjs`, [Start Web Client.cmd](Start%20Web%20Client.cmd) ([WebClient.ps1](WebClient.ps1)) and [Start Web Client Direct.cmd](Start%20Web%20Client%20Direct.cmd) (direct Node, no PowerShell scripts) detect it and pass `--native-app` automatically. [Preview Offline.cmd](Preview%20Offline.cmd) (`--preview-only`) leaves `/native/` disabled.
+- Choose your game folder in the main web client (`/`), via `SWG_CLIENT`, or with [Set Game Folder.cmd](Set%20Game%20Folder.cmd) before opening `/native/`.
+- **Browser support:** Requires shared 64-bit WebAssembly memory (`memory64`). Use Chrome or Edge 133 or newer (137 or newer recommended). Safari cannot run it; Firefox is untested.
+- **Server address (`login.cfg` vs. sign-in form):** The `/` WebGL 2 client reads its server target from the browser sign-in form (or `server-address.json` / `SWG_DEPLOYMENT`) and ignores `login.cfg`. The `/native/` client runs `SwgClient` directly and **ignores** the `/` sign-in form, `server-address.json`, and `SWG_DEPLOYMENT`; it reads its LoginServer address and port from `login.cfg` in your selected game folder. Reload `/native/` after editing `login.cfg`.
+- **Public servers (`SWG_UDP_ALLOW`):** By default, the `/udp` WebSocket relay permits only loopback (`127.0.0.0/8`) and private RFC 1918 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`). To connect `/native/` to a public server, set `SWG_UDP_ALLOW` before starting the gateway to a comma- or space-separated list of exact IPv4 addresses or canonical CIDR blocks (`/16` through `/32`, up to 32 unicast entries), covering both the LoginServer IP and any separate ConnectionServer IP(s):
+
+```sh
+SWG_UDP_ALLOW="203.0.113.10,203.0.113.11" node server.js --native-app path/to/native-app
+```
+
+See [the native client guide](docs/NATIVE.md) and [the native HTTP/WS API reference](docs/NATIVE-HTTP-API.md) for graphics profiles (`#graphics`), profile import (`#files`), and diagnostics.
+
 ## Choose a visual edition
 
 Use the selector on the game folder screen, before opening a scene. Leave the world to switch editions. The gateway validates the new reader before replacing the current one. Restart the gateway after changing installed archives.

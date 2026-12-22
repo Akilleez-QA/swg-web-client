@@ -15,9 +15,22 @@ SWG Web Client for Windows x64
    Run Stop Web Client.cmd when finished.
 
 Optional native WASM client:
-If this package includes a native-app folder, Start Web Client.cmd enables
-/native/ automatically. Open http://127.0.0.1:8787/native/ in your browser
-(or your SWG_WEB_PORT) after starting; offline preview does not include it.
+Play on /native/:
+- Start Web Client.cmd and Start Web Client Direct.cmd (no PowerShell scripts)
+  pass --native-app automatically when this package includes a native-app folder
+  (containing SwgClient.mjs). To launch with a custom build folder instead, run:
+  runtime\node.exe server.js --native-app <folder>
+  Open http://127.0.0.1:8787/native/ (or your SWG_WEB_PORT) after starting.
+  Offline preview does not include /native/.
+- Requires 64-bit WebAssembly memory (memory64): Chrome or Edge 133 or newer
+  (137 or newer recommended). Safari cannot run it; Firefox is untested.
+- Server address comes from login.cfg in your selected game folder (served
+  through the gateway with the other stock .cfg files).
+- By default the UDP relay reaches only loopback (127.0.0.0/8) and private
+  RFC 1918 addresses. For a public login or game server, set SWG_UDP_ALLOW
+  before launch to its IPv4 address or /16-or-narrower CIDR block (comma- or
+  space-separated, up to 32 canonical unicast entries; invalid entries stop
+  the gateway at startup).
 
 Optional HD artwork
 
@@ -43,8 +56,10 @@ The web client needs your game installation. No base game files are included.
    Press Esc to free the mouse. End the preview before changing quality
    or switching back to Historical Preservation.
 4. Press Ctrl+C in the command window to stop the offline gateway.
-   If Start Web Client.cmd is unavailable, Preview Offline.cmd can run
-   directly with the bundled Node runtime. It needs no PowerShell scripts.
+   If Start Web Client.cmd is unavailable, Start Web Client Direct.cmd runs the
+   full gateway (including /native/ when native-app is present) directly with
+   the bundled Node runtime, and Preview Offline.cmd runs offline previews.
+   Neither needs PowerShell scripts.
 
 The installer checks the archives and saves a local selection. Run it
 again to resume a transfer or D to detach and keep the downloaded files.

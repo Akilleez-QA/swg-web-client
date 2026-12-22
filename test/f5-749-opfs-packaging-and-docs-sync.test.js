@@ -16,6 +16,7 @@ const WINDOWS_LAUNCHERS = [
   'Preview Offline.cmd',
   'Set Game Folder.cmd',
   'Start Web Client.cmd',
+  'Start Web Client Direct.cmd',
   'Stop Web Client.cmd',
   'ChooseGameFolder.ps1',
   'WebClient.ps1',

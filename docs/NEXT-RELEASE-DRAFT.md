@@ -22,7 +22,7 @@ If shipping the native `/native/` client in this archive (omit `-NativeAppDir` f
 - [ ] Build/verify `SwgClient.mjs` and `SwgClient.wasm` (plus any Emscripten companion `.mjs`/`.js`/`.wasm` files) from the intended frozen WASM64 tree.
 - [ ] Generate and review `indices.json` (and optional `loose.json` for HD) with `npm run pins`.
 - [ ] Confirm no proprietary assets, `.tre`/`.toc` files, or `native-archive-id.key` are inside the staging `-NativeAppDir`.
-- [ ] Decide whether `WebClient.ps1` / `host/Portable.txt` should auto-detect `native-app\SwgClient.mjs` (`--native-app native-app`) or stay manual.
+- [x] `WebClient.ps1` auto-detects confined `native-app\SwgClient.mjs` and `Start Web Client Direct.cmd` launches Node directly without PowerShell scripts (`f91cebd4`, `host/Portable.txt`); confirm behavior on extracted Windows archive.
 
 ## 3. Build Windows x64 Archive (No Server Preset)
 
@@ -39,7 +39,7 @@ On Windows x64 with Node.js 24+ on `PATH` (or Wine x64 environment matching `aki
 - [ ] Do **not** pass `-Address` / `-LoginPort` for a public release archive.
 - [ ] Verify ZIP contents under `SWG Web Client/`:
   - `runtime/node.exe`, `runtime/LICENSE`, `START HERE.txt`
-  - All root `.js`, `.cmd`, `.ps1`, `package.json`, `README.md`
+  - All root `.js`, `.cmd` (including `Start Web Client Direct.cmd`), `.ps1`, `package.json`, `README.md`, `THIRD-PARTY-NOTICES.txt`
   - `node_modules/three/{LICENSE,build/three.core.js,build/three.module.js}`
   - `lib/*.js`, `lib/parity/*.js`, `lib/terrain/*.js`, `public/*`, `public/native/*` (all 14 `.mjs` + `index.html` + `native.css`)
   - `tools/hd-library.mjs`, `tools/seal-rock-trees.mjs`, `tools/generate-native-pins.mjs`, `tools/check-native-presentation.mjs`

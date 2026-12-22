@@ -111,7 +111,8 @@ $files = [ordered]@{
     'START HERE.txt' = $portableFile
 }
 foreach ($name in @(
-    'server.js','package.json','README.md','check.js','WebClient.ps1','ChooseGameFolder.ps1','Start Web Client.cmd',
+    'server.js','package.json','README.md','THIRD-PARTY-NOTICES.txt','check.js','WebClient.ps1','ChooseGameFolder.ps1','Start Web Client.cmd',
+    'Start Web Client Direct.cmd',
     'Stop Web Client.cmd','Set Game Folder.cmd','Check Server.cmd','tools/seal-rock-trees.mjs',
     'Install HD.cmd','Preview Offline.cmd','tools/hd-library.mjs','tools/generate-native-pins.mjs',
     'tools/check-native-presentation.mjs',

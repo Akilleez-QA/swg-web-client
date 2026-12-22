@@ -26,3 +26,34 @@ test('host/Portable.txt documents optional native WASM client cleanly', () => {
   assert.doesNotMatch(text, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   assert.doesNotMatch(text, /ghp_|github_pat_|sk-|AKIA/);
 });
+
+test('Start Web Client Direct.cmd launches Node directly without PowerShell or policy weakening', () => {
+  const cmd = readFileSync('Start Web Client Direct.cmd', 'utf8');
+  const pkg = readFileSync('host/PackageClient.ps1', 'utf8');
+  assert.match(pkg, /'Start Web Client Direct\.cmd'/);
+  assert.match(pkg, /'THIRD-PARTY-NOTICES\.txt'/);
+  assert.doesNotMatch(cmd, /powershell\.exe/i);
+  assert.doesNotMatch(cmd, /ExecutionPolicy|Bypass|Unrestricted/i);
+  assert.doesNotMatch(cmd, /\bgoto\b/i);
+  assert.match(cmd, /pushd\s+"%~dp0"/i);
+  assert.match(cmd, /runtime\\node\.exe/i);
+  assert.match(cmd, /%%~aI/);
+  assert.match(cmd, /:l=/);
+  assert.match(cmd, /"%SystemRoot%\\System32\\where\.exe"\s+"\$PATH:node\.exe"/i);
+  assert.match(cmd, /native-app\\SwgClient\.mjs/i);
+  assert.match(cmd, /"%NODE_EXE%"\s+"server\.js"\s+--native-app\s+"native-app"/i);
+  assert.match(cmd, /"%NODE_EXE%"\s+"server\.js"/i);
+  assert.doesNotMatch(cmd, /\/home\/|\/mnt\/|\/Users\/|\/tmp\//);
+  assert.doesNotMatch(cmd, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  assert.doesNotMatch(cmd, /ghp_|github_pat_|sk-|AKIA/);
+});
+
+test('THIRD-PARTY-NOTICES.txt covers required components and stays hygiene-clean', () => {
+  const notices = readFileSync('THIRD-PARTY-NOTICES.txt', 'utf8');
+  for (const name of ['FFmpeg', 'libxml2', 'PCRE', 'STLport', 'Emscripten', 'zlib', 'Three.js']) {
+    assert.match(notices, new RegExp(name, 'i'), `missing notice for ${name}`);
+  }
+  assert.doesNotMatch(notices, /\/home\/|\/mnt\/|\/Users\/|\/tmp\//);
+  assert.doesNotMatch(notices, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  assert.doesNotMatch(notices, /ghp_|github_pat_|sk-|AKIA/);
+});
