@@ -53,7 +53,7 @@ ShipView, ShipChoose, ShipComponentManagement/Detail, Space HUD, radars, MFD, We
 
 ## Offline wire & state-model parity (`lib/parity/`)
 
-Pure, zero-host-path ESM codecs and state models live in `lib/parity/` (155 JS files, unified dispatcher `lib/parity/index.js`) with 158 corresponding unit test suites (`test/parity-*.test.js`), plus 106 live runtime modules (`lib/parity/live-*.js`), 104 pure-DOM panel modules (`public/parity-*.js` excl. shell/shortcuts/mount), the tabbed ARIA shell (`public/parity-shell.js`), and the keyboard/mount glue (`public/parity-shortcuts.js`, `public/parity-mount.js`). `lib/status.js` exposes all 41 `States.def` bits + wounds helper and `lib/world.js` feeds incoming packets through `ParityWorldSession`. These remain unverified end-to-end against a live server in the browser client, so **no row above has been promoted to Done**.
+Pure, zero-host-path ESM codecs and state models live in `lib/parity/` (155 JS files, unified dispatcher `lib/parity/index.js`) with 158 corresponding unit test suites (`test/parity-*.test.js`), plus 106 live runtime modules (`lib/parity/live-*.js`), 104 pure-DOM panel modules (`public/parity-*.js` excl. shell/shortcuts/mount/feature-mount), the tabbed ARIA shell (`public/parity-shell.js`), and the keyboard/mount glue (`public/parity-shortcuts.js`, `public/parity-mount.js`, `public/parity-feature-mount.js`). `lib/status.js` exposes all 41 `States.def` bits + wounds helper and `lib/world.js` feeds incoming packets through `ParityWorldSession`. These remain unverified end-to-end against a live server in the browser client, so **no row above has been promoted to Done**.
 
 Measured directly from `lib/parity/index.js` and `lib/parity/*.js`:
 

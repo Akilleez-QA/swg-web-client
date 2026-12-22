@@ -112,6 +112,7 @@ const files = new Map([
   ['/parity-mail-browser.js', ['parity-mail-browser.js', 'text/javascript']],
   ['/parity-minimap-canvas.js', ['parity-minimap-canvas.js', 'text/javascript']],
   ['/parity-mount.js', ['parity-mount.js', 'text/javascript']],
+  ['/parity-feature-mount.js', ['parity-feature-mount.js', 'text/javascript']],
   ['/parity-npc-conversation.js', ['parity-npc-conversation.js', 'text/javascript']],
   ['/parity-options-keybinds.js', ['parity-options-keybinds.js', 'text/javascript']],
   ['/parity-projectiles-events.js', ['parity-projectiles-events.js', 'text/javascript']],
