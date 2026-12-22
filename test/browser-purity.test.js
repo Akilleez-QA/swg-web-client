@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LoginError, LoginSnapshot, Reader, loginMessage, opcode } from '../lib/login.js';
+import { connectionHost } from '../lib/destination.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 // Expand as additional lib/parity/*.js modules are migrated.
@@ -229,6 +230,26 @@ test('lib/login.js preserves Node Buffer return types and isolates token copy', 
   const handoff = snap2.handoff({ id: '9007199254740993', galaxyId: 7 }, 44463);
   assert.ok(Buffer.isBuffer(handoff.token));
   assert.deepEqual([...handoff.token], [0x11, 0x22, 0x33, 0x44]);
+});
+
+test('NET-24: the handoff carries the advertised ConnectionServer address; the gateway follows only trusted ones', () => {
+  const snap = new LoginSnapshot();
+  snap.receive(Buffer.from(makeTokenPacket(new Uint8Array([1, 2, 3, 4]))));
+  snap.receive(Buffer.from(makeClusterPacket()));
+  snap.receive(Buffer.from(makeStatusPacket()));
+  snap.receive(Buffer.from(makeCharsPacket()));
+  const handoff = snap.handoff({ id: '9007199254740993', galaxyId: 7 }, 44463);
+  assert.equal(handoff.gameAddress, 'gateway.invalid');
+  // Login host 203.0.113.5. Host names and untrusted public hosts keep the login host.
+  assert.equal(connectionHost('203.0.113.5', handoff.gameAddress), '203.0.113.5');
+  assert.equal(connectionHost('203.0.113.5', '198.51.100.9'), '203.0.113.5');
+  assert.equal(connectionHost('203.0.113.5', undefined), '203.0.113.5');
+  assert.equal(connectionHost('203.0.113.5', '0.0.0.0'), '203.0.113.5');
+  assert.equal(connectionHost('203.0.113.5', '224.0.0.1'), '203.0.113.5');
+  // Private, loopback and operator-listed addresses are followed, as native does.
+  assert.equal(connectionHost('203.0.113.5', '10.0.0.7'), '10.0.0.7');
+  assert.equal(connectionHost('127.0.0.1', '192.168.1.20'), '192.168.1.20');
+  assert.equal(connectionHost('203.0.113.5', ' 198.51.100.9 ', ['198.51.100.0/24']), '198.51.100.9');
 });
 
 test('lib/login.js round-trips cleanly with globalThis.Buffer === undefined', () => {

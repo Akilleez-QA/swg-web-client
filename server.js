@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { clientTarget } from './lib/deployment.js';
-import { destination } from './lib/destination.js';
+import { connectionHost, destination } from './lib/destination.js';
 import { validHost, validPort } from './public/endpoint.js';
 import { fileURLToPath } from 'node:url';
 import { LoginError } from './lib/login.js';
@@ -655,7 +655,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           try { await game.requireAssets(); }
           catch (error) { ticket.token.fill(0); throw error; }
           if (controller.signal.aborted || res.destroyed) return ticket.token.fill(0);
-          active = streamWorld(res, ticket, { ...target, gamePort: ticket.gamePort }, key => {
+          active = streamWorld(res, ticket, { ...target, host: connectionHost(target.host, ticket.gameAddress, udpAllowList), gamePort: ticket.gamePort }, key => {
             if (active?.key === key) active = undefined;
           }, assets);
           return;
