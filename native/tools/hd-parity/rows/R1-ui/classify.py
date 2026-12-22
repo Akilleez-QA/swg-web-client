@@ -209,9 +209,10 @@ def main():
     pins = {}
     for r in read_tsv(os.path.join(HERE, 'pins.tsv')):
         pins.setdefault(r['native_path'], []).append(r)
-    seen, mine = {}, []
+    seen, mine, alltu = {}, [], {}
     for r in read_tsv(TUDIFF):
         rid = make_id(r, seen)
+        alltu[rid] = r
         if SCOPE.match(r['native_path']) and r['status'] not in CLOSED:
             mine.append((rid, r))
     out = []
@@ -251,7 +252,20 @@ def main():
             print(f'PASS r1ui {rid} {cls}')
         else:
             print(f'OPEN r1ui {rid} {cls}')
-    for rid in set(want) - {o[0] for o in out}:
+    for rid in sorted(set(want) - {o[0] for o in out}):
+        # A proven row the census input still lists as closed (tu-diff.tsv not yet regenerated for this tree, e.g. a
+        # TU that a shared native+browser patch turns from compiled into patched): classify it from the tree anyway,
+        # exactly like an open row, so its check:r1ui proof is judged on this tree (Claude SHARED, 21 Dec 2026).
+        r, w = alltu.get(rid), want[rid]
+        if r is not None and w['proof'] and SCOPE.match(r['native_path']) and r['native_path'] == w['native_path']:
+            cls, ev, _ = classify(dict(r, status='patched' if r['status'] in CLOSED else r['status']), A.tree, nsha, pins)
+            if cls != w['class']:
+                print(f'FAIL r1ui {rid} class {w["class"]} -> {cls}: {ev}'); fails += 1
+            elif cls not in ('identical', 'abi-only', 'pch-only'):
+                print(f'FAIL r1ui {rid} closed row is now {cls}'); fails += 1
+            else:
+                print(f'PASS r1ui {rid} {cls}')
+            continue
         print(f'GONE r1ui {rid} (row left scope or was closed by the census)')
     print(f'r1ui_check: {len(out)} checks, {fails} failures')
     return 1 if fails else 0

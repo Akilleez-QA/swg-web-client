@@ -1350,10 +1350,17 @@ bool Audio::install()
 	s_digitalDevice2d = GameAudio::start(false, getProviderSpec(getCurrent3dProvider()));
 	if (!s_digitalDevice2d)
 	{
-		WARNING(true, ("Audio: unable to open the default playback device"));
-		remove();
-		setEnabled(false);
-		return false;
+		// AV-23: as native, retry a generic stereo device before giving up, and record the provider it fell back to.
+		WARNING(true, ("Audio:  Digital Audio - Attempting to use a generic stereo seting, user option failed. Miles Error (%s)", "unable to open the playback device"));
+		s_digitalDevice2d = GameAudio::start(false, MSS_MC_STEREO);
+		s_soundProvider = "2 Speakers";
+		if (!s_digitalDevice2d)
+		{
+			WARNING(true, ("Audio: Digital Audio - Shutting down the audio system. Miles Error (%s)", "unable to open the default playback device"));
+			remove();
+			setEnabled(false);
+			return false;
+		}
 	}
 	// Wave 3 AudioNextGen opt-in, as native: a non-legacy audioBackend reads the backend keys and tries OpenAL Soft,
 	// which the browser cannot load, so it logs native's fallback line and stays legacy (AudioNextGenFallback.h).
@@ -2104,6 +2111,12 @@ void Audio::alter(float const deltaTime, Object const *listener)
 	{
 		return;
 	}
+
+#ifdef SWG_MINIAUDIO
+	// AV-19: Miles raises EOS on its own timer, so a sample that ended between frames is already flagged when this
+	// frame queues and restarts sounds. GameAudio delivers EOS from service(): run it here too, not only at the end.
+	GameAudio::service();
+#endif
 
 	{
 		NP_PROFILER_AUTO_BLOCK_DEFINE("update listener");

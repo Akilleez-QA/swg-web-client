@@ -102,12 +102,21 @@ namespace Movie
                     p->ended = true;
                     return false;
                 }
-                resetOutput(p->device);
+                // AV-09: Bink wraps seamlessly. Keep the queued soundtrack (no resetOutput: the tail of the
+                // last pass still plays) and continue the timeline from the loop point, not from this tick, so
+                // frames of the next pass that are already due are shown and stay on the soundtrack.
                 close(p->decoder);
                 p->decoder = open(p->source, p->info);
+                double const pass = p->frames * p->info.secondsPerFrame;
+                p->start += std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(pass));
+                elapsed -= pass;
+                if (elapsed > pass)
+                {
+                    // A stall longer than a whole pass: start the new pass now rather than catch up through it.
+                    p->start = now;
+                    elapsed = 0;
+                }
                 p->frames = 0;
-                p->start = now;
-                elapsed = 0;
             }
             if (!p->decoder || !next(p->decoder, Player::submit, p))
             {

@@ -2227,12 +2227,19 @@ extern "C" DWORD GetTempPathA(DWORD size, LPSTR buffer)
 // FindFirstFile / FindNextFile: '*' and '?' wildcards, case-insensitive,
 // "." and ".." reported for directories as Windows does.
 
+// FILES-26 (Claude FILES lane proposal, 2026-12-21): NTFS returns a directory's names in its B-tree order (names
+// compared after upcasing, ordinal), not insertion order; MEMFS readdir returns insertion order, so lists built from
+// FindFirstFile (LFG saved files, macro/keymap pickers) came out in a different order. The directory is read once at
+// FindFirstFile and sorted that way. Attributes: READONLY when the owner write bit is clear (as _unlink/_chmod model
+// it), lastAccess from st_atime.
 struct WasmWin32::FindState
 {
 	char   directory[1024];
 	char   pattern[MAX_PATH];
 	DIR   *dir;
 	int    dots;   // 0: report ".", 1: report "..", 2: entries
+	char **names;  // sorted entries (excluding "." and ".."), read at FindFirstFile
+	int    count, next;
 };
 
 static void destroyFind(Object *o)
@@ -2241,8 +2248,48 @@ static void destroyFind(Object *o)
 	{
 		if (o->find->dir)
 			closedir(o->find->dir);
+		for (int i = 0; i < o->find->count; ++i)
+			free(o->find->names[i]);
+		free(o->find->names);
 		free(o->find);
 	}
+}
+
+// NTFS collation: ordinal comparison of the upcased names (ASCII upcase here; names are UTF-8/ANSI bytes).
+static int ntfsCompare(void const *a, void const *b)
+{
+	unsigned char const *x = *static_cast<unsigned char const *const *>(a), *y = *static_cast<unsigned char const *const *>(b);
+	for (;; ++x, ++y)
+	{
+		int const cx = toupper(*x), cy = toupper(*y);
+		if (cx != cy || !cx)
+			return cx - cy;
+	}
+}
+
+static void readSorted(FindState *s)
+{
+	int capacity = 0;
+	while (struct dirent *e = readdir(s->dir))
+	{
+		if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+			continue;
+		if (s->count == capacity)
+		{
+			capacity = capacity ? capacity * 2 : 32;
+			char **const grown = static_cast<char **>(realloc(s->names, sizeof(char *) * capacity));
+			if (!grown)
+				break;
+			s->names = grown;
+		}
+		if (!(s->names[s->count] = strdup(e->d_name)))
+			break;
+		++s->count;
+	}
+	if (s->count > 1)
+		qsort(s->names, s->count, sizeof(char *), ntfsCompare);
+	closedir(s->dir);
+	s->dir = 0;
 }
 
 static bool wildcardMatch(char const *pattern, char const *name)
@@ -2278,12 +2325,15 @@ static bool fillFindData(FindState *s, char const *name, LPWIN32_FIND_DATA data)
 		return false;
 	memset(data, 0, sizeof(*data));
 	data->dwFileAttributes = S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_ARCHIVE;
+	if (!(st.st_mode & 0200))
+		data->dwFileAttributes |= FILE_ATTRIBUTE_READONLY;
 	struct timeval tv;
 	tv.tv_sec = st.st_mtime;
 	tv.tv_usec = 0;
 	unixToFileTime(tv, &data->ftLastWriteTime);
-	data->ftCreationTime = data->ftLastWriteTime;
-	data->ftLastAccessTime = data->ftLastWriteTime;
+	data->ftCreationTime = data->ftLastWriteTime;   // MEMFS keeps no creation time
+	tv.tv_sec = st.st_atime;
+	unixToFileTime(tv, &data->ftLastAccessTime);
 	unsigned long long const size = S_ISDIR(st.st_mode) ? 0 : static_cast<unsigned long long>(st.st_size);
 	data->nFileSizeHigh = static_cast<DWORD>(size >> 32);
 	data->nFileSizeLow = static_cast<DWORD>(size & 0xffffffffULL);
@@ -2300,11 +2350,10 @@ static bool findNext(FindState *s, LPWIN32_FIND_DATA data)
 		if (wildcardMatch(s->pattern, name) && fillFindData(s, name, data))
 			return true;
 	}
-	while (struct dirent *e = readdir(s->dir))
+	while (s->next < s->count)
 	{
-		if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
-			continue;
-		if (wildcardMatch(s->pattern, e->d_name) && fillFindData(s, e->d_name, data))
+		char const *const name = s->names[s->next++];
+		if (wildcardMatch(s->pattern, name) && fillFindData(s, name, data))
 			return true;
 	}
 	return false;
@@ -2353,9 +2402,12 @@ extern "C" HANDLE FindFirstFileA(LPCSTR pattern, LPWIN32_FIND_DATA data)
 	struct stat st;
 	bool const isRoot = strcmp(s->directory, "/") == 0;
 	s->dots = (isRoot || (stat(s->directory, &st) != 0)) ? 2 : 0;   // drive roots have no "." / ".."
+	readSorted(s);
 	if (!findNext(s, data))
 	{
-		closedir(s->dir);
+		for (int i = 0; i < s->count; ++i)
+			free(s->names[i]);
+		free(s->names);
 		free(s);
 		setError(ERROR_FILE_NOT_FOUND);
 		return INVALID_HANDLE_VALUE;

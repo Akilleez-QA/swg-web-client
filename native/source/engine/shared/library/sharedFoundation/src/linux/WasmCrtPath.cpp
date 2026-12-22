@@ -17,6 +17,8 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <pthread.h>
+#include <string.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
@@ -51,12 +53,113 @@ namespace
 	}
 }
 
+// ----------------------------------------------------------------------
+// FILES-20 (Claude FILES lane proposal, 2026-12-21): MSVC text mode. msvcr120 opens a stream in text mode unless the
+// mode has 'b' (_fmode is never changed by the client): writes turn '\n' into "\r\n", reads turn "\r\n" into '\n'
+// and stop at Ctrl-Z (0x1A). musl has no text mode, so chat logs, DataDrivenPage and IndentedFileWriter output were
+// LF-only and "rt" readers kept the '\r'. A text-mode fopen now returns a musl cookie stream over the real (binary)
+// stream: unbuffered itself, so ftell/fseek are the real stream's physical offsets (as MSVC's text-mode ftell);
+// each write is translated and flushed through to the real stream, so fflush/fclose on the cookie stream behave.
+// _fileno on a cookie stream (musl returns -1) answers the real stream's descriptor (swg_crt_text_fileno), so
+// _filelength(_fileno(fp)) in ChatLogManager still works. freopen keeps binary semantics (not used in text mode).
+namespace
+{
+	struct TextStream { FILE *real; FILE *self; TextStream *next; };
+	pthread_mutex_t s_textLock = PTHREAD_MUTEX_INITIALIZER;
+	TextStream *s_text;
+
+	ssize_t textRead(void *c, char *buf, size_t n)
+	{
+		FILE *const f = static_cast<TextStream *>(c)->real;
+		size_t o = 0;
+		while (o < n) {
+			int ch = getc(f);
+			if (ch == EOF) break;
+			if (ch == 0x1A) { ungetc(ch, f); break; }   // Ctrl-Z: end of file in text mode, and it stays there
+			if (ch == '\r') {
+				int const next = getc(f);
+				if (next == '\n') ch = '\n';
+				else if (next != EOF) ungetc(next, f);
+			}
+			buf[o++] = static_cast<char>(ch);
+		}
+		return ferror(f) && !o ? -1 : static_cast<ssize_t>(o);
+	}
+	ssize_t textWrite(void *c, const char *buf, size_t n)
+	{
+		FILE *const f = static_cast<TextStream *>(c)->real;
+		char out[1024];
+		size_t done = 0;
+		while (done < n) {
+			size_t o = 0, used = 0;
+			while (done + used < n && o + 2 <= sizeof(out)) {
+				char const ch = buf[done + used++];
+				if (ch == '\n') out[o++] = '\r';
+				out[o++] = ch;
+			}
+			if (fwrite(out, 1, o, f) != o) return done ? static_cast<ssize_t>(done) : -1;
+			done += used;
+		}
+		return fflush(f) == 0 || done ? static_cast<ssize_t>(done) : -1;
+	}
+	int textSeek(void *c, off_t *offset, int whence)
+	{
+		FILE *const f = static_cast<TextStream *>(c)->real;
+		if (fseeko(f, *offset, whence) != 0) return -1;
+		*offset = ftello(f);
+		return *offset < 0 ? -1 : 0;
+	}
+	int textClose(void *c)
+	{
+		TextStream *const t = static_cast<TextStream *>(c);
+		pthread_mutex_lock(&s_textLock);
+		for (TextStream **p = &s_text; *p; p = &(*p)->next) if (*p == t) { *p = t->next; break; }
+		pthread_mutex_unlock(&s_textLock);
+		int const rc = fclose(t->real);
+		delete t;
+		return rc;
+	}
+	FILE *textOpen(FILE *real, const char *mode)
+	{
+		if (!real) return 0;
+		TextStream *const t = new TextStream();
+		t->real = real;
+		cookie_io_functions_t const io = { textRead, textWrite, textSeek, textClose };
+		FILE *const self = fopencookie(t, mode, io);
+		if (!self) { delete t; return real; }   // no wrapper: binary semantics, as before
+		setvbuf(self, 0, _IONBF, 0);
+		t->self = self;
+		pthread_mutex_lock(&s_textLock);
+		t->next = s_text; s_text = t;
+		pthread_mutex_unlock(&s_textLock);
+		return self;
+	}
+	bool textMode(const char *mode) { return mode && !strchr(mode, 'b'); }
+}
+
+// The descriptor behind a text-mode stream, or -1 if stream is not one (WasmCrt.cpp _fileno).
+extern "C" int swg_crt_text_fileno(FILE *stream)
+{
+	int fd = -1;
+	pthread_mutex_lock(&s_textLock);
+	for (TextStream *t = s_text; t; t = t->next) if (t->self == stream) { fd = fileno(t->real); break; }
+	pthread_mutex_unlock(&s_textLock);
+	return fd;
+}
+
 // msvcr120 _fsopen: an empty name is an invalid parameter (EINVAL), not a missing file.
 extern "C" FILE *__wrap_fopen(const char *name, const char *mode)
 {
 	if (name && !*name) { errno = EINVAL; return 0; }
 	char p[PATH_MAX];
 	if (!crtPath(name, p, sizeof(p))) return 0;
+	if (textMode(mode)) {
+		// The real stream is binary; 't' is not a musl mode character.
+		char binary[16]; size_t o = 0;
+		for (const char *m = mode; *m && o + 2 < sizeof(binary); ++m) if (*m != 't') binary[o++] = *m;
+		binary[o++] = 'b'; binary[o] = 0;
+		return textOpen(__real_fopen(p, binary), mode);
+	}
 	return __real_fopen(p, mode);
 }
 

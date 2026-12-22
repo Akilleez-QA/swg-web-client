@@ -22,6 +22,8 @@ Usage: check_video.py [frozen-tree]. Final line "r4-video: N checks, F failures"
 """
 import sys; sys.dont_write_bytecode = True
 import hashlib, os, re, subprocess, tempfile
+sys.path.insert(0, os.path.expandvars("${SWG_PORT_ROOT}/logs/hd-parity"))
+import shared_native  # noqa: E402
 
 M = os.path.expandvars("${SWG_PORT_ROOT}")
 SPEC = os.path.expandvars("${SWG_NEXTGEN_SRC}")
@@ -49,11 +51,19 @@ def nocomment(t):
 def main():
     tree = sys.argv[1] if len(sys.argv) > 1 else os.path.join(M, ".src-trees", next(
         l.split("=", 1)[1].strip() for l in open(M + "/build/current64/BUILDINFO") if l.startswith("tree=")))
-    # V1
+    # V1. Shared native+browser patches (Claude SHARED for Codex, 21 Dec 2026): a file a registered shared patch touches
+    # is compared with the x64 HD replacement + exactly that native hunk when the wasm file carries it
+    # (logs/hd-parity/shared_native.py, sha-pinned, zero fuzz); every other byte must still be the replacement's.
+    def rep_for(f, side_path):
+        rb = open(f"{REP}/src/Bink/{f}", "rb").read() if os.path.isfile(f"{REP}/src/Bink/{f}") else None
+        if rb is None or not os.path.isfile(side_path):
+            return (hashlib.sha256(rb).hexdigest() if rb is not None else None), [], rb
+        nb, shared = shared_native.native_for(f"{CG}/src/Bink/{f}", rb, open(side_path, "rb").read())
+        return hashlib.sha256(nb).hexdigest(), shared, nb
     for f in MOVIE_SRC:
-        r = sha(f"{REP}/src/Bink/{f}")
-        ok(r is not None and sha(f"{PLAT}/src/Bink/{f}") == r, f"V1 platform src/Bink/{f} == x64 HD replacement")
-        ok(r is not None and sha(f"{tree}/{CG}/src/Bink/{f}") == r, f"V1 frozen src/Bink/{f} == x64 HD replacement")
+        for side, sp in (("platform", f"{PLAT}/src/Bink/{f}"), ("frozen", f"{tree}/{CG}/src/Bink/{f}")):
+            r, shared, _ = rep_for(f, sp)
+            ok(r is not None and sha(sp) == r, f"V1 {side} src/Bink/{f} == x64 HD replacement" + (" + shared " + ",".join(shared) if shared else ""))
     r = sha(f"{REP}/src/shared/VideoList.cpp")
     ok(r is not None and sha(f"{PLAT}/src/shared/VideoList.cpp") == r and sha(f"{tree}/{CG}/src/shared/VideoList.cpp") == r,
        "V1 VideoList.cpp (platform, frozen) == x64 HD replacement")
@@ -99,15 +109,21 @@ def main():
        and vl.index(guard) < vl.index("VIDEO_LIST_BINK_PIPE"),
        "V4 VideoList takes the Bink pipe only without SWG_FFMPEG: never on x64 HD or wasm64 (CLIENT_MILES_DEV_FACADE gap irrelevant here)")
     # V5
-    arch = M + "/build/current64/libswgmovie.a"
+    # the archive set being judged (run-row-checks.sh exports FLYWHEEL_SET_DIR), else the published one
+    arch = os.environ.get("FLYWHEEL_SET_DIR", M + "/build/current64").rstrip("/") + "/libswgmovie.a"
     em = os.path.expanduser(os.path.expandvars("${EMSDK}/upstream/emscripten"))
     env = dict(os.environ, PATH=os.path.expanduser(os.path.expandvars("${EMSDK}/upstream/bin")) + ":" + em + ":" + os.environ.get("PATH", ""))
     with tempfile.TemporaryDirectory(dir="/tmp/claude-1000/s/701360851382/scratchpad" if os.path.isdir("/tmp/claude-1000/s/701360851382/scratchpad") else None) as d:
         subprocess.run(["llvm-ar", "x", arch], cwd=d, env=env, check=False)
         for u in ("MovieDecoder", "MoviePlayer", "MovieAudioStream"):
             o = f"{d}/fresh-{u}.o"
+            # the x64 HD source as the frozen tree carries it (replacement, + a registered shared hunk if the tree has it)
+            _, shared, nb = rep_for(f"{u}.cpp", f"{tree}/{CG}/src/Bink/{u}.cpp")
+            src = f"{REP}/src/Bink/{u}.cpp"
+            if shared:
+                os.makedirs(f"{d}/shared", exist_ok=True); src = f"{d}/shared/{u}.cpp"; open(src, "wb").write(nb)
             cmd = [em + "/em++", "-std=c++17", "-O2", "-pthread", "-sMEMORY64=1", f"-I{REP}/src/Bink",
-                   f"-I{M}/third_party/prefix-ffmpeg8-w64/include", "-c", f"{REP}/src/Bink/{u}.cpp", "-o", o]
+                   f"-I{M}/third_party/prefix-ffmpeg8-w64/include", "-c", src, "-o", o]
             p = subprocess.run(cmd, env=env, capture_output=True, text=True)
             ok(p.returncode == 0 and sha(o) == sha(f"{d}/{u}.o") is not None,
                f"V5 libswgmovie.a({u}.o) == fresh wasm64 build of the x64 HD source" + ("" if p.returncode == 0 else ": " + p.stderr[:200]))

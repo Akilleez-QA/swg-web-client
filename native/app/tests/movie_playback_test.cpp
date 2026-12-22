@@ -9,7 +9,8 @@
 //   2. timing: frame n is due at n*secondsPerFrame after the first update; at most 4 frames per update after a stall;
 //      pause holds the clock (no catch-up after resume) and pauses/restarts the sink;
 //   3. end and loop: a non-looping movie ends after exactly info.frames frames (update -> false, loops 1); a looping
-//      one resets the sink once at the wrap, counts the loop and restarts at frame 0 with frame 0's PCM;
+//      one keeps the sink's queued tail at the wrap (no reset, as Bink; AV-09), counts the loop and restarts at frame 0
+//      with frame 0's PCM;
 //   4. volume 0 (setSoundOnOff(false)) still submits (silent) PCM so the clock-free sink keeps the same queue shape;
 //      a sink that refuses writes leaves audioSubmitted() false; a movie without a sink plays silently.
 // Movies are read in place from the installed client archives (uncompressed .tre entries listed in
@@ -253,7 +254,7 @@ static void endAndLoop(const Movie1 &m)
 		}
 		else
 		{
-			CHECK(going && loops == 1 && s->resets == 1);
+			CHECK(going && loops == 1 && s->resets == 0);   // AV-09: no reset at the wrap (Claude AUDIO lane)
 			CHECK(wall >= dur - 0.02 && wall < dur + 0.25);
 			// After the wrap the sink got all frames, then frame 0 of the reopened decoder.
 			Ref again;

@@ -41,6 +41,8 @@
 // Weak: the worklet calls come from GameAudioWebAudio.o only when the app links it in (see GameAudioWebAudio.h).
 #pragma weak swg_gameaudio_webaudio
 #endif
+// AV-06/AV-07: service() keeps the sound clock running while an open device is not rendering (GameMixer::keeper).
+#define GAMEAUDIO_KEEPER 1
 #include "GameAudioMilesPan.h"
 #include "GameAudioMilesSpeakers.h"
 
@@ -526,6 +528,14 @@ struct GameVoice
     Point pos{}, velocity{};
     bool playing = false, pending = false, spatial = false;
     Biquad filter; BiquadState filterState[2]; float filterCut = 2; int filterRate = 0; bool filtering = false;
+    // AV-01: MP3 voices keep a frame index (end byte and end raw PCM frame of every MP3 frame, from one
+    // header-only walk at load), so a loop wrap or position change decodes a few frames before the target
+    // instead of the whole file from frame 0 under the mixer lock. (dr_mp3's own seek table is not used: with a
+    // bit reservoir its first leading frame fails to decode and is skipped, landing one frame late.)
+    ma_mp3 *mp3 = nullptr;
+    ma_uint64 mp3Delay = 0;           // encoder delay (LAME tag) dr_mp3 skips: raw frame = our frame + delay
+    ma_uint64 *mp3Index = nullptr;    // [2*i] end byte of MP3 frame i, [2*i+1] its end raw PCM frame
+    ma_uint32 mp3Frames = 0;
 
     // Miles: occlusion is implemented with the sample low-pass (cutoff_param = 1.01 - occlusion), so the
     // two are exclusive; >= 1 means no filter.
@@ -540,6 +550,11 @@ struct GameVoice
             encoded = nullptr;
         }
         length = count = blockBegin = loopBegin = loopEnd = 0;
+        mp3 = nullptr;
+        mp3Delay = 0;
+        free(mp3Index);
+        mp3Index = nullptr;
+        mp3Frames = 0;
         cursor = 0;
         rate = bytes = sampleRate = 0;
     }
@@ -559,8 +574,27 @@ struct GameVoice
             encoded = nullptr;
             return false;
         }
-        if (ma_decoder_get_length_in_pcm_frames(&decoder, &length) != MA_SUCCESS ||
-            !length || !decoder.outputSampleRate)
+        if (decoder.pBackendVTable == &g_ma_decoding_backend_vtable_mp3)
+        {
+            mp3 = static_cast<ma_mp3 *>(decoder.pBackend);
+            mp3Delay = mp3->dr.delayInPCMFrames;
+            indexMp3();
+        }
+        // MP3: the index walk gives the length dr_mp3 would compute (its own walk is skipped, so AV-01 adds no
+        // second pass over the file at load).
+        if (mp3 && mp3Frames)
+        {
+            ma_dr_mp3 const &dr = mp3->dr;
+            length = dr.totalPCMFrameCount != MA_UINT64_MAX ? dr.totalPCMFrameCount : mp3Index[2*(mp3Frames - 1) + 1];
+            if (dr.totalPCMFrameCount != MA_UINT64_MAX)
+            {
+                if (length >= dr.delayInPCMFrames) length -= dr.delayInPCMFrames;
+                if (length >= dr.paddingInPCMFrames) length -= dr.paddingInPCMFrames;
+            }
+        }
+        else if (ma_decoder_get_length_in_pcm_frames(&decoder, &length) != MA_SUCCESS)
+            length = 0;
+        if (!length || !decoder.outputSampleRate)
         {
             clear();
             return false;
@@ -572,12 +606,105 @@ struct GameVoice
         return true;
     }
 
+    // Header-only walk (dr_mp3's own frame counting), then back to the start.
+    void indexMp3()
+    {
+        ma_dr_mp3 &dr = mp3->dr;
+        ma_uint32 capacity = 0;
+        ma_uint64 pcm = 0;
+        if (!ma_dr_mp3_seek_to_start_of_stream(&dr)) return;
+        for (;;)
+        {
+            ma_uint32 const n = ma_dr_mp3_decode_next_frame_ex(&dr, nullptr, nullptr, nullptr);
+            if (!n) break;
+            if (mp3Frames == capacity)
+            {
+                capacity = capacity ? capacity * 2 : 1024;
+                ma_uint64 *grown = static_cast<ma_uint64 *>(realloc(mp3Index, sizeof(ma_uint64) * 2 * capacity));
+                if (!grown) { free(mp3Index); mp3Index = nullptr; mp3Frames = 0; break; }
+                mp3Index = grown;
+            }
+            pcm += n;
+            mp3Index[2*mp3Frames] = dr.streamCursor - dr.dataSize;
+            mp3Index[2*mp3Frames + 1] = pcm;
+            ++mp3Frames;
+        }
+        ma_dr_mp3_seek_to_start_of_stream(&dr);
+    }
+
+    static bool skipMp3(ma_dr_mp3 &dr, ma_uint64 frames)
+    {
+#if defined(MA_DR_MP3_FLOAT_OUTPUT)
+        return ma_dr_mp3_read_pcm_frames_f32(&dr, frames, nullptr) == frames;
+#else
+        return ma_dr_mp3_read_pcm_frames_s16(&dr, frames, nullptr) == frames;   // NULL output: skip
+#endif
+    }
+
+    // MP3 frame whose end byte is pos (-1 if none).
+    long mp3FrameEndingAt(ma_uint64 pos) const
+    {
+        ma_uint32 lo = 0, hi = mp3Frames;
+        while (lo < hi) { ma_uint32 const mid = (lo + hi) / 2; if (mp3Index[2*mid] < pos) lo = mid + 1; else hi = mid; }
+        return lo < mp3Frames && mp3Index[2*lo] == pos ? long(lo) : -1;
+    }
+
+    // Decode from lead frames before frame j up to and including j; true when j decoded after at least one
+    // earlier frame (so reservoir, overlap and synthesis history equal a continuous decode).
+    bool decodeUpTo(ma_dr_mp3 &dr, ma_uint32 j, ma_uint32 lead)
+    {
+        ma_uint32 const s = j - lead;   // >= 1
+        if (!ma_dr_mp3__on_seek_64(&dr, mp3Index[2*(s - 1)], MA_DR_MP3_SEEK_SET)) return false;
+        ma_dr_mp3_reset(&dr);
+        bool warmed = false;
+        for (;;)
+        {
+            if (!ma_dr_mp3_decode_next_frame(&dr)) return false;
+            long const e = mp3FrameEndingAt(dr.streamCursor - dr.dataSize);
+            if (e < 0 || e > long(j)) return false;
+            if (e == long(j)) return warmed;
+            warmed = true;
+        }
+    }
+
+    // Position the decoder at our frame index (the frame a continuous decode would be at). dr_mp3's raw cursor
+    // counts the encoder delay it skips, so the target raw frame is frame + delay (miniaudio's own forward seek
+    // passes our index through unchanged and lands early by the delay); near the start, restart and read forward.
+    bool seek(ma_uint64 frame)
+    {
+        if (!mp3 || !mp3Frames)
+            return ma_decoder_seek_to_pcm_frame(&decoder, frame) == MA_SUCCESS;
+        ma_dr_mp3 &dr = mp3->dr;
+        ma_uint64 const raw = frame + mp3Delay;
+        ma_uint32 lo = 0, hi = mp3Frames;   // first frame ending after raw
+        while (lo < hi) { ma_uint32 const mid = (lo + hi) / 2; if (mp3Index[2*mid + 1] <= raw) lo = mid + 1; else hi = mid; }
+        ma_uint32 const j = lo;
+        bool placed = false;
+        if (frame && j < mp3Frames && j >= 8 && mp3Index[2*(j - 1) + 1] >= mp3Delay)
+        {
+            placed = decodeUpTo(dr, j, 3) || decodeUpTo(dr, j, 8);
+            if (placed)
+            {
+                dr.currentPCMFrame = mp3Index[2*(j - 1) + 1];   // start of frame j, its PCM is loaded
+                placed = skipMp3(dr, raw - dr.currentPCMFrame);
+            }
+        }
+        if (!placed)
+        {
+            // Near the start (or an index mismatch): restart and read forward, which handles the delay itself.
+            if (!ma_dr_mp3_seek_to_start_of_stream(&dr)) return false;
+            if (frame && !skipMp3(dr, frame)) return false;
+        }
+        decoder.readPointerInPCMFrames = frame;
+        ma_data_converter_reset(&decoder.converter);
+        return true;
+    }
+
     bool fill(ma_uint64 frame)
     {
         if (frame >= blockBegin && frame < blockBegin + count)
             return true;
-        if (frame != blockBegin + count &&
-            ma_decoder_seek_to_pcm_frame(&decoder, frame) != MA_SUCCESS)
+        if (frame != blockBegin + count && !seek(frame))
             return false;
         blockBegin = frame;
         count = 0;
@@ -769,21 +896,46 @@ struct GameMovieStream
     {
         return ring[(readAt + frame*channels + (channels == 2 ? channel : 0)) % capacity] * (1.0f/32768.0f);
     }
-    void render(float *out, int stride, unsigned frames)
+    // AV-10/AV-11: Bink's soundtrack is a Miles 2D sample on the 22050 Hz digital driver, so the stream renders on the
+    // bus like a 2D GameVoice at full volume: linear interpolation from the movie rate to the bus rate (the bus
+    // resampler then band-limits it as Miles' driver does), a stereo track on FL/FR, a mono track by the 2D mono rule
+    // (GameVoice::render, !spatial). An empty queue outputs silence and resumes where it stopped.
+    void renderBus(float *mix, unsigned frames, const Layout &layout)
     {
-        // Linear interpolation from the movie rate to the device rate, like GameVoice.
-        // An empty queue outputs silence and resumes where it stopped. Movies play on FL/FR (both halves
-        // on a one-speaker configuration).
         if (paused) return;
+        int const n = layout.logical;
+        bool const stereoLayout = layout.table == nullptr;
+        float gains[maxSpeakers] = {};
+        bool fromRight[maxSpeakers] = {};
+        if (!stereoLayout)
+        {
+            float const front = frontLevel(1, 1), back = 1;
+            float const scale = float(pow(10.0, double(layout.dryDb) / 20));
+            for (int k = 0; k < n; ++k)
+            {
+                int const id = layout.ids[k], side = speakerSide(id);
+                fromRight[k] = side == sideRight;
+                float const g = channels != 1 ? (id == speakerFL || id == speakerFR ? 1.0f : 0.0f) :
+                    side == sideLeft || side == sideRight ? 1.0f : side == sideBack ? back : (front > 1 ? 1 : front);
+                gains[k] = g * scale;
+            }
+        }
         for (unsigned i = 0; i < frames; ++i)
         {
             if (queued < 2*channels) return;
             float const t = float(phase);
-            for (int c = 0; c < 2; ++c)
+            float const a0 = sample(0, 0), a1 = sample(1, 0), b0 = sample(0, 1), b1 = sample(1, 1);
+            float const a = a0 + (a1 - a0)*t, b = b0 + (b1 - b0)*t;
+            if (stereoLayout)
             {
-                float const a = sample(0, c), b = sample(1, c);
-                if (stride == 1) out[i] += 0.5f * (a + (b - a)*t);
-                else out[i*stride + c] += a + (b - a)*t;
+                mix[2*i] += a;
+                mix[2*i+1] += b;
+            }
+            else
+            {
+                float *o = mix + i*n;
+                float const m = 0.5f * (a + b);
+                for (int k = 0; k < n; ++k) o[k] += gains[k] * (n == 1 ? m : fromRight[k] ? b : a);
             }
             phase += step;
             while (phase >= 1 && queued >= 2*channels)
@@ -824,6 +976,14 @@ struct GameMixer
     int cpu = 0, delay = 0;
     std::atomic<int> latency{0};
     Ticks previous = 0;
+    // AV-06/AV-07: a browser device can be open but not rendering (AudioContext suspended until the first user
+    // gesture; the browser may also suspend it later). Native plays from launch, so voices advance, EOS fires and
+    // movie audio is consumed in real time. While the device has not rendered for keeperStall, service() renders
+    // the owed time on the game thread and discards it (nothing audible), so nothing piles up to burst out on
+    // unlock and the movie soundtrack stays on the picture's wall clock.
+    bool keeper = false;                 // a real device is open (not the offline mixer)
+    std::atomic<long long> lastRender{0};// ticks of the device's last render callback (0: never)
+    Ticks keeperFrom = 0;                // ticks already accounted for (device open time, last render or keeper)
     GameMixer() { mutexInit(mutex); }
     ~GameMixer() { mutexDestroy(mutex); }
 };
@@ -843,6 +1003,7 @@ namespace
         Ticks const start = ticksNow();
         GameAudio::mix(out, frames);
         Ticks const end = ticksNow();
+        if (mixer) mixer->lastRender.store(end, std::memory_order_release);
         Guard guard;
         mixer->delay = mixer->previous ?
             int((start - mixer->previous) * 1000 / frequency) : 0;
@@ -1221,6 +1382,8 @@ namespace GameAudio
             return false;
         }
         web = w;
+        mixer->keeper = true;
+        mixer->keeperFrom = ticksNow();
         return true;
     }
 #endif
@@ -1338,6 +1501,8 @@ namespace GameAudio
             return nullptr;
         }
         mixer->online = true;
+        mixer->keeper = true;
+        mixer->keeperFrom = ticksNow();
         const auto &p = mixer->device.playback;
         if (p.internalSampleRate)
             mixer->latency.store(int(1000ULL*p.internalPeriodSizeInFrames*p.internalPeriods/p.internalSampleRate), std::memory_order_release);
@@ -1397,6 +1562,10 @@ namespace GameAudio
         for (GameVoice *s = g.head; s; s = s->next)
             if (s->playing)
                 s->render(mix, reverb ? send : nullptr, n, g.scene, layout);
+#if defined(__EMSCRIPTEN__) || defined(SWG_MOVIE_AUDIO_HOOKS)
+        for (GameMovieStream *m = movies; m; m = m->next)
+            m->renderBus(mix, n, layout);
+#endif
         if (g.masterDry != 1)
             for (unsigned i = 0; i < n*logical; ++i) mix[i] *= g.masterDry;
         if (reverb)
@@ -1486,7 +1655,7 @@ namespace GameAudio
         if (!mixer) return;
         GameMixer &g = *mixer;
         int const physical = g.layout->physical;
-        // Physical channels in chunks, plus movies on FL/FR, then routed to the device and clamped.
+        // Physical channels in chunks (movies are on the bus, AV-10), then routed to the device and clamped.
         constexpr unsigned chunk = 256;
         float buffer[chunk*maxSpeakers];
         for (unsigned done = 0; done < frames; done += chunk)
@@ -1494,10 +1663,6 @@ namespace GameAudio
             unsigned const count = frames - done < chunk ? frames - done : chunk;
             float *phys = g.direct ? out + done*outputs : buffer;
             resample(phys, count);
-#if defined(__EMSCRIPTEN__) || defined(SWG_MOVIE_AUDIO_HOOKS)
-            for (GameMovieStream *m = movies; m; m = m->next)
-                m->render(phys, physical, count);
-#endif
             float *o = out + done*outputs;
             if (!g.direct)
                 for (unsigned i = 0; i < count; ++i)
@@ -1512,8 +1677,40 @@ namespace GameAudio
         }
     }
 
+    // AV-06/AV-07 (see GameMixer::keeper): render and discard the time the device owes while it is stalled.
+    constexpr double keeperStallSeconds = 0.2;   // well above a 2.7 ms quantum or a GC pause; below one EOS-visible frame burst
+    constexpr double keeperMaxSeconds = 1.0;     // per call; a longer game-thread stall drops the rest
+    static void keepAlive(Ticks now)
+    {
+        Ticks from;
+        {
+            Guard guard;
+            if (!mixer || !mixer->keeper) return;
+            Ticks const freq = ticksPerSecond();
+            Ticks const last = Ticks(mixer->lastRender.load(std::memory_order_acquire));
+            if (last > mixer->keeperFrom) mixer->keeperFrom = last;
+            if (now - mixer->keeperFrom < Ticks(keeperStallSeconds * freq)) return;
+            Ticks const cap = Ticks(keeperMaxSeconds * freq);
+            if (now - mixer->keeperFrom > cap) mixer->keeperFrom = now - cap;
+            from = mixer->keeperFrom;
+        }
+        Ticks const freq = ticksPerSecond();
+        unsigned long long frames = (unsigned long long)((now - from) * (long long)outputRate / freq);
+        static float scratch[1024 * maxOutputs];
+        while (frames)
+        {
+            unsigned const n = frames > 1024 ? 1024 : unsigned(frames);
+            mix(scratch, n);   // takes the mixer lock per block; output discarded
+            frames -= n;
+        }
+        Guard guard;
+        if (mixer && Ticks(mixer->lastRender.load(std::memory_order_acquire)) <= from)
+            mixer->keeperFrom = from + Ticks((unsigned long long)((now - from) * (long long)outputRate / freq) * freq / outputRate);
+    }
+
     void service()
     {
+        keepAlive(ticksNow());
         // Completion may delete this voice or another one. Re-scan after each callback.
         while (mixer)
         {
@@ -1826,7 +2023,7 @@ void *swg_movie_audio_open(int rate, int channels)
     if (rate <= 0 || (channels != 1 && channels != 2)) return nullptr;
     GameMovieStream *m = new GameMovieStream;
     m->channels = channels;
-    m->step = double(rate) / outputRate;
+    m->step = double(rate) / mixRate;   // rendered on the 22050 Hz bus (AV-10)
     Guard guard;
     m->next = movies;
     movies = m;

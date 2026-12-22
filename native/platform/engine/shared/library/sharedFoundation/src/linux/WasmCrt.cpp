@@ -131,10 +131,15 @@ extern "C" int _unlink(const char *path)
 	return unlink(p) == 0 ? 0 : (errno = EACCES, -1);
 }
 
+// A text-mode fopen stream (WasmCrtPath.cpp, FILES-20) is a musl cookie stream with no descriptor of its own: answer
+// the real stream's. Weak, so a link without WasmCrtPath.cpp keeps plain fileno.
+extern "C" int swg_crt_text_fileno(FILE *stream) __attribute__((weak));
 extern "C" int _fileno(FILE *stream)
 {
 	if (!stream) { errno = EINVAL; return -1; }
-	return fileno(stream);
+	int const fd = fileno(stream);
+	if (fd < 0 && swg_crt_text_fileno) { int const real = swg_crt_text_fileno(stream); if (real >= 0) return real; }
+	return fd;
 }
 
 extern "C" long _filelength(int fd)
