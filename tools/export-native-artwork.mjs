@@ -10,13 +10,15 @@ import {
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { checkArtwork, parseArtwork } from '../lib/native-artwork.js';
+import { checkArtwork, parseArtwork, parseUniqueJson } from '../lib/native-artwork.js';
 import { statusArtwork } from './native-artwork.mjs';
 
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const stat = path => lstatSync(path, { bigint: true, throwIfNoEntry: false });
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const same = (a, b) => a && b && ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs', 'nlink']
+const same = (a, b) => a && b && ['dev', 'ino', 'mode', 'size', 'mtimeNs', 'ctimeNs', 'nlink']
   .every(key => a[key] === b[key]);
+const sameNode = (a, b) => a && b && a.dev === b.dev && a.ino === b.ino;
 
 function redactSecrets(text) {
   return String(text ?? '')
@@ -41,7 +43,7 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/])(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'");
 }
 
 function check(ok, message) {
@@ -77,12 +79,20 @@ function isProcessAlive(pid) {
   }
 }
 
+function readLockOwner(ownerPath, expectedInfo) {
+  const { data, info } = readWithStat(ownerPath, 4096);
+  check(same(expectedInfo, info), 'Lock owner changed during read');
+  return parseUniqueJson(UTF8_FATAL.decode(data));
+}
+
 function writeLockOwner(lock) {
   const ownerPath = join(lock, 'owner.json');
+  const token = randomUUID();
   const fd = openSync(ownerPath, 'wx', 0o600);
   try {
-    writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+    writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now(), token }));
     fsyncSync(fd);
+    return { token, ownerInfo: fstatSync(fd, { bigint: true }) };
   } finally { closeSync(fd); }
 }
 
@@ -90,10 +100,11 @@ const isStaleTombstone = (name, lockName) =>
   name.startsWith(lockName + '.stale-') &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name.slice(lockName.length + 7));
 
-function removeStaleTombstone(tombstone) {
+function removeStaleTombstone(tombstone, expected = null) {
   const info = stat(tombstone);
   if (!info) return;
   check(info.isDirectory() && !info.isSymbolicLink(), 'Unexpected stale lock entry');
+  if (expected?.info) check(sameNode(expected.info, info), 'Unexpected stale lock entry');
   const entries = [];
   const stream = opendirSync(tombstone);
   try {
@@ -102,15 +113,26 @@ function removeStaleTombstone(tombstone) {
       check(entries.length === 1 && e.name === 'owner.json', 'Unexpected stale lock entry');
     }
   } finally { stream.closeSync(); }
+  if (expected && entries.length !== expected.entries.length) {
+    throw Error('Unexpected stale lock entry');
+  }
   if (entries.length === 1) {
     const ownerPath = join(tombstone, 'owner.json');
     const ownerInfo = stat(ownerPath);
     if (ownerInfo) {
       check(ownerInfo.isFile() && ownerInfo.nlink === 1n, 'Unexpected stale lock entry');
+      if (expected?.ownerInfo) check(same(expected.ownerInfo, ownerInfo), 'Unexpected stale lock entry');
+      if (expected?.ownerToken !== null && expected?.ownerToken !== undefined) {
+        const owner = readLockOwner(ownerPath, ownerInfo);
+        check(owner?.token === expected.ownerToken, 'Unexpected stale lock entry');
+      }
       try { unlinkSync(ownerPath); }
       catch (e) { if (e?.code !== 'ENOENT') throw e; }
+    } else if (expected?.ownerInfo) {
+      return;
     }
   }
+  if (expected?.info && !sameNode(expected.info, stat(tombstone))) return;
   try { rmdirSync(tombstone); }
   catch (e) { if (e?.code !== 'ENOENT') throw e; }
 }
@@ -129,22 +151,25 @@ function tryRecoverStaleLock(parent, lock, lockName, staleAgeMs = STALE_LOCK_AGE
   if (entries.length === 1 && entries[0] !== 'owner.json') return false;
   let stale = false;
   let reason = '';
+  let ownerInfo = null;
+  let ownerToken = null;
   const ageMs = Date.now() - Number(info.mtimeNs / 1_000_000n);
   if (entries.length === 1) {
     const ownerPath = join(lock, 'owner.json');
-    const ownerInfo = stat(ownerPath);
+    ownerInfo = stat(ownerPath);
     if (!ownerInfo?.isFile() || ownerInfo.nlink !== 1n || ownerInfo.size > 4096n) return false;
     if (ownerInfo.size === 0n) {
       if (ageMs >= staleAgeMs) { stale = true; reason = 'expired empty owner record'; }
     } else {
       try {
-        const owner = JSON.parse(read(ownerPath, 4096).toString('utf8'));
+        const owner = readLockOwner(ownerPath, ownerInfo);
         if (owner && typeof owner === 'object' && !Array.isArray(owner) &&
             Number.isInteger(owner.pid) && owner.pid > 0 &&
             typeof owner.startedAt === 'number' && Number.isFinite(owner.startedAt) &&
             !isProcessAlive(owner.pid)) {
           stale = true;
           reason = `dead pid ${owner.pid}`;
+          if (typeof owner.token === 'string') ownerToken = owner.token;
         }
       } catch {
         return false;
@@ -155,11 +180,34 @@ function tryRecoverStaleLock(parent, lock, lockName, staleAgeMs = STALE_LOCK_AGE
     reason = `expired empty lock (${Math.round(ageMs / 1000)}s)`;
   }
   if (!stale || !same(info, stat(lock))) return false;
+  if (entries.length === 1 && !same(ownerInfo, stat(join(lock, 'owner.json')))) return false;
   const tombstone = join(parent, lockName + '.stale-' + randomUUID());
   try { renameSync(lock, tombstone); }
   catch (e) { if (e?.code === 'ENOENT') return true; return false; }
+  const tombInfo = stat(tombstone);
+  if (!tombInfo?.isDirectory() || tombInfo.isSymbolicLink() || !sameNode(info, tombInfo)) {
+    try { renameSync(tombstone, lock); } catch {}
+    return false;
+  }
+  if (entries.length === 1) {
+    const ownerPath = join(tombstone, 'owner.json');
+    const tombOwnerInfo = stat(ownerPath);
+    if (!tombOwnerInfo?.isFile() || tombOwnerInfo.nlink !== 1n || !same(ownerInfo, tombOwnerInfo)) {
+      try { renameSync(tombstone, lock); } catch {}
+      return false;
+    }
+    if (ownerToken !== null) {
+      let tombOwner;
+      try { tombOwner = readLockOwner(ownerPath, tombOwnerInfo); }
+      catch { try { renameSync(tombstone, lock); } catch {} return false; }
+      if (tombOwner?.token !== ownerToken) {
+        try { renameSync(tombstone, lock); } catch {}
+        return false;
+      }
+    }
+  }
   try {
-    removeStaleTombstone(tombstone);
+    removeStaleTombstone(tombstone, { info, entries, ownerInfo, ownerToken });
   } catch (e) {
     throw Error(`Failed to remove stale ${lockName} tombstone (${e?.code || 'error'})`);
   }
@@ -172,13 +220,18 @@ function acquireLock(parent, lockName, message) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       mkdirSync(lock, { mode: 0o700 });
-      try { writeLockOwner(lock); }
-      catch (e) {
-        try { unlinkSync(join(lock, 'owner.json')); } catch {}
-        try { rmdirSync(lock); } catch {}
+      const createdInfo = stat(lock);
+      try {
+        const { token, ownerInfo } = writeLockOwner(lock);
+        return { lock, lockInfo: stat(lock) ?? createdInfo, token, ownerInfo };
+      } catch (e) {
+        const cur = stat(lock);
+        if (cur?.isDirectory() && !cur.isSymbolicLink() && sameNode(createdInfo, cur)) {
+          try { unlinkSync(join(lock, 'owner.json')); } catch {}
+          try { rmdirSync(lock); } catch {}
+        }
         throw e;
       }
-      return lock;
     } catch (e) {
       if (e?.code !== 'EEXIST') throw e;
       if (attempt === 0 && tryRecoverStaleLock(parent, lock, lockName)) continue;
@@ -188,13 +241,27 @@ function acquireLock(parent, lockName, message) {
   throw Error(message);
 }
 
-function releaseLock(lock) {
+function releaseLock(handle) {
+  if (!handle || typeof handle !== 'object') return;
+  const { lock, lockInfo, token, ownerInfo } = handle;
   const info = stat(lock);
-  if (!info?.isDirectory() || info.isSymbolicLink()) return;
-  try { unlinkSync(join(lock, 'owner.json')); }
+  if (!info?.isDirectory() || info.isSymbolicLink() || !sameNode(lockInfo, info)) return;
+  const ownerPath = join(lock, 'owner.json');
+  const curOwner = stat(ownerPath);
+  if (!curOwner?.isFile() || curOwner.nlink !== 1n || !same(ownerInfo, curOwner)) return;
+  if (typeof token === 'string') {
+    let parsed;
+    try { parsed = readLockOwner(ownerPath, curOwner); }
+    catch { return; }
+    if (parsed?.token !== token) return;
+  }
+  try { unlinkSync(ownerPath); }
   catch (e) { if (e?.code !== 'ENOENT') throw e; }
-  try { rmdirSync(lock); }
-  catch (e) { if (e?.code !== 'ENOENT') throw e; }
+  const after = stat(lock);
+  if (after?.isDirectory() && !after.isSymbolicLink() && sameNode(lockInfo, after)) {
+    try { rmdirSync(lock); }
+    catch (e) { if (e?.code !== 'ENOENT') throw e; }
+  }
 }
 
 function readWithStat(path, limit) {
@@ -368,7 +435,18 @@ function main(args) {
   console.log(JSON.stringify(exportArtwork(options)));
 }
 
-if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   try { main(process.argv.slice(2)); }
-  catch (error) { console.error(redactSecrets(error?.message ?? String(error))); process.exitCode = 1; }
+  catch (error) {
+    console.error(error instanceof SyntaxError ? 'Invalid JSON input.' : redactSecrets(error?.message ?? String(error)));
+    process.exitCode = 1;
+  }
 }

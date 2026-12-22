@@ -4,7 +4,7 @@ import { constants as fs, realpathSync } from 'node:fs';
 import { copyFile, link, lstat, mkdir, open, realpath, rename, statfs, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
@@ -22,7 +22,7 @@ const formatSize = n => n >= 2**30 ? (n / 2**30).toFixed(2)+' GiB'
 const stat = async path => lstat(path,{bigint:true}).catch(error => {
   if (error.code !== 'ENOENT') throw error;
 });
-const regular = (s, max) => s?.isFile() && s.size <= BigInt(max);
+const regular = (s, max) => s?.isFile() && s.nlink === 1n && s.size <= BigInt(max);
 import { unlinkSync } from 'node:fs';
 const writeHandle = fs.O_CREAT | fs.O_WRONLY | fs.O_NOFOLLOW | (fs.O_NONBLOCK ?? 0);
 
@@ -49,7 +49,7 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/])(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'");
 }
 
 // Never print a signed mirror URL or forward credentials on a redirect.
@@ -206,16 +206,16 @@ async function supportsLinks(root, tempFiles) {
 export function downloadSpace(pending,block) {
   if (typeof block !== 'bigint' || block <= 0n) throw Error('Invalid filesystem block size.');
   const blocks = n => (BigInt(n)+block-1n)/block;
-  let download = 0, growth = 0n, peak = 0n;
+  let download = 0n, growth = 0n, peak = 0n;
   for (const {bytes,offset} of pending) {
     if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(offset) || bytes < 0 || offset < 0 || offset > bytes)
       throw Error('Invalid download space entry.');
-    download += bytes-offset;
+    download += BigInt(bytes)-BigInt(offset);
     growth += blocks(bytes)-blocks(offset);
     const copying = growth+blocks(bytes);
     if (copying>peak) peak=copying;
   }
-  return {download, growth:growth*block, peak:peak*block};
+  return {download: download <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(download) : download, growth:growth*block, peak:peak*block};
 }
 
 async function acquire(root, row, options, seen) {
@@ -260,9 +260,12 @@ async function acquire(root, row, options, seen) {
   try { await link(temp,path); }
   catch (error) {
     if (!noLink(error.code)) throw error;
+    const beforeCopy = await stat(path);
     try { await copyFile(temp,path,fs.COPYFILE_EXCL); }
     catch (copyError) {
-      if (copyError.code !== 'EEXIST') await unlink(path).catch(() => {});
+      if (!beforeCopy && !['EEXIST','EACCES','EPERM','EROFS','EISDIR'].includes(copyError?.code)) {
+        await unlink(path).catch(() => {});
+      }
       throw copyError;
     }
     copied = true;
@@ -280,12 +283,21 @@ async function acquire(root, row, options, seen) {
   await unlink(temp);
   const final = await stat(path);
   // Linking and unlinking change ctime. Device, inode, size and mtime must match.
-  if (!regular(final,row.bytes) || stamp(final).split(':').slice(0,4).join(':') !== verified.split(':').slice(0,4).join(':'))
+  if (!regular(final,row.bytes) || final.nlink !== 1n || stamp(final).split(':').slice(0,4).join(':') !== verified.split(':').slice(0,4).join(':'))
     throw Error('Archive changed during installation.');
   return stamp(final);
 }
 
 async function readRegularFile(file, max, errorMessage, optional = false) {
+  const abs = resolve(file);
+  const parent = dirname(abs);
+  let realParent;
+  try { realParent = realpathSync.native(parent); }
+  catch (error) {
+    if (optional && error.code === 'ENOENT') return;
+    throw Error(errorMessage);
+  }
+  if (realParent !== parent) throw Error(errorMessage);
   const prior = await stat(file);
   if (!prior) {
     if (optional) return;
@@ -348,6 +360,7 @@ async function activate(file,receipt,catalog,previous,tempFiles) {
   const temp = file+'.'+randomUUID()+'.tmp';
   tempFiles?.add(temp);
   let handle;
+  let hasError = false;
   try {
     handle = await open(temp,'wx',0o600);
     await handle.writeFile(JSON.stringify(receipt,null,2)+'\n');
@@ -361,10 +374,18 @@ async function activate(file,receipt,catalog,previous,tempFiles) {
     await rename(temp,file);
     tempFiles?.delete(temp);
     return library.status;
+  } catch (error) {
+    hasError = true;
+    throw error;
   } finally {
-    await handle?.close();
-    await unlink(temp).catch(error=>{if(error.code!=='ENOENT')throw error;});
-    tempFiles?.delete(temp);
+    let closeError;
+    if (handle) {
+      try { await handle.close(); }
+      catch (error) { closeError = error; }
+    }
+    try { await unlink(temp).catch(error=>{if(error.code!=='ENOENT')throw error;}); }
+    finally { tempFiles?.delete(temp); }
+    if (closeError && !hasError) throw closeError;
   }
 }
 
@@ -420,7 +441,7 @@ export async function install(options) {
     const {bavail,bsize} = await statfs(root,{bigint:true});
     const available = bavail*bsize;
     const {download,growth,peak} = downloadSpace(pending,bsize);
-    log('To download  '+formatSize(download)+' · Free space  '+formatSize(Number(available)));
+    log('To download  '+formatSize(Number(download))+' · Free space  '+formatSize(Number(available)));
     if (available < growth)
       throw Error('Not enough free space. The archives need '+formatSize(Number(growth-available))+' more on this drive.');
     if (available < peak && !await supportsLinks(root,tempFiles))

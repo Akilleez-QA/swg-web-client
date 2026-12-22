@@ -16,6 +16,7 @@ const MAGIC_TRE5 = Buffer.from('EERT5000', 'ascii');
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
+const stamp = s => [s.dev, s.ino, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':');
 
 function redactSecrets(text) {
   return String(text ?? '')
@@ -40,7 +41,7 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/])(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'");
 }
 
 function parseArgs(argv) {
@@ -61,10 +62,17 @@ function parseArgs(argv) {
 }
 
 function readRegularText(path, maxBytes, label) {
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  const abs = resolve(path);
+  const before = lstatSync(abs, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n || realpathSync.native(abs) !== abs) {
+    throw Error(`${label} is not a regular file: ${basename(path)}`);
+  }
+  if (before.size > BigInt(maxBytes)) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${basename(path)}`);
+  const fd = openSync(abs, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const st = fstatSync(fd, { bigint: true });
-    if (!st.isFile()) throw Error(`${label} is not a regular file: ${basename(path)}`);
+    if (!st.isFile() || st.nlink !== 1n) throw Error(`${label} is not a regular file: ${basename(path)}`);
+    if (stamp(st) !== stamp(before)) throw Error(`${label} changed during read: ${basename(path)}`);
     if (st.size > BigInt(maxBytes)) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${basename(path)}`);
     const buf = Buffer.allocUnsafe(maxBytes + 1);
     let total = 0;
@@ -74,33 +82,32 @@ function readRegularText(path, maxBytes, label) {
       total += got;
     }
     if (total > maxBytes) throw Error(`${label} exceeds size limit (${maxBytes} bytes): ${basename(path)}`);
+    const afterFd = fstatSync(fd, { bigint: true });
+    const afterPath = lstatSync(abs, { bigint: true });
+    if (stamp(afterFd) !== stamp(before) || stamp(afterPath) !== stamp(before) ||
+        BigInt(total) !== before.size || realpathSync.native(abs) !== abs) {
+      throw Error(`${label} changed during read: ${basename(path)}`);
+    }
     return UTF8_FATAL.decode(buf.subarray(0, total));
   } finally {
     closeSync(fd);
   }
 }
 
-function readSlice(path, offset, length) {
+function readSliceFd(fd, name, offset, length, fileSize) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
-    throw Error(`Invalid read bounds for ${basename(path)}`);
+    throw Error(`Invalid read bounds for ${name}`);
   }
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  try {
-    const st = fstatSync(fd, { bigint: true });
-    if (!st.isFile()) throw Error(`Not a regular file: ${basename(path)}`);
-    if (BigInt(offset) + BigInt(length) > st.size) {
-      throw Error(`Short read on ${basename(path)} at offset ${offset}`);
-    }
-    const buf = Buffer.allocUnsafe(length);
-    for (let n = 0; n < length;) {
-      const got = readSync(fd, buf, n, length - n, offset + n);
-      if (got <= 0) throw Error(`Short read on ${basename(path)} at offset ${offset + n}`);
-      n += got;
-    }
-    return buf;
-  } finally {
-    closeSync(fd);
+  if (BigInt(offset) + BigInt(length) > fileSize) {
+    throw Error(`Short read on ${name} at offset ${offset}`);
   }
+  const buf = Buffer.allocUnsafe(length);
+  for (let n = 0; n < length;) {
+    const got = readSync(fd, buf, n, length - n, offset + n);
+    if (got <= 0) throw Error(`Short read on ${name} at offset ${offset + n}`);
+    n += got;
+  }
+  return buf;
 }
 
 // The archive head pin identifies the mount. A persistent local copy needs the
@@ -109,7 +116,6 @@ function readSlice(path, offset, length) {
 function pinFiles(dir, rows, inputs) {
   const root = realpathSync.native(resolve(dir));
   const scratch = Buffer.allocUnsafe(1024 * 1024);
-  const stamp = s => [s.dev, s.ino, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':');
   for (const row of rows) {
     const file = join(root, row.name);
     const before = lstatSync(file, { bigint: true });
@@ -212,17 +218,33 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
     if (pbr ? name.startsWith('akilleez_hd_') && !material.test(name) : material.test(name)) continue;
     const full = join(abs, name);
     const stat = lstatSync(full, { bigint: true });
-    if (!stat.isFile() || realpathSync.native(full) !== full) throw Error(`Not a regular file: ${basename(full)}`);
+    if (!stat.isFile() || realpathSync.native(full) !== full || stat.nlink !== 1n) throw Error(`Not a regular file: ${basename(full)}`);
     const bytes = Number(stat.size);
-    if (bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
-    const head = readSlice(full, 0, HEAD_BYTES);
-    if (!head.subarray(0, 8).equals(MAGIC_TRE5)) throw Error(`Invalid TRE magic in ${name}: ${head.subarray(0, 8).toString('latin1').replace(/[^\x20-\x7e]/g, '?')}`);
-    const indexOffset = head.readUInt32LE(12);
-    const indexSize = head.readUInt32LE(20) + head.readUInt32LE(28);
-    if (indexOffset < HEAD_BYTES || indexSize <= 0 || indexSize > MAX_INDEX || indexOffset + indexSize > bytes) {
-      throw Error(`TRE index out of bounds in ${name}: offset=${indexOffset} size=${indexSize} bytes=${bytes}`);
+    if (stat.size !== BigInt(bytes) || bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
+    const beforeStamp = stamp(stat);
+    const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    let head, indexBuf;
+    try {
+      const fdBefore = fstatSync(fd, { bigint: true });
+      if (!fdBefore.isFile() || fdBefore.nlink !== 1n || stamp(fdBefore) !== beforeStamp) {
+        throw Error(`TRE changed during read: ${name}`);
+      }
+      head = readSliceFd(fd, name, 0, HEAD_BYTES, fdBefore.size);
+      if (!head.subarray(0, 8).equals(MAGIC_TRE5)) throw Error(`Invalid TRE magic in ${name}: ${head.subarray(0, 8).toString('latin1').replace(/[^\x20-\x7e]/g, '?')}`);
+      const indexOffset = head.readUInt32LE(12);
+      const indexSize = head.readUInt32LE(20) + head.readUInt32LE(28);
+      if (indexOffset < HEAD_BYTES || indexSize <= 0 || indexSize > MAX_INDEX || indexOffset + indexSize > bytes) {
+        throw Error(`TRE index out of bounds in ${name}: offset=${indexOffset} size=${indexSize} bytes=${bytes}`);
+      }
+      indexBuf = readSliceFd(fd, name, indexOffset, indexSize, fdBefore.size);
+      const fdAfter = fstatSync(fd, { bigint: true });
+      const pathAfter = lstatSync(full, { bigint: true });
+      if (stamp(fdAfter) !== beforeStamp || stamp(pathAfter) !== beforeStamp || realpathSync.native(full) !== full) {
+        throw Error(`TRE changed during read: ${name}`);
+      }
+    } finally {
+      closeSync(fd);
     }
-    const indexBuf = readSlice(full, indexOffset, indexSize);
     rows.push({
       name,
       role: 'hd',
@@ -272,7 +294,7 @@ function main() {
       try {
         rawBase = parseUniqueJson(baseText);
       } catch (err) {
-        if (err instanceof SyntaxError) throw err;
+        if (err instanceof SyntaxError) throw Error('Base indices contains invalid JSON');
         throw Error('Base indices contains duplicate JSON keys');
       }
       if (Array.isArray(rawBase)) {
@@ -315,6 +337,7 @@ function main() {
       if (new Set(priorities).size !== priorities.length) throw Error('Conflicting HD mount priorities');
     }
     let serialized = JSON.stringify(indexRows, null, 2) + '\n';
+    if (Buffer.byteLength(serialized) > MAX_PIN_FILE) throw Error('Indices catalog exceeds the size limit');
     const validated = parsePins(serialized);
     if (args['hash-dir']) {
       pinFiles(args['hash-dir'], validated, archiveInputs);
@@ -331,7 +354,15 @@ function main() {
     // Start from reviewed names, never a recursive walk of the install.
     const sizes = new Map(looseRootSizes);
     if (args['base-loose']) {
-      const rows = validateLoose(parseUniqueJson(readRegularText(args['base-loose'], MAX_PIN_FILE, 'Base loose')), 'hd');
+      const baseLooseText = readRegularText(args['base-loose'], MAX_PIN_FILE, 'Base loose');
+      let rawLoose;
+      try {
+        rawLoose = parseUniqueJson(baseLooseText);
+      } catch (err) {
+        if (err instanceof SyntaxError) throw Error('Base loose contains invalid JSON');
+        throw Error('Base loose contains duplicate JSON keys');
+      }
+      const rows = validateLoose(rawLoose, 'hd');
       for (const { name } of rows) {
         if (!sizes.has(name)) sizes.set(name, looseProgramSizes.get(name));
       }
@@ -344,16 +375,35 @@ function main() {
       const full = join(baseDir, name);
       const stat = lstatSync(full, { bigint: true, throwIfNoEntry: false });
       if (!stat) throw Error(`ENOENT: missing loose root file: ${basename(full)}`);
-      if (!stat.isFile() || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
+      if (!stat.isFile() || stat.nlink !== 1n || realpathSync.native(full) !== full) throw Error(`Loose root file is not a regular file: ${basename(full)}`);
       const bytes = Number(stat.size);
+      if (stat.size !== BigInt(bytes)) throw Error(`Loose root file size out of bounds for ${name}`);
       if (expectedBytes !== undefined && bytes !== expectedBytes) throw Error(`Loose root file size mismatch for ${name}: got ${bytes}, expected ${expectedBytes}`);
       validateLoose([{ name, bytes }], 'hd');
-      const data = readSlice(full, 0, bytes);
+      const beforeStamp = stamp(stat);
+      const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      let data;
+      try {
+        const fdBefore = fstatSync(fd, { bigint: true });
+        if (!fdBefore.isFile() || fdBefore.nlink !== 1n || fdBefore.size !== BigInt(bytes) || stamp(fdBefore) !== beforeStamp) {
+          throw Error(`Loose root file changed during read: ${name}`);
+        }
+        data = readSliceFd(fd, name, 0, bytes, fdBefore.size);
+        const fdAfter = fstatSync(fd, { bigint: true });
+        const pathAfter = lstatSync(full, { bigint: true });
+        if (stamp(fdAfter) !== beforeStamp || stamp(pathAfter) !== beforeStamp || realpathSync.native(full) !== full) {
+          throw Error(`Loose root file changed during read: ${name}`);
+        }
+      } finally {
+        closeSync(fd);
+      }
       checkLooseProgram(name, data);
       looseRows.push({ name, bytes, sha256: sha256(data) });
     }
     validateLoose(looseRows, 'hd');
-    outputs.push(['loose', JSON.stringify(looseRows, null, 2) + '\n', looseRows.length]);
+    const looseSerialized = JSON.stringify(looseRows, null, 2) + '\n';
+    if (Buffer.byteLength(looseSerialized) > MAX_PIN_FILE) throw Error('Loose catalog exceeds the size limit');
+    outputs.push(['loose', looseSerialized, looseRows.length]);
   }
 
   // Validate all selections and output targets before changing either list.
@@ -409,6 +459,6 @@ function main() {
 try {
   main();
 } catch (err) {
-  console.error(redactSecrets(err?.message ?? String(err)));
+  console.error(err instanceof SyntaxError ? 'Invalid JSON input.' : redactSecrets(err?.message ?? String(err)));
   process.exitCode = 1;
 }
