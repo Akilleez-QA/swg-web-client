@@ -463,3 +463,19 @@ test('hd packs: every message names a button that is on the page', async t => {
   const st = packs.start(w.game);
   assert.match(st.message, new RegExp('press ' + startLabel(st) + '\\.$'));
 });
+
+test('hd packs: a pack without any usable original does not keep the packs after it from being built', async t => {
+  const w = world(t);
+  rmSync(join(w.game, 'made_up_one.tre'));
+  const packs = createHdPacks({ catalog: w.catalog, workDir: w.work, packDir: w.packs, fetcher: w.fetcher, freeBytes: () => 2 ** 40 });
+  packs.start(w.game);
+  let st = await settle(packs, w.game);
+  assert.deepEqual(st.packs.map(p => p.state), ['missing', 'ready']);
+  assert.equal(st.state, 'stopped');
+  assert.match(st.message, /^1 original game file is not in your game folder: test\/akilleez_hd_test_a\.msh\. .*repair the install\.$/);
+  rmSync(join(w.packs, 'akilleez_hd_test_b.tre'));
+  rmSync(join(w.game, 'made_up_two.tre'));
+  packs.start(w.game);
+  st = await settle(packs, w.game);
+  assert.match(st.message, /repair the install\. 1 more pack lacks original files too\.$/);
+});
