@@ -683,7 +683,7 @@ test('symlink replacement, stamp tampering, unpinned index, corrupt TOC/TRE, and
   }
 });
 
-test('coverageCLI rejects malformed JSON, symlinks, non-files, and >256 KiB; accepts exact 256 KiB and BOM; reports on SIGTERM', t => {
+test('coverageCLI rejects malformed JSON, symlinks, non-files, >256 KiB, and BOM; accepts exact 256 KiB; reports on SIGTERM', t => {
   const dir = makeTempDir(t);
   const secret = 'secret_watch_canary_552';
   const validPath = join(dir, 'valid.json');
@@ -777,15 +777,9 @@ test('coverageCLI rejects malformed JSON, symlinks, non-files, and >256 KiB; acc
   writeFileSync(join(dir, 'over256k.json'), overBytes);
   assert.throws(() => coverageCLI(join(dir, 'over256k.json')), { message: CLI_ERR });
 
-  // UTF-8 BOM prefixed valid JSON accepted and SIGTERM reports to stderr only.
+  // UTF-8 BOM prefixed JSON must be rejected under strict ignoreBOM decoding.
   writeFileSync(join(dir, 'bom.json'), '\uFEFF' + baseJson, 'utf8');
-  const bomRes = runCoverageCliScript(
-    dir,
-    `import { coverageCLI } from ${JSON.stringify(COVERAGE_URL)}; coverageCLI('bom.json'); process.emit('SIGTERM');`,
-  );
-  assert.equal(bomRes.status, 0, bomRes.stderr);
-  assert.equal(bomRes.stderr.trim(), 'Coverage unavailable: no manifest');
-  assert.equal(bomRes.stdout, '');
+  assert.throws(() => coverageCLI(join(dir, 'bom.json')), { message: CLI_ERR });
 });
 
 test('previewOnly disables /native routes and coverage; server CLI guards --native-coverage without leaks', async t => {

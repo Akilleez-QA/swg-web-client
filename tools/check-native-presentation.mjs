@@ -7,6 +7,7 @@ import { parseUniqueJson } from '../lib/native-artwork.js';
 import { screenSnapshot } from '../public/native/boot.mjs';
 
 const limit = 2 ** 20;
+const stdinTimeoutMs = 15_000;
 const minWindowMs = 15_000;
 const maxGapMs = 7_500;
 const stallMs = 10_000;
@@ -68,23 +69,41 @@ export function evaluatePresentation(samples) {
     durationMs, shown, failed, longestFlatMs, largestGapMs };
 }
 
+export async function readBoundedStdin(stream = process.stdin, { maxBytes = limit, timeoutMs = stdinTimeoutMs } = {}) {
+  let timer;
+  try {
+    let count = 0;
+    const chunks = [];
+    timer = setTimeout(() => {
+      stream.destroy?.(new Error('stdin timeout'));
+    }, timeoutMs);
+    timer.unref?.();
+    for await (const chunk of stream) {
+      if (!Buffer.isBuffer(chunk)) {
+        stream.destroy?.();
+        throw Error();
+      }
+      count += chunk.length;
+      if (count > maxBytes) {
+        stream.destroy?.();
+        throw Error();
+      }
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks, count);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function main() {
   try {
     if (process.argv.length > 2) throw Error();
     let stat;
     try { stat = fstatSync(0); } catch {}
     if (stat?.isFile() && stat.size > limit) throw Error();
-    let count = 0;
-    const chunks = [];
-    for await (const chunk of process.stdin) {
-      count += chunk.length;
-      if (count > limit) {
-        process.stdin.destroy();
-        throw Error();
-      }
-      chunks.push(chunk);
-    }
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+    const raw = await readBoundedStdin(process.stdin, { maxBytes: limit, timeoutMs: stdinTimeoutMs });
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
     const input = parseUniqueJson(text);
     const result = evaluatePresentation(input);
     console.log(JSON.stringify(result));

@@ -74,7 +74,7 @@ function cleanup(immediate = false, forceKill = false) {
 const onSignal = signal => {
   const first = !exitSignal;
   if (first) exitSignal = signal;
-  cleanup(true, !first).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
+  cleanup(true, !first).catch(() => {}).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
 };
 const settings = [];
 const server = createServer(async (req, res) => {
@@ -108,7 +108,8 @@ async function open(graphics = false) {
   }
   let last = 0;
   async function check(expected) {
-    for (let i = 0; i < 200; i++) {
+    const deadline = Date.now() + 15_000;
+    for (let i = 0; i < 200 && Date.now() < deadline; i++) {
       await wait(50);
       const value = await evaluate('globalThis.probe ? probe().then(data => [performance.timeOrigin, data]) : null')
         .catch(error => { if (!/context.*(destroyed|found)/i.test(error.message)) throw error; });
@@ -118,7 +119,8 @@ async function open(graphics = false) {
       return;
     }
     const statusText = String(await evaluate('document.querySelector("#status")?.textContent').catch(() => '') ?? '')
-      .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
+      .slice(0, 512)
+      .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d]*(?:\x07|\x1b\\|\x9c)/g, '')
       .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
       .replace(/\x1b[@-Z\\-_]/g, '')
       .replace(/[\x00-\x1f\x7f-\x9f]/g, '');
@@ -128,7 +130,8 @@ async function open(graphics = false) {
   async function choose(id, wanted, width, height) {
     const hd = state.edition === 'hd';
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    for (let i = 0; i < 200; i++) {
+    const openDeadline = Date.now() + 15_000;
+    for (let i = 0; i < 200 && Date.now() < openDeadline; i++) {
       const open = await evaluate("document.querySelector('#graphics')?.open")
         .catch(error => { if (!/context.*(destroyed|found)/i.test(error.message)) throw error; });
       if (open) break;

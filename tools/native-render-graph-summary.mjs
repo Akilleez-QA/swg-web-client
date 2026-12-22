@@ -41,7 +41,34 @@ function redactSecrets(text) {
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
     .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+)'(?:\/|[A-Za-z]:\\)[^']*'/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/])(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'");
+}
+
+function scrubPaths(text, ...roots) {
+  let out = safeText(text);
+  const filtered = roots
+    .filter((r) => typeof r === 'string' && r.length > 1 && r !== sep && r !== dirname(r))
+    .sort((a, b) => b.length - a.length);
+  for (const r of filtered) {
+    out = out.split(r).join('.');
+  }
+  return redactSecrets(out);
+}
+
+function scrubRootError(err, realRoot, resolvedRoot) {
+  return new Error(scrubPaths(err instanceof Error ? err.message : err, realRoot, resolvedRoot));
+}
+
+function safeNonNegInt(value, fallback = 0) {
+  return Number.isSafeInteger(value) && value >= 0 ? (value === 0 ? 0 : value) : fallback;
+}
+
+function finiteNonNeg(value, fallback = 0) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? (value === 0 ? 0 : value) : fallback;
+}
+
+function fileStamp(st) {
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 }
 
 function safeIssueText(issue) {
@@ -187,6 +214,29 @@ function escapesBase(baseDir, targetPath) {
   return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
 }
 
+function resolveGraphPathNoSymlink(realRoot) {
+  let cur = realRoot;
+  let stat = null;
+  const relParts = GRAPH_MODULE_REL.split('/');
+  for (let i = 0; i < relParts.length; i++) {
+    cur = join(cur, relParts[i]);
+    let st;
+    try {
+      st = lstatSync(cur, { bigint: true });
+    } catch {
+      throw new Error(`Missing ${GRAPH_MODULE_REL}`);
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`${GRAPH_MODULE_REL} must not traverse symlinks`);
+    }
+    if (i < relParts.length - 1 ? !st.isDirectory() : !st.isFile()) {
+      throw new Error(`Missing ${GRAPH_MODULE_REL}`);
+    }
+    stat = st;
+  }
+  return { path: cur, stat };
+}
+
 function readRegularBuffer(filePath, maxBytes = MAX_MODULE_BYTES) {
   const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
@@ -194,15 +244,21 @@ function readRegularBuffer(filePath, maxBytes = MAX_MODULE_BYTES) {
     if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${basename(filePath)}'`), { code: 'EISDIR' });
     if (!st.isFile()) throw new Error(`Not a regular file: ${basename(filePath)}`);
     if (st.size > BigInt(maxBytes)) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
-    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    const allocSize = Math.min(Number(st.size) + 1, maxBytes + 1);
+    const buf = Buffer.allocUnsafe(allocSize);
     let total = 0;
-    while (total <= maxBytes) {
+    while (total < buf.length) {
       const got = readSync(fd, buf, total, buf.length - total, total);
       if (got <= 0) break;
       total += got;
     }
     if (total > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes: ${basename(filePath)}`);
-    return buf.subarray(0, total);
+    const post = fstatSync(fd, { bigint: true });
+    const stamp = fileStamp(st);
+    if (!post.isFile() || fileStamp(post) !== stamp || BigInt(total) !== st.size) {
+      throw new Error(`${GRAPH_MODULE_REL} changed while reading`);
+    }
+    return { buf: buf.subarray(0, total), stamp };
   } finally {
     closeSync(fd);
   }
@@ -234,7 +290,7 @@ function summarizeVramTier(preset, budget) {
       throw new Error(`Invalid vram target entry at index ${idx} for preset "${preset}" in ${GRAPH_MODULE_REL} (expected object)`);
     }
     const tier = typeof t.tier === 'string' ? t.tier : 'unknown';
-    const bytes = Number.isInteger(t.bytes) && t.bytes >= 0 ? t.bytes : 0;
+    const bytes = safeNonNegInt(t.bytes, 0);
     if (!byTier[tier]) {
       byTier[tier] = { count: 0, bytes: 0, mib: 0 };
     }
@@ -265,28 +321,39 @@ function summarizeVramTier(preset, budget) {
     setOwnDataProperty(orderedByTier, tier, byTier[tier]);
   }
 
+  const coreHdrBytes = safeNonNegInt(budget.coreHdrBytes, 0);
+  const optionalV2NextgenBytes = safeNonNegInt(budget.optionalV2NextgenBytes, 0);
+  const optionalV3RtBytes = safeNonNegInt(budget.optionalV3RtBytes, 0);
+  const optionalV3AssetBytes = safeNonNegInt(budget.optionalV3AssetBytes, 0);
+  const totalV3RtBytes = safeNonNegInt(budget.totalV3RtBytes, 0);
+  const totalFullV3Bytes = safeNonNegInt(budget.totalFullV3Bytes, 0);
+  const optionalV4IblBytes = safeNonNegInt(budget.optionalV4IblBytes, 0);
+  const totalFullV4Bytes = safeNonNegInt(budget.totalFullV4Bytes, 0);
+
   return {
     preset,
-    width: budget.width ?? null,
-    height: budget.height ?? null,
+    width: safeNonNegInt(budget.width, null),
+    height: safeNonNegInt(budget.height, null),
     targetCount: normalizedTargets.length,
-    coreHdrBytes: budget.coreHdrBytes ?? 0,
-    coreHdrMib: budget.coreHdrMib ?? roundMib(budget.coreHdrBytes ?? 0),
-    csm4kDeltaMib: budget.csm4kDeltaMib ?? null,
-    optionalV2NextgenBytes: budget.optionalV2NextgenBytes ?? 0,
-    optionalV2NextgenMib: budget.optionalV2NextgenMib ?? roundMib(budget.optionalV2NextgenBytes ?? 0),
-    optionalV3RtBytes: budget.optionalV3RtBytes ?? 0,
-    optionalV3RtMib: budget.optionalV3RtMib ?? roundMib(budget.optionalV3RtBytes ?? 0),
-    optionalV3AssetBytes: budget.optionalV3AssetBytes ?? 0,
-    optionalV3AssetMib: budget.optionalV3AssetMib ?? roundMib(budget.optionalV3AssetBytes ?? 0),
-    totalV3RtBytes: budget.totalV3RtBytes ?? 0,
-    totalV3RtMib: budget.totalV3RtMib ?? roundMib(budget.totalV3RtBytes ?? 0),
-    totalFullV3Bytes: budget.totalFullV3Bytes ?? 0,
-    totalFullV3Mib: budget.totalFullV3Mib ?? roundMib(budget.totalFullV3Bytes ?? 0),
-    optionalV4IblBytes: budget.optionalV4IblBytes ?? 0,
-    optionalV4IblMib: budget.optionalV4IblMib ?? roundMib(budget.optionalV4IblBytes ?? 0),
-    totalFullV4Bytes: budget.totalFullV4Bytes ?? 0,
-    totalFullV4Mib: budget.totalFullV4Mib ?? roundMib(budget.totalFullV4Bytes ?? 0),
+    coreHdrBytes,
+    coreHdrMib: finiteNonNeg(budget.coreHdrMib, roundMib(coreHdrBytes)),
+    csm4kDeltaMib: budget.csm4kDeltaMib === null || budget.csm4kDeltaMib === undefined
+      ? null
+      : finiteNonNeg(budget.csm4kDeltaMib, null),
+    optionalV2NextgenBytes,
+    optionalV2NextgenMib: finiteNonNeg(budget.optionalV2NextgenMib, roundMib(optionalV2NextgenBytes)),
+    optionalV3RtBytes,
+    optionalV3RtMib: finiteNonNeg(budget.optionalV3RtMib, roundMib(optionalV3RtBytes)),
+    optionalV3AssetBytes,
+    optionalV3AssetMib: finiteNonNeg(budget.optionalV3AssetMib, roundMib(optionalV3AssetBytes)),
+    totalV3RtBytes,
+    totalV3RtMib: finiteNonNeg(budget.totalV3RtMib, roundMib(totalV3RtBytes)),
+    totalFullV3Bytes,
+    totalFullV3Mib: finiteNonNeg(budget.totalFullV3Mib, roundMib(totalFullV3Bytes)),
+    optionalV4IblBytes,
+    optionalV4IblMib: finiteNonNeg(budget.optionalV4IblMib, roundMib(optionalV4IblBytes)),
+    totalFullV4Bytes,
+    totalFullV4Mib: finiteNonNeg(budget.totalFullV4Mib, roundMib(totalFullV4Bytes)),
     byTier: orderedByTier,
     targets: normalizedTargets,
   };
@@ -433,7 +500,7 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
     }
     const slot = entry.binding;
     if (!blocksBySlot.has(slot)) blocksBySlot.set(slot, []);
-    const sizeBytes = typeof entry.sizeBytes === 'number' && Number.isFinite(entry.sizeBytes) ? entry.sizeBytes : 0;
+    const sizeBytes = safeNonNegInt(entry.sizeBytes, 0);
     const block = {
       blockName: entry.blockName ?? '',
       ownerModule: entry.ownerModule ?? '',
@@ -443,7 +510,7 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
       declarationStatus: entry.declarationStatus ?? '',
       layout: entry.layout ?? 'std140',
       sizeBytes,
-      vec4Slots: entry.vec4Slots ?? 0,
+      vec4Slots: safeNonNegInt(entry.vec4Slots, 0),
       passes: Array.isArray(entry.passes) ? [...entry.passes].sort(compareStrings) : null,
     };
     blocksBySlot.get(slot).push(block);
@@ -472,7 +539,7 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
       binding: s,
       mode,
       blockCount: blocks.length,
-      totalBytes: blocks.reduce((sum, b) => sum + b.sizeBytes, 0),
+      totalBytes: safeNonNegInt(blocks.reduce((sum, b) => sum + b.sizeBytes, 0), 0),
       blocks,
     });
   }
@@ -585,45 +652,38 @@ export async function summarizeRenderGraph(options = {}) {
   } catch {
     throw new Error(`Missing ${GRAPH_MODULE_REL}`);
   }
-  let cur = realRoot;
-  const relParts = GRAPH_MODULE_REL.split('/');
-  for (let i = 0; i < relParts.length; i++) {
-    cur = join(cur, relParts[i]);
-    let st;
-    try {
-      st = lstatSync(cur);
-    } catch {
-      throw new Error(`Missing ${GRAPH_MODULE_REL}`);
-    }
-    if (st.isSymbolicLink()) {
-      throw new Error(`${GRAPH_MODULE_REL} must not traverse symlinks`);
-    }
-    if (i < relParts.length - 1 ? !st.isDirectory() : !st.isFile()) {
-      throw new Error(`Missing ${GRAPH_MODULE_REL}`);
-    }
-  }
-  const realFull = realpathSync(cur);
-  if (escapesBase(realRoot, realFull)) {
-    throw new Error(`${GRAPH_MODULE_REL} escapes repository root`);
-  }
-  const raw = readRegularBuffer(realFull, MAX_MODULE_BYTES);
-  const postStat = lstatSync(realFull);
-  if (postStat.isSymbolicLink() || !postStat.isFile() || escapesBase(realRoot, realpathSync(realFull))) {
-    throw new Error(`${GRAPH_MODULE_REL} must not traverse symlinks`);
-  }
+  const { path: cur } = resolveGraphPathNoSymlink(realRoot);
+  let raw;
   let mod;
   try {
+    const realFull = realpathSync(cur);
+    if (escapesBase(realRoot, realFull)) {
+      throw new Error(`${GRAPH_MODULE_REL} escapes repository root`);
+    }
+    const readResult = readRegularBuffer(realFull, MAX_MODULE_BYTES);
+    raw = readResult.buf;
+    const post = resolveGraphPathNoSymlink(realRoot);
+    const postReal = realpathSync(post.path);
+    if (post.stat.isSymbolicLink() || !post.stat.isFile() || escapesBase(realRoot, postReal) || postReal !== realFull) {
+      throw new Error(`${GRAPH_MODULE_REL} must not traverse symlinks`);
+    }
+    if (fileStamp(post.stat) !== readResult.stamp) {
+      throw new Error(`${GRAPH_MODULE_REL} changed while reading`);
+    }
     mod = await import(pathToFileURL(realFull).href);
   } catch (err) {
-    const rawMsg = safeText(err instanceof Error ? err.message : err);
-    throw new Error(redactSecrets(rawMsg.split(realRoot).join('.').split(resolvedRoot).join('.')));
+    throw scrubRootError(err, realRoot, resolvedRoot);
   }
   const exportCount = Object.keys(mod).length;
-  return buildSummaryFromModule(
-    mod,
-    { bytes: raw.byteLength, sha256: sha256Hex(raw), exportCount },
-    { preset, check },
-  );
+  try {
+    return buildSummaryFromModule(
+      mod,
+      { bytes: raw.byteLength, sha256: sha256Hex(raw), exportCount },
+      { preset, check },
+    );
+  } catch (err) {
+    throw scrubRootError(err, realRoot, resolvedRoot);
+  }
 }
 
 export function formatMarkdown(summary) {
@@ -765,7 +825,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
       check: opts.check,
     });
   } catch (err) {
-    const message = redactSecrets(err instanceof Error ? err.message : err);
+    const message = scrubPaths(err instanceof Error ? err.message : err, opts.root);
     if (opts.json) {
       io.stdout.write(`${JSON.stringify({ ok: false, checkPassed: false, error: message }, null, 2)}\n`);
     } else {
@@ -780,7 +840,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
       io.stdout.write(formatMarkdown(summary));
     }
   } catch (err) {
-    const message = redactSecrets(err instanceof Error ? err.message : err);
+    const message = scrubPaths(err instanceof Error ? err.message : err, opts.root);
     if (opts.json) {
       io.stdout.write(`${JSON.stringify({ ok: false, checkPassed: false, error: message }, null, 2)}\n`);
     } else {

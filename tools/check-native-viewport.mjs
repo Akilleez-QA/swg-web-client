@@ -70,7 +70,7 @@ const onSignal = signal => {
   process.once(signal, onSignal);
   const first = !exitSignal;
   if (first) exitSignal = signal;
-  cleanup(true, !first).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
+  cleanup(true, !first).catch(() => {}).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
 };
 const server = createServer(async (req, res) => {
   if (req.url === '/favicon.ico') return res.writeHead(204).end();
@@ -91,7 +91,8 @@ async function check(present, dpr) {
     return reply.result.value;
   };
   async function until(expression) {
-    for (let i = 0; i < 100; i++) {
+    const deadline = Date.now() + 15_000;
+    for (let i = 0; i < 100 && Date.now() < deadline; i++) {
       if (await evaluate(expression)) return;
       await wait(50);
     }
