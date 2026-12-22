@@ -12,6 +12,10 @@
 #include "LocalizedString.h"
 #include "UnicodeUtils.h"
 
+#ifdef __EMSCRIPTEN__
+#include "sharedFile/MemoryFile.h"
+#endif
+
 #include <cstdio>
 #include <cassert>
 
@@ -373,6 +377,17 @@ AbstractFile * LocalizedStringTable::openLoadFile (AbstractFileFactory & fileFac
 	
 	if (fl == 0)
 		return 0;
+
+#ifdef __EMSCRIPTEN__
+	// A table is read in pieces of 2 to 4 bytes, seven per entry. For a file that is stored unpacked, each of them went to
+	// the file thread and back: 594 ms for the 9,934 entries of static_item_n. One read of the whole file instead.
+	if (!fl->isZlibCompressed ())
+	{
+		AbstractFile * const whole = new MemoryFile (fl);
+		delete fl;
+		fl = whole;
+	}
+#endif
 
 	magic_type magic;
 
