@@ -1059,6 +1059,102 @@ function watchRuntimeErrors(config, onFault) {
 const hasJspi = (W = globalThis.WebAssembly) =>
   typeof W?.Suspending === 'function' && typeof W?.promising === 'function' && W.swgNoJspi !== true;
 
+const DEFAULT_KLID = '00000409';
+const KLID_HEX_RE = /^[0-9a-f]{8}$/i;
+const KLID_MAP_TIMEOUT_MS = 250;
+// BCP-47 fallback table (exact lowercased tags and primary subtags -> Windows KLID).
+const KLID_BY_LOCALE = new Map([
+  ['fr', '0000040c'],
+  ['fr-be', '0000080c'],
+  ['fr-ca', '00000c0c'],
+  ['fr-ch', '0000100c'],
+  ['de', '00000407'],
+  ['de-at', '00000407'],
+  ['de-ch', '00000807'],
+  ['es', '00000c0a'],
+  ['es-mx', '0000080a'],
+  ['es-419', '0000080a'],
+  ['it', '00000410'],
+  ['pt-br', '00000416'],
+  ['pt', '00000816'],
+  ['ru', '00000419'],
+  ['pl', '00000415'],
+  ['ja', '00000411'],
+  ['ko', '00000412'],
+  ['zh-cn', '00000804'],
+  ['zh-tw', '00000404'],
+  ['zh-hk', '00000404'],
+  ['zh-hant', '00000404'],
+  ['zh', '00000804'],
+  ['en-gb', '00000809'],
+  ['en', '00000409'],
+  ['nl-be', '00000813'],
+  ['nl', '00000413'],
+  ['sv', '0000041d'],
+  ['da', '00000406'],
+  ['nb', '00000414'],
+  ['nn', '00000414'],
+  ['no', '00000414'],
+  ['fi', '0000040b'],
+  ['cs', '00000405'],
+  ['hu', '0000040e'],
+  ['tr', '0000041f'],
+  ['uk', '00000422'],
+]);
+
+// BH-09 / INP-19: resolve SWG_KEYBOARD_LAYOUT KLID from ?klid=, Keyboard Map, or BCP-47 locale.
+async function keyboardLayout({
+  search = globalThis.location?.search,
+  nav = globalThis.navigator,
+  timeoutMs = KLID_MAP_TIMEOUT_MS,
+} = {}) {
+  try {
+    const raw = new URLSearchParams(typeof search === 'string' ? search : '').get('klid');
+    if (typeof raw === 'string' && KLID_HEX_RE.test(raw)) return raw.toLowerCase();
+  } catch {}
+  try {
+    const getLayoutMap = nav?.keyboard?.getLayoutMap;
+    if (typeof getLayoutMap === 'function') {
+      let timer;
+      const map = await Promise.race([
+        Promise.resolve().then(() => getLayoutMap.call(nav.keyboard)).catch(() => null),
+        new Promise(resolve => {
+          timer = setTimeout(() => resolve(null), timeoutMs);
+          timer?.unref?.();
+        }),
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
+      if (map && typeof map.get === 'function') {
+        const key = code => {
+          const value = map.get(code);
+          return typeof value === 'string' ? value.toLowerCase() : '';
+        };
+        const q = key('KeyQ'), w = key('KeyW'), e = key('KeyE'), r = key('KeyR');
+        const y = key('KeyY'), a = key('KeyA'), z = key('KeyZ');
+        if (q === 'a' && a === 'q' && z === 'w') return '0000040c'; // AZERTY
+        if (y === 'z' && z === 'y') return '00000407';             // QWERTZ
+        if (q === "'" && w === ',') return '00020409';             // US Dvorak
+        if (e === 'f' && r === 'p') return DEFAULT_KLID;           // Colemak (keep US KLID)
+      }
+    }
+  } catch {}
+  try {
+    const rawList = Array.isArray(nav?.languages) && nav.languages.length
+      ? nav.languages
+      : (typeof nav?.language === 'string' ? [nav.language] : []);
+    for (const entry of rawList) {
+      if (typeof entry !== 'string') continue;
+      const tag = entry.trim().toLowerCase().replace(/_/g, '-');
+      if (!tag) continue;
+      if (KLID_BY_LOCALE.has(tag)) return KLID_BY_LOCALE.get(tag);
+      const primary = tag.split('-', 1)[0];
+      if (KLID_BY_LOCALE.has(primary)) return KLID_BY_LOCALE.get(primary);
+    }
+  } catch {}
+  return DEFAULT_KLID;
+}
+
 // PERF-REC: the frame recorder loads only with ?perf=1 (public/native/perf.mjs). It writes to
 // this gateway's private runtime/perf folder, or offers a download when not on loopback.
 async function startPerfRecorder(Module, doc, { config, fit, terrain, jspi }) {
@@ -1242,9 +1338,13 @@ export async function boot(doc = document) {
     }
     say('The native client stopped: ' + safeText(what), 'error');
   };
+  const klid = await keyboardLayout({
+    search: typeof doc?.location?.search === 'string' ? doc.location.search : globalThis.location?.search,
+  });
+  assertCurrent();
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
-    SWG_KEYBOARD_LAYOUT: '00000409',
+    SWG_KEYBOARD_LAYOUT: klid,
     SWG_UDP_RELAY_URL: config.udp,
     // NET-01: the gateway's operator allow-list; the shim mirrors the relay's policy.
     ...(udpAllowList(config).length && { SWG_UDP_ALLOW: udpAllowList(config) }),
