@@ -1,6 +1,6 @@
 # Test Coverage Map
 
-This contributor map organizes all **398** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
+This contributor map organizes all **400** `test/*.test.js` suites in `Akilleez-QA/swg-web-client` by subsystem.
 All suites run strictly CPU-only via Node.js `>=24` with synthetic fixtures and loopback services (no game archives or GPU required; `test/terrain-oracle.test.js` skips native checks when no local installation is set).
 
 For command flags, diagnostic CLIs, and loopback benchmark figures, see [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
@@ -27,16 +27,16 @@ node --test --test-isolation=none test/udp-relay*.test.js
 | Area | Suites | Primary Focus |
 | --- | ---: | --- |
 | [Gateway & Security](#gateway-security) | 28 | Loopback `/native/` gateway, headers, CLI matrix, schemas, `OWN` assets, static/upgrade fuzzing |
-| [Archive & Config](#archive-config) | 35 | TOC/TRE archives, Range serving, pins, HD tiers, artwork updates, optional profiles, config matrices |
+| [Archive & Config](#archive-config) | 36 | TOC/TRE archives, Range serving, pins, HD tiers, artwork updates, optional profiles, config matrices |
 | [Boot & Profile](#boot-profile) | 17 | Boot lifecycle, Memory64 prefix detection, `SWGUSERFS`/`IDBFS`, telemetry, editions |
 | [Native Modules & Render Graph v4](#native-modules-render-graph-v4) | 33 | `public/native/*.mjs`, API locks, v2/v3/v4 render graphs, culling, haptics, PBR, VRAM budgets |
 | [Audio & Mirror Parity](#audio-mirror-parity) | 5 | EFX-to-WebAudio zones, route parity, `GameAudio` contract, 21 normalized mirror pairs |
-| [UDP Relay & Coverage](#udp-relay-coverage) | 11 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
+| [UDP Relay & Coverage](#udp-relay-coverage) | 12 | Loopback/RFC 1918 UDP relay, fuzzing, metrics, transfer coverage counters |
 | [Flywheel & Tooling](#flywheel-tooling) | 27 | Evaluator (`--test-concurrency=12`), doctor, activity reports, remote locks, scripts/summaries, docs sync, hygiene |
 | [Parity Protocol, Models & Fuzz](#parity-protocol-models-fuzz) | 54 | `lib/parity/` message codecs, controllers, UI mediators, terrain math, and audit fuzzers |
 | [Legacy UI](#legacy-ui) | 99 | WebGL 2 client UI, Rori exhibit, terrain/water, materials/DDS, portals, parity |
 | [Wave 5 Audit & Fuzz Suites](#wave-5-audit-fuzz-suites) | 89 | Deep fuzz, residual security, display counter, and roundtrip suites (`f5-*`, `native-screen-stats`) |
-| **Total** | **398** | **All `test/*.test.js` suites verified present** |
+| **Total** | **400** | **All `test/*.test.js` suites verified present** |
 
 ## Gateway & Security
 
@@ -75,7 +75,7 @@ Loopback HTTP gateway routing, strict security/isolation headers, CLI flags/shut
 
 ## Archive & Config
 
-TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, managed HD tiers, artwork updates, optional HD environment profiles, and historical/preview cfg boundaries. (**35** suites)
+TOC/TRE reading, HTTP range-serving, pin generation, edition config matrices, managed HD tiers, artwork updates, optional HD environment profiles, and historical/preview cfg boundaries. (**36** suites)
 
 | Suite | Coverage |
 | --- | --- |
@@ -194,7 +194,7 @@ EFX-to-WebAudio zone mapping, its `/native/` route, numeric/input hardening, `Ga
 
 ## UDP Relay & Coverage
 
-Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metrics, `udp-stats.json`, and archive transfer coverage counters. (**11** suites)
+Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metrics, `udp-stats.json`, and archive transfer coverage counters. (**12** suites)
 
 | Suite | Coverage |
 | --- | --- |
@@ -206,6 +206,7 @@ Loopback/RFC 1918 UDP relay filtering, framing fuzz tests, detached relay metric
 | `test/native-udp-stats-edge.test.js` | Counter normalization and NaN/negative/overflow clamping on `udp-stats.json` |
 | `test/native-udp-stats.test.js` | `GET /native/udp-stats.json` schema and preview-mode 404 gating |
 | `test/udp-relay-fuzz.test.js` | Framing fuzz tests and allow-list boundary checks |
+| `test/net06-farewell.test.js` | NET-06: the relay sends the held SOE Terminate on tab close, reload or crash (grace for a returning connection), never twice |
 | `test/udp-relay-metrics.test.js` | Detached snapshot and zero-initialized relay counters |
 | `test/udp-relay-strict-ip.test.js` | Canonical dotted-quad loopback/RFC 1918 IPv4 enforcement |
 | `test/udp-relay.test.js` | Loopback and private IPv4 relay session handling |
