@@ -1,6 +1,6 @@
 // Progress in a confirmed, continuously running gameplay window. The caller
 // supplies the window. No access to the page, gateway or underlying frames.
-import { fstatSync } from 'node:fs';
+import { fstatSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { parseUniqueJson } from '../lib/native-artwork.js';
@@ -96,6 +96,14 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   process.exitCode = await main();
 }

@@ -89,6 +89,9 @@ export function parseArgs(argv) {
         throw Error(`Invalid --limit value: ${redactSecrets(value)} (expected non-negative integer)`);
       }
       out.limit = Number(value);
+      if (!Number.isSafeInteger(out.limit)) {
+        throw Error(`Invalid --limit value: ${redactSecrets(value)} (expected non-negative safe integer)`);
+      }
     } else {
       throw Error(`Unknown option: --${redactSecrets(key)}`);
     }
@@ -126,8 +129,9 @@ export function formatDuration(ms) {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  const mins = Math.floor(ms / 60000);
-  const secs = ((ms % 60000) / 1000).toFixed(1);
+  const totalTenths = Math.round(ms / 100);
+  const mins = Math.floor(totalTenths / 600);
+  const secs = ((totalTenths % 600) / 10).toFixed(1);
   return `${mins}m ${secs}s`;
 }
 
@@ -147,7 +151,9 @@ export function formatDelta(delta) {
 function escapeCell(value) {
   if (value === null || value === undefined || value === '') return '—';
   return String(value)
+    .replace(/\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
     .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
     .replace(/\r?\n|\r|\u2028|\u2029/g, ' ')
     .replace(/\|/g, '\\|')
     .replace(/`/g, '\\`')
@@ -432,12 +438,16 @@ function main(argv = process.argv.slice(2)) {
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
     } catch {
-      const lines = raw.toString('latin1').split('\n');
       let badLine = 1;
       const decoder = new TextDecoder('utf-8', { fatal: true });
-      for (let i = 0; i < lines.length; i++) {
-        try { decoder.decode(Buffer.from(lines[i], 'latin1')); }
-        catch { badLine = i + 1; break; }
+      let offset = 0;
+      for (let lineNo = 1; offset <= raw.length; lineNo++) {
+        const nl = raw.indexOf(0x0a, offset);
+        const end = nl === -1 ? raw.length : nl;
+        try { decoder.decode(raw.subarray(offset, end)); }
+        catch { badLine = lineNo; break; }
+        if (nl === -1) break;
+        offset = nl + 1;
       }
       throw Error(`Invalid JSON on line ${badLine}: invalid UTF-8`);
     }
@@ -449,7 +459,14 @@ function main(argv = process.argv.slice(2)) {
   process.stdout.write(formatMarkdownSummary(entries, { limit: args.limit, guard }));
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === thisFile;
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(thisFile);
+  } catch {
+    return resolve(process.argv[1]) === thisFile;
+  }
+})();
 if (isMain) {
   try {
     main();

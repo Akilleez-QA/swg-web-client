@@ -2,10 +2,10 @@
 // Explicit opt-in integration check against the pinned public Theed members.
 // No server, installed client, stock game files or player profile are needed.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createArtworkFeed } from '../lib/native-artwork-feed.js';
 import { statusArtwork } from '../lib/native-artwork-store.js';
 import { parseReleaseIndex } from '../lib/native-release-artwork.js';
@@ -183,7 +183,15 @@ export function sanitizeFailureReason(error) {
   return cleaned || 'Unknown error';
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   if (process.argv.length === 3 && process.argv[2] === '--configured') {
     try {
       const results = await checkConfiguredFeed(process.env.SWG_NATIVE_ARTWORK_URL);

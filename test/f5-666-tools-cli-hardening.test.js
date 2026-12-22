@@ -240,8 +240,8 @@ test('flywheel-summary rejects live symlinks in history path and NUL bytes in --
 
   assert.throws(() => parseSummaryArgs(['--history', `${symHist}\0x`]), /Invalid value for --history/);
   assert.throws(() => parseSummaryArgs(['--repo', `${repo.dir}\0x`]), /Invalid value for --repo/);
-  // Existing pinned --limit behavior remains intact.
-  assert.equal(parseSummaryArgs(['--limit=999999999999999999999']).limit, 1e21);
+  // Non-safe integer --limit is rejected.
+  assert.throws(() => parseSummaryArgs(['--limit=999999999999999999999']), /Invalid --limit/);
 });
 
 test('native-repo-summary, check-release-artwork, export-native-artwork, index-release-artwork, and stage-release-artwork harden CLI bounds and redaction', async (t) => {

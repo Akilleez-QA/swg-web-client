@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Explicit offline installer. No network code is imported by the gateway.
-import { constants as fs } from 'node:fs';
+import { constants as fs, realpathSync } from 'node:fs';
 import { copyFile, link, lstat, mkdir, open, realpath, rename, statfs, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -580,7 +580,15 @@ async function main(args) {
   console.log('Verified '+formatArchives(result.project)+'. Restart the gateway and choose Akilleez HD Remaster.');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   main(process.argv.slice(2)).catch(error => {
     // JSON syntax errors can include a fragment of an expiring URL.
     console.error(error instanceof SyntaxError ? 'Invalid JSON input.' :

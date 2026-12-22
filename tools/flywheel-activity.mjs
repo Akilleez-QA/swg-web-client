@@ -1,6 +1,7 @@
 // Read-only, offline report for the web client. No commit subjects, paths,
 // user identities or remote details leave this process.
 import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -161,7 +162,15 @@ The starting commit is excluded. The ending commit is included.
 Defaults to the web client HD baseline through HEAD. Accepts 7–40 hex digits or HEAD.
 `;
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   try {
     const { values } = parseArgs({ options: {
       from: { type: 'string' }, to: { type: 'string' }, help: { type: 'boolean', short: 'h' },

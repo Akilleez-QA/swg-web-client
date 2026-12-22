@@ -32,7 +32,7 @@ four variables into child processes they spawn.
 | `tools/check-native-presentation.mjs` | *(none)* | `0`, `1`, `2` | Read-only | Offline diagnostic catching stalled gameplay presentation from timestamped display counters. |
 | `tools/check-native-refresh.mjs` | *(none)* | `0`, `1` | Temp-only | Opt-in headless browser refresh/Memory64 boot check. |
 | `tools/check-native-viewport.mjs` | *(none)* | `0`, `1` | Temp-only | Headless Chromium layout/viewport regression for `/native/`. |
-| `tools/check-release-artwork.mjs` | *(none)* | `0`, `1` | Temp-only | Opt-in integration check against pinned public Theed members. |
+| `tools/check-release-artwork.mjs` | *(none)* | `0`, `1`, `2` | Temp-only | Opt-in integration check against pinned public Theed members. |
 | `tools/export-native-artwork.mjs` | *(none)* | `0`, `1` | Writes `--to` | Export local artwork selection for static hosting (no network). |
 | `tools/flywheel-activity.mjs` | *(none)* | `0`, `1` | Read-only | Offline git activity timeline report (aggregate counters only). |
 | `tools/flywheel-doctor.mjs` | `npm run flywheel:doctor` | `0`, `1` | Read-only | 7-check fork health probe (Node, remotes, `OWN`, tokens, tracked files, syntax). |
@@ -63,9 +63,10 @@ above.
 - `0` — Success, `--help` output, or all enabled checks/gates passed.
 - `1` — Check/gate failure, missing or invalid input file, network/HTTP error, or runtime error.
   Scripts without a dedicated usage exit code also return `1` on argument errors.
-- `2` — Invalid, unknown, duplicate, or missing-value CLI arguments in the 5 zero-dependency CLIs
-  that distinguish usage errors (`native-bench.mjs`, `native-diag.mjs`,
-  `native-modules-check.mjs`, `native-render-graph-summary.mjs`, `native-repo-summary.mjs`).
+- `2` — Invalid, unknown, duplicate, or missing-value CLI arguments in the 7 CLIs
+  that distinguish usage errors (`check-native-presentation.mjs`, `check-release-artwork.mjs`,
+  `native-bench.mjs`, `native-diag.mjs`, `native-modules-check.mjs`,
+  `native-render-graph-summary.mjs`, `native-repo-summary.mjs`).
 
 ---
 

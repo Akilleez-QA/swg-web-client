@@ -53,13 +53,14 @@ All scripts are defined in `package.json` and target Node `>=24`:
 | `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic CPU-only loopback micro-benchmark for status, UDP stats, and 512 KiB archive range reads. |
 | `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only audit of all `public/native/*.mjs` modules against `OWN`, Node-only restrictions, dynamic ESM import, and `validateGraphV3()` / `validateGraphV4()`. |
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only summary and `validateGraphV4()` gate for `public/native/render-graph-v4.mjs` (passes, texture units, UBOs, VRAM tiers). |
+| `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only repository counts, doc link check, mirror parity, and `OWN` route check. |
 
 ### Flywheel evaluator (`tools/flywheel-eval.mjs`)
 
 The evaluator forces CPU-only execution (`CUDA_VISIBLE_DEVICES=""`, `HIP_VISIBLE_DEVICES=""`,
 `LIBGL_ALWAYS_SOFTWARE=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa`) and executes four gates:
 
-1. `tests` — runs `test/*.test.js` with `node --test --test-isolation=process --test-concurrency=<n>` (capped to `min(12, Math.max(1, files.length))`).
+1. `tests` — runs `test/*.test.js` with `node --test --test-isolation=process --test-concurrency=12` (capped to `min(12, Math.max(1, files.length))`).
 2. `nativeProbe` — starts `gateway()` on loopback with synthetic HD fixtures (`present: 'draw'`)
    and verifies `/native/` (`200`, COOP/COEP headers), `/native/native-boot.mjs` (`userfs+idbfs`),
    `/native/native.css` (`#stage` uses `height: 100vh`), `/native/config.json` (`edition: 'hd'`,
@@ -129,7 +130,7 @@ npm run pins -- --base-indices <file> --hd-dir <dir> --pbr-dir <dir> --out-indic
 npm run pins -- --loose-dir <dir> --out-loose <file>
 ```
 
-Supported flags: `--base-indices`, `--hd-dir`, `--pbr-dir`, `--mount-cfg`, `--out-indices`,
+Supported flags: `--base-indices`, `--hd-dir`, `--pbr-dir`, `--mount-cfg`, `--hash-dir`, `--out-indices`,
 `--base-loose`, `--loose-dir`, and `--out-loose`.
 
 - Validates regular files (opening TRE reads with `O_NOFOLLOW` and checking `lstat` on loose root

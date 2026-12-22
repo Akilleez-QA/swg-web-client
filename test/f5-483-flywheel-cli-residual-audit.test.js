@@ -193,8 +193,8 @@ test('flywheel-doctor checkSyntax rejects NaN concurrency false-pass and handles
   }
 });
 
-test('flywheel-summary preserves pinned --limit parsing and rejects FIFO, directory (EISDIR), and invalid UTF-8 history', t => {
-  assert.equal(parseSummaryArgs(['--limit=999999999999999999999']).limit, 1e21);
+test('flywheel-summary rejects unsafe --limit integers and rejects FIFO, directory (EISDIR), and invalid UTF-8 history', t => {
+  assert.throws(() => parseSummaryArgs(['--limit=999999999999999999999']), /Invalid --limit/);
 
   const repo = makeGitRepo(t);
   const summaryScript = join(repoRoot, 'tools', 'flywheel-summary.mjs');

@@ -1024,7 +1024,7 @@ test('Fuzzed doctor/summary pure helpers and CLI arg parsers never throw unexpec
 
   // parseSummaryArgs fuzz
   assert.equal(parseSummaryArgs(['--limit=0000']).limit, 0);
-  assert.equal(parseSummaryArgs(['--limit=999999999999999999999']).limit, 1e21);
+  assert.throws(() => parseSummaryArgs(['--limit=999999999999999999999']), /Invalid --limit/);
   assert.equal(parseSummaryArgs(['--history=a=b=c.jsonl']).history, 'a=b=c.jsonl');
   assert.equal(parseSummaryArgs(['--history', '-dash.jsonl']).history, '-dash.jsonl');
   for (const badArgs of [

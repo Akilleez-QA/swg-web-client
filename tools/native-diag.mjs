@@ -2,6 +2,7 @@
 // Zero-dependency, strictly read-only loopback diagnostic CLI for the SWG gateway.
 // Queries GET /native/status.json and GET /native/udp-stats.json on http://127.0.0.1:<port>
 // and prints either a concise text summary or structured JSON.
+import { realpathSync } from 'node:fs';
 import { request } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -479,7 +480,14 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   return report.ok ? 0 : 1;
 }
 
-const isEntrypoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isEntrypoint = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
 if (isEntrypoint) {
   main().then(
     code => {

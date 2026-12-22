@@ -85,10 +85,18 @@ function run(cmd, args, { allowFail = false } = {}) {
 }
 
 function ensureNoRebaseInProgress() {
-  for (const dir of ['rebase-merge', 'rebase-apply']) {
-    const p = resolve(repoRoot, run('git', ['rev-parse', '--git-path', dir]).stdout.trim());
+  const states = [
+    ['rebase-merge', 'rebase'],
+    ['rebase-apply', 'rebase'],
+    ['MERGE_HEAD', 'merge'],
+    ['CHERRY_PICK_HEAD', 'cherry-pick'],
+    ['REVERT_HEAD', 'revert'],
+    ['BISECT_LOG', 'bisect'],
+  ];
+  for (const [entry, label] of states) {
+    const p = resolve(repoRoot, run('git', ['rev-parse', '--git-path', entry]).stdout.trim());
     if (lstatSync(p, { throwIfNoEntry: false })) {
-      throw Error(`ABORT: existing rebase state found (${dir}); finish or abort it before running flywheel-ship.`);
+      throw Error(`ABORT: existing ${label} state found (${entry}); finish or abort it before running flywheel-ship.`);
     }
   }
 }

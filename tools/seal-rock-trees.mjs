@@ -1,7 +1,7 @@
 // Offline verification for the optional HD rock materials. No gateway, game
 // assets or credentials are needed to run the rest of the client.
 import { createHash } from 'node:crypto';
-import { constants, unlinkSync } from 'node:fs';
+import { constants, realpathSync, unlinkSync } from 'node:fs';
 import { lstat, open, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -179,7 +179,15 @@ async function main(args) {
   console.log('Verified all four rock materials. Keep the receipt private.');
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain = import.meta.main ?? (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   main(process.argv.slice(2)).catch(err => {
     console.error(redactSecrets(err?.message ?? String(err)));
     process.exitCode = 1;
