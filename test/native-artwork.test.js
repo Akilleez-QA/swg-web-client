@@ -363,3 +363,107 @@ test('an unavailable or corrupt feed cache leaves installed files playable', asy
   assert.deepEqual(damaged.artwork, ['offline', '0']);
   assert.deepEqual((await read(JSON.parse(damaged.data).loose[0])).data, texture(1));
 });
+
+// Lets file and stream work proceed while setTimeout is mocked.
+async function settles(promise, ms = 3000) {
+  let done = false;
+  const mark = () => { done = true; };
+  promise.then(mark, mark);
+  for (const end = performance.now() + ms; !done && performance.now() < end;)
+    await new Promise(resolve => setImmediate(resolve));
+  return done;
+}
+
+// A page waits 15 s for the manifest. 10 s leaves the gateway time for its own work.
+const LAUNCH_BUDGET_MS = 10000;
+
+function slowFeed(t) {
+  const files = new Map(), requests = [];
+  const feed = { rows: [], stalled: new Set(), requests, waiting: Promise.withResolvers() };
+  feed.add = (name, data) => {
+    const sha256 = digest(data);
+    files.set('/blobs/' + sha256, data);
+    return { name, bytes: data.length, sha256 };
+  };
+  feed.fetch = async (url, { signal }) => {
+    requests.push(url.pathname);
+    const gate = feed.gate;
+    if (feed.stalled.has(url.pathname)) {
+      feed.waiting.resolve();
+      await new Promise((resolve, reject) => {
+        gate.promise.then(resolve);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    }
+    return new Response(url.pathname === '/active.json' ? index(feed.rows) : files.get(url.pathname));
+  };
+  feed.stall = path => {
+    feed.stalled.add(path);
+    feed.gate = Promise.withResolvers();
+    feed.waiting = Promise.withResolvers();
+  };
+  feed.resume = () => { feed.stalled.clear(); feed.gate?.resolve(); };
+  t.after(feed.resume);
+  t.mock.method(console, 'warn', () => {});
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  return feed;
+}
+
+for (const part of ['index', 'file']) {
+  test('a stalled feed ' + part + ' does not hold up a launch or its retries', async t => {
+    const feed = slowFeed(t);
+    const { launch, read } = fixture(t, 7, { artworkUrl: 'https://art.example.test/', artworkFetch: feed.fetch });
+    const row = feed.add(image, texture(31));
+    feed.rows = [row];
+    feed.stall(part === 'index' ? '/active.json' : '/blobs/' + row.sha256);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const pending = launch();
+      await feed.waiting.promise;
+      // A retry reaches its wait without another request.
+      await settles(new Promise(() => {}), 100);
+      t.mock.timers.tick(LAUNCH_BUDGET_MS);
+      assert.equal(await settles(pending), true, 'launch ' + attempt + ' answered within its budget');
+      const response = await pending;
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.artwork, ['offline', '0']);
+      assert.deepEqual((await read(JSON.parse(response.data).loose[0])).data, texture(1));
+    }
+  });
+}
+
+test('an update slower than a launch finishes in the background for a later launch', async t => {
+  const feed = slowFeed(t);
+  const { launch, read } = fixture(t, 7, { artworkUrl: 'https://art.example.test/', artworkFetch: feed.fetch });
+  feed.rows = [feed.add(image, texture(41))];
+  assert.deepEqual((await launch()).artwork, ['current', '1']);
+  const next = feed.add(image, texture(42)), part = feed.add(mesh, model());
+  feed.rows = [part, next];
+  feed.stall('/blobs/' + next.sha256);
+  const before = feed.requests.length;
+  const first = launch();
+  await feed.waiting.promise;
+  await settles(new Promise(() => {}), 100);
+  t.mock.timers.tick(LAUNCH_BUDGET_MS);
+  assert.equal(await settles(first), true, 'the launch does not wait for the whole update');
+  const running = await first;
+  assert.deepEqual(running.artwork, ['offline', '1'], 'the last verified selection is used');
+  const item = JSON.parse(running.data).loose[0];
+  assert.deepEqual((await read(item)).data, texture(41));
+
+  // The next launch joins the same update. Nothing is downloaded twice.
+  const second = launch();
+  await settles(new Promise(() => {}), 100);
+  feed.resume();
+  assert.equal(await settles(second), true);
+  const updated = await second;
+  assert.deepEqual(updated.artwork, ['current', '2']);
+  assert.deepEqual(feed.requests.slice(before).sort(),
+    ['/active.json', '/blobs/' + next.sha256, '/blobs/' + part.sha256].sort());
+  assert.deepEqual((await read(JSON.parse(updated.data).loose[1])).data, texture(42));
+  assert.deepEqual((await read(item)).data, texture(41), 'the running client keeps its files');
+
+  // Once it has finished, a launch asks the feed again.
+  const count = feed.requests.length;
+  assert.deepEqual((await launch()).artwork, ['current', '2']);
+  assert.deepEqual(feed.requests.slice(count), ['/active.json']);
+});
