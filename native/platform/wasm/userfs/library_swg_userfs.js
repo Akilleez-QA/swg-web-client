@@ -295,7 +295,8 @@ addToLibrary({
     JOURNAL: 256, JOURNAL_PATH: 512,
     bump(state, op, path) {
       // A fresh view each time: the shared memory may have grown since the last bump.
-      var i32 = new Int32Array(wasmMemory.buffer), g = Number(_swg_userfs_generation()) / 4;
+      var g = Number(_swg_userfs_generation()) / 4;
+      var i32 = new Int32Array(wasmMemory.buffer);
       var next = (Atomics.load(i32, g) + 1) | 0;
       // An OsFile without the journal export (older sharedFile) just sees the generation and rescans.
       var journal = wasmExports['swg_userfs_journal'];
@@ -307,9 +308,50 @@ addToLibrary({
       }
       var size = 8 + SWGUSERFS.JOURNAL_PATH;
       var entry = Number(journal()) + (((next % SWGUSERFS.JOURNAL) + SWGUSERFS.JOURNAL) % SWGUSERFS.JOURNAL) * size;
+      i32 = new Int32Array(wasmMemory.buffer);
       Atomics.store(i32, entry / 4, -1);   // torn while rewritten
       i32[entry / 4 + 1] = code;
-      if (code === 1 || code === 2) stringToUTF8(path, entry + 8, SWGUSERFS.JOURNAL_PATH);
+      if (code === 1 || code === 2) {
+        if (typeof wasmMemory !== 'undefined') {
+          var u8 = new Uint8Array(wasmMemory.buffer, entry + 8, SWGUSERFS.JOURNAL_PATH);
+          var out = 0, end = SWGUSERFS.JOURNAL_PATH - 1;
+          for (var i = 0; i < path.length && out < end; i++) {
+            var c = path.charCodeAt(i);
+            if (c < 0x80) {
+              u8[out++] = c;
+            } else if (c < 0x800) {
+              if (out + 2 > end) break;
+              u8[out++] = 0xc0 | (c >> 6);
+              u8[out++] = 0x80 | (c & 0x3f);
+            } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < path.length) {
+              var c2 = path.charCodeAt(i + 1);
+              if (c2 >= 0xdc00 && c2 <= 0xdfff) {
+                if (out + 4 > end) break;
+                var cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+                u8[out++] = 0xf0 | (cp >> 18);
+                u8[out++] = 0x80 | ((cp >> 12) & 0x3f);
+                u8[out++] = 0x80 | ((cp >> 6) & 0x3f);
+                u8[out++] = 0x80 | (cp & 0x3f);
+                i++;
+              } else {
+                if (out + 3 > end) break;
+                u8[out++] = 0xe0 | (0xfffd >> 12);
+                u8[out++] = 0x80 | ((0xfffd >> 6) & 0x3f);
+                u8[out++] = 0x80 | (0xfffd & 0x3f);
+              }
+            } else {
+              if (c >= 0xd800 && c <= 0xdfff) c = 0xfffd;
+              if (out + 3 > end) break;
+              u8[out++] = 0xe0 | (c >> 12);
+              u8[out++] = 0x80 | ((c >> 6) & 0x3f);
+              u8[out++] = 0x80 | (c & 0x3f);
+            }
+          }
+          u8[out] = 0;
+        } else {
+          stringToUTF8(path, entry + 8, SWGUSERFS.JOURNAL_PATH);
+        }
+      }
       Atomics.store(i32, entry / 4, next);
       Atomics.store(i32, g, next);
     },
@@ -480,11 +522,7 @@ addToLibrary({
       return new Promise((ok, bad) => {
         var req = indexedDB.open('swg-userfs:' + namespace, 1);
         req.onupgradeneeded = () => req.result.createObjectStore(SWGUSERFS.STORE);
-        req.onsuccess = () => {
-          var db = req.result;
-          db.onversionchange = () => { db.close(); };
-          ok(db);
-        };
+        req.onsuccess = () => ok(req.result);
         req.onerror = () => bad(req.error);
         req.onblocked = () => bad(Error('SWGUSERFS: IndexedDB open blocked'));
       });

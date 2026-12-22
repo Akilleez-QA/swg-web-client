@@ -70,11 +70,55 @@ var LibrarySwgWinsock = {
     stalled: false,  // the oldest frame waits for its WebSocket to drain: poll again soon
     cfg: null,       // NetConfig copy on the network Worker (page settings live on the main thread)
 
+    i32: function() { return typeof wasmMemory !== 'undefined' ? new Int32Array(wasmMemory.buffer) : HEAP32; },
+    u32: function() { return typeof wasmMemory !== 'undefined' ? new Uint32Array(wasmMemory.buffer) : HEAPU32; },
+    u8: function() { return typeof wasmMemory !== 'undefined' ? new Uint8Array(wasmMemory.buffer) : HEAPU8; },
+    writeUTF8: function(str, ptr, maxBytes) {
+      if (typeof wasmMemory === 'undefined') { stringToUTF8(str, ptr, maxBytes); return; }
+      if (!(maxBytes > 0)) return;
+      var u8 = new Uint8Array(wasmMemory.buffer, ptr, maxBytes);
+      var out = 0, end = maxBytes - 1;
+      for (var i = 0; i < str.length && out < end; i++) {
+        var c = str.charCodeAt(i);
+        if (c < 0x80) {
+          u8[out++] = c;
+        } else if (c < 0x800) {
+          if (out + 2 > end) break;
+          u8[out++] = 0xc0 | (c >> 6);
+          u8[out++] = 0x80 | (c & 0x3f);
+        } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+          var c2 = str.charCodeAt(i + 1);
+          if (c2 >= 0xdc00 && c2 <= 0xdfff) {
+            if (out + 4 > end) break;
+            var cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+            u8[out++] = 0xf0 | (cp >> 18);
+            u8[out++] = 0x80 | ((cp >> 12) & 0x3f);
+            u8[out++] = 0x80 | ((cp >> 6) & 0x3f);
+            u8[out++] = 0x80 | (cp & 0x3f);
+            i++;
+          } else {
+            if (out + 3 > end) break;
+            u8[out++] = 0xe0 | (0xfffd >> 12);
+            u8[out++] = 0x80 | ((0xfffd >> 6) & 0x3f);
+            u8[out++] = 0x80 | (0xfffd & 0x3f);
+          }
+        } else {
+          if (c >= 0xd800 && c <= 0xdfff) c = 0xfffd;
+          if (out + 3 > end) break;
+          u8[out++] = 0xe0 | (c >> 12);
+          u8[out++] = 0x80 | ((c >> 6) & 0x3f);
+          u8[out++] = 0x80 | (c & 0x3f);
+        }
+      }
+      u8[out] = 0;
+    },
+
     // NET-07/08: page settings the network Worker cannot read itself (copied at the first WSAStartup)
     worker: function() {
       if (SWGWS.cfg) return SWGWS.cfg;
       var p = {{{ from64Expr('_swg_winsock_web_config()') }}};
-      SWGWS.cfg = { mode: HEAP32[p / 4], resume: HEAP32[p / 4 + 1] !== 0, url: UTF8ToString(p + 8) };
+      var i32 = SWGWS.i32();
+      SWGWS.cfg = { mode: i32[p / 4], resume: i32[p / 4 + 1] !== 0, url: UTF8ToString(p + 8) };
       return SWGWS.cfg;
     },
 
@@ -96,10 +140,11 @@ var LibrarySwgWinsock = {
       var b = SWGWS.out;
       SWGWS.stalled = false;
       if (!b) return;
-      var u32 = HEAPU32, i32 = HEAP32, h = b / 4;
+      var u32 = SWGWS.u32(), i32 = SWGWS.i32(), h = b / 4;
       var cap = u32[h + 3], ring = b + 16;
       var head = Atomics.load(u32, h), tail = Atomics.load(u32, h + 1), from = tail;
       while (tail !== head) {
+        u32 = SWGWS.u32(); i32 = SWGWS.i32();
         var pos = tail & (cap - 1), r = (ring + pos) / 4;
         var len = u32[r];
         if (len === 0xffffffff) { tail = (tail + (cap - pos)) >>> 0; Atomics.store(u32, h + 1, tail); continue; }
@@ -109,12 +154,15 @@ var LibrarySwgWinsock = {
         var start = ring + pos + 16;
         var live = s && s.gen === gen && !s.dead;
         if (live && !SWGWS.room(s, len)) { SWGWS.stalled = true; break; } // NET-09: the ring holds it
-        if (live) SWGWS.send(s, HEAPU8.slice(start, start + len)); // copy out of shared memory
+        if (live) {
+          SWGWS.send(s, SWGWS.u8().slice(start, start + len)); // copy out of shared memory
+          u32 = SWGWS.u32(); i32 = SWGWS.i32();
+        }
         tail = (tail + ((16 + len + 15) & ~15)) >>> 0;
         Atomics.store(u32, h + 1, tail);
         if (tail !== from && Atomics.load(u32, h) === tail) head = Atomics.load(u32, h); // pick up new frames
       }
-      if (tail !== from) Atomics.notify(i32, h + 1); // a blocking sendto may wait for room
+      if (tail !== from) Atomics.notify(SWGWS.i32(), h + 1); // a blocking sendto may wait for room
     },
 
     pump: function() {
@@ -122,7 +170,7 @@ var LibrarySwgWinsock = {
       SWGWS.pumping = true;
       var step = function() {
         var idx = SWGWS.out / 4 + 2;
-        var seen = Atomics.load(HEAP32, idx);   // read before draining: a later push changes it
+        var seen = Atomics.load(SWGWS.i32(), idx);   // read before draining: a later push changes it
         try {
           SWGWS.drain();
         } catch (e) {
@@ -130,7 +178,7 @@ var LibrarySwgWinsock = {
         }
         try {
           if (typeof Atomics.waitAsync == 'function') {
-            var w = Atomics.waitAsync(HEAP32, idx, seen, SWGWS.stalled ? 5 : Infinity);
+            var w = Atomics.waitAsync(SWGWS.i32(), idx, seen, SWGWS.stalled ? 5 : Infinity);
             if (w.async) w.value.then(step, function() { SWGWS.pumping = false; });
             else setTimeout(step, SWGWS.stalled ? 5 : 0);
           } else {
@@ -191,9 +239,10 @@ var LibrarySwgWinsock = {
     else if (w !== true && typeof SWGWS.config('SWG_UDP_WEBSOCKET', null) == 'function') mode = 1;
     var url = SWGWS.config('SWG_UDP_RELAY_URL', null);
     if (!url && mode === 2 && globalThis.location) url = SWGWS.url();
-    HEAP32[p / 4] = mode;
-    HEAP32[p / 4 + 1] = SWGWS.config('SWG_UDP_RESUME', false) ? 1 : 0;
-    stringToUTF8(url ? String(url) : '', p + 8, 2048);
+    var i32 = SWGWS.i32();
+    i32[p / 4] = mode;
+    i32[p / 4 + 1] = SWGWS.config('SWG_UDP_RESUME', false) ? 1 : 0;
+    SWGWS.writeUTF8(url ? String(url) : '', p + 8, 2048);
     return mode;
   },
 
@@ -269,6 +318,7 @@ var LibrarySwgWinsock = {
         }
         s.pending = []; s.pendingBytes = 0;
         _swg_winsock_web_state(slot, gen, 1);
+        if (typeof SWGWS.drain === 'function') { try { SWGWS.drain(); } catch (e) {} }
       };
       ws.onmessage = function(e) { receive(ws, e); };
       ws.onclose = function(e) {
@@ -297,7 +347,12 @@ var LibrarySwgWinsock = {
       }
       var p = {{{ from64Expr('_swg_winsock_web_reserve(slot, gen, d.length - 6, ip, port)') }}};
       if (!p) return; // queue full / socket closing: datagram dropped
-      HEAPU8.set(d.subarray(6), p);
+      try {
+        SWGWS.u8().set(d.subarray(6), p);
+      } catch (e) {
+        _swg_winsock_web_commit(slot);
+        return;
+      }
       _swg_winsock_web_commit(slot);
     };
     connect();
@@ -313,9 +368,10 @@ var LibrarySwgWinsock = {
     var done = function(ip) {
       var m = typeof ip == 'string' ? /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip.trim()) : null;
       var ok = !!m && +m[1] < 256 && +m[2] < 256 && +m[3] < 256 && +m[4] < 256;
-      if (ok) HEAPU32[idx + 1] = (+m[1] | (+m[2] << 8) | (+m[3] << 16) | (+m[4] << 24)) >>> 0;
-      Atomics.store(HEAP32, idx, ok ? 1 : 2);
-      Atomics.notify(HEAP32, idx);
+      if (ok) SWGWS.u32()[idx + 1] = (+m[1] | (+m[2] << 8) | (+m[3] << 16) | (+m[4] << 24)) >>> 0;
+      var i32 = SWGWS.i32();
+      Atomics.store(i32, idx, ok ? 1 : 2);
+      Atomics.notify(i32, idx);
     };
     var f = SWGWS.config('SWG_UDP_RESOLVE', null);
     if (typeof f != 'function') { done(null); return; }
@@ -338,8 +394,9 @@ var LibrarySwgWinsock = {
       if (bits < 16 || bits > 32) continue;   // a server allow-list, never a wide "open proxy" block
       var mask = bits === 32 ? 0xffffffff : (~(0xffffffff >>> bits)) >>> 0;
       var net = (((+m[1] << 24) | (+m[2] << 16) | (+m[3] << 8) | +m[4]) & mask) >>> 0;
-      HEAPU32[rules / 4 + 2 * n] = net;
-      HEAPU32[rules / 4 + 2 * n + 1] = mask;
+      var u32 = SWGWS.u32();
+      u32[rules / 4 + 2 * n] = net;
+      u32[rules / 4 + 2 * n + 1] = mask;
       n++;
     }
     return n;
