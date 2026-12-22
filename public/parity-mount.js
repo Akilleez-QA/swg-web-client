@@ -109,7 +109,7 @@ export function mountLiveParityOverlay(container, opts) {
   const shell = createParityShell(container, {
     document: doc,
     session,
-    open: options.open,
+    open: options.open !== undefined ? Boolean(options.open) : false,
     eager: options.eager,
     initialTier: options.initialTier,
     title: options.title,

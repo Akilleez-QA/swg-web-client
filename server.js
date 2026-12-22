@@ -83,7 +83,106 @@ const files = new Map([
   ['/three.core.js', ['../node_modules/three/build/three.core.js', 'text/javascript']],
   ['/mark.svg', ['mark.svg', 'image/svg+xml']],
   ['/spaceport.png', ['spaceport.png', 'image/png']],
+  ['/parity-audio-fx.js', ['parity-audio-fx.js', 'text/javascript']],
+  ['/parity-avatar-create.js', ['parity-avatar-create.js', 'text/javascript']],
+  ['/parity-bazaar-vendor.js', ['parity-bazaar-vendor.js', 'text/javascript']],
+  ['/parity-buff-cooldown-hud.js', ['parity-buff-cooldown-hud.js', 'text/javascript']],
+  ['/parity-character.js', ['parity-character.js', 'text/javascript']],
+  ['/parity-chat-tabs.js', ['parity-chat-tabs.js', 'text/javascript']],
+  ['/parity-collections-badges.js', ['parity-collections-badges.js', 'text/javascript']],
+  ['/parity-combat.js', ['parity-combat.js', 'text/javascript']],
+  ['/parity-crafting-bench.js', ['parity-crafting-bench.js', 'text/javascript']],
+  ['/parity-droid-pet.js', ['parity-droid-pet.js', 'text/javascript']],
+  ['/parity-economy.js', ['parity-economy.js', 'text/javascript']],
+  ['/parity-entertainer-medic.js', ['parity-entertainer-medic.js', 'text/javascript']],
+  ['/parity-examine-tooltip.js', ['parity-examine-tooltip.js', 'text/javascript']],
+  ['/parity-expertise-builder.js', ['parity-expertise-builder.js', 'text/javascript']],
+  ['/parity-galaxy.js', ['parity-galaxy.js', 'text/javascript']],
+  ['/parity-group-loot.js', ['parity-group-loot.js', 'text/javascript']],
+  ['/parity-guild-city-gcw.js', ['parity-guild-city-gcw.js', 'text/javascript']],
+  ['/parity-harvester-factory.js', ['parity-harvester-factory.js', 'text/javascript']],
+  ['/parity-holocron-tutorial.js', ['parity-holocron-tutorial.js', 'text/javascript']],
+  ['/parity-housing-structures.js', ['parity-housing-structures.js', 'text/javascript']],
+  ['/parity-hud.js', ['parity-hud.js', 'text/javascript']],
+  ['/parity-incubator-beast.js', ['parity-incubator-beast.js', 'text/javascript']],
+  ['/parity-interaction.js', ['parity-interaction.js', 'text/javascript']],
+  ['/parity-inventory-paperdoll.js', ['parity-inventory-paperdoll.js', 'text/javascript']],
+  ['/parity-jtl-shipyard.js', ['parity-jtl-shipyard.js', 'text/javascript']],
+  ['/parity-macros-hotbars.js', ['parity-macros-hotbars.js', 'text/javascript']],
+  ['/parity-mail-browser.js', ['parity-mail-browser.js', 'text/javascript']],
+  ['/parity-minimap-canvas.js', ['parity-minimap-canvas.js', 'text/javascript']],
+  ['/parity-mount.js', ['parity-mount.js', 'text/javascript']],
+  ['/parity-npc-conversation.js', ['parity-npc-conversation.js', 'text/javascript']],
+  ['/parity-options-keybinds.js', ['parity-options-keybinds.js', 'text/javascript']],
+  ['/parity-projectiles-events.js', ['parity-projectiles-events.js', 'text/javascript']],
+  ['/parity-quest-tracker.js', ['parity-quest-tracker.js', 'text/javascript']],
+  ['/parity-radial-context.js', ['parity-radial-context.js', 'text/javascript']],
+  ['/parity-session-lifecycle.js', ['parity-session-lifecycle.js', 'text/javascript']],
+  ['/parity-shell.js', ['parity-shell.js', 'text/javascript']],
+  ['/parity-shortcuts.js', ['parity-shortcuts.js', 'text/javascript']],
+  ['/parity-space.js', ['parity-space.js', 'text/javascript']],
+  ['/parity-sui-forms-engine.js', ['parity-sui-forms-engine.js', 'text/javascript']],
+  ['/parity-ticket-travel-map.js', ['parity-ticket-travel-map.js', 'text/javascript']],
+  ['/parity-waypoints-pathing.js', ['parity-waypoints-pathing.js', 'text/javascript']],
+  ['/parity-world-env.js', ['parity-world-env.js', 'text/javascript']],
 ]);
+
+const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const PARITY_TIERS = new Set(['worldEnv', 'hud', 'interaction', 'combat', 'character', 'economy', 'galaxy', 'space']);
+const PARITY_RATE_WINDOW_MS = 1000;
+const PARITY_RATE_MAX = 30;
+const parityRates = new Map();
+
+function hasForbiddenParityKey(value, seen = new Set()) {
+  if (!value || typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      if (hasForbiddenParityKey(value[i], seen)) return true;
+    }
+    return false;
+  }
+  const names = Object.getOwnPropertyNames(value);
+  for (let i = 0; i < names.length; i += 1) {
+    if (PARITY_FORBIDDEN_KEYS.has(names[i])) return true;
+    if (hasForbiddenParityKey(value[names[i]], seen)) return true;
+  }
+  return false;
+}
+
+function hasDuplicateHeader(req, targetName) {
+  const lower = targetName.toLowerCase();
+  const raw = req.rawHeaders;
+  if (!Array.isArray(raw)) return false;
+  let count = 0;
+  for (let i = 0; i < raw.length; i += 2) {
+    if (typeof raw[i] === 'string' && raw[i].toLowerCase() === lower) {
+      count += 1;
+      if (count > 1) return true;
+    }
+  }
+  return false;
+}
+
+function allowParityRequest(sessionKey) {
+  const now = Date.now();
+  let bucket = parityRates.get(sessionKey);
+  if (!bucket || now - bucket.start >= PARITY_RATE_WINDOW_MS) {
+    bucket = { start: now, count: 0 };
+    if (parityRates.size > 64) parityRates.clear();
+    parityRates.set(sessionKey, bucket);
+  }
+  bucket.count += 1;
+  return bucket.count <= PARITY_RATE_MAX;
+}
+
+function jsonParity(res, status, value) {
+  if (res.destroyed || res.headersSent || res.writableEnded) return;
+  const body = JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? v.toString() : v));
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(body);
+}
 
 async function readBody(req, limit) {
   const declared = req.headers['content-length'];
@@ -254,6 +353,52 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       // hostname alone would still permit selecting a target in a POST.
       if (previewOnly && !['/api/game-files', '/api/preview', '/api/visual'].includes(req.url))
         return json(404, { error: 'missing' });
+      if (req.url === '/api/parity') {
+        if (req.method !== 'GET' && req.method !== 'POST') return json(404, { error: 'missing' });
+        if (hasDuplicateHeader(req, 'x-world-session') || hasDuplicateContentType(req)) return json(400, { error: 'invalid' });
+        const site = req.headers['sec-fetch-site'];
+        if (site !== undefined && site !== 'same-origin') return json(403, { error: 'origin' });
+        if (req.method === 'POST') {
+          if (req.headers.origin !== 'http://' + local ||
+              typeof req.headers['content-type'] !== 'string' ||
+              req.headers['content-type'].split(';')[0] !== 'application/json') {
+            return json(403, { error: 'origin' });
+          }
+        }
+        if (!active || req.headers['x-world-session'] !== active.key) return json(403, { error: 'session' });
+        if (!allowParityRequest(active.key)) return json(429, { error: 'busy' });
+        if (req.method === 'GET') {
+          return jsonParity(res, 200, active.world.parityBridgeSnapshot());
+        }
+        const data = await readBody(req, 2048);
+        if (!data || typeof data !== 'object' || Array.isArray(data) || hasForbiddenParityKey(data)) {
+          throw new LoginError('invalid');
+        }
+        if (data.kind === 'snapshot') {
+          if (data.tier !== undefined && data.tier !== 'session' && !PARITY_TIERS.has(data.tier)) {
+            throw new LoginError('invalid');
+          }
+          const snap = active.world.parityBridgeSnapshot();
+          if (data.tier === 'session') return jsonParity(res, 200, { session: snap.session });
+          if (data.tier) return jsonParity(res, 200, { tier: data.tier, state: snap.tiers?.[data.tier] ?? null });
+          return jsonParity(res, 200, snap);
+        }
+        if (data.kind === 'reset') {
+          if (Object.keys(data).length !== 1) throw new LoginError('invalid');
+          active.world.resetParity();
+          return jsonParity(res, 200, active.world.parityBridgeSnapshot());
+        }
+        if (data.kind === 'dispatch') {
+          if (!PARITY_TIERS.has(data.tier) || typeof data.action !== 'string' || !/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(data.action) || PARITY_FORBIDDEN_KEYS.has(data.action)) {
+            throw new LoginError('invalid');
+          }
+          const args = data.args === undefined ? [] : data.args;
+          if (!Array.isArray(args) || args.length > 8) throw new LoginError('invalid');
+          const result = active.world.parityAction(data.tier, data.action, args);
+          return jsonParity(res, 200, { ok: Boolean(result?.ok), result });
+        }
+        throw new LoginError('invalid');
+      }
       if (req.method !== 'POST' || !['/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action', '/api/visual', '/api/preview'].includes(req.url)) {
         return json(404, { error: 'missing' });
       }

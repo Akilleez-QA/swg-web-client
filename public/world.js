@@ -2,6 +2,48 @@ import { inventoryPanel } from './inventory.js';
 import { panels } from './panels.js';
 import { viewport } from './viewport.js';
 import { placementPanel } from './placement.js';
+import { mountLiveParityOverlay } from './parity-mount.js';
+import { mountWorldEnvPanel } from './parity-world-env.js';
+import { mountHudPanel } from './parity-hud.js';
+import { mountInteractionPanel } from './parity-interaction.js';
+import { mountCombatPanel } from './parity-combat.js';
+import { mountCharacterPanel } from './parity-character.js';
+import { mountEconomyPanel } from './parity-economy.js';
+import { mountGalaxyPanel } from './parity-galaxy.js';
+import { mountSpacePanel } from './parity-space.js';
+
+const PARITY_OVERLAY_KEYMAP = {
+  'Alt+P': 'toggle',
+  'Alt+0': 0, 'Alt+1': 1, 'Alt+2': 2, 'Alt+3': 3,
+  'Alt+4': 4, 'Alt+5': 5, 'Alt+6': 6, 'Alt+7': 7,
+};
+
+function wrapTierSliceMount(tierKey, rawMount) {
+  return (panelEl, runtime, opts) => {
+    const mounted = rawMount(panelEl, runtime, opts);
+    if (!mounted || typeof mounted.update !== 'function') return mounted;
+    return {
+      ...mounted,
+      update(snap) {
+        const slice = snap && typeof snap === 'object' && snap.tiers && Object.hasOwn(snap.tiers, tierKey)
+          ? snap.tiers[tierKey]
+          : snap;
+        return mounted.update(slice);
+      },
+    };
+  };
+}
+
+const PARITY_SLICE_MOUNTERS = {
+  worldEnv: wrapTierSliceMount('worldEnv', mountWorldEnvPanel),
+  hud: wrapTierSliceMount('hud', mountHudPanel),
+  interaction: wrapTierSliceMount('interaction', mountInteractionPanel),
+  combat: wrapTierSliceMount('combat', mountCombatPanel),
+  character: wrapTierSliceMount('character', mountCharacterPanel),
+  economy: wrapTierSliceMount('economy', mountEconomyPanel),
+  galaxy: wrapTierSliceMount('galaxy', mountGalaxyPanel),
+  space: wrapTierSliceMount('space', mountSpacePanel),
+};
 const $ = id => document.getElementById(id);
 const phases = {
   connecting: 'Connecting…', authorizing: 'Checking permissions…', selecting: 'Selecting character…',
@@ -90,6 +132,23 @@ async function post(path, data, signal, key) {
   return response;
 }
 
+async function getParity(signal, key) {
+  const response = await fetch('/api/parity', {
+    method: 'GET',
+    mode: 'same-origin',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    headers: { 'X-World-Session': key },
+    signal,
+  });
+  if (response.status !== 200) return null;
+  const rawType = response.headers?.get?.('content-type');
+  const mime = typeof rawType === 'string' ? rawType.split(';', 1)[0].trim().toLowerCase() : null;
+  if (mime !== null && mime !== 'application/json') return null;
+  return response.json();
+}
+
 export async function enterWorld({ character, galaxy, preview, scene, username, target, onReturn }) {
   const controller = new AbortController();
   const { signal } = controller;
@@ -99,7 +158,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   const earlyResults = new Map();
   const unread = { local: 0, tell: 0 };
   const drafts = { local: '', tell: '' };
-  let key, phase, currentLetter, mailTimer, channel = 'local', sending = false;
+  let key, phase, currentLetter, mailTimer, parityTimer, parityOverlay, parityRoot, channel = 'local', sending = false;
   let timeout;
   const feedback = (message = '') => { $('feedback').textContent = message; };
   const firstName = player => (typeof player === 'string' ? player : '').split(/\s+/)[0] || '';
@@ -117,10 +176,38 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     badges();
   };
 
+  const worldEl = $('world');
+  if (!preview && typeof document?.createElement === 'function' && typeof worldEl?.appendChild === 'function') {
+    parityRoot = document.createElement('div');
+    parityRoot.id = 'parity-root';
+    worldEl.appendChild(parityRoot);
+    parityOverlay = mountLiveParityOverlay(parityRoot, {
+      open: false,
+      keymap: PARITY_OVERLAY_KEYMAP,
+      modules: PARITY_SLICE_MOUNTERS,
+    });
+    const pollParity = async () => {
+      if (signal.aborted || phase !== 'ready' || !key || !parityOverlay?.shell?.isOpen?.()) return;
+      try {
+        const snap = await getParity(signal, key);
+        if (!signal.aborted && snap && typeof snap === 'object') {
+          if (snap.session) parityOverlay.shell.updateFromSession(snap.session);
+          else parityOverlay.shell.updateFromSession(snap);
+        }
+      } catch {}
+    };
+    parityTimer = setInterval(() => { pollParity(); }, 2000);
+  }
+
   function finish(reason, navigating = false) {
     if (signal.aborted) return;
     clearTimeout(timeout);
     clearTimeout(mailTimer);
+    clearInterval(parityTimer);
+    try { parityOverlay?.destroy?.(); } catch {}
+    parityRoot?.remove?.();
+    parityOverlay = undefined;
+    parityRoot = undefined;
     controller.abort();
     key = undefined;
     $('world').hidden = true;

@@ -32,7 +32,7 @@ const OWN_NATIVE_ROUTES = [
 ];
 
 const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'];
-const CONNECTION_ROUTES = ['/api/check', '/api/login', '/api/enter', '/api/action'];
+const CONNECTION_ROUTES = ['/api/check', '/api/login', '/api/enter', '/api/action', '/api/parity'];
 
 const SENTINELS = {
   mjs: 'MATRIX_SENTINEL_MJS_211',
