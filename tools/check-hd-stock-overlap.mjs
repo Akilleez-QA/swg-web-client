@@ -3,10 +3,10 @@
 // Read-only, zero local imports, zero shell exec, zero network access.
 // Exit codes: 0 = clean / --help, 1 = overlap / load-order issue / runtime error, 2 = usage error.
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import {
   closeSync,
   constants,
-  createReadStream,
   fstatSync,
   lstatSync,
   openSync,
@@ -14,6 +14,7 @@ import {
   readSync,
   realpathSync,
 } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInflate, inflateSync } from 'node:zlib';
@@ -27,7 +28,7 @@ const MAX_TOC_BYTES = 32 * 1024 * 1024;
 const CHUNK_BYTES = 64 * 1024;
 const OPEN_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const DEFAULT_EXCLUDED_STOCK = /^(?:akilleez_hd_|swgsource_)/i;
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f]/;
 
 const USAGE = `Usage: node tools/check-hd-stock-overlap.mjs --stock-dir <dir> (--hd-dir <dir> | --pack <file> ...) [options]
 
@@ -50,8 +51,19 @@ export class UsageError extends Error {
   }
 }
 
+function safeText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try { return String(value); } catch { return '[unserializable]'; }
+}
+
 function redactSecrets(text) {
-  return String(text ?? '')
+  return safeText(text)
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b[P_]|\x90)[^\x1b\x90\x9c]*(?:\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
     .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s'"`<>]*)/gi, url => {
       const schemeEnd = url.indexOf('://') + 3;
       let rest = url.slice(schemeEnd);
@@ -68,12 +80,22 @@ function redactSecrets(text) {
       const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
       return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
     })
+    .replace(/((?:Authorization|Proxy-Authorization)"\s*:\s*")(?:\\.|[^\r\n"\\])*/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
+    .replace(/((?:Authorization|Proxy-Authorization)'\s*:\s*')(?:\\.|[^\r\n'\\])*/gi, (m, prefix) => {
+      const scheme = /^(?:Basic|Bearer|Digest|Token|ApiKey)\s+/i.exec(m.slice(prefix.length));
+      return scheme ? `${prefix}${scheme[0]}[REDACTED]` : `${prefix}[REDACTED]`;
+    })
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/((?:X-Api-Key|Api-Key)\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/([?&](?:token|access_token|auth|key|api_key|apikey|secret|client_secret|password|passwd|pwd|sig|signature|jwt|session|security_token)=)[^&\s'"`<>#]+/gi, '$1[REDACTED]')
-    .replace(/(^|[\s'"`(\[,;]|--)((?:token|access_token|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])]+/gi, '$1$2[REDACTED]')
+    .replace(/(^|[\s'"`(\[\x7b<,;]|--)((?:token|access_token|auth|key|api_key|apikey|client_secret|password|passwd|pwd|secret|sig|signature|jwt|session|security_token|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&'"`<>#,;\])\x7d]+/gi, '$1$2[REDACTED]')
     .replace(/(file:\/\/)[^\s'"`<>)]+/gi, '$1[REDACTED]')
-    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/])(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'");
+    .replace(/(,\s*[a-z]{2,16}\s+|->\s+)'(?:\/|[A-Za-z]:[\\/]|\\\\)(?:[^'\r\n]|'(?![\r\n]|$| -> '|[,;.)\]]))*(?:'|(?=\r|\n|$))/gi, "$1'[PATH]'")
+    .replace(/(^|[\s'"`(\[\x7b<=,:;])(?:\/(?!\/)[^\s/'"`<>#,;\])\x7d]+(?:\/[^\s/'"`<>#,;\])\x7d]*)+|[A-Za-z]:[\\/][^\s'"`<>#,;\])\x7d]*|\\\\[^\s\\'"`<>#,;\])\x7d]+\\[^\s'"`<>#,;\])\x7d]*)/g, '$1[PATH]')
+    .replace(/[\r\n]+/g, '');
 }
 
 const fileStamp = s => [s.dev, s.ino, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':');
@@ -141,7 +163,7 @@ export function parseArgs(argv = []) {
       throw new UsageError(`Duplicate option: --${key}`);
     }
     const val = hasInline ? inlineVal : argv[++i];
-    if (typeof val !== 'string' || !val || (!hasInline && val.startsWith('--')) || val.includes('\0')) {
+    if (typeof val !== 'string' || !val || (!hasInline && val.startsWith('-')) || val.includes('\0')) {
       throw new UsageError(`Missing or invalid value for --${key}`);
     }
     seen.add(key);
@@ -226,7 +248,7 @@ function withConfinedFile(filePath, label, fn) {
   }
 }
 
-export function readTre5Entries(filePath) {
+export function readTre5Entries(filePath, { allowTre6 = false } = {}) {
   const name = basename(filePath);
   return withConfinedFile(filePath, name, (fd, st, abs, stamp) => {
     const size = Number(st.size);
@@ -234,7 +256,19 @@ export function readTre5Entries(filePath) {
       throw new Error(`Invalid TRE5 size for ${name}`);
     }
     const hdr = readExact(fd, 0, 36);
-    if (hdr.toString('latin1', 0, 8) !== 'EERT5000') {
+    const magic = hdr.toString('latin1', 0, 8);
+    if (magic === 'EERT6000' && allowTre6) {
+      return {
+        archive: name,
+        absPath: abs,
+        node: nodeKey(st),
+        stamp,
+        bytes: size,
+        format: 'tre6',
+        entries: [],
+      };
+    }
+    if (magic !== 'EERT5000') {
       throw new Error(`Invalid TRE5 magic in ${name}`);
     }
     const count = hdr.readUInt32LE(8);
@@ -245,9 +279,30 @@ export function readTre5Entries(filePath) {
     const nameSize = hdr.readUInt32LE(28);
     const nameExpanded = hdr.readUInt32LE(32);
 
-    if (count < 1 || count > MAX_TRE_RECORDS) {
+    if (count > MAX_TRE_RECORDS) {
       throw new Error(`Invalid TRE5 record count in ${name}`);
     }
+    if (count === 0) {
+      if (tableOffset < 36 || tableOffset > size || (tableMethod !== 0 && tableMethod !== 2) || (nameMethod !== 0 && nameMethod !== 2)) {
+        throw new Error(`Invalid TRE5 header in ${name}`);
+      }
+      if (tableSize > MAX_SECTION_BYTES || nameSize > MAX_SECTION_BYTES || nameExpanded > MAX_SECTION_BYTES) {
+        throw new Error(`TRE5 metadata exceeds safe bounds in ${name}`);
+      }
+      if (BigInt(tableOffset) + BigInt(tableSize) + BigInt(nameSize) > st.size) {
+        throw new Error(`TRE5 metadata extends past EOF in ${name}`);
+      }
+      return {
+        archive: name,
+        absPath: abs,
+        node: nodeKey(st),
+        stamp,
+        bytes: size,
+        format: 'tre5',
+        entries: [],
+      };
+    }
+
     if (tableOffset < 36 || (tableMethod !== 0 && tableMethod !== 2) || (nameMethod !== 0 && nameMethod !== 2)) {
       throw new Error(`Invalid TRE5 header in ${name}`);
     }
@@ -267,22 +322,36 @@ export function readTre5Entries(filePath) {
     if (expectedTable > MAX_SECTION_BYTES) {
       throw new Error(`TRE5 table exceeds safe bounds in ${name}`);
     }
-    const tableBuf = tableMethod === 2
-      ? inflateSync(rawTable, { maxOutputLength: expectedTable })
-      : rawTable;
+    let tableBuf;
+    if (tableMethod === 2) {
+      const res = inflateSync(rawTable, { maxOutputLength: expectedTable, info: true });
+      if (res.engine.bytesWritten !== tableSize) {
+        throw new Error(`TRE5 table trailing data in ${name}`);
+      }
+      tableBuf = res.buffer;
+    } else {
+      tableBuf = rawTable;
+    }
     if (tableBuf.length !== expectedTable) {
       throw new Error(`TRE5 table size mismatch in ${name}`);
     }
 
     const rawNames = readExact(fd, tableOffset + tableSize, nameSize);
-    const namesBuf = nameMethod === 2
-      ? inflateSync(rawNames, { maxOutputLength: nameExpanded })
-      : rawNames;
+    let namesBuf;
+    if (nameMethod === 2) {
+      const res = inflateSync(rawNames, { maxOutputLength: nameExpanded, info: true });
+      if (res.engine.bytesWritten !== nameSize) {
+        throw new Error(`TRE5 name table trailing data in ${name}`);
+      }
+      namesBuf = res.buffer;
+    } else {
+      namesBuf = rawNames;
+    }
     if (namesBuf.length !== nameExpanded) {
       throw new Error(`TRE5 name table size mismatch in ${name}`);
     }
 
-    const entries = [];
+    const entryMap = new Map();
     for (let i = 0; i < count; i++) {
       const at = i * 24;
       const length = tableBuf.readUInt32LE(at + 4);
@@ -305,7 +374,7 @@ export function readTre5Entries(filePath) {
         throw new Error(`Invalid member name in ${name}`);
       }
       if (length === 0) {
-        entries.push({ path: virtualPath, deleted: true, length: 0, offset: 0, method: 0, packed: 0 });
+        entryMap.set(virtualPath, { path: virtualPath, deleted: true, length: 0, offset: 0, method: 0, packed: 0 });
         continue;
       }
       if (method !== 0 && method !== 2) {
@@ -318,7 +387,7 @@ export function readTre5Entries(filePath) {
       if (BigInt(offset) + BigInt(packed) > BigInt(tableOffset)) {
         throw new Error(`Member overlaps TRE5 table in ${name}`);
       }
-      entries.push({ path: virtualPath, deleted: false, length, offset, method, packed });
+      entryMap.set(virtualPath, { path: virtualPath, deleted: false, length, offset, method, packed });
     }
 
     return {
@@ -327,128 +396,137 @@ export function readTre5Entries(filePath) {
       node: nodeKey(st),
       stamp,
       bytes: size,
-      entries,
+      format: 'tre5',
+      entries: [...entryMap.values()],
     };
   });
 }
 
-function hashMember(archiveInfo, entry) {
-  return new Promise((resolveHash, rejectHash) => {
-    const { absPath, stamp, archive } = archiveInfo;
-    const hash = createHash('sha256');
-    let settled = false;
-    const fail = err => {
-      if (settled) return;
-      settled = true;
-      rejectHash(err);
-    };
+async function hashMember(archiveInfo, entry) {
+  const { absPath, stamp, archive } = archiveInfo;
+  const checked = assertRealFile(absPath, archive);
+  if (checked.stamp !== stamp) throw new Error(`${archive} changed before member read`);
 
-    let opened;
-    let fd;
-    try {
-      const checked = assertRealFile(absPath, archive);
-      if (checked.stamp !== stamp) throw new Error(`${archive} changed before member read`);
-      fd = openSync(absPath, OPEN_READ_FLAGS);
-      opened = fstatSync(fd, { bigint: true });
-      if (!opened.isFile() || fileStamp(opened) !== stamp) {
-        throw new Error(`${archive} changed while opening member`);
-      }
-    } catch (err) {
-      if (fd !== undefined) {
-        try { closeSync(fd); } catch {}
-      }
-      fail(err);
-      return;
+  const fh = await open(absPath, OPEN_READ_FLAGS);
+  let inflate = null;
+  try {
+    const opened = fstatSync(fh.fd, { bigint: true });
+    if (!opened.isFile() || fileStamp(opened) !== stamp) {
+      throw new Error(`${archive} changed while opening member`);
+    }
+    if (
+      entry.offset < 0 ||
+      entry.packed < 1 ||
+      entry.length < 1 ||
+      BigInt(entry.offset) + BigInt(entry.packed) > opened.size
+    ) {
+      throw new Error(`Member out of bounds in ${archive}`);
     }
 
-    const start = entry.offset;
-    const end = entry.offset + entry.packed - 1;
-    const stream = createReadStream(null, { fd, start, end, highWaterMark: CHUNK_BYTES, autoClose: true });
+    const hash = createHash('sha256');
     let totalRead = 0;
 
-    const verifyAfter = () => {
-      try {
-        const after = lstatSync(absPath, { bigint: true });
-        if (fileStamp(after) !== stamp || realpathSync.native(absPath) !== absPath) {
-          throw new Error(`${archive} changed during member read`);
-        }
-      } catch (err) {
-        fail(err);
-        return false;
-      }
-      return true;
-    };
-
-    stream.on('error', fail);
-
     if (entry.method === 0) {
-      stream.on('data', chunk => {
-        totalRead += chunk.length;
-        if (totalRead > entry.length) {
-          stream.destroy(new Error(`Member size overflow in ${archive}`));
-          return;
-        }
-        hash.update(chunk);
+      if (entry.packed !== entry.length) {
+        throw new Error(`Member size mismatch in ${archive}`);
+      }
+      const buf = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, entry.packed));
+      while (totalRead < entry.packed) {
+        const want = Math.min(buf.length, entry.packed - totalRead);
+        const { bytesRead } = await fh.read(buf, 0, want, entry.offset + totalRead);
+        if (bytesRead <= 0) throw new Error(`Short member read in ${archive}`);
+        totalRead += bytesRead;
+        if (totalRead > entry.length) throw new Error(`Member size overflow in ${archive}`);
+        hash.update(buf.subarray(0, bytesRead));
+      }
+      if (totalRead !== entry.length) throw new Error(`Short member read in ${archive}`);
+    } else if (entry.method === 2) {
+      inflate = createInflate();
+      let inflated = 0;
+      let streamErr = null;
+      let ended = false;
+      const done = new Promise((resolveDone, rejectDone) => {
+        const fail = err => {
+          if (streamErr) return;
+          streamErr = err;
+          inflate.destroy();
+          rejectDone(err);
+        };
+        inflate.on('error', err => {
+          fail(new Error(`Corrupt compressed member in ${archive}: ${redactSecrets(err.message)}`));
+        });
+        inflate.on('data', chunk => {
+          if (streamErr) return;
+          inflated += chunk.length;
+          if (inflated > entry.length) {
+            fail(new Error(`Compressed member exceeded declared length in ${archive}`));
+            return;
+          }
+          hash.update(chunk);
+        });
+        inflate.on('end', () => {
+          ended = true;
+          if (!streamErr) resolveDone();
+        });
+        inflate.on('close', () => {
+          if (!ended && !streamErr) {
+            fail(new Error(`Compressed member stream closed early in ${archive}`));
+          }
+        });
       });
-      stream.on('end', () => {
-        if (settled) return;
-        if (totalRead !== entry.length) {
-          fail(new Error(`Short member read in ${archive}`));
-          return;
+      done.catch(() => {});
+
+      while (totalRead < entry.packed) {
+        if (streamErr) throw streamErr;
+        const want = Math.min(CHUNK_BYTES, entry.packed - totalRead);
+        const chunkBuf = Buffer.allocUnsafe(want);
+        const { bytesRead } = await fh.read(chunkBuf, 0, want, entry.offset + totalRead);
+        if (bytesRead <= 0) throw new Error(`Short compressed member read in ${archive}`);
+        totalRead += bytesRead;
+        if (streamErr) throw streamErr;
+        if (ended) {
+          throw new Error(`Trailing data after compressed member in ${archive}`);
         }
-        if (!verifyAfter()) return;
-        settled = true;
-        resolveHash(hash.digest('hex'));
-      });
-      return;
+        const slice = bytesRead === want ? chunkBuf : chunkBuf.subarray(0, bytesRead);
+        if (!inflate.write(slice)) {
+          const drain = once(inflate, 'drain');
+          drain.catch(() => {});
+          await Promise.race([drain, done]);
+          if (streamErr) throw streamErr;
+        }
+      }
+
+      if (totalRead !== entry.packed) {
+        throw new Error(`Short compressed member read in ${archive}`);
+      }
+      if (!ended && !streamErr) {
+        inflate.end();
+      }
+      await done;
+      if (inflated !== entry.length) {
+        throw new Error(`Inflated member length mismatch in ${archive}`);
+      }
+      if (inflate.bytesWritten !== entry.packed) {
+        throw new Error(`Trailing data after compressed member in ${archive}`);
+      }
+    } else {
+      throw new Error(`Unsupported TRE5 compression method in ${archive}`);
     }
 
-    const inflate = createInflate();
-    let inflated = 0;
-    inflate.on('error', err => {
-      stream.destroy();
-      fail(new Error(`Corrupt compressed member in ${archive}: ${redactSecrets(err.message)}`));
-    });
-    inflate.on('data', chunk => {
-      inflated += chunk.length;
-      if (inflated > entry.length) {
-        stream.destroy();
-        inflate.destroy();
-        fail(new Error(`Compressed member exceeded declared length in ${archive}`));
-        return;
-      }
-      hash.update(chunk);
-    });
-    inflate.on('end', () => {
-      if (settled) return;
-      if (inflated !== entry.length) {
-        fail(new Error(`Inflated member length mismatch in ${archive}`));
-        return;
-      }
-      if (!verifyAfter()) return;
-      settled = true;
-      resolveHash(hash.digest('hex'));
-    });
-    stream.on('data', chunk => {
-      totalRead += chunk.length;
-      if (totalRead > entry.packed) {
-        stream.destroy();
-        inflate.destroy();
-        fail(new Error(`Packed member overflow in ${archive}`));
-        return;
-      }
-      if (!settled) inflate.write(chunk);
-    });
-    stream.on('end', () => {
-      if (settled) return;
-      if (totalRead !== entry.packed) {
-        inflate.destroy();
-        fail(new Error(`Short compressed member read in ${archive}`));
-        return;
-      }
-      inflate.end();
-    });
-  });
+    const afterFd = fstatSync(fh.fd, { bigint: true });
+    const afterPath = lstatSync(absPath, { bigint: true });
+    if (
+      fileStamp(afterFd) !== stamp ||
+      fileStamp(afterPath) !== stamp ||
+      realpathSync.native(absPath) !== absPath
+    ) {
+      throw new Error(`${archive} changed during member read`);
+    }
+    return hash.digest('hex');
+  } finally {
+    inflate?.destroy();
+    await fh.close();
+  }
 }
 
 function readBoundedFile(filePath, label, maxBytes) {
@@ -459,73 +537,143 @@ function readBoundedFile(filePath, label, maxBytes) {
 }
 
 function parseSharedFilePriorities(stockDir) {
-  const priorities = new Map();
-  const skuPriorities = new Map();
+  const rawTrees = [];
+  const rawTocs = [];
+  let hasCfg = false;
+  let maxSearchPriority = null;
   for (const cfgName of ['live.cfg', 'client.cfg', 'custom.cfg']) {
     const cfgPath = join(stockDir, cfgName);
     const present = lstatSync(cfgPath, { throwIfNoEntry: false, bigint: true });
     if (!present) continue;
+    hasCfg = true;
     const text = readBoundedFile(cfgPath, cfgName, MAX_CFG_BYTES).toString('latin1');
     let inShared = false;
     for (const raw of text.split(/\r\n?|\n/)) {
-      const line = raw.replace(/(?:^|[ \t])(?:[#;]|\/\/).*$/, '').trim();
+      const line = raw.replace(/^(?:\ufeff|\xef\xbb\xbf)+/, '').replace(/(?:^|[ \t])(?:[#;]|\/\/).*$/, '').trim();
       if (!line) continue;
       if (line.startsWith('[')) {
         inShared = /^\[SharedFile\]$/i.test(line);
         continue;
       }
       if (!inShared) continue;
+      const maxMatch = /^maxSearchPriority\s*=\s*(\d{1,4})$/i.exec(line);
+      if (maxMatch) {
+        maxSearchPriority = Number(maxMatch[1]);
+        continue;
+      }
       const m = /^search(Tree|TOC)_(\d{2})_(\d{1,4})\s*=\s*(.+)$/i.exec(line);
       if (!m) continue;
       const kind = m[1].toLowerCase();
       const prio = Number(m[3]);
-      const target = m[4].trim().replace(/^"(.*)"$/, '$1').toLowerCase();
-      if (kind === 'tree') priorities.set(target, prio);
-      else if (kind === 'toc') skuPriorities.set(target, prio);
+      const target = m[4]
+        .trim()
+        .replace(/^"(.*)"$/, '$1')
+        .trim()
+        .replaceAll('\\', '/')
+        .replace(/^(?:\.\/)+/, '')
+        .toLowerCase();
+      if (!target) continue;
+      if (kind === 'tree') rawTrees.push({ target, prio });
+      else if (kind === 'toc') rawTocs.push({ target, prio });
     }
   }
-  return { priorities, skuPriorities };
+  if (hasCfg && maxSearchPriority === null) maxSearchPriority = 20;
+
+  const setMax = (map, key, val) => {
+    const prev = map.get(key);
+    map.set(key, prev === undefined ? val : Math.max(prev, val));
+  };
+  const priorities = new Map();
+  const activePriorities = new Map();
+  for (const { target, prio } of rawTrees) {
+    setMax(priorities, target, prio);
+    if (maxSearchPriority === null || prio <= maxSearchPriority) setMax(activePriorities, target, prio);
+  }
+  const skuPriorities = new Map();
+  const activeSkuPriorities = new Map();
+  for (const { target, prio } of rawTocs) {
+    setMax(skuPriorities, target, prio);
+    if (maxSearchPriority === null || prio <= maxSearchPriority) setMax(activeSkuPriorities, target, prio);
+  }
+  return { priorities, activePriorities, skuPriorities, activeSkuPriorities, maxSearchPriority };
 }
 
-function parseTocWinners(stockDir, skuPriorities) {
-  const winners = new Map();
-  const ordered = [];
-  for (let sku = 0; sku <= 3; sku++) {
-    const tocName = `sku${sku}_client.toc`;
-    const tocPath = join(stockDir, tocName);
-    if (!lstatSync(tocPath, { throwIfNoEntry: false, bigint: true })) continue;
-    const prio = skuPriorities.get(tocName) ?? sku;
-    ordered.push({ prio, tocName, tocPath });
+function parseTocFile(tocPath, tocName) {
+  const buf = readBoundedFile(tocPath, tocName, MAX_TOC_BYTES);
+  if (buf.length < 36 || buf.toString('latin1', 0, 8) !== ' COT1000') return null;
+  if (buf.readUInt32LE(8) !== 0) return null;
+  const count = buf.readUInt32LE(12);
+  const treLen = buf.readUInt32LE(32);
+  const start = 36 + treLen;
+  if (count > MAX_TRE_RECORDS || start > buf.length) return null;
+  const treNames = [];
+  for (let p = 36; p < start && treNames.length < 65536;) {
+    const end = buf.indexOf(0, p);
+    const stop = end < 0 || end > start ? start : end;
+    treNames.push(
+      buf.toString('latin1', p, stop).replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').toLowerCase(),
+    );
+    if (end < 0 || end >= start) break;
+    p = end + 1;
   }
-  ordered.sort((a, b) => a.prio - b.prio);
-  for (const { tocName, tocPath } of ordered) {
-    const buf = readBoundedFile(tocPath, tocName, MAX_TOC_BYTES);
-    if (buf.length < 36 || buf.toString('latin1', 0, 8) !== ' COT1000') continue;
-    if (buf.readUInt32LE(8) !== 0) continue;
-    const count = buf.readUInt32LE(12);
-    const treLen = buf.readUInt32LE(32);
-    const start = 36 + treLen;
-    if (count > MAX_TRE_RECORDS || start > buf.length) continue;
-    const treNames = [];
-    for (let p = 36; p < start;) {
-      const end = buf.indexOf(0, p);
-      const stop = end < 0 || end > start ? start : end;
-      treNames.push(buf.toString('latin1', p, stop).toLowerCase());
-      if (end < 0 || end >= start) break;
-      p = end + 1;
+  let nameAt = start + count * 24;
+  if (nameAt > buf.length) return null;
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    const at = start + i * 24;
+    const end = buf.indexOf(0, nameAt);
+    if (end < 0) break;
+    const nameLen = end - nameAt;
+    const rawName = buf.toString('latin1', nameAt, end);
+    nameAt = end + 1;
+    if (!nameLen || nameLen > 512) continue;
+    const vpath = rawName.replaceAll('\\', '/').toLowerCase();
+    if (!vpath || CONTROL_CHARS_RE.test(vpath)) continue;
+    const method = buf[at];
+    const treIdx = buf.readUInt16LE(at + 2);
+    const offset = buf.readUInt32LE(at + 12);
+    const length = buf.readUInt32LE(at + 16);
+    const rawPacked = buf.readUInt32LE(at + 20);
+    if (length === 0) {
+      const archiveName = treIdx < treNames.length ? treNames[treIdx] : '';
+      entries.push({ path: vpath, archiveName, deleted: true, length: 0, offset: 0, method: 0, packed: 0 });
+      continue;
     }
-    let nameAt = start + count * 24;
-    if (nameAt > buf.length) continue;
-    for (let i = 0; i < count; i++) {
-      const at = start + i * 24;
-      const end = buf.indexOf(0, nameAt);
-      if (end < 0) break;
-      const vpath = buf.toString('latin1', nameAt, end).replaceAll('\\', '/').toLowerCase();
-      nameAt = end + 1;
-      const treIdx = buf.readUInt16LE(at + 2);
-      if (treIdx < treNames.length) {
-        winners.set(vpath, treNames[treIdx]);
-      }
+    if (treIdx >= treNames.length) continue;
+    const archiveName = treNames[treIdx];
+    if (!archiveName || (method !== 0 && method !== 2)) continue;
+    const packed = method === 0 ? length : (rawPacked || length);
+    if (length > MAX_MEMBER_BYTES || packed < 1 || packed > MAX_MEMBER_BYTES) continue;
+    entries.push({ path: vpath, archiveName, deleted: false, length, offset, method, packed });
+  }
+  return { tocName, entries };
+}
+
+function resolveTocPriority(tocName, sku, activeSkuPriorities, skuPriorities, maxSearchPriority) {
+  const prio = activeSkuPriorities.has(tocName)
+    ? activeSkuPriorities.get(tocName)
+    : (skuPriorities.has(tocName) ? undefined : sku);
+  if (prio === undefined) return undefined;
+  if (maxSearchPriority !== null && prio > maxSearchPriority) return undefined;
+  return prio;
+}
+
+function parseTocWinners(parsedTocs, activeSkuPriorities, skuPriorities, maxSearchPriority, mountedStockTrees = []) {
+  const winners = new Map();
+  const layers = [];
+  for (const toc of parsedTocs) {
+    const prio = resolveTocPriority(toc.tocName, toc.sku, activeSkuPriorities, skuPriorities, maxSearchPriority);
+    if (prio === undefined) continue;
+    layers.push({ prio, kind: 0, name: toc.tocName, entries: toc.entries });
+  }
+  for (const { prio, info } of mountedStockTrees) {
+    layers.push({ prio, kind: 1, name: info.archive.toLowerCase(), entries: info.entries });
+  }
+  layers.sort((a, b) => a.prio - b.prio || a.kind - b.kind || compareAscii(a.name, b.name));
+  for (const layer of layers) {
+    for (const e of layer.entries) {
+      if (e.deleted) winners.delete(e.path);
+      else winners.set(e.path, layer.kind === 0 ? e.archiveName : layer.name);
     }
   }
   return winners;
@@ -555,14 +703,48 @@ function extBucket(virtualPath) {
 
 export async function checkHdStockOverlap(options) {
   const stockDir = assertRealDirectory(options.stockDir, '--stock-dir');
-  const hdPaths = options.hdDir
-    ? listTreFiles(assertRealDirectory(options.hdDir, '--hd-dir'), '--hd-dir')
-    : options.packs.map(p => assertRealFile(p, basename(p)).abs).sort(compareAscii);
+  let hdPaths;
+  if (options.hdDir) {
+    hdPaths = listTreFiles(assertRealDirectory(options.hdDir, '--hd-dir'), '--hd-dir');
+  } else {
+    const seenAbs = new Set();
+    const seenNodes = new Set();
+    const unique = [];
+    for (const p of options.packs) {
+      const { abs, st } = assertRealFile(p, basename(p));
+      const key = nodeKey(st);
+      if (seenAbs.has(abs) || seenNodes.has(key)) continue;
+      seenAbs.add(abs);
+      seenNodes.add(key);
+      unique.push(abs);
+    }
+    hdPaths = unique.sort(compareAscii);
+  }
 
   if (hdPaths.length === 0) throw new Error('No HD .tre archives found to check');
 
   const hdArchives = hdPaths.map(p => readTre5Entries(p));
   const hdNodes = new Set(hdArchives.map(a => a.node));
+  const nameCounts = new Map();
+  for (const hd of hdArchives) {
+    nameCounts.set(hd.archive, (nameCounts.get(hd.archive) ?? 0) + 1);
+  }
+  const usedLabels = new Set(hdArchives.filter(hd => nameCounts.get(hd.archive) === 1).map(hd => hd.archive));
+  const seenCounts = new Map();
+  for (const hd of hdArchives) {
+    hd.fileName = hd.archive;
+    if (nameCounts.get(hd.fileName) > 1) {
+      let idx = (seenCounts.get(hd.fileName) ?? 0) + 1;
+      let label = `${hd.fileName}#${idx}`;
+      while (usedLabels.has(label)) {
+        idx++;
+        label = `${hd.fileName}#${idx}`;
+      }
+      seenCounts.set(hd.fileName, idx);
+      usedLabels.add(label);
+      hd.archive = label;
+    }
+  }
 
   const includePrefixes = options.includeStockPrefixes ?? [];
   const stockPaths = listTreFiles(stockDir, '--stock-dir').filter(p => {
@@ -575,14 +757,55 @@ export async function checkHdStockOverlap(options) {
   });
 
   const stockIndex = new Map();
+  const stockArchives = [];
+  const stockArchivesByName = new Map();
   let stockArchivesScanned = 0;
   for (const p of stockPaths) {
     const { st } = assertRealFile(p, basename(p));
     if (hdNodes.has(nodeKey(st))) continue; // never self-match when --stock-dir === --hd-dir
-    const info = readTre5Entries(p);
+    const info = readTre5Entries(p, { allowTre6: true });
     stockArchivesScanned++;
+    stockArchives.push(info);
+    stockArchivesByName.set(info.archive.toLowerCase(), info);
+    if (info.format !== 'tre5') continue;
     for (const entry of info.entries) {
       if (entry.deleted) continue;
+      let list = stockIndex.get(entry.path);
+      if (!list) {
+        list = [];
+        stockIndex.set(entry.path, list);
+      }
+      list.push({ info, entry, sha256: null });
+    }
+  }
+
+  const parsedTocs = [];
+  for (let sku = 0; sku <= 3; sku++) {
+    const tocName = `sku${sku}_client.toc`;
+    const tocPath = join(stockDir, tocName);
+    if (!lstatSync(tocPath, { throwIfNoEntry: false, bigint: true })) continue;
+    const parsed = parseTocFile(tocPath, tocName);
+    if (parsed) parsedTocs.push({ sku, ...parsed });
+  }
+  const seenTre6Keys = new Set();
+  for (const { entries } of parsedTocs) {
+    for (const e of entries) {
+      if (e.deleted) continue;
+      const info = stockArchivesByName.get(e.archiveName);
+      if (!info || info.format !== 'tre6') continue;
+      if (e.offset < 36 || BigInt(e.offset) + BigInt(e.packed) > BigInt(info.bytes)) continue;
+      const dedupKey = `${info.node}\0${e.path}\0${e.offset}\0${e.length}\0${e.packed}\0${e.method}`;
+      if (seenTre6Keys.has(dedupKey)) continue;
+      seenTre6Keys.add(dedupKey);
+      const entry = {
+        path: e.path,
+        deleted: false,
+        length: e.length,
+        offset: e.offset,
+        method: e.method,
+        packed: e.packed,
+      };
+      info.entries.push(entry);
       let list = stockIndex.get(entry.path);
       if (!list) {
         list = [];
@@ -595,20 +818,45 @@ export async function checkHdStockOverlap(options) {
   let activeWinners = null;
   let loadOrderIssues = [];
   if (options.checkLoadOrder) {
-    const { priorities, skuPriorities } = parseSharedFilePriorities(stockDir);
-    activeWinners = parseTocWinners(stockDir, skuPriorities);
+    const {
+      priorities,
+      activePriorities,
+      skuPriorities,
+      activeSkuPriorities,
+      maxSearchPriority,
+    } = parseSharedFilePriorities(stockDir);
     let maxStockPrio = -1;
-    for (const p of stockPaths) {
-      const bn = basename(p).toLowerCase();
-      const prio = priorities.get(bn);
+    const mountedStockTrees = [];
+    for (const info of stockArchives) {
+      const prio = activePriorities.get(info.archive.toLowerCase());
+      if (prio !== undefined) {
+        if (prio > maxStockPrio) maxStockPrio = prio;
+        mountedStockTrees.push({ prio, info });
+      }
+    }
+    for (const prio of activeSkuPriorities.values()) {
+      if (prio > maxStockPrio) maxStockPrio = prio;
+    }
+    for (const toc of parsedTocs) {
+      const prio = resolveTocPriority(toc.tocName, toc.sku, activeSkuPriorities, skuPriorities, maxSearchPriority);
       if (prio !== undefined && prio > maxStockPrio) maxStockPrio = prio;
     }
+    activeWinners = parseTocWinners(parsedTocs, activeSkuPriorities, skuPriorities, maxSearchPriority, mountedStockTrees);
     for (const hd of hdArchives) {
-      const prio = priorities.get(hd.archive.toLowerCase());
-      if (prio !== undefined && maxStockPrio >= 0 && prio <= maxStockPrio) {
+      const nameLower = hd.fileName.toLowerCase();
+      const maxPrio = priorities.get(nameLower);
+      const activePrio = activePriorities.get(nameLower);
+      if (maxPrio !== undefined && maxSearchPriority !== null && maxPrio > maxSearchPriority) {
         loadOrderIssues.push({
           hdArchive: hd.archive,
-          hdPriority: prio,
+          hdPriority: maxPrio,
+          maxSearchPriority,
+          reason: 'hd_priority_exceeds_max_search_priority',
+        });
+      } else if (activePrio !== undefined && maxStockPrio >= 0 && activePrio <= maxStockPrio) {
+        loadOrderIssues.push({
+          hdArchive: hd.archive,
+          hdPriority: activePrio,
           maxStockPriority: maxStockPrio,
           reason: 'hd_priority_not_above_stock',
         });
@@ -636,9 +884,16 @@ export async function checkHdStockOverlap(options) {
       const sameLen = cands.filter(c => c.entry.length === entry.length);
       if (sameLen.length === 0) continue;
 
+      const winnerArchive = activeWinners?.get(entry.path);
+      const orderedSameLen = winnerArchive && sameLen.length > 1
+        ? [
+            ...sameLen.filter(c => c.info.archive.toLowerCase() === winnerArchive),
+            ...sameLen.filter(c => c.info.archive.toLowerCase() !== winnerArchive),
+          ]
+        : sameLen;
       const hdHash = await hashMember(hd, entry);
       let matched = null;
-      for (const cand of sameLen) {
+      for (const cand of orderedSameLen) {
         if (cand.sha256 === null) {
           cand.sha256 = await hashMember(cand.info, cand.entry);
         }
@@ -649,7 +904,7 @@ export async function checkHdStockOverlap(options) {
       }
 
       if (matched || options.strictSameLength) {
-        const chosen = matched ?? sameLen[0];
+        const chosen = matched ?? orderedSameLen[0];
         const reason = matched ? 'identical_bytes' : 'same_length_diff_bytes';
         if (matched) overlapCount++;
         else strictSameLengthCount++;
@@ -712,17 +967,23 @@ export function formatTextReport(report) {
       (report.loadOrderIssues.length ? `, loadOrderIssues=${report.loadOrderIssues.length}` : '') + ')',
   ];
   for (const row of report.byArchive) {
-    lines.push(`  [${row.archive}] members=${row.members} overlaps=${row.overlaps} bytes=${row.overlapBytes}`);
+    lines.push(`  [${redactSecrets(row.archive)}] members=${row.members} overlaps=${row.overlaps} bytes=${row.overlapBytes}`);
   }
   if (report.byExtension.length) {
-    lines.push('  By extension: ' + report.byExtension.map(e => `${e.extension}:${e.count}`).join(', '));
+    lines.push('  By extension: ' + report.byExtension.map(e => `${redactSecrets(e.extension)}:${e.count}`).join(', '));
   }
   for (const issue of report.loadOrderIssues) {
-    lines.push(`  LOAD-ORDER: ${issue.hdArchive} priority ${issue.hdPriority} <= stock ${issue.maxStockPriority}`);
+    const hdName = redactSecrets(issue.hdArchive);
+    if (issue.reason === 'hd_priority_exceeds_max_search_priority') {
+      lines.push(`  LOAD-ORDER: ${hdName} priority ${issue.hdPriority} > maxSearchPriority ${issue.maxSearchPriority}`);
+    } else {
+      lines.push(`  LOAD-ORDER: ${hdName} priority ${issue.hdPriority} <= stock ${issue.maxStockPriority}`);
+    }
   }
   for (const f of report.findings.slice(0, 20)) {
     const winTag = f.isActiveStockWinner === undefined ? '' : f.isActiveStockWinner ? ' [winner]' : ' [older]';
-    lines.push(`  ${f.reason}: ${f.hdArchive} :: ${f.virtualPath} (${f.bytes} B, matches ${f.stockArchive}${winTag})`);
+    lines.push(`  ${redactSecrets(f.reason)}: ${redactSecrets(f.hdArchive)} :: ${redactSecrets(f.virtualPath)} ` +
+      `(${f.bytes} B, matches ${redactSecrets(f.stockArchive)}${winTag})`);
   }
   if (report.findings.length > 20) {
     lines.push(`  ... and ${report.findings.length - 20} more finding(s)`);
@@ -743,7 +1004,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
     else io.stdout.write(formatTextReport(report));
     return report.ok ? 0 : 1;
   } catch (err) {
-    const msg = redactSecrets(err?.message ?? String(err));
+    const msg = redactSecrets(err?.message ?? err);
     if (opts?.json) io.stdout.write(JSON.stringify({ ok: false, error: msg }, null, 2) + '\n');
     else io.stderr.write(`check-hd-stock-overlap: ${msg}\n`);
     return err instanceof UsageError ? 2 : 1;
@@ -760,7 +1021,7 @@ const isMain = import.meta.main ?? (() => {
 })();
 if (isMain) {
   main().then(code => { process.exitCode = code; }, err => {
-    process.stderr.write(`check-hd-stock-overlap: ${redactSecrets(err?.message ?? String(err))}\n`);
+    process.stderr.write(`check-hd-stock-overlap: ${redactSecrets(err?.message ?? err)}\n`);
     process.exitCode = 1;
   });
 }
