@@ -1,5 +1,4 @@
 import { enterWorld } from './world.js';
-import { previewProfile, previewRatio } from './visual-profile.js';
 import { validHost, validHostName, validPort } from './endpoint.js';
 
 const $ = id => document.getElementById(id);
@@ -268,8 +267,8 @@ let selectingFolder = false;
 function fileIssue({ issue, detail, ready }) {
   const messages = {
     invalidRemaster: ready
-      ? 'The remaster could not load. Check the HD installer or select Historical Preservation.'
-      : 'Check the HD files and select Check again. If the library is unavailable, use Historical Preservation once the game folder is ready.',
+      ? 'The remaster could not load. The original artwork is in use. Check the HD installer.'
+      : 'Check the HD files and select Check again.',
     noRemaster: 'No HD library found. Run Install HD.cmd (or node tools/hd-library.mjs starter), then restart the gateway.',
     invalid: 'That is not a full folder path. Paste the whole path, starting with a drive letter on Windows or / on Mac and Linux.',
     drives: 'Could not list drives. Paste the installation path from File Explorer.',
@@ -288,92 +287,8 @@ function fileIssue({ issue, detail, ready }) {
   return error ? error + (ready ? ' Your current folder is still in use.' : '') : '';
 }
 
-const editions = $('visual-edition');
-let fileState;
-const quality=$('hd-quality'), resolution=$('hd-resolution');
-function explainPreview(reset=false){
-  const profile=previewProfile('hd',quality.value,reset?undefined:resolution.valueAsNumber);
-  if(reset)resolution.value=profile.lines;
-  const {innerWidth:w,innerHeight:h,devicePixelRatio:dpr}=window;
-  const safeW=Number.isFinite(w)&&w>0?w:0, safeH=Number.isFinite(h)&&h>0?h:0;
-  const ratio=previewRatio(profile,safeW,safeH,dpr);
-  const pixels=Math.floor(safeW*ratio)+' × '+Math.floor(safeH*ratio);
-  const limit=profile.lines+'p'+(profile.lines===2160?' · 4K':'');
-  $('hd-limit').value=limit;
-  resolution.setAttribute('aria-valuetext',limit+' maximum');
-  $('quality-help').textContent='Next HD preview at this window size · '+pixels+
-    '. Graphics settings leave the installed artwork unchanged.';
-}
-quality.addEventListener('change',()=>explainPreview(true));
-resolution.addEventListener('input',()=>explainPreview());
-window.addEventListener('resize',()=>{ if(!$('preview-quality').hidden)explainPreview(); });
-explainPreview(true);
-
-function displayEdition(result) {
-  const mode = result.edition === 'hd' ? 'hd' : 'historical';
-  document.documentElement.dataset.edition = mode;
-  $('rori').hidden = mode !== 'hd';
-  $('preview-quality').hidden = mode !== 'hd';
-  if(mode==='hd')explainPreview();
-  $('survey').hidden = !(mode === 'hd' && result.overlay?.riverbank) &&
-    !(preset?.survey && preset.surveyEditions?.includes(mode));
-  $('fixtures').hidden = !preset?.fixtureEditions?.includes(mode);
-  editions.hidden = !result.ready;
-  for (const button of editions.querySelectorAll('input')) button.checked = button.value === mode;
-  const overlay = result.overlay;
-  const visuals = Number.isFinite(overlay?.visuals) ? overlay.visuals.toLocaleString() : '0';
-  const description = overlay?.library ? 'HD '+overlay.library+' · '+visuals+' items in '+overlay.project+(overlay.project===1?' archive':' archives')
-    : overlay?.project ? overlay.project + ' Akilleez archives'
-    : overlay?.visuals ? visuals + ' replacement assets' : 'Local artwork';
-  $('edition-note').textContent = mode === 'hd' && overlay
-    ? description +
-      ' · ' + (overlay.missing ? overlay.missing + ' mounts unavailable' : 'Originals fill any gaps')
-    : 'Original archives · Stock rendering settings';
-}
-
-editions.addEventListener('change', async event => {
-  if (selectingFolder || checking || !filesReady) { if (fileState) displayEdition(fileState); return; }
-  selectingFolder = true;
-  const controller = new AbortController();
-  fileRequest = controller;
-  const epoch = sessionEpoch;
-  const chosen = event.target.value;
-  editions.setAttribute('aria-busy','true');
-  editions.disabled = $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled =
-    $('preview').disabled = submit.disabled = true;
-  $('edition-note').textContent = chosen === 'hd' ? 'Reading remaster archives…' : 'Restoring original artwork…';
-  try {
-    const state = await api('game-files', { action:'edition', edition:chosen }, controller.signal);
-    if (controller.signal.aborted || epoch !== sessionEpoch) return;
-    displayFiles(state);
-  } catch (error) {
-    if (controller.signal.aborted || epoch !== sessionEpoch) return;
-    // A timeout can race a completed worker swap. Reconcile with the gateway
-    // before enabling entry to the world, never guess which reader is live.
-    try {
-      const reconciled = await api('game-files',{action:'status'}, controller.signal);
-      if (controller.signal.aborted || epoch !== sessionEpoch) return;
-      displayFiles(reconciled);
-    } catch {
-      if (controller.signal.aborted || epoch !== sessionEpoch) return;
-      displayFiles({ ready:false, issue:'internal' });
-    }
-    $('folder-error').textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : 'Unable to change the visual mode. Check your game files and retry.';
-    $('folder-error').hidden = false;
-  } finally {
-    if (fileRequest === controller) {
-      fileRequest = undefined;
-      selectingFolder = false;
-      editions.disabled = $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('preview').disabled = false;
-      editions.setAttribute('aria-busy','false');
-      editions.querySelector('input:checked')?.focus({preventScroll:true});
-    }
-  }
-});
-
 function displayFiles(result) {
-  fileState = result;
-  displayEdition(result);
+  document.documentElement.dataset.edition = result.edition === 'hd' ? 'hd' : 'historical';
   const { ready, folder, count, archives } = result;
   filesReady = Boolean(ready);
   const section = $('client-files');
@@ -408,7 +323,7 @@ async function setupFiles(action) {
   $('client-files').setAttribute('aria-busy', 'true');
   $('files-label').textContent = 'Checking game files…';
   for (const id of ['folder-path', 'folder-help', 'folder-error', 'choose-folder', 'recheck-folder',
-    'sign-in-fields', 'visual-edition', 'previews', 'notice']) $(id).hidden = true;
+    'sign-in-fields', 'previews', 'notice']) $(id).hidden = true;
   $('sign-in-fields').disabled = true;
   try {
     const result = await api('game-files', { action }, controller.signal);
@@ -425,8 +340,6 @@ async function setupFiles(action) {
   }
   if (controller.signal.aborted || epoch !== sessionEpoch) return;
   if (filesReady && location.hash === '#preview') $('explore').click();
-  else if (filesReady && location.hash === '#rori') $('rori').click();
-  else if (filesReady && !$('survey').hidden && location.hash === '#survey') $('survey').click();
   else if (action !== 'status') {
     setupFocus();
   }
@@ -511,8 +424,6 @@ async function openFolder(folder, verify = false) {
       displayFiles(result);
       folderDialog.close();
       if (location.hash === '#preview') $('explore').click();
-      else if (location.hash === '#rori') $('rori').click();
-      else if (!$('survey').hidden && location.hash === '#survey') $('survey').click();
       else setupFocus();
       return;
     }
@@ -638,7 +549,7 @@ function serverChanged() {
 
 function setServerBusy(busy) {
   serverBusy = Boolean(busy);
-  for (const control of [host, port, useLocal, editions, $('refresh'), $('check')]) control.disabled = busy;
+  for (const control of [host, port, useLocal, $('refresh'), $('check')]) control.disabled = busy;
   submit.disabled = busy || !filesReady || selectingFolder || Boolean(preset?.previewOnly);
   syncSelectButtons();
 }
@@ -825,7 +736,7 @@ function abortAuthRequests() {
     loginRequest = undefined;
     setServerBusy(false);
     $('galaxies').inert = false;
-    $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
+    $('choose-folder').disabled = $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
     $('refresh').querySelector('span').textContent = 'Refresh';
     submit.querySelector('span').textContent = 'Sign in';
   }
@@ -840,8 +751,7 @@ function reset() {
     fileRequest = undefined;
     selectingFolder = false;
     setServerBusy(false);
-    editions.disabled = $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('preview').disabled = false;
-    editions.setAttribute('aria-busy', 'false');
+    $('choose-folder').disabled = $('explore').disabled = $('preview').disabled = false;
     $('client-files').setAttribute('aria-busy', 'false');
   }
   stopFolderRequest();
@@ -862,7 +772,7 @@ function reset() {
 }
 function setupFocus() {
   const target = !filesReady ? $('choose-folder') : preset?.previewOnly
-    ? editions.querySelector('input:checked') : account;
+    ? $('explore') : account;
   target?.focus({ preventScroll:true });
 }
 $('back').onclick = () => {
@@ -873,24 +783,13 @@ $('back').onclick = () => {
 window.addEventListener('pagehide', reset);
 $('preview').onclick = () => { if (filesReady && !selectingFolder) showRoster(sample, true); };
 $('explore').onclick = () => explore();
-$('rori').onclick = () => explore('rori');
-$('survey').onclick = () => {
-  if ($('survey').hidden) return;
-  if (preset?.surveyEditions?.includes(document.documentElement.dataset.edition)) explore('survey');
-  else if (fileState?.overlay?.riverbank) explore('riverbank');
-};
-$('fixtures').onclick = () => { if(!$('fixtures').hidden) explore('fixtures'); };
-function explore(scene) {
-  if(scene==='fixtures' && !preset?.fixtureEditions?.includes(document.documentElement.dataset.edition))return;
+function explore() {
   if (!filesReady || selectingFolder) return;
-  // A URL fragment can programmatically click a hidden button.
-  if ((scene==='rori' || scene==='riverbank') && document.documentElement.dataset.edition!=='hd') return;
   abortAuthRequests();
   login.hidden = true;
-  const character = scene ? { ...sample.characters[0], name: 'Ofen', species: 'Human' } : sample.characters[0];
-  enterWorld({ character, galaxy: sample.galaxies[0], preview: true, scene,
+  enterWorld({ character: sample.characters[0], galaxy: sample.galaxies[0], preview: true,
     onReturn: (reason, loggedOut, code) => {
-      if (['#preview','#rori','#survey'].includes(location.hash)) history.replaceState(null, '', location.pathname);
+      if (location.hash === '#preview') history.replaceState(null, '', location.pathname);
       if (code === 'gameFiles') return returnToSetup();
       login.hidden = false;
       setupFocus();
@@ -905,7 +804,7 @@ async function loadRoster(refresh) {
   notice.hidden = true;
   setServerBusy(true);
   if (refresh) $('galaxies').inert = true;
-  $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = true;
+  $('choose-folder').disabled = $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = true;
   $('refresh').querySelector('span').textContent = 'Refreshing…';
   submit.querySelector('span').textContent = 'Loading roster…';
   const controller = new AbortController();
@@ -930,7 +829,7 @@ async function loadRoster(refresh) {
       loginRequest = undefined;
       setServerBusy(false);
       $('galaxies').inert = false;
-      $('choose-folder').disabled = $('explore').disabled = $('rori').disabled = $('survey').disabled = $('fixtures').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
+      $('choose-folder').disabled = $('explore').disabled = $('back').disabled = $('preview').disabled = server.disabled = account.disabled = false;
       $('refresh').querySelector('span').textContent = 'Refresh';
       submit.querySelector('span').textContent = 'Sign in';
     }
@@ -949,8 +848,6 @@ try {
   port.value = preset.port;
   if (preset.previewOnly) {
     server.hidden = $('server-fields').hidden = true;
-    $('survey').hidden = !preset.survey || !preset.surveyEditions?.includes(document.documentElement.dataset.edition);
-    $('fixtures').hidden = !preset.fixtureEditions?.includes(document.documentElement.dataset.edition);
     document.querySelector('.brand .edition').textContent = 'Offline preview';
   } else {
     serverChanged();

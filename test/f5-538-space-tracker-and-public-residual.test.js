@@ -517,8 +517,6 @@ function createDomHarness() {
   };
   doc.activeElement = doc.body;
   doc.documentElement.dataset.edition = 'historical';
-  get('hd-quality').value = 'balanced';
-  get('hd-resolution').valueAsNumber = 1440;
   get('stage').querySelector('canvas');
   get('radar').getContext = () => null;
   const win = {
@@ -545,7 +543,7 @@ function createDomHarness() {
   return { doc, win, get, windowListeners };
 }
 
-test('public/client.js: reset() aborts openFolder, stale loadRoster cannot resurrect session, and explainPreview avoids NaN', async () => {
+test('public/client.js: reset() aborts openFolder, stale loadRoster cannot resurrect session', async () => {
   const { doc, win, get } = createDomHarness();
   win.innerWidth = NaN;
   win.innerHeight = -10;
@@ -593,9 +591,6 @@ test('public/client.js: reset() aborts openFolder, stale loadRoster cannot resur
   try {
     await importWithPublicStubs(CLIENT_FIXTURE_URL);
     await new Promise((r) => setTimeout(r, 10));
-
-    // explainPreview must not display NaN dimensions.
-    assert.doesNotMatch(get('quality-help').textContent, /NaN/);
 
     // 1. Open folder dialog, trigger browse, then pagehide/reset must abort it.
     get('choose-folder').click();

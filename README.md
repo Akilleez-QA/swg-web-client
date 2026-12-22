@@ -131,19 +131,19 @@ originals it lacked has appeared or changed. With the right originals it becomes
 
 ## Choose a visual edition
 
-Use the selector on the game folder screen, before opening a scene. Leave the world to switch editions. The gateway validates the new reader before replacing the current one. Restart the gateway after changing installed archives.
+The start page has no edition control. The gateway uses the HD Remaster when an HD library is installed, and the original artwork otherwise. To force one, set `"edition"` to `"historical"` or `"hd"` in `game-folders.json` while the gateway is stopped; a saved choice wins. HD presets and settings are in the game's own graphics options. Restart the gateway after changing installed archives.
 
-* **Historical Preservation** is the default. It reads the original SKU catalogs. It ignores loose artwork, project overlays and HD-only rendering settings. Stock water, clouds, vegetation and actor materials can still be detailed. Use a clean installation with all four original catalogs for a stock comparison. The reader cannot authenticate a custom repack under an original filename.
+* **Historical Preservation** reads the original SKU catalogs. It ignores loose artwork, project overlays and HD-only rendering settings. Stock water, clouds, vegetation and actor materials can still be detailed. Use a clean installation with all four original catalogs for a stock comparison. The reader cannot authenticate a custom repack under an original filename.
 * **Akilleez HD Remaster** uses the selected HD library. Originals fill the gaps. Without a managed library, the reader can also use an existing project installation. Explicit project entries in `custom.cfg` take precedence over auto-discovery in that case.
 * The browser renders its own WebGL scene. The desktop client's native renderer, saved preset, drivers and post-processing do not transfer in a TRE. Keep the menu and scene tests separate from the results of a connected game.
 
 ### Install Akilleez HD
 
-Use [Releases](https://github.com/Akilleez-QA/swg-web-client/releases) for the portable Windows client and the optional HD packs. Choose the **Starter** release to try the riverbank first. GitHub's automatic source archives omit the art and Windows runtime. You still need your own installed game for every edition.
+Use [Releases](https://github.com/Akilleez-QA/swg-web-client/releases) for the portable Windows client and the optional HD packs. The **Starter** release is the smallest. GitHub's automatic source archives omit the art and Windows runtime. You still need your own installed game for every edition.
 
 1. Stop the gateway. On Windows, extract the portable client to a writable folder and open **Install HD.cmd**. Select a pack and press Enter to download. Choose a **separate folder** for the HD archives. Keep your game folder unchanged.
 2. Run **Preview Offline.cmd**, follow the local link and select your game folder. For a regular gateway you can also use **Start Web Client.cmd**. Wait for **Game files ready**.
-3. Pick **Akilleez HD Remaster**, then **Rori riverbank** to visit the outdoor sample or **Explore in 3D** for the interior. No sign-in is needed. End the preview to switch editions or change quality.
+3. Select **Explore in 3D** for the interior. No sign-in is needed.
 
 | Pack | TREs | Virtual files | Archive size | What it adds |
 | --- | ---: | ---: | ---: | --- |
@@ -174,43 +174,11 @@ Replace `starter` with `core` or `full` for the larger releases. Use `--to "path
 * `npm run hd -- detach` or **D** removes the selection and keeps the archives. Historical Preservation ignores the HD library. To reclaim space, detach and remove only your dedicated download folder.
 * Operators may supply `--mirror https://example.org/packs/` or `--links private.json` containing filename-to-HTTPS-URL pairs. Keep signed links private. The pinned sizes and digests are identical for all sources.
 
-#### Choose a preview preset
+#### Preview rendering
 
-**Starter, Core and Full** choose which artwork is installed. **High, Balanced and Economy** control the graphics workload for the next HD preview. You can switch presets with any of the three packs without downloading anything.
+**Starter, Core and Full** choose which artwork is installed. The offline HD preview always renders at High: up to 3840 × 2160, 2048 shadow map, 16× filtering.
 
-| Preset | Default 16∶9 resolution limit | Shadow map | Water reflection limit | Filtering limit |
-|---|---:|---:|---:|---:|
-| High | 3840 × 2160 | 2048 | 1440 | 16× |
-| Balanced | 2560 × 1440 | 1536 | 1024 | 8× |
-| Economy | 1920 × 1080 | 1024 | 768 | 4× |
-
-For a 4K display, choose High and maximize the browser or enter full screen. The **Resolution limit** slider adjusts the 3D view from 720p to 2160p independently of texture detail, shadows and the interface. The window size, display scale and aspect ratio determine the actual dimensions shown below it. Choosing a preset resets the slider. End the preview to make a different selection.
-
-Inside supported rooms, High and Balanced use depth to shade nearby corners and project stationary props onto flat floors. High samples eight directions and uses a floor mask up to 768 pixels wide. Balanced samples five directions and caps that mask at 512. Economy skips both passes. If a browser cannot allocate the extra depth buffers, it draws the room directly.
-
-Balanced and Economy keep antialiasing and water. They use smaller material maps where possible. With compatible WebGL 2 hardware, selected foliage stays compressed on the GPU, preserving more leaf detail. High and Balanced also cast the player's moving shadow onto the Rori riverbank. Historical Preservation and connected play ignore these preview controls.
-
-**Rori riverbank** uses a fixed sample of terrain, vegetation and lighting. On High, eligible distant tree cards use a lower-detail 3D tree when the corresponding mesh and materials are present. The distance readout marks the 64 m near-grass survey. You can keep walking beyond it or select **Return to start**. Use the camera button for the canopy and waterline, the time button to change light, and the wheel for zoom. Press Esc to release the pointer. **Tree lab** uses generated terrain. Both are offline scenes.
-
-### Operator comparisons with recorded Rori studies
-
-For a local preview with no game-server connection, run the gateway in preview mode. These variables are optional for the normal indoor preview. Use an absolute game folder and a dedicated settings file outside the installation. Point the two lab folders at complete approved runs. Each contains the camera receipts, a study folder and the matching logs. All paths are local to the gateway.
-
-```sh
-SWG_CLIENT="$GAME_FOLDER" \
-SWG_PREVIEW_SETTINGS="$LAB_DIR/browser-settings.json" \
-SWG_RORI_STUDY="$STOCK_RUN/study" \
-SWG_RORI_FIXTURES="$STOCK_RUN" \
-SWG_RORI_HD_STUDY="$HD_RUN/study" \
-SWG_RORI_HD_FIXTURES="$HD_RUN" \
-node server.js --preview-only
-```
-
-Open the loopback link, choose an edition, then select **Rori riverbank** or **Rori material lab** when available. The material lab has measured views of the canopy, bank, house, marsh, grove and river. Cycle the camera back to **Free view** to resume movement. Compare the same subject and time of day. The generated tree trail is a separate HD exercise.
-
-When the records are missing, mixed or unrecognized, the corresponding measured preview stays unavailable. Check the launch messages and the run manifests. Choose **Explore in 3D** to use the standard local scene without those files. The gateway and its source patch do not distribute game data.
-
-Keep the original bytes of each capture file, including line endings. The gateway checks the study, placement, camera and light records for each edition. Set `SWG_RORI_MARSH=1` for the measured marsh survey and `SWG_RORI_V29_FIXTURES=1` for the corresponding v2.9 HD fixtures. Two optional comparisons enable surveyed dragonflies with `SWG_RORI_DRAGONFLIES=1` and vary HD reed orientation with `SWG_HD_REED_YAW=1`. Leave those variables unset for the baseline.
+Inside supported rooms it uses depth to shade nearby corners and project stationary props onto flat floors. If a browser cannot allocate the extra depth buffers, it draws the room directly.
 
 ### Optional HD rock materials
 

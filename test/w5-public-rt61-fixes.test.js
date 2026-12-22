@@ -397,17 +397,6 @@ test('RT-61-02: client.js inerts galaxies on refresh, aborts pending auth/file r
     await flush();
     assert.equal(doc.getElementById('files-label').textContent, 'Game files ready');
 
-    // Edition change passes signal and aborts cleanly on reset().
-    const editions = doc.getElementById('visual-edition');
-    editions.dispatchEvent('change', { target: { value: 'hd' } });
-    const editionCall = calls.at(-1);
-    assert.equal(editionCall.body.action, 'edition');
-    assert.ok(editionCall.signal);
-    doc.getElementById('back').click();
-    assert.equal(editionCall.signal.aborted, true);
-    assert.equal(editions.disabled, false);
-    assert.equal(editions.getAttribute('aria-busy'), 'false');
-
     // Sign in to populate roster, then test refresh sets galaxies.inert = true and restores false in finally.
     doc.getElementById('account').value = 'tester';
     doc.getElementById('credentials').onsubmit({ preventDefault() {} });

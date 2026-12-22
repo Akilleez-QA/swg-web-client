@@ -118,22 +118,6 @@
           </button>
           <button type="button" id="recheck-folder" class="link" hidden>Check again</button>
         </section>
-        <fieldset id="visual-edition" aria-describedby="edition-note" hidden>
-          <legend>Visual mode</legend>
-          <div class="edition-options">
-            <label>
-              <input type="radio" name="visual-edition" value="historical" checked>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 7 8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4m-8 4v10M8 5l8 4v4"/></svg>
-              <span>Historical <strong>Preservation</strong></span>
-            </label>
-            <label>
-              <input type="radio" name="visual-edition" value="hd">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
-              <span>Akilleez <strong>HD Remaster</strong></span>
-            </label>
-          </div>
-          <p id="edition-note" role="status"></p>
-        </fieldset>
         <fieldset id="sign-in-fields" disabled hidden>
           <div class="login-fields">
             <div>
@@ -157,24 +141,7 @@
         </fieldset>
       </form>
       <div class="previews" id="previews" hidden>
-        <div id="preview-quality" hidden>
-          <label for="hd-quality">Preview preset</label>
-          <select id="hd-quality" aria-describedby="quality-help">
-            <option value="high" selected>High · full detail</option>
-            <option value="balanced">Balanced</option>
-            <option value="economy">Economy</option>
-          </select>
-          <div class="resolution-row">
-            <label for="hd-resolution">Resolution limit</label>
-            <output for="hd-resolution" id="hd-limit">2160p · 4K</output>
-          </div>
-          <input type="range" id="hd-resolution" min="720" max="2160" step="120" value="2160" aria-describedby="quality-help">
-          <small id="quality-help">Changes the next HD preview. Your installed artwork stays the same.</small>
-        </div>
         <button id="explore" class="link"><svg><use href="#planet"/></svg>Explore in 3D</button>
-        <button id="rori" class="link" hidden><svg><use href="#planet"/></svg>Tree lab · generated terrain</button>
-        <button id="survey" class="link" hidden><svg><use href="#planet"/></svg>Rori riverbank</button>
-        <button id="fixtures" class="link" hidden><svg><use href="#planet"/></svg>Rori material lab</button>
         <button id="preview" class="link"><svg><use href="#roster-icon"/></svg>Sample roster</button>
       </div>
     </section>

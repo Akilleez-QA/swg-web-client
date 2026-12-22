@@ -192,7 +192,7 @@ function hallPreviewPitch(event,preview,initial,hd,distance) {
 
 export function viewport({signal,preview,outdoorPreview=false,action,interact,bubbles,errors}) {
   const edition=document.documentElement.dataset.edition;
-  const profile=preview ? previewProfile(edition,$('hd-quality')?.value,$('hd-resolution')?.valueAsNumber)
+  const profile=preview ? previewProfile(edition)
     : visualProfile(edition);
   const remastered=profile.hd;
   const queueShadows=preview && remastered && profile.contactRays
