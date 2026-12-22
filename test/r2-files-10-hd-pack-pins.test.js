@@ -107,16 +107,25 @@ test('R2-FILES-10: geom_05 layout rejects core_tex_23, wave2_geom_06, and --pbr-
     'tools/generate-native-pins.mjs', '--hd-dir', hd6, '--out-indices', join(root, 'o6.json'),
   ], { cwd: process.cwd(), stdio: 'pipe' }), /Unknown native shard number/);
 
-  // geom_05 + --pbr-dir must collide at 85..88 instead of silently overlapping.
+  // geom_05 + --pbr-dir must assign non-overlapping priorities (pbr_orm at 90..99).
   const hdPbr = join(root, 'hd-pbr');
   const pbrDir = join(root, 'pbr');
   mkdirSync(hdPbr, { recursive: true });
   mkdirSync(pbrDir, { recursive: true });
   writeCurrentHdPack(hdPbr);
   writeFileSync(join(pbrDir, 'akilleez_hd_pbr_orm_01.tre'), tre);
-  assert.throws(() => execFileSync(process.execPath, [
-    'tools/generate-native-pins.mjs', '--hd-dir', hdPbr, '--pbr-dir', pbrDir, '--out-indices', join(root, 'opbr.json'),
-  ], { cwd: process.cwd(), stdio: 'pipe' }), /Conflicting HD mount priorities/);
+  const outPbr = join(root, 'opbr.json');
+  execFileSync(process.execPath, [
+    'tools/generate-native-pins.mjs', '--hd-dir', hdPbr, '--pbr-dir', pbrDir, '--out-indices', outPbr,
+  ], { cwd: process.cwd(), stdio: 'pipe' });
+  const pbrPins = JSON.parse(readFileSync(outPbr, 'utf8'));
+  const byName = new Map(pbrPins.map(r => [r.name, r.priority]));
+  assert.equal(byName.get('akilleez_hd_core_tex_01.tre'), 60);
+  assert.equal(byName.get('akilleez_hd_core_tex_22.tre'), 81);
+  assert.equal(byName.get('akilleez_hd_wave2_geom_01.tre'), 84);
+  assert.equal(byName.get('akilleez_hd_wave2_geom_05.tre'), 88);
+  assert.equal(byName.get('akilleez_hd_compat_source.tre'), 89);
+  assert.equal(byName.get('akilleez_hd_pbr_orm_01.tre'), 90);
 });
 
 test('R2-FILES-10: legacy extended layout without geom_05 keeps 60..85, 95..98, 99', (t) => {

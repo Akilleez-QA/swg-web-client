@@ -176,15 +176,17 @@ function pinFiles(dir, rows, inputs) {
 const material = /^akilleez_hd_pbr_orm_(\d{2})\.tre$/;
 const texture = /^akilleez_hd_core_tex_(\d{2})\.tre$/;
 const geometry = /^akilleez_hd_wave2_geom_(\d{2})\.tre$/;
-const SPECS_GEOM5 = [[texture, 60, 22], [geometry, 84, 5], [material, 85, 10]];
+const SPECS_GEOM5 = [[texture, 60, 22], [geometry, 84, 5], [material, 90, 10]];
 const SPECS_EXTENDED = [[texture, 60, 26], [geometry, 95, 4], [material, 85, 10]];
+const SPECS_EXTENDED_PBR = [[texture, 59, 26], [geometry, 95, 4], [material, 85, 10]];
 
-// Native extended layout (no geom_05): core_tex 01..26 -> 60..85, pbr_orm 01..10 -> 85..94,
-// wave2_geom 01..04 -> 95..98, compat_source -> 99. Current 60..89 layout (with geom_05,
-// matching lib/visual-mounts.js): core_tex 01..22 -> 60..81, wave2_geom 01..05 -> 84..88,
-// compat_source -> 89.
-function nativePriority(name, geom5 = false) {
-  const specs = geom5 ? SPECS_GEOM5 : SPECS_EXTENDED;
+// Native extended layout (no geom_05, no PBR): core_tex 01..26 -> 60..85,
+// wave2_geom 01..04 -> 95..98, compat_source -> 99. With core_tex_26 + PBR:
+// core_tex 01..26 -> 59..84, pbr_orm 01..10 -> 85..94, wave2_geom 01..04 -> 95..98,
+// compat_source -> 99. Current layout (with geom_05): core_tex 01..22 -> 60..81,
+// wave2_geom 01..05 -> 84..88, compat_source -> 89, pbr_orm 01..10 -> 90..99.
+function nativePriority(name, geom5 = false, tex26WithPbr = false) {
+  const specs = geom5 ? SPECS_GEOM5 : (tex26WithPbr ? SPECS_EXTENDED_PBR : SPECS_EXTENDED);
   for (const [pattern, start, count] of specs) {
     const match = pattern.exec(name);
     if (!match) continue;
@@ -225,7 +227,7 @@ function isHdArchiveName(name, pbr, mounts) {
   return name.startsWith('akilleez_hd_') || name.startsWith('full_hd_');
 }
 
-function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false) {
+function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false, layout = {}) {
   const abs = realpathSync.native(resolve(dir));
   const files = readdirSync(abs, { withFileTypes: true })
     .filter(e => e.name.endsWith('.tre') && e.isFile())
@@ -285,13 +287,15 @@ function scanTreDir(dir, pbr, skipNames, mounts, skipNonHd = false) {
   if (mounts) return rows;
   const regular = rows.filter(row => !row.name.includes('compat_source'));
   if (pbr && regular.length > 10) throw Error(`Priority overflow in ${basename(dir)}: 95 > 94`);
-  const geom5 = !pbr && regular.some(row => row.name === 'akilleez_hd_wave2_geom_05.tre');
-  const priorities = regular.map(row => nativePriority(row.name, geom5));
+  const { hasGeom5 = false, hasPbr = false } = layout;
+  const geom5 = hasGeom5 || (!pbr && regular.some(row => row.name === 'akilleez_hd_wave2_geom_05.tre'));
+  const tex26WithPbr = !geom5 && !pbr && hasPbr && regular.some(row => row.name === 'akilleez_hd_core_tex_26.tre');
+  const priorities = regular.map(row => nativePriority(row.name, geom5, tex26WithPbr));
   if (!pbr && regular.length > 25 && priorities.includes(null))
     throw Error(`Too many full_hd shards (${regular.length} > 25)`);
   regular.forEach((row, i) => {
     // Retain the original compact layout for custom archives.
-    row.priority = priorities[i] ?? (pbr ? 85 + i : i < 21 ? 60 + i : 95 + i - 21);
+    row.priority = priorities[i] ?? (pbr ? (geom5 ? 90 : 85) + i : i < 21 ? 60 + i : 95 + i - 21);
   });
   for (const row of rows) if (row.priority === null) row.priority = geom5 ? 89 : 99;
   return rows;
@@ -343,11 +347,19 @@ function main() {
         existingNames.add(row.name);
       }
     }
+    let hasGeom5 = indexRows.some(row => row.role === 'hd' && row.name === 'akilleez_hd_wave2_geom_05.tre');
+    const hasPbr = Boolean(args['pbr-dir']) || indexRows.some(row => row.role === 'hd' && (
+      material.test(row.name) || (!row.name.startsWith('akilleez_hd_') && row.priority >= 85 && row.priority <= 94)
+    ));
     for (const key of ['hd-dir', 'pbr-dir']) {
       if (!args[key]) continue;
-      for (const row of scanTreDir(args[key], key === 'pbr-dir', existingNames, mounts, Boolean(args['skip-non-hd']))) {
+      const scanned = scanTreDir(args[key], key === 'pbr-dir', existingNames, mounts, Boolean(args['skip-non-hd']), { hasGeom5, hasPbr });
+      for (const row of scanned) {
         indexRows.push(row);
         existingNames.add(row.name);
+      }
+      if (key === 'hd-dir' && scanned.some(row => row.name === 'akilleez_hd_wave2_geom_05.tre')) {
+        hasGeom5 = true;
       }
     }
     if (mounts) {
