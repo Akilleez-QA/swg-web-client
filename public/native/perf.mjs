@@ -2,7 +2,7 @@
 //
 // What it records, once per second: frames shown, median / 99th percentile / longest frame,
 // game-thread time per frame when the engine reports it, frames over 33 and 100 ms, tab
-// visibility, memory, and a coarse activity mark (loading, standing, walking; town or open
+// visibility, memory, and a coarse activity mark (unknown, loading, standing, walking, running; town or open
 // country; planet name). Once per session: browser, renderer, canvas/screen size, device pixel
 // ratio, picture options and JSPI. Nothing else: no character, account or server names, no chat,
 // no pictures, no URLs.
@@ -27,10 +27,14 @@ export const PERF_BLOCK = Object.freeze({
   // byte offsets
   // clock (f32 at 20): game-clock seconds per real second, updated once a second; 0 not measured
   // yet, -1 no clock. Rings from 48: frameMs[cap], gameMs[cap], then presentMs[cap] (time inside
-  // present, including a direct-present yield).
+  // present, including a direct-present yield). After presentMs (optional, newer engines): f32 speed,
+  // the player's ground speed in m/s over ~1 s of real time (-1 unknown; position is never stored).
   magic: 0, version: 4, cap: 8, count: 12, flags: 16, clock: 20, planet: 24, planetBytes: 24, frames: 48,
   // flags
-  LOADING: 1, MOVING: 2, TOWN: 4, DIRECT: 8,
+  // VALID: the engine's game-state writer has run at least once (without it activity is 'unknown').
+  // AREA: TOWN is meaningful (without it no area is reported).
+  LOADING: 1, MOVING: 2, TOWN: 4, DIRECT: 8, VALID: 16, AREA: 32,
+  RUN_MPS: 3, // engine act 'running' (src engine) at or above this ground speed; page phase 'running' is src page
 });
 
 const PLANET = /^[a-z][a-z0-9_]{0,22}$/;
@@ -72,6 +76,8 @@ export function perfBlock(module) {
       gameMs: new Float32Array(heap.buffer, p + PERF_BLOCK.frames + cap * 4, cap),
       presentMs: new Float32Array(heap.buffer, p + PERF_BLOCK.frames + cap * 8, cap),
       clock: new Float32Array(heap.buffer, p + PERF_BLOCK.clock, 1),
+      speed: p + PERF_BLOCK.frames + cap * 12 + 4 <= heap.buffer.byteLength
+        ? new Float32Array(heap.buffer, p + PERF_BLOCK.frames + cap * 12, 1) : null,
       cap,
     };
   } catch { return null; }
@@ -173,7 +179,7 @@ export function createFrameRecorder({
   const tick = () => {
     const a = now();
     if (!block && phase !== 'loading') block = perfBlock(module);
-    let stats = null, game = null, present = null, clock = null, src = 'page', flags = 0, planet = null;
+    let stats = null, game = null, present = null, clock = null, src = 'page', flags = 0, planet = null, speed = null;
     if (block) {
       src = 'engine';
       const count = Atomics.load(block.header, 3) >>> 0;
@@ -193,7 +199,10 @@ export function createFrameRecorder({
       }
       blockSeen = count;
       flags = Atomics.load(block.header, 4) >>> 0;
-      planet = planetName(block.planet);
+      const valid = flags & PERF_BLOCK.VALID;
+      planet = valid ? planetName(block.planet) : null;
+      const v = valid && block.speed ? block.speed[0] : -1;
+      if (v >= 0 && v < 1000) speed = Math.round(v * 100) / 100;
       const c = block.clock[0];
       if (c === -1 || (c > 0 && c < 100)) clock = Math.round(c * 1000) / 1000;
     } else {
@@ -201,7 +210,8 @@ export function createFrameRecorder({
     }
     pageN = 0;
     const activity = block
-      ? (flags & PERF_BLOCK.LOADING ? 'loading' : flags & PERF_BLOCK.MOVING ? 'walking' : 'standing')
+      ? (!(flags & PERF_BLOCK.VALID) ? 'unknown' : flags & PERF_BLOCK.LOADING ? 'loading'
+        : flags & PERF_BLOCK.MOVING ? (speed !== null && speed >= PERF_BLOCK.RUN_MPS ? 'running' : 'walking') : 'standing')
       : phase;
     const vis = hidden ? 'hidden' : wasHidden ? 'mixed' : 'visible';
     wasHidden = hidden;
@@ -212,7 +222,8 @@ export function createFrameRecorder({
       ...(present && { presentMs: present }),
       ...(clock !== null && { clock }),
       vis, act: activity,
-      ...(block && !(flags & PERF_BLOCK.LOADING) && { area: flags & PERF_BLOCK.TOWN ? 'town' : 'open' }),
+      ...(block && (flags & PERF_BLOCK.VALID) && (flags & PERF_BLOCK.AREA) && !(flags & PERF_BLOCK.LOADING) && { area: flags & PERF_BLOCK.TOWN ? 'town' : 'open' }),
+      ...(speed !== null && { speed }),
       ...(planet && { planet }),
       ...(block && { present: flags & PERF_BLOCK.DIRECT ? 'direct' : 'readback' }),
       ...memory(),
