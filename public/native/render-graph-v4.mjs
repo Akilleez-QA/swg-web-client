@@ -533,6 +533,7 @@ function normalizeVramBudgetEntry(info) {
 }
 
 function normalizeGraphInput(graph) {
+  if (graph === RENDER_GRAPH_V4) return RENDER_GRAPH_V4;
   let isArr = false;
   try {
     isArr = Array.isArray(graph);
@@ -555,7 +556,7 @@ function normalizeGraphInput(graph) {
   const rawPasses = pickField(graph, 'passes', 'render_graph_dag');
   const rawVram = pickField(graph, 'vramBudgets', 'vram_budgets');
 
-  const hardwareLimits = rawHw === undefined ? HARDWARE_LIMITS_V4 : (
+  const hardwareLimits = rawHw === undefined || rawHw === HARDWARE_LIMITS_V4 ? HARDWARE_LIMITS_V4 : (
     isPlainObject(rawHw) ? {
       maxTextureImageUnitsGuaranteed: pickField(rawHw, 'maxTextureImageUnitsGuaranteed', 'max_texture_image_units_guaranteed'),
       maxUboBindingsWebgl2Min: pickField(rawHw, 'maxUboBindingsWebgl2Min', 'max_ubo_bindings_webgl2_min'),
@@ -563,9 +564,9 @@ function normalizeGraphInput(graph) {
     } : rawHw
   );
 
-  const textureUnits = rawTex === undefined ? TEXTURE_UNITS_V4 : (Array.isArray(rawTex) ? mapOwn(rawTex, normalizeTextureEntry) : rawTex);
-  const uboBindings = rawUbo === undefined ? UBO_BINDINGS_V4 : (Array.isArray(rawUbo) ? mapOwn(rawUbo, normalizeUboEntry) : rawUbo);
-  const passes = rawPasses === undefined ? RENDER_GRAPH_V4_PASSES : (Array.isArray(rawPasses) ? mapOwn(rawPasses, normalizePassEntry) : rawPasses);
+  const textureUnits = rawTex === undefined || rawTex === TEXTURE_UNITS_V4 ? TEXTURE_UNITS_V4 : (Array.isArray(rawTex) ? mapOwn(rawTex, normalizeTextureEntry) : rawTex);
+  const uboBindings = rawUbo === undefined || rawUbo === UBO_BINDINGS_V4 ? UBO_BINDINGS_V4 : (Array.isArray(rawUbo) ? mapOwn(rawUbo, normalizeUboEntry) : rawUbo);
+  const passes = rawPasses === undefined || rawPasses === RENDER_GRAPH_V4_PASSES ? RENDER_GRAPH_V4_PASSES : (Array.isArray(rawPasses) ? mapOwn(rawPasses, normalizePassEntry) : rawPasses);
 
   let vramBudgets = rawVram === undefined ? VRAM_BUDGETS_V4 : rawVram;
   if (isPlainObject(rawVram) && rawVram !== VRAM_BUDGETS_V4) {

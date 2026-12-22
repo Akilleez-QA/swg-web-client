@@ -104,12 +104,12 @@ function snapshotSurfaceClass(cls) {
  * @returns {string}
  */
 export function normalizeTextureBasename(texturePath) {
-  let base = safeString(texturePath).toLowerCase().replace(/\\/g, '/');
-  const slash = base.lastIndexOf('/');
-  if (slash >= 0) base = base.slice(slash + 1);
+  const str = safeString(texturePath);
+  const slash = Math.max(str.lastIndexOf('/'), str.lastIndexOf('\\'));
+  let base = slash >= 0 ? str.slice(slash + 1) : str;
   const dot = base.lastIndexOf('.');
   if (dot >= 0) base = base.slice(0, dot);
-  return base;
+  return base.toLowerCase();
 }
 
 /**
@@ -204,44 +204,66 @@ export function createFootstepResolver(footstepMap) {
     }
   }
   const prefixEntries = Object.entries(prefixMap).sort((a, b) => b[0].length - a[0].length);
+  const compiledPriority = [];
+  for (const clsName of priority) {
+    const clsKey = clsName.toLowerCase();
+    if (!Object.hasOwn(classes, clsKey)) continue;
+    const cls = classes[clsKey];
+    if (!isPlainObject(cls)) continue;
+    const rawEx = ownProp(cls, 'exclude_substrings');
+    const rawPfx = ownProp(cls, 'texture_prefixes');
+    const rawTok = ownProp(cls, 'token_patterns');
+    compiledPriority.push({
+      clsKey,
+      excludes: Array.isArray(rawEx) ? rawEx.filter((ex) => ex.length > 0) : [],
+      prefixes: Array.isArray(rawPfx) ? rawPfx.filter((pfx) => pfx.length > 0) : [],
+      tokens: Array.isArray(rawTok) ? rawTok.filter((tok) => tok.length > 0) : [],
+    });
+  }
+  const compiledPrefixEntries = [];
+  for (const [pfx, clsKey] of prefixEntries) {
+    const cls = Object.hasOwn(classes, clsKey) ? classes[clsKey] : null;
+    if (!isPlainObject(cls)) continue;
+    const rawEx = ownProp(cls, 'exclude_substrings');
+    compiledPrefixEntries.push({
+      pfx,
+      clsKey,
+      excludes: Array.isArray(rawEx) ? rawEx.filter((ex) => ex.length > 0) : [],
+    });
+  }
 
   function resolveTexture(texturePath) {
     const base = normalizeTextureBasename(texturePath);
     if (!base) return { surface: fallback, matchedBy: 'empty-fallback' };
 
     // 1. Priority-ordered match: per class in match_priority, skip excluded, check prefix then token.
-    for (const clsName of priority) {
-      if (typeof clsName !== 'string') continue;
-      const clsKey = clsName.toLowerCase();
-      if (!Object.hasOwn(classes, clsKey)) continue;
-      const cls = classes[clsKey];
-      if (!isPlainObject(cls)) continue;
-      const excludes = Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
-      if (excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex))) continue;
-      const prefixes = Array.isArray(ownProp(cls, 'texture_prefixes')) ? cls.texture_prefixes : [];
-      for (const pfx of prefixes) {
-        if (typeof pfx === 'string' && pfx.length > 0 && base.startsWith(pfx)) {
-          return { surface: clsKey, matchedBy: `prefix:${pfx}` };
+    priorityLoop: for (let i = 0; i < compiledPriority.length; i++) {
+      const entry = compiledPriority[i];
+      const { excludes, prefixes, tokens } = entry;
+      for (let j = 0; j < excludes.length; j++) {
+        if (base.includes(excludes[j])) continue priorityLoop;
+      }
+      for (let j = 0; j < prefixes.length; j++) {
+        if (base.startsWith(prefixes[j])) {
+          return { surface: entry.clsKey, matchedBy: `prefix:${prefixes[j]}` };
         }
       }
-      const tokens = Array.isArray(ownProp(cls, 'token_patterns')) ? cls.token_patterns : [];
-      for (const tok of tokens) {
-        if (typeof tok === 'string' && tok.length > 0 && base.includes(tok)) {
-          return { surface: clsKey, matchedBy: `token:${tok}` };
+      for (let j = 0; j < tokens.length; j++) {
+        if (base.includes(tokens[j])) {
+          return { surface: entry.clsKey, matchedBy: `token:${tokens[j]}` };
         }
       }
     }
 
     // 2. Fallback scan of global prefix_lookup for prefixes outside texture_prefixes.
-    for (const [pfx, clsName] of prefixEntries) {
-      if (base.startsWith(pfx)) {
-        const clsKey = typeof clsName === 'string' ? clsName.toLowerCase() : '';
-        const cls = clsKey && Object.hasOwn(classes, clsKey) ? classes[clsKey] : null;
-        if (!isPlainObject(cls)) continue;
-        const excludes = Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
-        const excluded = excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex));
-        if (!excluded) return { surface: clsKey, matchedBy: `prefix-fallback:${pfx}` };
+    prefixLoop: for (let i = 0; i < compiledPrefixEntries.length; i++) {
+      const entry = compiledPrefixEntries[i];
+      if (!base.startsWith(entry.pfx)) continue;
+      const { excludes } = entry;
+      for (let j = 0; j < excludes.length; j++) {
+        if (base.includes(excludes[j])) continue prefixLoop;
       }
+      return { surface: entry.clsKey, matchedBy: `prefix-fallback:${entry.pfx}` };
     }
 
     return { surface: fallback, matchedBy: 'fallback' };

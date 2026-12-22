@@ -86,7 +86,7 @@ async function fetchChunk(request, row, start, end, scratch) {
   });
   if (res.status !== 206 || res.headers.get('Content-Range') !== `bytes ${start}-${end - 1}/${row.bytes}` ||
       res.headers.get('Content-Length') !== String(expected) || res.headers.has('Content-Encoding')) {
-    try { await res.body?.cancel(); } catch {}
+    try { await res.body?.cancel?.(); } catch {}
     throw Error('Archive slice unavailable');
   }
   if (typeof res.body?.getReader === 'function') {
@@ -97,7 +97,7 @@ async function fetchChunk(request, row, start, end, scratch) {
       try { await res.body?.cancel?.(); } catch {}
       throw error;
     }
-    const chunk = scratch ? (expected === scratch.length ? scratch : scratch.subarray(0, expected)) : new Uint8Array(expected);
+    const chunk = scratch && scratch.length >= expected ? (expected === scratch.length ? scratch : scratch.subarray(0, expected)) : new Uint8Array(expected);
     let offset = 0, empty = 0;
     try {
       for (;;) {
@@ -140,7 +140,7 @@ async function fetchChunk(request, row, start, end, scratch) {
   }
   const chunk = new Uint8Array(await res.arrayBuffer());
   if (chunk.length !== expected) {
-    try { await res.body?.cancel(); } catch {}
+    try { await res.body?.cancel?.(); } catch {}
     throw Error('Short archive slice');
   }
   return chunk;
@@ -229,7 +229,15 @@ async function copyOne(dir, storage, request, row, report, scratch) {
     }
     throw Error('Atomic archive rename unavailable');
   }
-  const writer = await part.createSyncAccessHandle();
+  let writer;
+  try {
+    writer = await part.createSyncAccessHandle();
+  } catch (error) {
+    if (createdPart) {
+      try { await dir.removeEntry?.(key + '.part'); } catch {}
+    }
+    throw error;
+  }
   let discardPart = false;
   let failed = false;
   try {

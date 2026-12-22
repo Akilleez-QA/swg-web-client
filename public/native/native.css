@@ -87,7 +87,7 @@ body { display: flex; flex-direction: column; }
 @media (forced-colors: active) {
   #canvas:focus-visible, #graphics button:focus-visible, #files button:focus-visible, #profile-import-input:focus-visible { outline-color: Highlight; }
   #status.error { border-inline-start: 4px double CanvasText; }
-  #graphics button:disabled, #files button:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+  #graphics button:disabled, #files button:disabled, #profile-import-input:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
   .swg-user-files-categories button[aria-pressed="true"], .swg-user-files-list button[aria-current="true"] { border-color: Highlight; }
 }
 @media (forced-colors: active) and (hover: hover) {

@@ -330,8 +330,8 @@ test('WASM-RT7 screenshots: attachToUserFs bridges single-arg onFileWritten(relP
   // 4. Absolute /swg/screenshots/... single-arg strips /swg/ when calling readFile.
   assert.equal(userFs.onFileWritten('/swg/screenshots/Shot_01.JPG'), 'persisted');
 
-  // 5. Explicit 2-arg (path, undefined) keeps existing contract (does NOT call readFile).
-  assert.equal(userFs.onFileWritten('/swg/screenshots/Shot_01.JPG', undefined), 'persisted');
+  // 5. Explicit 2-arg (path, null) does NOT call readFile (FILES-18 treats data === undefined as readFile fallback).
+  assert.equal(userFs.onFileWritten('/swg/screenshots/Shot_01.JPG', null), 'persisted');
 
   // 6. Existing 2-arg (path, data) continues to bypass readFile.
   assert.equal(userFs.onFileWritten('/swg/screenshots/Direct.bmp', new Uint8Array([0x42, 0x4d])), 'persisted');
@@ -351,8 +351,8 @@ test('WASM-RT7 screenshots: attachToUserFs bridges single-arg onFileWritten(relP
   assert.deepEqual(
     exporter.getHistory().map(h => [h.path, h.filename, h.bytes, h.mimeType, h.downloaded]),
     [
-      ['/swg/screenshots/Shot_01.JPG', 'Shot_01.JPG', 4, 'image/jpeg', true],
-      ['/swg/Screenshots/Mixed.TGA', 'Mixed.TGA', 5, 'image/x-tga', true],
+      ['screenshots/Shot_01.JPG', 'Shot_01.JPG', 4, 'image/jpeg', true],
+      ['Screenshots/Mixed.TGA', 'Mixed.TGA', 5, 'image/x-tga', true],
       ['/swg/screenshots/Shot_01.JPG', 'Shot_01.JPG', 4, 'image/jpeg', true],
       ['/swg/screenshots/Direct.bmp', 'Direct.bmp', 2, 'image/bmp', true],
     ],
