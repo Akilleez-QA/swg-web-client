@@ -296,3 +296,98 @@ test('W10 environment: environmentPreset enforces MAX_PROFILE_BYTES', () => {
   const src = readFileSync(join(ROOT, 'lib/native-environment.js'), 'utf8');
   assert.match(src, /Buffer\.byteLength\(terrain\) > MAX_PROFILE_BYTES/);
 });
+
+test('W10 artwork: artworkReader streams checkArtwork inside readWorker without retaining verifiedPayloads', async t => {
+  const src = readFileSync(join(ROOT, 'lib/native-artwork.js'), 'utf8');
+  assert.doesNotMatch(src, /verifiedPayloads/);
+  assert.match(src, /async function readWorker\(\)[\s\S]*?checkArtwork\(name,\s*payload\)/);
+
+  const app = makeTemp(t, 'w10-art-stream-');
+  const store = join(app, '.swg-artwork');
+  const blobs = join(store, 'blobs');
+  mkdirSync(blobs, { recursive: true });
+
+  const makeMesh = (fill = 0) => {
+    const b = Buffer.alloc(64, fill);
+    b.write('FORM', 0, 'ascii');
+    b.writeUInt32BE(b.length - 8, 4);
+    b.write('MESH', 8, 'ascii');
+    return b;
+  };
+  const writeBlob = data => {
+    const hash = sha256(data);
+    writeFileSync(join(blobs, hash), data);
+    return { bytes: data.length, sha256: hash };
+  };
+  const publish = files => writeFileSync(join(store, 'active.json'), JSON.stringify({ version: 1, files }));
+
+  const base = { edition: 'hd', manifest: Buffer.from('{"loose":[]}'), lookup: new Map() };
+  const reads = [];
+  let inFlight = 0, maxInFlight = 0;
+  const reader = artworkReader(app, base, {
+    identity: s => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`,
+    readAt: async ({ path }) => {
+      reads.push(path);
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      try {
+        await Promise.resolve();
+        return readFileSync(path);
+      } finally {
+        inFlight--;
+      }
+    },
+    validateLoose: () => {},
+  });
+
+  // 1) Shared sha256 across incompatible types (.msh + .dds) must be rejected without mutating base.lookup.
+  const ddsShared = writeBlob(makeDds(10));
+  publish([
+    { name: 'appearance/evil.msh', ...ddsShared },
+    { name: 'texture/shared_a.dds', ...ddsShared },
+  ]);
+  await assert.rejects(reader, /Invalid native artwork update/);
+  assert.equal(base.lookup.size, 0);
+
+  // 2) Shared sha256 across compatible .dds names reads the blob once and registers distinct handles.
+  reads.length = 0;
+  publish([
+    { name: 'texture/shared_a.dds', ...ddsShared },
+    { name: 'texture/shared_b.dds', ...ddsShared },
+  ]);
+  const sharedOk = await reader();
+  assert.equal(sharedOk.count, 2);
+  assert.equal(base.lookup.size, 2);
+  assert.equal(reads.filter(p => p.startsWith(blobs)).length, 1);
+
+  // 3) Cached .dds + new uncached .msh pointing at the same sha256 must still reject and preserve base.lookup.
+  publish([
+    { name: 'appearance/evil.msh', ...ddsShared },
+    { name: 'texture/shared_a.dds', ...ddsShared },
+  ]);
+  await assert.rejects(reader, /Invalid native artwork update/);
+  assert.equal(base.lookup.size, 2);
+
+  // 4) Corrupt artwork payload with valid sha256 is rejected during streaming readWorker without mutating base.lookup.
+  const badDds = writeBlob(Buffer.alloc(136, 0x55));
+  publish([{ name: 'texture/bad_magic.dds', ...badDds }]);
+  await assert.rejects(reader, /Invalid native artwork update/);
+  assert.equal(base.lookup.size, 2);
+
+  // 5) Batch larger than READ_CONCURRENCY (8) validates mixed .msh + .dds blobs under bounded concurrency.
+  reads.length = 0;
+  maxInFlight = 0;
+  const batch = [];
+  for (let i = 0; i < 6; i++) {
+    batch.push({ name: `appearance/mesh_${String(i).padStart(2, '0')}.msh`, ...writeBlob(makeMesh(i + 1)) });
+  }
+  for (let i = 0; i < 6; i++) {
+    batch.push({ name: `texture/tex_${String(i).padStart(2, '0')}.dds`, ...writeBlob(makeDds(i + 20)) });
+  }
+  publish(batch);
+  const batchOk = await reader();
+  assert.equal(batchOk.count, 12);
+  assert.equal(base.lookup.size, 14);
+  assert.equal(reads.filter(p => p.startsWith(blobs)).length, 12);
+  assert.ok(maxInFlight <= 8, `expected bounded READ_CONCURRENCY <= 8, got ${maxInFlight}`);
+});

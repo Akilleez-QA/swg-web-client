@@ -14,6 +14,7 @@ import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { Assets, indexToc } from '../lib/assets.js';
 import { GameFiles, listFolders } from '../lib/game-files.js';
+import { VisualAssets } from '../lib/visual-assets.js';
 import { VisualMounts } from '../lib/visual-mounts.js';
 
 const cat = (...parts) => Buffer.concat(parts.map(p => (typeof p === 'string' ? Buffer.from(p) : p)));
@@ -313,4 +314,158 @@ test('W10 Assets: fromArchive rejects trailing zlib bytes and indexToc avoids re
   } finally {
     Buffer.from = origFrom;
   }
+});
+
+test('W10 GameFiles: aborting signal mid-prepare immediately closes candidate and removes abort listener', async t => {
+  const root = makeTemp(t);
+  const client = makeInstall(join(root, 'client'));
+  const file = join(root, 'game-folders.json');
+  const game = new GameFiles({ file, client: '' });
+  t.after(() => game.close());
+  assert.equal((await game.status()).issue, 'missing');
+
+  const started = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  let closeCalls = 0;
+
+  const prepMock = t.mock.method(VisualAssets.prototype, 'prepare', function () {
+    started.resolve();
+    return new Promise(resolve => {
+      closed.promise.then(() => resolve({ issue: 'reader' }));
+    });
+  });
+  const closeMock = t.mock.method(VisualAssets.prototype, 'close', function () {
+    closeCalls++;
+    closed.resolve();
+  });
+
+  const ac = new AbortController();
+  const origRemove = ac.signal.removeEventListener.bind(ac.signal);
+  let removed = 0;
+  ac.signal.removeEventListener = (type, fn, opts) => {
+    if (type === 'abort') removed++;
+    return origRemove(type, fn, opts);
+  };
+
+  const t0 = performance.now();
+  const pending = game.choose(ac.signal, client);
+  await started.promise;
+  ac.abort();
+  const abortedRes = await pending;
+  assert.ok(performance.now() - t0 < 1000, 'aborted #open must not stall waiting for prepare timeout');
+  assert.ok(closeCalls >= 1, 'abort listener must call candidate.close()');
+  assert.equal(removed, 1, 'finally must remove abort listener');
+  assert.equal(abortedRes?.ready, false);
+  assert.equal(game.assets, undefined);
+
+  // Normal completion also removes the abort listener and later aborts do not close active assets.
+  prepMock.mock.restore();
+  closeMock.mock.restore();
+  const acOk = new AbortController();
+  const origRemoveOk = acOk.signal.removeEventListener.bind(acOk.signal);
+  let removedOk = 0;
+  acOk.signal.removeEventListener = (type, fn, opts) => {
+    if (type === 'abort') removedOk++;
+    return origRemoveOk(type, fn, opts);
+  };
+  const ok = await game.choose(acOk.signal, client);
+  assert.equal(ok.ready, true);
+  assert.equal(removedOk, 1);
+  acOk.abort();
+  assert.ok(game.assets, 'aborting signal after #open succeeds must not close active assets');
+  assert.equal(game.status().ready, true);
+});
+
+test('W10 GameFiles: #open rejects UNC and win32 drive-relative paths and isMain uses sameRealPath', async t => {
+  const root = makeTemp(t);
+  const client = makeInstall(join(root, 'client'));
+  const file = join(root, 'game-folders.json');
+  const game = new GameFiles({ file, client: '' });
+  t.after(() => game.close());
+
+  const uncCases = [
+    '\\\\server\\share',
+    '//server/share',
+    '\\\\?\\C:\\SWG',
+    '\\\\.\\pipe\\SWG',
+    '\\/server/share',
+    '/\\server\\share',
+  ];
+  if (process.platform !== 'win32') uncCases.push('/' + client);
+  for (const bad of uncCases) {
+    assert.equal((await game.choose(undefined, bad)).issue, 'folder', `expected UNC rejection for ${bad}`);
+  }
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const win32Bad = ['\\Games\\SWG', '/Games/SWG', 'C:Games\\SWG', 'C:/Games/SWG'];
+  if (origPlatform.value !== 'win32') win32Bad.push(client);
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    for (const bad of win32Bad) {
+      assert.equal((await game.choose(undefined, bad)).issue, 'folder', `expected win32 rejection for ${bad}`);
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', origPlatform);
+  }
+
+  const src = readFileSync(new URL('../lib/game-files.js', import.meta.url), 'utf8');
+  assert.match(src, /import\s*\{\s*sameRealPath\s*\}\s*from\s*'\.\/native-cfg-includes\.js'/);
+  assert.match(src, /sameRealPath\(\s*realpathSync\.native\(fileURLToPath\(import\.meta\.url\)\),\s*realpathSync\.native\(resolve\(process\.argv\[1\]\)\)\s*\)/);
+});
+
+test('W10 Assets: resource() refreshes LRU order on cache hit without inflating total byte accounting', t => {
+  const root = makeTemp(t);
+  const devData = join(root, 'devdata');
+  const texDir = join(devData, 'texture');
+  mkdirSync(texDir, { recursive: true });
+
+  const bigSize = 20 * 1024 * 1024;
+  const buf = Buffer.alloc(bigSize);
+  buf.write('DDS ');
+  buf.writeUInt32LE(124, 4);
+  buf.writeUInt32LE(4, 12);
+  buf.writeUInt32LE(4, 16);
+  buf.writeUInt32LE(32, 76);
+  buf.write('DXT1', 84);
+
+  const hotPath = join(texDir, 'hot.dds');
+  const coldPath = join(texDir, 'cold.dds');
+  const thirdPath = join(texDir, 'third.dds');
+  const tinyPath = join(texDir, 'tiny.dds');
+  buf[128] = 11; writeFileSync(hotPath, buf);
+  buf[128] = 22; writeFileSync(coldPath, buf);
+  buf[128] = 33; writeFileSync(thirdPath, buf);
+  writeFileSync(tinyPath, makeDds(44));
+
+  const assets = new Assets(devData, undefined, 'hd');
+  const hotKey = assets.register('texture/hot.dds');
+  const coldKey = assets.register('texture/cold.dds');
+  const thirdKey = assets.register('texture/third.dds');
+  const tinyKey = assets.register('texture/tiny.dds');
+
+  // Fill cache to 40 MiB (budget is 48 MiB): [hot, cold].
+  const hotRes = assets.resource(hotKey);
+  const coldRes = assets.resource(coldKey);
+  assert.equal(hotRes?.bytes?.[128], 11);
+  assert.equal(coldRes?.bytes?.[128], 22);
+
+  // Touch hot multiple times: must move hot behind cold in LRU order without double-counting bytes.
+  for (let i = 0; i < 3; i++) assert.equal(assets.resource(hotKey), hotRes);
+
+  // Loading a tiny 136-byte texture must still fit under 48 MiB (40 MiB + 136 B): [cold, hot, tiny].
+  const tinyRes = assets.resource(tinyKey);
+  assert.equal(tinyRes?.bytes?.[128], 44);
+
+  // Loading a 20 MiB third texture exceeds 48 MiB and must evict cold (LRU), keeping hot and tiny.
+  const thirdRes = assets.resource(thirdKey);
+  assert.equal(thirdRes?.bytes?.[128], 33);
+
+  // Remove backing files so only surviving cache entries can return a hit.
+  rmSync(hotPath);
+  rmSync(coldPath);
+  rmSync(tinyPath);
+
+  assert.equal(assets.resource(hotKey), hotRes, 'hot texture must remain cached after LRU refresh');
+  assert.equal(assets.resource(tinyKey), tinyRes, 'tiny texture must remain cached alongside hot');
+  assert.equal(assets.resource(coldKey), undefined, 'cold texture must be evicted before refreshed hot texture');
 });
