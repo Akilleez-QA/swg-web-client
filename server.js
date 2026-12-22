@@ -1086,6 +1086,10 @@ const isMain = import.meta.main ?? (() => {
 if (isMain) {
   let game;
   try {
+  // package.json holds the oldest supported Node.js major version.
+  const needed = Number(/\d+/.exec(manifest.engines.node)[0]);
+  if (parseInt(process.versions.node) < needed)
+    throw new Error(`This client needs Node.js ${needed} or newer. This is Node.js ${process.versions.node}. Install a newer version from https://nodejs.org/ and start again.`);
   const previewOnly = process.argv.includes('--preview-only');
   const target = previewOnly ? { host: '', port: '' } : await clientTarget();
   const survey = previewOnly ? await loadEditionSurveys({
