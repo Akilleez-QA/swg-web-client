@@ -16,6 +16,7 @@ import { createServerNamed } from './lib/server-named.js';
 import { DEFAULT_NATIVE_PRESENT, NATIVE_REQUIRED_ARCHIVES, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
 import { GameFiles, installationFolder, listFolders } from './lib/game-files.js';
 import { recipes as recipeCatalog } from './lib/hd-release.js';
+import { libraryRoot } from './lib/hd-library.js';
 import { createHdPacks } from './lib/hd-recipe-packs.js';
 import { previewScene } from './lib/scene.js';
 import { loadEditionSurveys,studyFor } from './lib/rori-editions.js';
@@ -1158,6 +1159,8 @@ if (isMain) {
           fileURLToPath(new URL('./runtime/hd-recipes/', import.meta.url)),
         packDir: process.env.SWG_HD_PACK_DIR || fileURLToPath(new URL('./runtime/hd-packs/', import.meta.url)) })
       : null,
+    // The HD packs a player downloaded (npm run hd -- <tier> --use) stay in their HD library folder.
+    hdLibrary: () => libraryRoot(),
   } : undefined;
   // A native app without indices.json starts with no game archives and then crashes: say so at once.
   if (native && !previewOnly && !existsSync(join(native.appDir, 'indices.json')))

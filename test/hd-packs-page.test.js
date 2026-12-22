@@ -238,7 +238,7 @@ function overrideWorld(t) {
 // boot.mjs keeps its export list fixed, so its internal hd_packs.cfg writer is taken from the source.
 function packsCfg(mount) {
   const src = readFileSync(new URL('../public/native/boot.mjs', import.meta.url), 'utf8');
-  const re = /^const BUILT_NAME_RE = .*$/m.exec(src)[0], fn = /^function packsCfg\(mount\) \{[\s\S]*?^\}$/m.exec(src)[0];
+  const re = /^const BUILT_NAME_RE = .*$/m.exec(src)[0], fn = /^function packsCfg\(mount(?:, maxSearchPriority)?\) \{[\s\S]*?^\}$/m.exec(src)[0];
   return new Function('mount', re + '\n' + fn + '\nreturn packsCfg(mount);')(mount);
 }
 async function pinApp(o, extra = []) {

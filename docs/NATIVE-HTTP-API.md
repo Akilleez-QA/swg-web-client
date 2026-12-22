@@ -221,6 +221,12 @@ the switch and a published catalog, nothing below is served and every other resp
   up while writing (`ENOSPC`, `EFBIG`, `EDQUOT`) gives a plain message; the work so far is kept. The settings file is
   fetched the same way, written to the pack folder, and served as `GET /native/cfg/remaster_gfx.cfg` only while the
   game folder has none and our copy matches its pin.
+- HD packs downloaded with `npm run hd -- <tier> --use` stay in the player's HD library folder (the folder its
+  receipt names). The archive manifest serves a pinned HD pack from there, read only and by the same pins, when the
+  game folder does not have a matching copy (a copy in the game folder wins). When the game folder has no `custom.cfg`
+  (a new player), no settings file names the HD packs, so `manifest.mount` lists every HD pack served at its pinned
+  priority and `manifest.maxSearchPriority` is 99; the page writes both into `hd_packs.cfg`. With the player's own
+  `custom.cfg`, neither is added.
 
 ## One-launch graphics settings
 

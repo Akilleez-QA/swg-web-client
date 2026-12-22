@@ -762,10 +762,13 @@ function builtNotice(config, headers) {
     '; open the HD packs page (/native/?hd=packs) to build ' + (missing.length + changed.length > 1 ? 'them' : 'it') + ' again.';
 }
 // The search entries for built HD packs with new names (manifest.mount); the game's own cfgs do not name them.
+// Without a custom.cfg in the game folder (a new player) the gateway lists every HD pack here, with
+// maxSearchPriority 99 so the game searches them at their pinned priorities.
 const PACKS_CFG = 'hd_packs.cfg';
-function packsCfg(mount) {
-  if (!Array.isArray(mount) || !mount.length || mount.length > 64) return null;
-  let text = '[SharedFile]\n';
+function packsCfg(mount, maxSearchPriority) {
+  if (!Array.isArray(mount) || !mount.length || mount.length > 128) return null;
+  if (maxSearchPriority !== undefined && maxSearchPriority !== 99) return null;
+  let text = '[SharedFile]\n' + (maxSearchPriority === 99 ? '\tmaxSearchPriority=99\n' : '');
   for (const row of mount) {
     if (!BUILT_NAME_RE.test(row?.name) || !Number.isInteger(row?.priority) || row.priority < 0 || row.priority > 99) return null;
     text += '\tsearchTree_00_' + row.priority + '=' + row.name + '\n';
@@ -1869,7 +1872,7 @@ export async function boot(doc = document) {
     : null;
   assertCurrent();
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
-  const packsMount = config.edition === 'hd' && catalog?.mount !== undefined ? packsCfg(catalog.mount) : null;
+  const packsMount = config.edition === 'hd' && catalog?.mount !== undefined ? packsCfg(catalog.mount, catalog.maxSearchPriority) : null;
   if (config.edition === 'hd' && catalog?.mount !== undefined && !packsMount) throw Error('The list of built HD packs is not valid. Reload the page.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
   const terrain = await chooseEnvironment(doc, config, catalog, notice, bootSignal);
