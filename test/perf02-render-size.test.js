@@ -38,8 +38,9 @@ test('PERF-02 respects explicit choices and native historical sizing', () => {
   assert.equal(renderSize({ edition: 'historical' }, stage(1500, 813), { devicePixelRatio: 1, search: '?render=window' }), null);
   assert.equal(renderSize({ edition: 'historical' }, stage(1500, 813), { devicePixelRatio: 1, search: '?render=1920x1080' }), null);
   assert.equal(renderSize({ edition: 'historical' }, stage(1500, 813), { devicePixelRatio: 1, search: '' }), null);
+  // An unusable choice falls back to the default: the window's real pixels.
   for (const bad of ['?render=0x0', '?render=1920', '?render=1920x1080x2', '?render=-1x5', '?render=abc'])
-    assert.equal(renderSize(hd, stage(800, 600), { devicePixelRatio: 1, search: bad }), null, bad);
+    assert.deepEqual(renderSize(hd, stage(800, 600), { devicePixelRatio: 1, search: bad }), { width: 800, height: 600, source: 'screen' }, bad);
 });
 
 test('PERF-02 clamps degenerate and oversized boxes and ignores unusable input', () => {
@@ -58,9 +59,12 @@ test('PERF-02 display_fit.cfg sets only the ClientGraphics mode keys', () => {
 
 // Layout guard. The engine resets every saved window position and size when the screen size
 // stored with the layout differs from the current one at all (CuiSettings load_form_0006, exact
-// equality), and saves the reset layout over the old one. Saved layouts were made at the
-// installed 3840x2160, so by default the page must not change the size.
-test('PERF-02 layout guard: by default HD keeps the installed size the saved layouts were made at', async () => {
+// equality), and saves the reset layout over the old one. The window size is the default only for
+// a profile without saved layouts: a saved layout's size replaces it (fitDisplay).
+test('PERF-02 layout guard: a saved layout pins its size over the measured window size', async () => {
+  const boot = (await import('node:fs')).readFileSync(new URL('../public/native/boot.mjs', import.meta.url), 'utf8');
+  const fitDisplay = new Function(/^const RENDER_MIN = .*$/m.exec(boot)[0] + '\n' + /^function uiFactor\([\s\S]*?^\}$/m.exec(boot)[0] + '\n' +
+    /^const OPTIONS_WINDOW = .*$/m.exec(boot)[0] + '\n' + /^function fitDisplay\([\s\S]*?^\}$/m.exec(boot)[0] + '\nreturn fitDisplay;')();
   const { readFileSync, existsSync } = await import('node:fs');
   const src = new URL('../native/source/engine/client/library/clientUserInterface/src/shared/core/CuiSettings.cpp', import.meta.url);
   if (existsSync(src)) {
@@ -68,9 +72,13 @@ test('PERF-02 layout guard: by default HD keeps the installed size the saved lay
     // The engine check this guard exists for; if it ever becomes tolerant, revisit the default.
     assert.match(cpp, /localSizeLocationOk = \(currentResolution\.x == s_screenResolution\.x && currentResolution\.y == s_screenResolution\.y\)/);
   }
-  for (const search of ['', '?x=1', '?render=', '?render=WINDOW'])
-    for (const dpr of [1, 1.5, 2, 2.4])
-      assert.equal(renderSize(hd, stage(1501, 812), { devicePixelRatio: dpr, search }), null, `${search} dpr ${dpr}`);
+  const layout = { width: 3840, height: 2160, source: 'layout' }, installed = { width: 3840, height: 2160, uiScale: 2 };
+  for (const search of ['', '?x=1', '?render=', '?render=WINDOW', '?render=window'])
+    for (const dpr of [1, 1.5, 2, 2.4]) {
+      const measured = renderSize(hd, stage(1501, 812), { devicePixelRatio: dpr, search });
+      assert.deepEqual([measured.width, measured.height], [Math.round(1501 * dpr), Math.round(812 * dpr)], `${search} dpr ${dpr}`);
+      assert.deepEqual(fitDisplay(measured, installed, layout), layout, `${search} dpr ${dpr}`);
+    }
 });
 
 // A saved layout pins the start size: the engine keeps window sizes and positions only when the

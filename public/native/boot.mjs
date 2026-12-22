@@ -749,10 +749,12 @@ function modelsNotice(config, headers) {
 
 const TERRAIN_CFG = 'hd_environment.cfg';
 // PERF-02: the HD install's remaster_gfx.cfg fixes the mode at 3840x2160 ("match the display")
-// whatever the window. ?render=window renders at the page's real backing size instead (stage CSS
-// size x devicePixelRatio): a 1500x813 window no longer pays for 4K. It is opt-in because a size
-// change resets saved window layouts (see renderSize). ?render=WxH picks a size explicitly; no
-// choice (or ?render=install) keeps the installed size. Historical keeps options.cfg, as native.
+// whatever the window. By default the page draws at the window's real pixels (stage CSS size x
+// devicePixelRatio, so page zoom and display scale count), at most the installed size: a 1080p
+// screen no longer computes four times the pixels it shows. Saved window layouts still pin the
+// size they were made at (see savedLayoutSize). ?render=WxH picks a size explicitly and wins;
+// ?render=install keeps the installed size. The size is chosen once per start: resizing the window
+// later scales the picture, and the next start uses the new size. Historical keeps options.cfg.
 // Loaded last, so it overrides the earlier @files (ConfigFile reads a key's last value).
 const DISPLAY_CFG = 'display_fit.cfg';
 const RENDER_MIN = [640, 480], RENDER_MAX = [7680, 4320];
@@ -763,17 +765,61 @@ export function renderSize(config, stage, { devicePixelRatio = globalThis.device
   try { choice = new URLSearchParams(typeof search === 'string' ? search : '').get('render'); } catch {}
   // Layout guard: CuiSettings (load_form_0006) and CuiChatHistory (load_0003) drop every saved
   // window position and size when the stored screen size differs from the current one by even a
-  // pixel, and the next save overwrites the layout. Saved layouts were made at the installed
-  // 3840x2160, so the window fit is opt-in (?render=window) until layouts are kept per size.
+  // pixel, and the next save overwrites the layout. So the window size measured here is only a
+  // first guess: after the profile is attached, a saved layout's size replaces it (fitDisplay).
   const explicit = typeof choice === 'string' ? /^([1-9]\d{2,4})x([1-9]\d{2,4})$/.exec(choice) : null;
   if (explicit) return { width: clamp(Number(explicit[1]), 0), height: clamp(Number(explicit[2]), 1), source: 'choice' };
-  if (choice !== 'window') return null;
+  if (choice === 'install') return null;
   if (typeof stage?.getBoundingClientRect !== 'function') return null;
   const rect = stage.getBoundingClientRect();
   const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
   const w = Math.round(Number(rect?.width) * dpr), h = Math.round(Number(rect?.height) * dpr);
   if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1) return null;
-  return { width: clamp(w, 0), height: clamp(h, 1), source: 'window' };
+  return { width: clamp(w, 0), height: clamp(h, 1), source: choice === 'window' ? 'window' : 'screen' };
+}
+
+// The display keys the HD start reads from its @files, last value wins (ConfigFile).
+const DISPLAY_KEYS = { clientgraphics: { screenwidth: 'width', screenheight: 'height' }, clientuserinterface: { uiscalingfactor: 'uiScale' } };
+function installedDisplay(texts) {
+  const out = {};
+  for (const bytes of texts) {
+    if (!(bytes instanceof Uint8Array)) continue;
+    let section = '';
+    for (const raw of new TextDecoder().decode(bytes).split(/\r?\n/)) {
+      const line = raw.trim();
+      const head = /^\[([^\]]+)\]$/.exec(line);
+      if (head) { section = head[1].trim().toLowerCase(); continue; }
+      const kv = /^([A-Za-z0-9_]+)\s*=\s*([0-9.]+)\s*$/.exec(line);
+      const key = kv && DISPLAY_KEYS[section]?.[kv[1].toLowerCase()];
+      if (key && Number.isFinite(Number(kv[2])) && Number(kv[2]) > 0) out[key] = Number(kv[2]);
+    }
+  }
+  return out;
+}
+
+// The interface factor follows the drawing height (2.0 at 2160, 1.0 at 1080 for the installed 2.0
+// at 2160), never so large that the options window (651x622 units, top at 22) leaves the screen,
+// within the engine's 0.5 to 4 (ConfigClientUserInterface). Rounded down to 0.001 so it still fits.
+const OPTIONS_WINDOW = Object.freeze({ width: 651, height: 622, top: 22, minWidth: 630, minHeight: 490 });
+function uiFactor(width, height, installed = {}) {
+  const base = installed.uiScale > 0 && installed.height > 0 ? installed.uiScale / installed.height : 1 / 1080;
+  const f = Math.min(height * base, width / OPTIONS_WINDOW.width, height / (OPTIONS_WINDOW.top + OPTIONS_WINDOW.height));
+  return Math.min(4, Math.max(0.5, Math.floor(f * 1000 + 1e-6) / 1000));
+}
+
+// Final size for this start, once the installed cfgs and the profile's saved layouts are known.
+// At the installed size the file is exactly what it was before the interface factor existed: no
+// file for the default, only the mode keys for a layout or a ?render= choice.
+function fitDisplay(fit, installed = {}, layout = null) {
+  if (!fit && !layout) return null;
+  let size = fit?.source === 'choice' ? fit : layout ?? fit;
+  if (size.source === 'screen' || size.source === 'window') {
+    const k = installed.width > 0 && installed.height > 0 ? Math.min(1, installed.width / size.width, installed.height / size.height) : 1;
+    size = { width: Math.max(RENDER_MIN[0], Math.round(size.width * k)), height: Math.max(RENDER_MIN[1], Math.round(size.height * k)), source: size.source };
+  }
+  if (size.width === installed.width && size.height === installed.height)
+    return size.source === 'screen' ? null : { width: size.width, height: size.height, source: size.source };
+  return { width: size.width, height: size.height, source: size.source, uiScale: uiFactor(size.width, size.height, installed) };
 }
 // Layout size. The engine saves the screen size with each character's window layout
 // (profiles/<login>/<cluster>/<id>.uis, CuiSettings; .cht, CuiChatHistory: FORM UIST|... >
@@ -854,7 +900,8 @@ export function savedLayoutSize(FS, root = '/swg/profiles', { backup = true } = 
   return best ? { width: best.width, height: best.height, source: 'layout' } : null;
 }
 export function displayFitCfg(size) {
-  return new TextEncoder().encode('[ClientGraphics]\n\tscreenWidth=' + size.width + '\n\tscreenHeight=' + size.height + '\n');
+  return new TextEncoder().encode('[ClientGraphics]\n\tscreenWidth=' + size.width + '\n\tscreenHeight=' + size.height + '\n' +
+    (size.uiScale === undefined ? '' : '[ClientUserInterface]\n\tuiScalingFactor=' + size.uiScale.toFixed(3) + '\n'));
 }
 const MAX_CFG = 1024 * 1024;
 
@@ -1740,10 +1787,6 @@ export async function boot(doc = document) {
       inputs[TERRAIN_CFG] = terrain.slice();
       FS.writeFile('/swg/' + TERRAIN_CFG, inputs[TERRAIN_CFG]);
     }
-    if (fit) {
-      inputs[DISPLAY_CFG] = displayFitCfg(fit);
-      FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
-    }
     const cfgAbort = typeof AbortController === 'function' ? new AbortController() : null;
     const onBootAbort = () => { try { cfgAbort?.abort(bootSignal?.reason); } catch {} };
     if (cfgAbort && bootSignal) {
@@ -1826,9 +1869,10 @@ export async function boot(doc = document) {
         throw Error('Cannot confirm the mounted terrain settings. Reload with installed settings.');
     }
     // Saved window layouts pin the size (see savedLayoutSize); an explicit ?render=WxH still wins.
+    // The window size is capped at the installed size, and the interface factor follows the height.
     const layout = config.edition === 'hd' && fit?.source !== 'choice' ? savedLayoutSize(FS) : null;
-    if (layout && (layout.width !== fit?.width || layout.height !== fit?.height)) {
-      fit = layout;
+    fit = config.edition === 'hd' ? fitDisplay(fit, installedDisplay(['custom.cfg', 'remaster_gfx.cfg'].map(n => inputs[n])), layout) : null;
+    if (fit) {
       inputs[DISPLAY_CFG] = displayFitCfg(fit);
       FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
     }
