@@ -127,18 +127,18 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
   `IDBFS` at `/profile-<profileNamespace>` symlinked to `/profile` (falling back to `/profile`
   directly when `FS.symlink` or a namespace is absent).
 
-### Staged standalone file-handling helpers (standalone, not yet wired)
+### Node file-handling helper wiring (`FILES-04`, `FILES-05`, `FILES-06`, `FILES-28`)
 
-Four standalone Node helper modules exist and are **not** yet imported
-by `lib/native-app.js` or `public/native/boot.mjs` (nor registered in `OWN`);
-`FILES-07` (`public/native/profile-import.mjs`) and `FILES-19` (`public/native/user-files.mjs`) are now promoted and registered in `OWN`:
+`lib/native-app.js` imports confined helpers from all four Node modules while preserving the
+strictly pinned-only (`indices.json`, HD-only `loose.json`) admission contract (`FILES-07` and
+`FILES-19` are registered in `OWN` and dynamically imported by `boot.mjs` on `#files`):
 
-| ID | Module | Runtime | Ready-for-integration scope |
+| ID | Module | Runtime | Current wiring status |
 | --- | --- | --- | --- |
-| `FILES-04` | `lib/native-archives.js` | Node | Confined `[SharedFile]` `searchTree_*` / `searchTOC_*` resolver (`MAGIC_TRE5` / `MAGIC_TOC1`, `O_NOFOLLOW`, `DEFAULT_MAX_ARCHIVES = 512`). |
-| `FILES-05` | `lib/native-loose.js` | Node | Confined `[SharedFile]` loose override discovery (`historical`/`source`/`hd`; `DEFAULT_LOOSE_POLICY` `16 MiB` file / `256 MiB` total / `4096` files; reconcile against current `loose.json` caps of `1024` rows / `32 MiB` when wiring). |
-| `FILES-06` | `lib/native-cfg-includes.js` | Node | Recursive confined `.include` discovery (`DEFAULT_MAX_DEPTH = 8`, `DEFAULT_MAX_FILES = 64`, `1 MiB` per file / `8 MiB` total) for `readLaunch` / `/native/cfg/<name>`. |
-| `FILES-28` | `lib/native-archive-handles.js` | Node | Read-only pinned fd pool keyed by `(canonicalPath, stamp)` (`DEFAULT_MAX_HANDLES = 64`, `nlink === 1n`, `handle.stat({ bigint: true })`, optional `verifyPathOnRead`) for `readAt()` and retired-catalog cleanup (`R2-FILES-08`). |
+| `FILES-04` | `lib/native-archives.js` | Node | **Helper-wired:** `normalizeArchiveRelPath` validates pinned `indices.json` names in `buildCatalog()`; `[SharedFile]` `searchTree_*` / `searchTOC_*` discovery remains unwired behind the pinned-only contract (`MAGIC_TRE5` / `MAGIC_TOC1`, `O_NOFOLLOW`, `DEFAULT_MAX_ARCHIVES = 512`). |
+| `FILES-05` | `lib/native-loose.js` | Node | **Helper-wired:** `FIXED_LOOSE_SIZES`, `FIXED_LOOSE_ALT_SIZES`, and `validateRelativePath` guard pinned HD-only `loose.json` rows in `validateLoose()` / `bindLoose()`; `[SharedFile]` loose override discovery (`DEFAULT_LOOSE_POLICY` `16 MiB` / `256 MiB` / `4096` files) remains unwired behind the `1024` row / `32 MiB` HD-only contract. |
+| `FILES-06` | `lib/native-cfg-includes.js` | Node | **Helper-wired (depth 0):** `discoverCfgIncludes` filters the fixed `CFG_NAMES` allowlist in `readLaunch()` (`maxDepth: 0`); recursive `.include` discovery (`DEFAULT_MAX_DEPTH = 8`, `DEFAULT_MAX_FILES = 64`) remains unwired. |
+| `FILES-28` | `lib/native-archive-handles.js` | Node | **Live-wired:** `createArchiveHandlePool({ openFn: open, lstatFn: lstat, verifyPathOnRead: true })` serves `/native/archive/<id>` reads, releases retired catalogs on swap, and closes on `nativeRoute.close()`. |
 
 ---
 
