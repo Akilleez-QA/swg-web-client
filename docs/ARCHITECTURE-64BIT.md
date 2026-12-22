@@ -212,7 +212,7 @@ total) and audited by `npm run native:modules`.
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 55,760 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 11,050 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 18,809 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
-| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 20,228 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
+| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 24,216 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 49,004 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
 | `public/native/perf.mjs` | `/native/native-perf.mjs` | 22,096 B | 12 | PERF-REC frame recorder for normal play (`?perf=1` only): per-second frame stats, posts to `POST /native/perf` (gateway writes `runtime/perf/`). Imported by `boot.mjs` only when asked. |
 | `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | 53,540 B | 16 | Zero-import read-only `/swg` profile importer preserving `.uis`/`.cht` window layouts & chat windows (`FILES-07`; dynamically imported by `boot.mjs` on `#files`). |

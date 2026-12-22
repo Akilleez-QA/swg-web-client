@@ -46,12 +46,40 @@ class Sha256 {
         const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
         w[i] = (((s0 + w[i - 7]) | 0) + ((s1 + w[i - 16]) | 0)) | 0;
       }
-      let a = h0, b2 = h1, c = h2, d = h3, e = h4, f = h5, g = h6, k = h7;
-      for (let i = 0; i < 64; ++i) {
-        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
-        const t1 = ((((k + S1) | 0) + ((g ^ (e & (f ^ g))) + kTab[i] | 0) | 0) + w[i]) | 0;
-        const t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b2) | (c & (a | b2)))) | 0;
-        k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b2; b2 = a; a = (t1 + t2) | 0;
+      let a = h0, b2 = h1, c = h2, d = h3, e = h4, f = h5, g = h6, k = h7, t1, t2;
+      for (let i = 0; i < 64; i += 8) {
+        t1 = ((((k + ((((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))))) | 0) + (g ^ (e & (f ^ g)))) | 0);
+        t1 = (t1 + ((kTab[i] + w[i]) | 0)) | 0;
+        t2 = (((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10)))) + ((a & (b2 | c)) | (b2 & c))) | 0;
+        d = (d + t1) | 0; k = (t1 + t2) | 0;
+        t1 = ((((g + ((((d >>> 6) | (d << 26)) ^ ((d >>> 11) | (d << 21)) ^ ((d >>> 25) | (d << 7))))) | 0) + (f ^ (d & (e ^ f)))) | 0);
+        t1 = (t1 + ((kTab[i + 1] + w[i + 1]) | 0)) | 0;
+        t2 = (((((k >>> 2) | (k << 30)) ^ ((k >>> 13) | (k << 19)) ^ ((k >>> 22) | (k << 10)))) + ((k & (a | b2)) | (a & b2))) | 0;
+        c = (c + t1) | 0; g = (t1 + t2) | 0;
+        t1 = ((((f + ((((c >>> 6) | (c << 26)) ^ ((c >>> 11) | (c << 21)) ^ ((c >>> 25) | (c << 7))))) | 0) + (e ^ (c & (d ^ e)))) | 0);
+        t1 = (t1 + ((kTab[i + 2] + w[i + 2]) | 0)) | 0;
+        t2 = (((((g >>> 2) | (g << 30)) ^ ((g >>> 13) | (g << 19)) ^ ((g >>> 22) | (g << 10)))) + ((g & (k | a)) | (k & a))) | 0;
+        b2 = (b2 + t1) | 0; f = (t1 + t2) | 0;
+        t1 = ((((e + ((((b2 >>> 6) | (b2 << 26)) ^ ((b2 >>> 11) | (b2 << 21)) ^ ((b2 >>> 25) | (b2 << 7))))) | 0) + (d ^ (b2 & (c ^ d)))) | 0);
+        t1 = (t1 + ((kTab[i + 3] + w[i + 3]) | 0)) | 0;
+        t2 = (((((f >>> 2) | (f << 30)) ^ ((f >>> 13) | (f << 19)) ^ ((f >>> 22) | (f << 10)))) + ((f & (g | k)) | (g & k))) | 0;
+        a = (a + t1) | 0; e = (t1 + t2) | 0;
+        t1 = ((((d + ((((a >>> 6) | (a << 26)) ^ ((a >>> 11) | (a << 21)) ^ ((a >>> 25) | (a << 7))))) | 0) + (c ^ (a & (b2 ^ c)))) | 0);
+        t1 = (t1 + ((kTab[i + 4] + w[i + 4]) | 0)) | 0;
+        t2 = (((((e >>> 2) | (e << 30)) ^ ((e >>> 13) | (e << 19)) ^ ((e >>> 22) | (e << 10)))) + ((e & (f | g)) | (f & g))) | 0;
+        k = (k + t1) | 0; d = (t1 + t2) | 0;
+        t1 = ((((c + ((((k >>> 6) | (k << 26)) ^ ((k >>> 11) | (k << 21)) ^ ((k >>> 25) | (k << 7))))) | 0) + (b2 ^ (k & (a ^ b2)))) | 0);
+        t1 = (t1 + ((kTab[i + 5] + w[i + 5]) | 0)) | 0;
+        t2 = (((((d >>> 2) | (d << 30)) ^ ((d >>> 13) | (d << 19)) ^ ((d >>> 22) | (d << 10)))) + ((d & (e | f)) | (e & f))) | 0;
+        g = (g + t1) | 0; c = (t1 + t2) | 0;
+        t1 = ((((b2 + ((((g >>> 6) | (g << 26)) ^ ((g >>> 11) | (g << 21)) ^ ((g >>> 25) | (g << 7))))) | 0) + (a ^ (g & (k ^ a)))) | 0);
+        t1 = (t1 + ((kTab[i + 6] + w[i + 6]) | 0)) | 0;
+        t2 = (((((c >>> 2) | (c << 30)) ^ ((c >>> 13) | (c << 19)) ^ ((c >>> 22) | (c << 10)))) + ((c & (d | e)) | (d & e))) | 0;
+        f = (f + t1) | 0; b2 = (t1 + t2) | 0;
+        t1 = ((((a + ((((f >>> 6) | (f << 26)) ^ ((f >>> 11) | (f << 21)) ^ ((f >>> 25) | (f << 7))))) | 0) + (k ^ (f & (g ^ k)))) | 0);
+        t1 = (t1 + ((kTab[i + 7] + w[i + 7]) | 0)) | 0;
+        t2 = (((((b2 >>> 2) | (b2 << 30)) ^ ((b2 >>> 13) | (b2 << 19)) ^ ((b2 >>> 22) | (b2 << 10)))) + ((b2 & (c | d)) | (c & d))) | 0;
+        e = (e + t1) | 0; a = (t1 + t2) | 0;
       }
       h0 = (h0 + a) | 0; h1 = (h1 + b2) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0;
       h4 = (h4 + e) | 0; h5 = (h5 + f) | 0; h6 = (h6 + g) | 0; h7 = (h7 + k) | 0;
@@ -100,15 +128,14 @@ async function fetchChunk(request, row, start, end, scratch) {
       try { await res.body?.cancel?.(); } catch {}
       throw error;
     }
-    const chunk = scratch && scratch.length >= expected ? (expected === scratch.length ? scratch : scratch.subarray(0, expected)) : new Uint8Array(expected);
-    let offset = 0, empty = 0;
+    let chunk = null, first = null, offset = 0, empty = 0;
     try {
       for (;;) {
         let step;
         try {
           step = await reader.read();
         } catch (error) {
-          try { await res.body?.cancel?.(); } catch {}
+          try { await reader.cancel?.(); } catch {}
           throw error;
         }
         const { done, value } = step;
@@ -129,6 +156,14 @@ async function fetchChunk(request, row, start, end, scratch) {
           try { await reader.cancel?.(); } catch {}
           throw Error('Short archive slice');
         }
+        if (offset === 0 && value.byteLength === expected) {
+          first = value;
+          offset = expected;
+          continue;
+        }
+        if (!chunk) {
+          chunk = scratch && scratch.length >= expected ? (expected === scratch.length ? scratch : scratch.subarray(0, expected)) : new Uint8Array(expected);
+        }
         chunk.set(value, offset);
         offset += value.byteLength;
       }
@@ -136,7 +171,7 @@ async function fetchChunk(request, row, start, end, scratch) {
         try { await reader.cancel?.(); } catch {}
         throw Error('Short archive slice');
       }
-      return chunk;
+      return first ?? chunk;
     } finally {
       try { reader.releaseLock?.(); } catch {}
     }
@@ -182,13 +217,24 @@ async function copyOne(dir, storage, request, row, report, scratch) {
   if (existing) {
     const reader = await existing.createSyncAccessHandle({ mode: 'read-only' });
     let failed = false;
+    let validExisting = false;
+    let removeExisting = false;
     try {
-      if (verify(reader, row, report, scratch)) return;
+      validExisting = verify(reader, row, report, scratch);
+      if (!validExisting) removeExisting = true;
     } catch (error) {
       failed = true;
+      if (error?.message === 'Archive copy stalled') removeExisting = true;
       throw error;
     } finally {
-      try { reader.close()?.catch?.(() => {}); } catch (closeError) { if (!failed) throw closeError; }
+      try { await reader.close?.(); } catch (closeError) { if (!failed) throw closeError; }
+      if (removeExisting) {
+        try { await dir.removeEntry?.(key); } catch {}
+      }
+    }
+    if (validExisting) {
+      try { await dir.removeEntry?.(key + '.part'); } catch {}
+      return;
     }
   }
 
@@ -251,29 +297,48 @@ async function copyOne(dir, storage, request, row, report, scratch) {
         writer.truncate(0);
         at = 0;
       }
+      let resumed = !createdPart && at > 0;
+      let retried = false;
       if (!createdPart || at !== 0) await checkRoom(row.bytes - at);
-      while (at < row.bytes) {
-        const chunk = await fetchChunk(request, row, at, Math.min(at + RANGE, row.bytes), scratch);
-        for (let used = 0; used < chunk.length;) {
-          let n;
-          try {
-            const view = used === 0 ? chunk : chunk.subarray(used);
-            n = checkCount(writer.write(view, { at }), view.length);
-          } catch (writeError) {
-            if (writeError?.name !== 'InvalidStateError') {
-              discardPart = true;
-              try { writer.truncate(0); } catch {}
+      for (;;) {
+        while (at < row.bytes) {
+          const chunk = await fetchChunk(request, row, at, Math.min(at + RANGE, row.bytes), scratch);
+          for (let used = 0; used < chunk.length;) {
+            let n;
+            try {
+              const view = used === 0 ? chunk : chunk.subarray(used);
+              const written = writer.write(view, { at });
+              if (written === 0) await checkRoom(view.length);
+              n = checkCount(written, view.length);
+            } catch (writeError) {
+              if (writeError?.name !== 'InvalidStateError') {
+                discardPart = true;
+                try { writer.truncate(0); } catch {}
+              }
+              throw writeError;
             }
-            throw writeError;
+            at += n;
+            used += n;
           }
-          at += n;
-          used += n;
+          report('copy', at);
         }
-        report('copy', at);
-      }
-      writer.flush();
-      if (!verify(writer, row, report, scratch)) {
+        writer.flush();
+        if (verify(writer, row, report, scratch)) break;
         writer.truncate(0);
+        if (resumed) {
+          let hasRoom = true;
+          try { await checkRoom(row.bytes); } catch (roomError) {
+            if (roomError?.name === 'QuotaExceededError') hasRoom = false;
+            else throw roomError;
+          }
+          if (hasRoom) {
+            resumed = false;
+            retried = true;
+            at = 0;
+            continue;
+          }
+        }
+        if (retried) discardPart = true;
         throw Error('Archive copy did not match the catalog');
       }
     } catch (error) {
@@ -284,7 +349,7 @@ async function copyOne(dir, storage, request, row, report, scratch) {
       }
       throw error;
     } finally {
-      try { writer.close()?.catch?.(() => {}); } catch (closeError) { if (!failed) throw closeError; }
+      try { await writer.close?.(); } catch (closeError) { if (!failed) throw closeError; }
     }
   } finally {
     if (discardPart) {
@@ -294,7 +359,9 @@ async function copyOne(dir, storage, request, row, report, scratch) {
   try {
     await part.move(key);
   } catch (moveError) {
-    try { await dir.removeEntry?.(key + '.part'); } catch {}
+    if (moveError?.name !== 'NoModificationAllowedError') {
+      try { await dir.removeEntry?.(key + '.part'); } catch {}
+    }
     throw moveError;
   }
 }
@@ -321,7 +388,7 @@ export async function importArchives(files, storage, request, progress = NOOP, {
         progress({ phase, number: i + 1, total: unique.length, at, size: row.bytes });
       await copyOne(dir, storage, request, row, report, scratch);
     } catch (error) {
-      if (fit !== true || error?.name !== 'QuotaExceededError') throw error;
+      if (fit !== true || (error?.name !== 'QuotaExceededError' && error?.name !== 'NoModificationAllowedError')) throw error;
       continue;
     }
     ready.push(row.sha256);
@@ -334,6 +401,7 @@ const ERROR_CODES = new Set(['busy', 'quota', 'manifest', 'slice', 'integrity', 
 function errorCode(error) {
   try {
     if (error?.name === 'QuotaExceededError') return 'quota';
+    if (error?.name === 'NoModificationAllowedError') return 'busy';
     switch (error?.message) {
       case 'Archive import busy': return 'busy';
       case 'Bad archive list':

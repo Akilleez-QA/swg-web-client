@@ -747,8 +747,7 @@ test('W10 fetchChunk: throwing read(), throwing cancel(), throwing releaseLock()
   const key = 'v1-' + row.sha256;
 
   // 1. Throwing reader.read() on first read and mid-stream:
-  //    releases lock, closes OPFS handle, propagates original error.
-  //    Note: reader.cancel() is NOT called on read() throw (only releaseLock in finally).
+  //    cancels locked reader before releaseLock, closes OPFS handle, propagates original error.
   for (const afterPartial of [false, true]) {
     const store = makeMemoryStorage();
     const readErr = Error('stream reset at /home/secret/archive.tre');
@@ -764,7 +763,8 @@ test('W10 fetchChunk: throwing read(), throwing cancel(), throwing releaseLock()
       err => err === readErr,
     );
     assert.equal(fake.stats().releases, 1);
-    assert.equal(fake.stats().cancels, 0);
+    assert.equal(fake.stats().cancels, 1);
+    assert.equal(fake.stats().bodyCancels, 0);
     assert.equal(store.active.size, 0);
     assert.equal(store.files.has(key), false);
   }
@@ -867,8 +867,8 @@ test('W10 fetchChunk: throwing read(), throwing cancel(), throwing releaseLock()
     assert.equal(store.active.size, 0);
   }
 
-  // 7. Throwing getReader() and throwing read() attempt res.body.cancel() cleanly (swallowing errors)
-  //    and mid-stream read() throw cancels body before releaseLock().
+  // 7. Throwing getReader() cancels unlocked res.body cleanly, and throwing read() cancels
+  //    the locked reader via reader.cancel() (swallowing errors) before releaseLock().
   {
     const store = makeMemoryStorage();
     const getReaderErr = Error('getReader failed');
@@ -891,17 +891,18 @@ test('W10 fetchChunk: throwing read(), throwing cancel(), throwing releaseLock()
     const fake = makeStreamResponse({
       headers: makeHeaders(0, 64, 64),
       chunks: [new Uint8Array(payload.subarray(0, 16)), { __throw: readErr }],
-      onBodyCancel: async () => { throw Error('body cancel boom'); },
+      onCancel: async () => { throw Error('reader cancel boom'); },
     });
     await assert.rejects(
       importArchives([row], store.storage, async () => fake.response),
       err => err === readErr,
     );
-    assert.equal(fake.stats().bodyCancels, 1);
+    assert.equal(fake.stats().cancels, 1);
+    assert.equal(fake.stats().bodyCancels, 0);
     assert.equal(fake.stats().releases, 1);
-    const bodyCancelIdx = fake.events.findIndex(e => e[0] === 'body.cancel');
+    const cancelIdx = fake.events.findIndex(e => e[0] === 'cancel');
     const releaseIdx = fake.events.findIndex(e => e[0] === 'releaseLock');
-    assert.ok(bodyCancelIdx !== -1 && releaseIdx > bodyCancelIdx, 'body.cancel must run before releaseLock');
+    assert.ok(cancelIdx !== -1 && releaseIdx > cancelIdx, 'reader.cancel must run before releaseLock');
     assert.equal(store.active.size, 0);
   }
 
@@ -1134,7 +1135,8 @@ test('W10 fetchChunk: AbortSignal mid-stream terminates worker cleanly and direc
       assert.equal(sawSignalOnRequest, false, 'documents that fetchChunk does not forward an AbortSignal');
       assert.deepEqual(messages, [{ type: 'error', code: 'failed' }]);
       assert.equal(fake.stats().releases, 1);
-      assert.equal(fake.stats().cancels, 0);
+      assert.equal(fake.stats().cancels, 1);
+      assert.equal(fake.stats().bodyCancels, 0);
       assert.equal(store.active.size, 0);
       assert.equal(locks.held.size, 0);
     });
@@ -1452,5 +1454,368 @@ test('W10 worker error code allowlist: worker maps internal errors to allowliste
       assert.equal(locks.held.size, 0);
       assert.deepEqual(locks.releases, [LOCK_NAME]);
     });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. Hardening regressions: corrupt existing/orphan cleanup, concurrent busy
+//    locks, resumed .part self-heal, zero-byte quota write, zero-copy fast path
+// ---------------------------------------------------------------------------
+
+test('W10 copyOne: corrupt existing v1-<sha> is closed and removed before checkRoom; valid existing removes orphaned .part', async () => {
+  const payload = makeBytes(128, 9101);
+  const row = makeRow(payload, { idHex: '1'.repeat(32), name: 'w10_corrupt_existing.tre' });
+  const key = 'v1-' + row.sha256;
+
+  // 1. Corrupt existing file occupies all quota: closing & removing it BEFORE checkRoom frees room to re-copy.
+  {
+    const store = makeMemoryStorage({
+      estimate: async () => ({
+        quota: 128,
+        usage: [...store.files.values()].reduce((sum, b) => sum + b.length, 0),
+      }),
+    });
+    store.files.set(key, makeBytes(128, 9199));
+    const req = async () => new Response(payload, {
+      status: 206,
+      headers: makeHeaders(0, payload.length, payload.length),
+    });
+    assert.equal(await importArchives([row], store.storage, req), 1);
+    assert.deepEqual(store.files.get(key), payload);
+    assert.equal(store.active.size, 0);
+    const closeIdx = store.events.findIndex(e => e[0] === 'close' && e[1] === key);
+    const removeIdx = store.events.findIndex(e => e[0] === 'removeEntry' && e[1] === key);
+    const createPartIdx = store.events.findIndex(e => e[0] === 'create' && e[1] === key + '.part');
+    assert.ok(closeIdx !== -1 && removeIdx > closeIdx && createPartIdx > removeIdx);
+  }
+
+  // 2. Valid existing v1-<sha> reclaims an orphaned .part file without fetching.
+  {
+    const store = makeMemoryStorage();
+    store.files.set(key, Buffer.from(payload));
+    store.files.set(key + '.part', makeBytes(64, 9102));
+    assert.equal(
+      await importArchives([row], store.storage, async () => { throw Error('unexpected fetch'); }),
+      1,
+    );
+    assert.deepEqual(store.files.get(key), payload);
+    assert.equal(store.files.has(key + '.part'), false);
+    assert.deepEqual(store.removed, [key + '.part']);
+    assert.equal(store.active.size, 0);
+  }
+
+  // 3. Stalled read on existing v1-<sha> closes reader, evicts corrupt key, and still rejects stalled.
+  {
+    const files = new Map([[key, Buffer.from(payload)]]);
+    const events = [];
+    const active = new Set();
+    const dir = {
+      async getFileHandle(name) {
+        if (!files.has(name)) throw Object.assign(Error('missing'), { name: 'NotFoundError' });
+        return {
+          async createSyncAccessHandle() {
+            active.add(name);
+            return {
+              getSize: () => files.get(name).length,
+              read: () => 0,
+              async close() {
+                await Promise.resolve();
+                active.delete(name);
+                events.push(['close', name]);
+              },
+            };
+          },
+        };
+      },
+      async removeEntry(name) {
+        assert.equal(active.has(name), false, 'reader.close() must settle before removeEntry');
+        events.push(['removeEntry', name]);
+        files.delete(name);
+      },
+    };
+    const storage = {
+      estimate: async () => ({ quota: 1e6, usage: 0 }),
+      getDirectory: async () => ({ getDirectoryHandle: async () => dir }),
+    };
+    await assert.rejects(
+      importArchives([row], storage, async () => { throw Error('should not fetch'); }),
+      /^Error: Archive copy stalled$/,
+    );
+    assert.equal(files.has(key), false);
+    assert.deepEqual(events, [['close', key], ['removeEntry', key]]);
+  }
+});
+
+test('W10 concurrent NoModificationAllowedError: maps to busy, preserves verified .part on move, awaits close, and skips in fit mode', async () => {
+  const payloadA = makeBytes(96, 9201);
+  const payloadB = makeBytes(96, 9202);
+  const rowA = makeRow(payloadA, { idHex: '2'.repeat(32), name: 'w10_busy_a.tre' });
+  const rowB = makeRow(payloadB, { idHex: '3'.repeat(32), name: 'w10_busy_b.tre' });
+  const keyA = 'v1-' + rowA.sha256;
+  const keyB = 'v1-' + rowB.sha256;
+
+  // 1. Worker errorCode maps NoModificationAllowedError -> 'busy' without leaking paths.
+  {
+    const store = makeMemoryStorage();
+    const locks = makeLockManager();
+    await withWorkerGlobals({
+      navigator: { storage: store.storage, locks },
+      fetch: async () => {
+        throw Object.assign(Error('locked /home/ds9/opfs/v1'), { name: 'NoModificationAllowedError' });
+      },
+    }, async ({ messages, dispatchMessage }) => {
+      await dispatchMessage([rowA]);
+      assert.deepEqual(messages, [{ type: 'error', code: 'busy' }]);
+      assert.equal(locks.held.size, 0);
+    });
+  }
+
+  // 2. part.move() throwing NoModificationAllowedError preserves verified .part, awaits async writer.close(),
+  //    and skips cleanly in fit mode so rowB still succeeds.
+  {
+    const files = new Map();
+    const active = new Set();
+    const removed = [];
+    const events = [];
+    const dir = {
+      async removeEntry(name) {
+        removed.push(name);
+        files.delete(name);
+      },
+      async getFileHandle(name, { create = false } = {}) {
+        if (!files.has(name) && !create) throw Object.assign(Error('missing'), { name: 'NotFoundError' });
+        if (!files.has(name)) files.set(name, Buffer.alloc(0));
+        return {
+          async createSyncAccessHandle() {
+            active.add(name);
+            return {
+              getSize: () => files.get(name).length,
+              read(out, { at }) {
+                const buf = files.get(name);
+                return buf.copy(out, 0, at, Math.min(buf.length, at + out.length));
+              },
+              write(data, { at }) {
+                const cur = files.get(name);
+                files.set(name, Buffer.concat([cur.subarray(0, at), Buffer.from(data)]));
+                return data.length;
+              },
+              truncate(n) { files.set(name, files.get(name).subarray(0, n)); },
+              flush() {},
+              async close() {
+                await Promise.resolve();
+                active.delete(name);
+                events.push(['close', name]);
+              },
+            };
+          },
+          async move(target) {
+            assert.equal(active.has(name), false, 'writer.close() must be awaited before move');
+            events.push(['move', name, target]);
+            if (target === keyA) {
+              throw Object.assign(Error('target open in another tab'), { name: 'NoModificationAllowedError' });
+            }
+            files.set(target, files.get(name));
+            files.delete(name);
+          },
+        };
+      },
+    };
+    const storage = {
+      estimate: async () => ({ quota: 1e6, usage: 0 }),
+      getDirectory: async () => ({ getDirectoryHandle: async () => dir }),
+    };
+    const byId = new Map([[rowA.id, payloadA], [rowB.id, payloadB]]);
+    const req = async (url, init) => {
+      const id = url.slice('/native/archive/'.length);
+      const buf = byId.get(id);
+      const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(init.headers.Range);
+      const slice = buf.subarray(Number(from), Number(to) + 1);
+      return new Response(slice, {
+        status: 206,
+        headers: makeHeaders(Number(from), Number(to) + 1, buf.length),
+      });
+    };
+
+    let verified;
+    assert.equal(
+      await importArchives([rowA, rowB], storage, req, undefined, { fit: true, verified: v => { verified = v; } }),
+      1,
+    );
+    assert.deepEqual(verified, [rowB.sha256]);
+    assert.deepEqual(files.get(keyA + '.part'), payloadA, 'verified .part must be preserved on NoModificationAllowedError');
+    assert.equal(files.has(keyA), false);
+    assert.deepEqual(files.get(keyB), payloadB);
+    assert.deepEqual(removed, []);
+    assert.equal(active.size, 0);
+    const closeA = events.findIndex(e => e[0] === 'close' && e[1] === keyA + '.part');
+    const moveA = events.findIndex(e => e[0] === 'move' && e[1] === keyA + '.part');
+    assert.ok(closeA !== -1 && moveA > closeA);
+  }
+});
+
+test('W10 copyOne: corrupt resumed .part retries once from 0 (and discards on second mismatch); zero-byte write checks quota', async () => {
+  const payload = makeBytes(160, 9301);
+  const row = makeRow(payload, { idHex: '4'.repeat(32), name: 'w10_resume_retry.tre' });
+  const key = 'v1-' + row.sha256;
+
+  // 1. Corrupt resumed .part self-heals by truncating to 0 and retrying once from offset 0.
+  {
+    const store = makeMemoryStorage();
+    store.files.set(key + '.part', makeBytes(64, 9399)); // wrong prefix bytes
+    const ranges = [];
+    const req = async (_url, init) => {
+      ranges.push(init.headers.Range);
+      const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(init.headers.Range);
+      const slice = payload.subarray(Number(from), Number(to) + 1);
+      return new Response(slice, {
+        status: 206,
+        headers: makeHeaders(Number(from), Number(to) + 1, payload.length),
+      });
+    };
+    assert.equal(await importArchives([row], store.storage, req), 1);
+    assert.deepEqual(ranges, ['bytes=64-159', 'bytes=0-159']);
+    assert.deepEqual(store.truncated, [[key + '.part', 0]]);
+    assert.deepEqual(store.files.get(key), payload);
+    assert.equal(store.files.has(key + '.part'), false);
+    assert.equal(store.active.size, 0);
+  }
+
+  // 2. Corrupt resumed .part where retry ALSO fails verify() stops after one retry, discards .part, and throws integrity error.
+  {
+    const store = makeMemoryStorage();
+    store.files.set(key + '.part', makeBytes(64, 9398));
+    const corrupt = makeBytes(160, 9397);
+    const ranges = [];
+    const req = async (_url, init) => {
+      ranges.push(init.headers.Range);
+      const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(init.headers.Range);
+      const slice = corrupt.subarray(Number(from), Number(to) + 1);
+      return new Response(slice, {
+        status: 206,
+        headers: makeHeaders(Number(from), Number(to) + 1, corrupt.length),
+      });
+    };
+    await assert.rejects(
+      importArchives([row], store.storage, req),
+      /^Error: Archive copy did not match the catalog$/,
+    );
+    assert.deepEqual(ranges, ['bytes=64-159', 'bytes=0-159']);
+    assert.deepEqual(store.truncated, [[key + '.part', 0], [key + '.part', 0]]);
+    assert.equal(store.files.has(key + '.part'), false);
+    assert.deepEqual(store.removed, [key + '.part']);
+    assert.equal(store.active.size, 0);
+  }
+
+  // 3. writer.write() returning 0 when quota is now exhausted converts to QuotaExceededError (skippable in fit mode).
+  {
+    let quota = 1000;
+    const files = new Map();
+    const removed = [];
+    const dir = {
+      async removeEntry(name) { removed.push(name); files.delete(name); },
+      async getFileHandle(name, { create = false } = {}) {
+        if (!files.has(name) && !create) throw Object.assign(Error('missing'), { name: 'NotFoundError' });
+        if (!files.has(name)) files.set(name, Buffer.alloc(0));
+        return {
+          async createSyncAccessHandle() {
+            return {
+              getSize: () => files.get(name).length,
+              read: () => 0,
+              write() { quota = 0; return 0; },
+              truncate(n) { files.set(name, files.get(name).subarray(0, n)); },
+              flush() {},
+              close() {},
+            };
+          },
+          async move() {},
+        };
+      },
+    };
+    const storage = {
+      estimate: async () => ({ quota, usage: 0 }),
+      getDirectory: async () => ({ getDirectoryHandle: async () => dir }),
+    };
+    const req = async () => new Response(payload, {
+      status: 206,
+      headers: makeHeaders(0, payload.length, payload.length),
+    });
+    assert.equal(await importArchives([row], storage, req, undefined, { fit: true }), 0);
+    assert.deepEqual(removed, [key + '.part']);
+    assert.equal(files.has(key + '.part'), false);
+  }
+});
+
+test('W10 fetchChunk & Sha256: zero-copy single-chunk fast path, locked ReadableStream read-throw cancel, and SHA-256 block boundaries', async () => {
+  // 1. Single-chunk zero-copy fast path with exact chunk + done, and overflow rejection after exact chunk.
+  {
+    const payload = makeBytes(96, 9401);
+    const row = makeRow(payload, { idHex: '5'.repeat(32), name: 'w10_zerocopy.tre' });
+    const store = makeMemoryStorage();
+    const backing = new Uint8Array(payload.length + 10);
+    backing.set(payload, 5);
+    const single = backing.subarray(5, 5 + payload.length);
+    const fake = makeStreamResponse({
+      headers: makeHeaders(0, payload.length, payload.length),
+      chunks: [single],
+    });
+    assert.equal(await importArchives([row], store.storage, async () => fake.response), 1);
+    assert.deepEqual(store.files.get('v1-' + row.sha256), payload);
+    assert.equal(fake.stats().reads, 2);
+    assert.equal(fake.stats().cancels, 0);
+    assert.equal(fake.stats().releases, 1);
+
+    // Exact first chunk followed by 1 extra byte must still reject and cancel.
+    const storeOver = makeMemoryStorage();
+    const fakeOver = makeStreamResponse({
+      headers: makeHeaders(0, payload.length, payload.length),
+      chunks: [new Uint8Array(payload), new Uint8Array([0x01])],
+    });
+    await assert.rejects(
+      importArchives([row], storeOver.storage, async () => fakeOver.response),
+      /^Error: Short archive slice$/,
+    );
+    assert.equal(fakeOver.stats().cancels, 1);
+    assert.equal(fakeOver.stats().releases, 1);
+  }
+
+  // 2. Real WHATWG ReadableStream: throwing pull() triggers reader.cancel() cleanly and unlocks stream.
+  {
+    const payload = makeBytes(64, 9402);
+    const row = makeRow(payload, { idHex: '6'.repeat(32), name: 'w10_real_cancel.tre' });
+    const store = makeMemoryStorage();
+    const pullErr = Error('underlying source failed');
+    let pulled = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (pulled++ === 0) controller.enqueue(new Uint8Array(payload.subarray(0, 16)));
+        else throw pullErr;
+      },
+    });
+    const res = new Response(stream, {
+      status: 206,
+      headers: makeHeaders(0, 64, 64),
+    });
+    await assert.rejects(
+      importArchives([row], store.storage, async () => res),
+      err => err === pullErr,
+    );
+    assert.equal(res.body.locked, false);
+  }
+
+  // 3. Unrolled Sha256.blocks() matches Node crypto across padding & multi-block boundaries.
+  for (const size of [55, 56, 57, 63, 64, 65, 119, 120, 128, 129, RANGE + 56]) {
+    const payload = makeBytes(size, 9500 + size);
+    const row = makeRow(payload, { idHex: size.toString(16).padStart(32, '0'), name: `w10_sha_${size}.tre` });
+    const store = makeMemoryStorage();
+    const req = async (_url, init) => {
+      const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(init.headers.Range);
+      const slice = payload.subarray(Number(from), Number(to) + 1);
+      return new Response(slice, {
+        status: 206,
+        headers: makeHeaders(Number(from), Number(to) + 1, payload.length),
+      });
+    };
+    assert.equal(await importArchives([row], store.storage, req), 1, `size=${size}`);
+    assert.deepEqual(store.files.get('v1-' + row.sha256), payload, `size=${size}`);
   }
 });
