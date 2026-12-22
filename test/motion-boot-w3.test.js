@@ -355,7 +355,7 @@ test('boot() and attachUserProfile() log warnings with safeErrorText on swallowe
   assert.ok(warnings.some(w => w.includes('profile flush failed') && w.includes('flush-boom')));
   hooks1.deregister();
 
-  // 3. profile detach throw inside detachProfile() when boot() fails after attachUserProfile
+  // 3. screenshot detach throw inside attachUserProfile() inner catch when boot() fails after attachUserProfile
   const cfg2 = makeConfig();
   const clientKey2 = `__w3_detach_${++seq}`;
   const ssKey2 = `__w3_ss2_${++seq}`;
@@ -386,7 +386,7 @@ test('boot() and attachUserProfile() log warnings with safeErrorText on swallowe
     return new Response('[ClientGame]\n', { headers: { 'content-type': 'text/plain' } });
   });
   await assert.rejects(() => boot(doc), /main-boom/);
-  assert.ok(warnings.some(w => w.includes('profile detach failed') && w.includes('profile-detach-boom')));
+  assert.ok(warnings.some(w => w.includes('screenshot detach failed') && w.includes('profile-detach-boom')));
   hooks2.deregister();
 });
 

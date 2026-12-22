@@ -319,7 +319,7 @@ test('F5-742 enforces unique JSON keys, rejects prototype-poisoning keys in --ba
   );
   const dupRes = runPins(['--base-indices', dupBase, '--hash-dir', game, '--out-indices', out]);
   assert.notEqual(dupRes.status, 0);
-  assert.match(dupRes.stderr, /duplicate JSON keys/);
+  assert.match(dupRes.stderr, /Base indices contains invalid JSON number or duplicate key/);
   assert.equal(readFileSync(out, 'utf8'), 'UNCHANGED\n');
 
   // Prototype-poisoning keys in --base-indices rejected without replacing output.

@@ -144,6 +144,35 @@ test('FILES-28: real temp-file unlink + replace keeps pinned reads coherent whil
   assert.equal(s.closes, s.opens);
 });
 
+test('FILES-28: after atomic swap, fresh open with old stamp is refused while pinned running handle keeps serving original bytes', async (t) => {
+  const dir = makeTempDir(t);
+  const originalBytes = Buffer.from('ORIGINAL-V1-ARCHIVE-BYTES-0123456789');
+  const replacementBytes = Buffer.from('SWAPPED!-V2-ARCHIVE-BYTES-9876543210');
+  const original = makeArchiveFile(dir, 'sample.tre', originalBytes);
+  const staging = makeArchiveFile(dir, 'sample.tre.new', replacementBytes);
+
+  const runningPool = createArchiveHandlePool();
+  const freshPool = createArchiveHandlePool();
+  t.after(async () => {
+    await runningPool.closeAll();
+    await freshPool.closeAll();
+  });
+
+  const keyV1 = await runningPool.pin({ path: original.path, stamp: original.stamp, length: originalBytes.length }, 'cat-run');
+  assert.deepEqual(await runningPool.readAt(keyV1, 0, 12), originalBytes.subarray(0, 12));
+
+  renameSync(staging.path, original.path);
+
+  await assert.rejects(
+    () => freshPool.readAt({ path: original.path, stamp: original.stamp, length: originalBytes.length }, 0, 12),
+    { code: 'ERR_ARCHIVE_CHANGED' },
+  );
+  assert.equal(freshPool.stats().opens, 0);
+  assert.equal(freshPool.stats().open, 0);
+
+  assert.deepEqual(await runningPool.readAt(keyV1, 12, originalBytes.length - 12), originalBytes.subarray(12));
+});
+
 test('FILES-28: rejects symlinks, FIFOs, directories, hard links, and wrong stamps without leaking FDs', async (t) => {
   const dir = makeTempDir(t);
   const target = makeArchiveFile(dir, 'real.tre', 'REAL-DATA-0123456789');

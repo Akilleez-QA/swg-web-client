@@ -232,10 +232,13 @@ test('native-modules-check.mjs, native-render-graph-summary.mjs, and native-repo
   assert.match(JSON.parse(rsMissing.stdout).error, /Repository root directory not found/);
   assertNoCanary(rsMissing.stdout, 'native-repo-summary missing root JSON', [nmMissing]);
 
-  const rsEisdir = runTool('tools/native-repo-summary.mjs', ['--root', fakeRepo, '--json']);
+  const rsEisdir = runTool('tools/native-repo-summary.mjs', ['--root', fakeRepo, '--json', '--check']);
   assert.equal(rsEisdir.status, 1);
-  assert.match(JSON.parse(rsEisdir.stdout).error, /EISDIR/);
-  assertNoCanary(rsEisdir.stdout, 'native-repo-summary EISDIR JSON', [fakeRepo]);
+  const rsEisdirJson = JSON.parse(rsEisdir.stdout);
+  assert.equal(rsEisdirJson.checkOk, false);
+  assert.equal(rsEisdirJson.ownRoutes.present, false);
+  assertNoCanary(rsEisdir.stdout, 'native-repo-summary dir native-app.js JSON', [fakeRepo]);
+  assertNoCanary(rsEisdir.stderr, 'native-repo-summary dir native-app.js stderr', [fakeRepo]);
 
   const rsCred = runTool('tools/native-repo-summary.mjs', [CRED_URL]);
   assert.equal(rsCred.status, 2);

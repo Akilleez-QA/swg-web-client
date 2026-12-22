@@ -307,7 +307,8 @@ test('W9 hd-library enforces nlink===1n, parent realpathSync, safe COPYFILE_EXCL
   assert.match(src, /final\.nlink !== 1n/);
   assert.match(src, /const postCreateCopyError = code => \['ENOSPC','EDQUOT','EIO','EFBIG','EPIPE','EREMOTEIO'\]\.includes\(code\);/);
   assert.match(src, /if \(!beforeCopy && postCreateCopyError\(copyError\?\.code\)\)/);
-  assert.match(src, /if \(regular\(partial,row\.bytes\)\) await unlink\(path\)\.catch\(\(\) => \{\}\);/);
+  assert.match(src, /if \(assertRealParent\(path, 'Unexpected file at archive path\.'\)\)/);
+  assert.match(src, /if \(regular\(partial,row\.bytes\) && partial\.size < BigInt\(row\.bytes\)\) await unlink\(path\);/);
   assert.match(src, /let closeError;\s*if \(handle\) \{\s*try \{ await handle\.close\(\); \}\s*catch \(error\) \{ closeError = error; \}\s*\}/);
   assert.match(src, /let download = 0n,/);
 });

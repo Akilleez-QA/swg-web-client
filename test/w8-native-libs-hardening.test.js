@@ -325,7 +325,7 @@ test('native-environment: exports MAX_PROFILE_BYTES = 1024 and enforces byte lim
   assert.ok(Buffer.byteLength(materials) <= MAX_PROFILE_BYTES);
 });
 
-test('native-coverage: rejects duplicate JSON keys and double-BOM while keeping single BOM, and deduplicates loose entries', t => {
+test('native-coverage: rejects duplicate JSON keys and single/double BOM, and deduplicates loose entries', t => {
   const dir = makeTemp(t, 'w8-cov-');
 
   // 1. Duplicate key in watch list rejected by coverageCLI().
@@ -338,16 +338,10 @@ test('native-coverage: rejects duplicate JSON keys and double-BOM while keeping 
   writeFileSync(doubleBom, '\uFEFF\uFEFF["texture/surface.dds"]', 'utf8');
   assert.throws(() => coverageCLI(doubleBom), /--native-coverage requires/);
 
-  // 3. Single BOM still accepted by coverageCLI().
+  // 3. Single BOM rejected by coverageCLI() under strict ignoreBOM: true decoding.
   const singleBom = join(dir, 'single-bom.json');
   writeFileSync(singleBom, '\uFEFF["texture/surface.dds"]', 'utf8');
-  const bomRes = spawnSync(
-    process.execPath,
-    ['--input-type=module', '-e', `import { coverageCLI } from ${JSON.stringify(COVERAGE_URL)}; coverageCLI(${JSON.stringify(singleBom)}); process.emit('SIGTERM');`],
-    { cwd: dir, encoding: 'utf8', timeout: 5000 },
-  );
-  assert.equal(bomRes.status, 0, bomRes.stderr);
-  assert.equal(bomRes.stderr.trim(), 'Coverage unavailable: no manifest');
+  assert.throws(() => coverageCLI(singleBom), /--native-coverage requires/);
 
   // 4. Duplicate key in catalog manifest rejected by analyze().
   const key = 'texture/item.dds';
