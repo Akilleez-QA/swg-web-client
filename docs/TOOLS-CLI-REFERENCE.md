@@ -230,7 +230,7 @@ above.
 
 - **Alias:** none (`node tools/check-hd-stock-overlap.mjs`)
 - **Mutation guarantee:** Read-only. Rejects symlinked directories, symlinked or hardlinked archives, and mid-read file mutations (`O_NOFOLLOW | O_NONBLOCK` + stamp check).
-- **Purpose:** Extension-agnostic TRE5 (`EERT5000`) gate that verifies HD remaster packs do not redistribute unchanged stock SWG files (visual or non-visual). Reports counts by archive and extension without leaking raw host paths.
+- **Purpose:** Extension-agnostic archive gate verifying HD TRE5 (`EERT5000`) remaster packs do not redistribute unchanged stock SWG files (visual or non-visual), indexing both stock TRE5 (`EERT5000`) and TOC1-indexed TRE6 (`EERT6000` via `sku0..3_client.toc`) archives. With `--check-load-order`, also checks that HD priorities exceed stock priorities and do not exceed `[SharedFile] maxSearchPriority`. Reports counts by archive and extension without leaking raw host paths.
 - **Flags:** `--stock-dir <dir>` (required), `--hd-dir <dir>` or repeatable `--pack <file>` (mutually exclusive), `--include-stock-prefix <prefix>` (repeatable), `--include-all-stock`, `--check-load-order`, `--strict-same-length`, `--json`, `-h`/`--help`.
 - **Exit codes:** `0` clean / `--help`, `1` overlap / load-order issue / runtime error, `2` usage error.
 
@@ -275,7 +275,7 @@ oversized input. This check measures delivery only. Inspect the actual frames fo
   - `--loose-dir <dir>` — Directory containing loose HD root files (required with `--out-loose`).
   - `--out-loose <file>` — Output path for validated `loose.json`.
 - **Exit codes:** `0` after validating and writing selected manifest(s); `1` (uncaught error) on invalid arguments, missing/symlinked/oversized inputs, bad magic or index bounds, priority conflicts, size/program mismatches, or schema validation failures.
-- **Mutation guarantee:** **Writes explicit `--out-*` file(s) only.** Opens source files read-only (`O_NOFOLLOW`) and writes only `--out-indices` and/or `--out-loose` after validation succeeds.
+- **Mutation guarantee:** **Writes explicit `--out-*` file(s) only.** Opens source files read-only (`O_NOFOLLOW`), rejects symlinked `.tre`/loose inputs and HD priority collisions with retained non-HD pins, refuses to overwrite any pinned input archive/loose file or symlinked output target, and writes only `--out-indices` and/or `--out-loose` after validation succeeds.
 
 ### `tools/hd-library.mjs`
 

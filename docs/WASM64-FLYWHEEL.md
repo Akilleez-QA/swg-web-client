@@ -167,7 +167,9 @@ same-origin WebSocket relay connections.
 Also served under `/native/`: `/native/native-boot.mjs` (`public/native/boot.mjs`),
 `/native/native.css` (`public/native/native.css`), the remaining `OWN`-registered standalone
 helpers (`native-audio-zones.mjs`, `native-stock.mjs`, `native-pbr-profile.mjs`, `native-perf.mjs`, `native-profile-import.mjs`, `native-render-graph-slots.mjs`,
-`native-frustum-hiz-cull.mjs`, `native-user-files.mjs`; see [NATIVE-MODULES.md](NATIVE-MODULES.md)), `/native/cfg/<name>`
+`native-frustum-hiz-cull.mjs`, `native-user-files.mjs`; see [NATIVE-MODULES.md](NATIVE-MODULES.md)),
+`/native/THIRD-PARTY-NOTICES.txt` and `/native/COPYING.LGPLv2.1` (outside `OWN` and `scanApp()`;
+read from `SWG_NATIVE_APP` if present, else repo root on `ENOENT`), `/native/cfg/<name>`
 (allow-listed loose cfgs up to 1 MiB, optional `Range` and `X-Swg-Boot`), and allow-listed
 `*.mjs`/`*.js`/`*.wasm` files from `SWG_NATIVE_APP`.
 

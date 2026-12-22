@@ -387,8 +387,9 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 | Destination IP fails active relay policy (`effectiveRelayAllow` / `relayAllowed`) | Dropped (and records `lastBlocked` when a server is selected and IP passes `checkServerIp`) | `droppedPackets++` |
 | Destination `port === 0` | Dropped | `droppedPackets++` |
 | UDP → WS when `socket.writableLength > 4194304` or `writableLength + frameLen > 4194304` (4 MiB) | Dropped | `droppedPackets++` |
-| Outbound queue cap (`pendingUdp.length >= 4096` or `pendingUdpBytes + payload.length > 4194304`) | Datagram dropped, warning logged, TCP socket paused (`MAX_INFLIGHT_UDP = 64`, `UDP_LOW_WATER = 32`) | `droppedPackets++` |
+| Outbound queue cap (`pendingUdp.length - pendingUdpHead >= 4096` or `pendingUdpBytes + payload.length > 4194304`) | Datagram dropped, rate-limited warning logged (`5 s` interval), TCP socket paused (`MAX_INFLIGHT_UDP = 64`, `UDP_LOW_WATER = 32`) | `droppedPackets++` |
 | `ECONNREFUSED` on connected peer | Emits synthetic binary WS frame with header `0.0.0.0:0` and payload `SWG-ICMP/1 unreach <ip> <port>` (rate-limited via LRU `unreachState` capped at `MAX_PEERS = 64`: burst `2`, cooldown `250 ms` per peer; dropped if `writableLength` would exceed 4 MiB) | `droppedPackets++` only if write-buffer full |
+| Recoverable primary UDP socket errors | `EHOSTUNREACH` / `ENETUNREACH` evict only the connected primary peer and drop its pending queue; `EMSGSIZE`, `ENOBUFS`, `EAGAIN`, `EWOULDBLOCK`, and `ECONNRESET` are ignored without closing the session (other socket errors close the session) | `droppedPackets++` per dropped pending datagram (`EHOSTUNREACH` / `ENETUNREACH`); none otherwise |
 | Valid outbound datagram (`port` in `1..65535`) | Backpressured/queued and sent via UDPv4 | `packetsIn++`, `bytesIn += payload.length` |
 | Valid inbound datagram (known peer, under 4 MiB write buffer limit) | Sent as binary WS frame | `packetsOut++`, `bytesOut += msg.length` |
 
