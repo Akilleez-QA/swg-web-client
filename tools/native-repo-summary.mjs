@@ -371,6 +371,13 @@ export function scanDocs(rootDir) {
       brokenLinks: [{ file: 'docs', line: 1, target: 'docs', reason: 'escapes-repo-root' }],
     };
   }
+  if (docsLstat.isSymbolicLink()) {
+    return {
+      ...emptyDocs,
+      symlinkCount: 1,
+      symlinks: ['docs'],
+    };
+  }
   if (!isDirectory(docsDir)) {
     return emptyDocs;
   }
@@ -543,8 +550,8 @@ function isCommentOnlyDiff(platBuf, replBuf) {
   } catch {
     return false;
   }
-  const platLines = platText.split('\n');
-  const replLines = replText.split('\n');
+  const platLines = platText.split(/\r\n|\r|\n/);
+  const replLines = replText.split(/\r\n|\r|\n/);
   if (platLines.length !== replLines.length) return false;
   for (let i = 0; i < platLines.length; i += 1) {
     if (platLines[i] === replLines[i]) continue;
@@ -579,6 +586,26 @@ export function scanMirrorPairs(rootDir) {
 
   if (!platformPresent || !replacementPresent) {
     return emptyMirror;
+  }
+
+  const rootSymlinks = [];
+  for (const [abs, rel] of [
+    [join(rootDir, 'native'), 'native'],
+    [platDir, 'native/platform'],
+    [replDir, 'native/replacement'],
+  ]) {
+    try {
+      if (lstatSync(abs).isSymbolicLink()) rootSymlinks.push(rel);
+    } catch {
+      // Missing root directories are handled below.
+    }
+  }
+  if (rootSymlinks.length > 0) {
+    return {
+      ...emptyMirror,
+      symlinkCount: rootSymlinks.length,
+      symlinks: rootSymlinks,
+    };
   }
 
   const realRoot = tryRealpath(rootDir);
@@ -807,8 +834,23 @@ export function scanOwnRoutes(rootDir) {
       const resolvedTarget = resolve(publicDir, entry.target);
       if (!escapesBase(publicDir, resolvedTarget)) {
         try {
-          const st = lstatSync(resolvedTarget);
-          if (!st.isSymbolicLink() && st.isFile()) {
+          const relFromPublic = relative(publicDir, resolvedTarget);
+          const parts = relFromPublic ? relFromPublic.split(sep).filter(Boolean) : [];
+          let cur = publicDir;
+          let pathSafe = parts.length > 0;
+          for (let i = 0; i < parts.length; i += 1) {
+            cur = join(cur, parts[i]);
+            const st = lstatSync(cur);
+            if (st.isSymbolicLink()) {
+              pathSafe = false;
+              break;
+            }
+            if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) {
+              pathSafe = false;
+              break;
+            }
+          }
+          if (pathSafe) {
             const realTarget = tryRealpath(resolvedTarget);
             exists = realTarget !== null && !escapesBase(realPublicDir, realTarget);
           }

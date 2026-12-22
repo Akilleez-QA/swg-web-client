@@ -265,13 +265,65 @@ function stripSource(source) {
   let lastIsIncDec = false;
   let lastParenFlags = 0;
   let lastBraceWasBlock = false;
-  const parenStack = [];
+  let parenStack = [];
   const braceStack = [];
+  let stmtStart = true;
+  let stmtPrefix = true;
+  let inFuncDecl = false;
+  let inClassHeader = false;
+  let classParenDepth = 0;
+  let labelCandidate = false;
+  let lastWasLabelColon = false;
+  const finishWord = () => {
+    if (!inWord) return;
+    inWord = false;
+    const w = lastWord;
+    const isProp = wordIsProperty;
+    labelCandidate = false;
+    if (isProp) {
+      stmtStart = false;
+      stmtPrefix = false;
+      lastWasLabelColon = false;
+      return;
+    }
+    if (inFuncDecl || inClassHeader) {
+      return;
+    }
+    const atStmt = stmtStart;
+    const atPrefix = stmtPrefix;
+    stmtStart = false;
+    lastWasLabelColon = false;
+    if (atPrefix && (w === 'export' || w === 'default' || w === 'async')) {
+      stmtPrefix = true;
+      if (w === 'default') labelCandidate = atStmt;
+      return;
+    }
+    if (atPrefix && w === 'function') {
+      inFuncDecl = true;
+      stmtPrefix = false;
+      return;
+    }
+    if (atPrefix && w === 'class') {
+      inClassHeader = true;
+      classParenDepth = parenStack.length;
+      stmtPrefix = false;
+      return;
+    }
+    if (w === 'else' || w === 'do') {
+      stmtStart = true;
+      stmtPrefix = true;
+      return;
+    }
+    stmtPrefix = false;
+    if (atStmt && !BLOCK_PRECEDING_KEYWORDS.has(w)) {
+      labelCandidate = true;
+    }
+  };
   const recordCode = (str, trackDelimiters = true) => {
     for (let k = 0; k < str.length; k += 1) {
       const c = str[k];
       if (c === ' ' || c === '\t' || c === '\r' || c === '\n' || c === '\u2028' || c === '\u2029') {
-        inWord = false;
+        finishWord();
         adjOp = '';
         adjEq = false;
         continue;
@@ -290,10 +342,16 @@ function stripSource(source) {
         isArrow = false;
         lastIsIncDec = false;
       } else {
+        finishWord();
+        const isLabelColon = c === ':' && labelCandidate;
+        labelCandidate = false;
         if (trackDelimiters) {
           if (c === '(') {
             let flags = 0;
-            if (!wordIsProperty) {
+            if (inFuncDecl) {
+              flags = PAREN_BLOCK_FLAG;
+              inFuncDecl = false;
+            } else if (!wordIsProperty) {
               if (lastWord === 'if' || lastWord === 'while' || lastWord === 'for' || lastWord === 'with') {
                 flags = PAREN_REGEX_FLAG | PAREN_BLOCK_FLAG;
               } else if (lastWord === 'switch' || lastWord === 'catch') {
@@ -301,11 +359,21 @@ function stripSource(source) {
               }
             }
             parenStack.push(flags);
+            stmtStart = false;
+            stmtPrefix = false;
+            lastWasLabelColon = false;
           } else if (c === ')') {
             lastParenFlags = parenStack.pop() ?? 0;
+            const afterBlockParen = (lastParenFlags & PAREN_BLOCK_FLAG) !== 0;
+            stmtStart = afterBlockParen;
+            stmtPrefix = afterBlockParen;
+            lastWasLabelColon = false;
           } else if (c === '{') {
+            const isClassBody = inClassHeader && parenStack.length === classParenDepth;
             const isBlock = (
               isArrow ||
+              isClassBody ||
+              lastWasLabelColon ||
               lastSig === '' ||
               lastSig === ';' ||
               (lastSig === '{' && braceStack[braceStack.length - 1] === 'block') ||
@@ -314,11 +382,38 @@ function stripSource(source) {
               (!wordIsProperty && BLOCK_PRECEDING_KEYWORDS.has(lastWord))
             );
             braceStack.push(isBlock ? 'block' : 'expr');
+            if (isClassBody) inClassHeader = false;
+            inFuncDecl = false;
+            lastWasLabelColon = false;
+            stmtStart = isBlock;
+            stmtPrefix = isBlock;
           } else if (c === '}') {
             lastBraceWasBlock = (braceStack.pop() ?? 'expr') === 'block';
+            inFuncDecl = false;
+            lastWasLabelColon = false;
+            stmtStart = lastBraceWasBlock;
+            stmtPrefix = lastBraceWasBlock;
+          } else if (c === ';') {
+            inFuncDecl = false;
+            if (parenStack.length === classParenDepth) inClassHeader = false;
+            lastWasLabelColon = false;
+            stmtStart = true;
+            stmtPrefix = true;
+          } else if (isLabelColon) {
+            lastWasLabelColon = true;
+            stmtStart = true;
+            stmtPrefix = true;
+          } else {
+            if (inFuncDecl && c !== '*') inFuncDecl = false;
+            lastWasLabelColon = false;
+            stmtStart = false;
+            stmtPrefix = false;
           }
         } else if (c === '}') {
           lastBraceWasBlock = false;
+          lastWasLabelColon = false;
+          stmtStart = false;
+          stmtPrefix = false;
         }
         if ((c === '+' || c === '-') && adjOp === c) {
           lastIsIncDec = true;
@@ -352,22 +447,26 @@ function stripSource(source) {
     codeOnly.push(isCode ? str : str.replace(/[^\r\n\u2028\u2029]/g, ' '));
     if (isCode) recordCode(str, trackDelimiters);
     else {
+      finishWord();
       lastSig = '"';
       lastWord = '';
-      inWord = false;
       afterDot = false;
       wordIsProperty = false;
       adjOp = '';
       adjEq = false;
       isArrow = false;
       lastIsIncDec = false;
+      labelCandidate = false;
+      lastWasLabelColon = false;
+      stmtStart = false;
+      stmtPrefix = false;
     }
   };
   const pushComment = str => {
     const blank = str.replace(/[^\r\n\u2028\u2029]/g, ' ');
     withoutComments.push(blank);
     codeOnly.push(blank);
-    inWord = false;
+    finishWord();
     adjOp = '';
     adjEq = false;
   };
@@ -569,6 +668,8 @@ export function checkAsmConsts(source) {
   return { entries: ids.size, maxArgs, error: firstError ?? null };
 }
 
+const GLOBAL_BRACKET_LIVE_RE = /^globalThis\s*(?:\?\.)?\s*\[\s+\]$/;
+
 const NODE_ONLY_RULES = [
   { rule: 'node-specifier', regex: /\bnode:[a-z][a-z0-9_/-]*/gi, scan: 'withoutComments' },
   { rule: 'require-call', regex: /(?<![\w$.])require\s*\(/g, scan: 'codeOnly' },
@@ -581,7 +682,9 @@ const NODE_ONLY_RULES = [
   { rule: 'cjs-exports', regex: /(?<![\w$.])exports\s*\??\./g, scan: 'codeOnly' },
   { rule: 'node-global', regex: /(?<![\w$.])global\s*\??\./g, scan: 'codeOnly' },
   { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*\??\.\s*(?:process|Buffer|require|module|exports|__dirname|__filename|global)\b/g, scan: 'codeOnly' },
-  { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*(?:\?\.)?\s*\[\s*['"`](?:process|Buffer|require|module|exports|__dirname|__filename|global)['"`]\s*\]/g, scan: 'withoutComments' },
+  // Verify the outer expression (`globalThis`, optional `?.`, `[`, `]`) is live in codeOnly
+  // so plain string/template/regex literals containing `globalThis["process"]` do not match.
+  { rule: 'global-node-api', regex: /(?<![\w$.])globalThis\s*(?:\?\.)?\s*\[\s*(['"`])(?:process|Buffer|require|module|exports|__dirname|__filename|global)\1\s*\]/g, scan: 'withoutComments', liveCodeRe: GLOBAL_BRACKET_LIVE_RE },
 ];
 
 function buildLineStarts(text) {
@@ -614,11 +717,14 @@ export function scanNodeOnlyUsage(source) {
   const lineStarts = buildLineStarts(codeOnly);
   const rawFindings = [];
   for (let ruleOrder = 0; ruleOrder < NODE_ONLY_RULES.length; ruleOrder++) {
-    const { rule, regex, scan } = NODE_ONLY_RULES[ruleOrder];
+    const { rule, regex, scan, liveCodeRe } = NODE_ONLY_RULES[ruleOrder];
     const target = scan === 'withoutComments' ? withoutComments : codeOnly;
     regex.lastIndex = 0;
     let m;
     while ((m = regex.exec(target)) !== null) {
+      if (liveCodeRe && !liveCodeRe.test(codeOnly.slice(m.index, m.index + m[0].length))) {
+        continue;
+      }
       rawFindings.push({
         rule,
         line: lineOfIndex(lineStarts, m.index),
@@ -902,8 +1008,12 @@ export async function auditNativeModules(options = {}) {
           const result = mod[name]();
           const hasValidErrors = Array.isArray(result?.errors);
           const hasValidWarnings = Array.isArray(result?.warnings);
-          const gvErrors = hasValidErrors ? result.errors : [];
-          const gvWarnings = hasValidWarnings ? result.warnings : [];
+          const gvErrors = hasValidErrors
+            ? Array.from(result.errors, e => redactSecrets(safeFormatIssue(e)))
+            : [];
+          const gvWarnings = hasValidWarnings
+            ? Array.from(result.warnings, w => redactSecrets(safeFormatIssue(w)))
+            : [];
           const gvOk = result?.ok === true && hasValidErrors && hasValidWarnings && gvErrors.length === 0;
           const entry = {
             validator: name,
@@ -928,7 +1038,7 @@ export async function auditNativeModules(options = {}) {
             }
           }
           for (const w of gvWarnings) {
-            warnings.push(`${name} warning: ${redactSecrets(safeFormatIssue(w))}`);
+            warnings.push(`${name} warning: ${w}`);
           }
         }
       } catch (err) {

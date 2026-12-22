@@ -51,8 +51,8 @@ function cleanGitEnv() {
   return env;
 }
 
-const PROTECTED_ORIGIN_RE = /github\.com\.?(?::\d+)?[/:]cekis(?:\/|$)/i;
-const BROAD_OR_SPECIFIC_URL_PREFIX_RE = /^[a-z][a-z0-9+.-]*:\/\/|^[^@:/]+@[^:/]+:/i;
+const PROTECTED_ORIGIN_RE = /github\.com\.?(?::\d*)?(?:\/+|:)cekis(?:\/|$)/i;
+const BROAD_OR_SPECIFIC_URL_PREFIX_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|[a-z][a-z0-9+.-]*(?::\/?)?$|[^@:/]+@[^:/]+(?::|$))/i;
 
 function isProtectedUrlRewrite(base, value, protectedUrls) {
   const b = String(base ?? '').trim();
