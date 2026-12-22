@@ -70,7 +70,7 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 | --- | --- | --- |
 | `/native` | `lib/native-app.js` | `308` redirect to `/native/`. |
 | `/native/` | `public/native/index.html` | Serves the native client host page (`#canvas`, hidden `#draw`, `#status`). |
-| `/native/native.css` | `public/native/native.css` | Host layout CSS (`#stage { height: 100vh; }`, `#draw { display: none; }`). |
+| `/native/native.css` | `public/native/native.css` | Host layout CSS (`#stage { height: 100vh; }`, `#draw { display: none; }`, `safe-area-inset-*` padding on `#status`/`#graphics`, `#status.error` start border, `@media (hover: hover)`, `forced-colors: active` rules, tap-highlight reset). |
 | `/native/native-<name>.mjs` | `public/native/<name>.mjs` | `OWN`-registered zero-dependency ESM modules (`text/javascript`); unprefixed paths return `404`. |
 | `/native/config.json` | `lib/native-app.js`, `lib/native-width.js` | Launch metadata (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`, plus optional `memory64: true` hint). Commits/mints `bootId` when the launch snapshot changes. |
 | `/native/status.json` | `lib/native-app.js` | Read-only launch snapshot with `archivesConfigured`; never mints or rotates `bootId`. |

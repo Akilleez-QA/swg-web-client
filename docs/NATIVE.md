@@ -15,7 +15,7 @@ node server.js --native-app /path/to/app
 
 The app directory holds the Emscripten output (`SwgClient.mjs`, `SwgClient.wasm` and any other `.mjs`/`.js`/`.wasm`
 files it loads) and the archive pin list `indices.json` published with the native archive adapter. Without the
-variable or flag, `/native` returns the gateway's normal 404 and nothing else changes. `--preview-only` never
+variable or flag, `/native` returns the gateway's normal 404 and nothing else changes. Duplicate `--native-app` flags are rejected at startup. `--preview-only` never
 offers it. `SWG_NATIVE_PRESENT` selects the display contract:
 
 - `canvas`, as in the boot harness: Module `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is set.
@@ -59,7 +59,7 @@ An advancing window needs at least 15 seconds of samples, with gaps of at most
 7.5 seconds. A count that stays flat for 10 seconds fails even if later samples
 advance. A new display error, detachment, restart, resize or counter reset also
 fails the window. Exit code 0 means frames advanced, 1 means the check did not pass,
-and 2 means the input could not be read as JSON within 1 MiB. These thresholds
+and 2 means the input could not be read as JSON within 1 MiB and 15 seconds. These thresholds
 are for spotting stalls. A moving counter says nothing about the scene's contents,
 the GPU frame rate or visual parity.
 
@@ -157,7 +157,7 @@ The profile is synced out on exit and on `pagehide`.
 - Every request still passes the gateway's checks first: peer 127.0.0.1 and `Host` exactly `127.0.0.1:<port>`.
   The handler repeats them. It also requires the local address to be 127.0.0.1, any `Origin` to be
   `http://127.0.0.1:<port>`, and `Sec-Fetch-Site` to be `same-origin` (or `none` only for the page navigation).
-  It accepts GET only.
+  It accepts GET only. Duplicate `X-SWG-Boot`, `X-SWG-Archive`, or `Range` headers return 400.
 - `/native` responses carry COOP `same-origin`, COEP `require-corp`, CORP `same-origin`, `nosniff`, `no-referrer`,
   `private, no-store` and the CSP `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self';
   connect-src 'self' ws://127.0.0.1:<port> wss://127.0.0.1:<port>; style-src 'self'; base-uri 'none'; form-action

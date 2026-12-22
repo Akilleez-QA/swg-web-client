@@ -2,9 +2,12 @@
 // masks, normal vectors and alpha coverage) belongs to the material binding.
 function header(bytes,cube=false) {
   if (!(bytes instanceof ArrayBuffer) && !ArrayBuffer.isView(bytes)) throw Error('Invalid DDS');
-  const data = ArrayBuffer.isView(bytes)
-    ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    : new DataView(bytes);
+  let data;
+  try {
+    data = ArrayBuffer.isView(bytes)
+      ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : new DataView(bytes);
+  } catch { throw Error('Invalid DDS'); }
   const u32 = offset => data.getUint32(offset, true);
   if (data.byteLength < 128 || u32(0) !== 0x20534444) throw Error('Invalid DDS');
   const width = u32(16), height = u32(12);
