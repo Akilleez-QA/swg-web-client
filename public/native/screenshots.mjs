@@ -103,8 +103,10 @@ function sanitizeRevokeDelayMs(value) {
 }
 
 function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, revokeDelayMs, pendingRevokes }) {
-  if (typeof doc?.createElement !== 'function' ||
-      typeof urlApi?.createObjectURL !== 'function' ||
+  const createElement = doc?.createElement;
+  const createObjectURL = urlApi?.createObjectURL;
+  if (typeof createElement !== 'function' ||
+      typeof createObjectURL !== 'function' ||
       typeof BlobCtor !== 'function') {
     return false;
   }
@@ -112,22 +114,28 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
   let url;
   let succeeded = false;
   try {
-    url = urlApi.createObjectURL(blob);
-    const anchor = doc.createElement('a');
-    if (!anchor || typeof anchor.click !== 'function') return false;
+    url = createObjectURL.call(urlApi, blob);
+    const anchor = createElement.call(doc, 'a');
+    const clickFn = anchor?.click;
+    if (!anchor || typeof clickFn !== 'function') return false;
     anchor.href = url;
     anchor.download = filename;
     anchor.rel = 'noopener noreferrer';
     anchor.hidden = true;
-    if (anchor.style) anchor.style.display = 'none';
+    const style = anchor.style;
+    if (style) style.display = 'none';
     // Detached anchor click avoids inserting any DOM overlay over #canvas.
-    anchor.click();
+    clickFn.call(anchor);
     succeeded = true;
     return true;
   } finally {
-    if (url && typeof urlApi.revokeObjectURL === 'function') {
+    let revokeObjectURL;
+    if (url) {
+      try { revokeObjectURL = urlApi.revokeObjectURL; } catch {}
+    }
+    if (url && typeof revokeObjectURL === 'function') {
       if (!succeeded) {
-        try { urlApi.revokeObjectURL(url); } catch {}
+        try { revokeObjectURL.call(urlApi, url); } catch {}
       } else {
         try {
           const safeDelay = sanitizeRevokeDelayMs(revokeDelayMs);
@@ -136,7 +144,7 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
           const timer = setTimeout(() => {
             fired = true;
             pendingRevokes?.delete(pending);
-            try { urlApi.revokeObjectURL(url); } catch {}
+            try { revokeObjectURL.call(urlApi, url); } catch {}
           }, safeDelay);
           if (!fired) {
             pending.timer = timer;
@@ -144,7 +152,7 @@ function triggerDownload(bytes, filename, mimeType, { doc, urlApi, BlobCtor, rev
           }
           try { timer?.unref?.(); } catch {}
         } catch {
-          try { urlApi.revokeObjectURL(url); } catch {}
+          try { revokeObjectURL.call(urlApi, url); } catch {}
         }
       }
     }
@@ -246,16 +254,23 @@ export function createScreenshotExporter(options = {}) {
     if (desc && !desc.set && (desc.writable === false || Boolean(desc.get))) return () => {};
     let inheritedAccessor = false;
     if (!desc) {
-      if (!Object.isExtensible(userFs)) return () => {};
-      let proto = Object.getPrototypeOf(userFs);
-      while (proto) {
-        const pDesc = Object.getOwnPropertyDescriptor(proto, 'onFileWritten');
-        if (pDesc) {
-          if (!pDesc.set && (pDesc.writable === false || Boolean(pDesc.get))) return () => {};
-          if (pDesc.set) inheritedAccessor = true;
-          break;
+      try {
+        if (!Object.isExtensible(userFs)) return () => {};
+        const seen = new Set([userFs]);
+        let proto = Object.getPrototypeOf(userFs);
+        while (proto) {
+          if (seen.has(proto) || seen.size >= 256) return () => {};
+          seen.add(proto);
+          const pDesc = Object.getOwnPropertyDescriptor(proto, 'onFileWritten');
+          if (pDesc) {
+            if (!pDesc.set && (pDesc.writable === false || Boolean(pDesc.get))) return () => {};
+            if (pDesc.set) inheritedAccessor = true;
+            break;
+          }
+          proto = Object.getPrototypeOf(proto);
         }
-        proto = Object.getPrototypeOf(proto);
+      } catch {
+        return () => {};
       }
     }
 

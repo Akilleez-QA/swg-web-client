@@ -70,7 +70,7 @@ function swallowPromise(result) {
 
 function isConnectedPad(pad) {
   try {
-    return Boolean(pad && pad.connected !== false);
+    return typeof pad === 'object' && pad !== null && pad.connected !== false;
   } catch {
     return false;
   }
@@ -349,7 +349,8 @@ export function createHapticsController(options = {}) {
       if (!actuator) continue;
 
       try {
-        const resetFn = actuator.reset;
+        let resetFn;
+        try { resetFn = actuator.reset; } catch {}
         if (typeof resetFn === 'function') {
           swallowPromise(resetFn.call(actuator));
           stopped++;
@@ -375,8 +376,13 @@ export function createHapticsController(options = {}) {
 
   function bindModuleHaptics(Module) {
     if (!Module || typeof Module !== 'object') return null;
-    Module.SWGHAPTICS = { rumble, stopAll, isSupported };
-    return Module.SWGHAPTICS;
+    const api = { rumble, stopAll, isSupported };
+    try {
+      Module.SWGHAPTICS = api;
+    } catch {
+      return null;
+    }
+    return api;
   }
 
   return { rumble, stopAll, isSupported, bindModuleHaptics };

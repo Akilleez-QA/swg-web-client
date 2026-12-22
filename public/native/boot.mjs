@@ -1115,6 +1115,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
         reject(outerSignal?.reason ?? Error('Native boot was superseded.'));
       };
       if (outerSignal?.aborted) {
+        cleanup();
         reject(outerSignal.reason ?? Error('Native boot was superseded.'));
         return;
       }
@@ -1442,10 +1443,11 @@ export async function boot(doc = document) {
     if (!isCurrent()) throw SUPERSEDED;
   };
   const bootAbort = typeof AbortController === 'function' ? new AbortController() : null;
-  if (activeBootAbort) {
-    try { activeBootAbort.abort(Error('Native boot was superseded.')); } catch {}
+  const prevBootAbort = activeBootAbort;
+  activeBootAbort = undefined;
+  if (prevBootAbort) {
+    try { prevBootAbort.abort(Error('Native boot was superseded.')); } catch {}
   }
-  activeBootAbort = bootAbort;
   const bootSignal = bootAbort?.signal ?? null;
   installScreenReader(null, screenEpoch);
   if (activeFrameDetach) {
@@ -1507,6 +1509,8 @@ export async function boot(doc = document) {
     try { mod.PThread?.terminateAllThreads?.(); } catch (error) { console.warn('native client: thread stop failed:', safeErrorText(error)); }
   };
   try {
+  if (!isCurrent()) return null;
+  activeBootAbort = bootAbort;
   const status = doc.getElementById('status');
   let notice = '';
   const say = (text, state) => {
@@ -1549,11 +1553,12 @@ export async function boot(doc = document) {
           headers => {
             if (!isCurrent()) return;
             const models = modelsNotice(config, headers);
-            if (models) console.warn('native client:' + models);
             notice = artworkNotice(config, headers);
             if (notice && headers.get('X-SWG-Artwork') === 'offline') {
               setBootTitle('SWG native client — artwork update unavailable');
               console.warn('native client:' + notice);
+            } else if (models) {
+              console.warn('native client:' + models);
             }
           }, bootSignal).catch(err => { throw manifestError(err, config.edition); }))
     : null;
@@ -1826,10 +1831,12 @@ export async function boot(doc = document) {
       }
     }
     await confirmSelection();
-    onPagehide = () => { perf?.stop(); unwatchCrash(); unwatchFullscreen(); detachFrame(); stopHaptics(); save(); };
-    if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
-    activePagehide = onPagehide;
-    globalThis.addEventListener?.('pagehide', onPagehide);
+    if (!crashed && !runtimeEnded) {
+      onPagehide = () => { perf?.stop(); unwatchCrash(); unwatchFullscreen(); detachFrame(); stopHaptics(); save(); };
+      if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
+      activePagehide = onPagehide;
+      globalThis.addEventListener?.('pagehide', onPagehide);
+    }
     if (!catalog || !adapter) {
       notice = catalog ? ' This build has no game archive adapter.' : ' No game archive catalog was supplied.';
       setBootTitle('SWG native client — game archives unavailable');
