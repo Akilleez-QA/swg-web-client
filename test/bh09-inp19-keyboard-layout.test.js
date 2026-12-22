@@ -6,6 +6,9 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import * as bootMod from '../public/native/boot.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const { boot } = bootMod;
 
 async function bootWithEnv(t, { search = '', navigator: nav } = {}) {

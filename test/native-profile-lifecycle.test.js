@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { attachUserProfile, boot } from '../public/native/boot.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 function makeVirtualFs({ hasSymlink = true, onSyncfs = null } = {}) {
   const calls = [];
   const symlinks = new Map();

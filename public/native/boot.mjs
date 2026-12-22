@@ -1512,6 +1512,11 @@ export async function boot(doc = document) {
     if (!sameLaunch(config, latest))
       throw Error('The game selection changed. Reload the page.');
   }
+  // Without indices.json the gateway serves no archive catalog and the client would start with no
+  // game files and then fail. Stop here with a plain sentence. Tests that boot a stub client with no
+  // archives opt out explicitly with globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true.
+  if (!config.archives && globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES !== true)
+    throw Error('The native client folder is missing indices.json, the list of game archives, so the client cannot load your game files. Use a package that includes it.');
   say('Reading the archive catalog…');
   const catalog = config.archives
     ? await telemetry.measure('manifestMs', () =>

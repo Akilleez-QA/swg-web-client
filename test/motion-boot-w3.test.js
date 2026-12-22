@@ -4,6 +4,9 @@ import { registerHooks } from 'node:module';
 import { MotionTrack } from '../public/motion.js';
 import { attachUserProfile, boot } from '../public/native/boot.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 let seq = 0;
 
 function makeDom() {

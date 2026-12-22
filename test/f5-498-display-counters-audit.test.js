@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { registerHooks } from 'node:module';
 import * as bootModule from '../public/native/boot.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const { boot, screenSnapshot } = bootModule;
 
 const VALID = {
@@ -377,6 +380,7 @@ test('boot() ignores non-configurable globalThis.__swgScreenSnapshot without fai
     import { registerHooks } from 'node:module';
     import { boot } from ${JSON.stringify(bootUrl)};
     globalThis.crossOriginIsolated = true;
+    globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
     const locked = () => 'locked';
     Object.defineProperty(globalThis, '__swgScreenSnapshot', { value: locked, configurable: false, writable: false });
     const cfg = {

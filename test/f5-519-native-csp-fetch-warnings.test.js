@@ -6,6 +6,9 @@ import { boot } from '../public/native/boot.mjs';
 import { visualLoader, priority } from '../public/visual-loader.js';
 import { nativeHeaders } from '../lib/native-app.js';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const READ = rel => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
 
 let fixtureSeq = 0;

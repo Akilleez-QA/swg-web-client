@@ -19,6 +19,9 @@ import * as rgV4 from '../public/native/render-graph-v4.mjs';
 import * as screenshotsMod from '../public/native/screenshots.mjs';
 import * as stockMod from '../public/native/stock.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const { boot, attachUserProfile, bindArchives, screenSnapshot } = bootMod;
 const SCREENSHOTS_URL = new URL('../public/native/screenshots.mjs', import.meta.url).href;
 const NATIVE_CSS = readFileSync(new URL('../public/native/native.css', import.meta.url), 'utf8');

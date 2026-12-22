@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { boot } from '../public/native/boot.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const TOP_KEYS = ['archiveCount', 'cfgCount', 'edition', 'memory64', 'present', 'profileMode', 'stages'];
 const STAGE_KEYS = [
   'archiveBindMs',
@@ -895,4 +898,27 @@ test('onExit and onAbort fired during module init (before profile/haptics attach
 
   await assert.rejects(() => boot(doc), /stopped during init/);
   assertCleanTelemetry(globalThis.__swgBootTelemetry);
+});
+
+test('boot() refuses without the archive list (indices.json) and says so in a plain sentence', async t => {
+  delete globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES;
+  t.after(() => { globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true; });
+  installBootEnv(t);
+  const { doc } = makeDom();
+  const config = makeConfig({ archives: false });
+  let imported = false;
+  registerSwgClientFixture(t, config.entry, 'export default async function SwgClient() { globalThis.__swgRefusalImported = true; }');
+  t.after(() => { delete globalThis.__swgRefusalImported; });
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/native/config.json') return Response.json(config);
+    if (String(url).startsWith('/native/cfg/')) return new Response('[Cfg]\n');
+    throw new Error('unexpected fetch: ' + url);
+  });
+  await assert.rejects(() => boot(doc), error => {
+    assert.match(error.message, /^The native client folder is missing indices\.json, the list of game archives, so the client cannot load your game files\./);
+    for (const bad of ['/home', '/mnt', '\\', 'C:']) assert.ok(!error.message.includes(bad), bad);
+    return true;
+  });
+  imported = globalThis.__swgRefusalImported === true;
+  assert.equal(imported, false, 'the client module must not start');
 });

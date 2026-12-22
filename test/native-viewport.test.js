@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { boot } from '../public/native/boot.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const css = readFileSync(new URL('../public/native/native.css', import.meta.url), 'utf8');
 
 test('native page keeps the input canvas and stage in one viewport', () => {

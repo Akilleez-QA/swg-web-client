@@ -14,6 +14,9 @@ import { environmentPreset, environmentProfiles } from '../lib/native-environmen
 import { historicalFiles } from '../lib/native-historical.js';
 import { names, make, keys, shaderParts } from '../tools/native-environment-fixture.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const toBytes = str => Uint8Array.from(str, ch => ch.charCodeAt(0) & 0xff);
 const fromBytes = bytes => {
   let out = '';

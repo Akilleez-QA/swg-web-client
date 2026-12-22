@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { boot } from '../public/native/boot.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 test('boot-only mode identifies missing archives and rejects broken bindings', async t => {
   const saved = ['crossOriginIsolated', '__swgBootTelemetry', '__swgScreenSnapshot']
     .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);

@@ -17,6 +17,9 @@ import {
 } from '../public/native/boot.mjs';
 import { filterStockConfig, mapStockRestore, stockLines } from '../public/native/stock.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const VALID_HEX32 = 'a'.repeat(32);
 const HIST_NS = 'swg-v1-historical-0123456789ab';

@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { attachUserProfile, boot, createBootTelemetry } from '../public/native/boot.mjs';
 
+// These tests boot a stub client without archives; the page refuses that unless a test asks for it.
+globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
+
 const TOP_KEYS = ['archiveCount', 'cfgCount', 'edition', 'memory64', 'present', 'profileMode', 'stages'];
 const NO_ARCHIVE_NOTICE = ' No game archive catalog was supplied.';
 const STAGE_KEYS = [
