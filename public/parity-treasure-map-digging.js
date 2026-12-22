@@ -274,8 +274,12 @@ export function mountTreasureMapDiggingPanel(container, runtime, opts = {}) {
   }
 
   function renderRadar(snapshot) {
-    const selected = snapshot.selectedMap;
-    const player = snapshot.player;
+    const selected = snapshot.selectedMap && typeof snapshot.selectedMap === 'object' && !Array.isArray(snapshot.selectedMap)
+      ? snapshot.selectedMap
+      : null;
+    const player = snapshot.player && typeof snapshot.player === 'object' && !Array.isArray(snapshot.player)
+      ? snapshot.player
+      : null;
     if (player) {
       playerLine.textContent = `Player: ${player.planetName} (${formatNum(player.x)}, ${formatNum(player.y)}, ${formatNum(player.z)})`;
     } else {
@@ -290,8 +294,8 @@ export function mountTreasureMapDiggingPanel(container, runtime, opts = {}) {
       return;
     }
 
-    const wp = selected.waypoint;
-    const coords = selected.coords;
+    const wp = selected.waypoint && typeof selected.waypoint === 'object' ? selected.waypoint : null;
+    const coords = selected.coords && typeof selected.coords === 'object' ? selected.coords : {};
     waypLine.textContent = `WAYP [${wp?.wireTag ?? 'PYAW'}]: ${selected.title} @ ${selected.planetName} (${formatNum(coords.x)}, ${formatNum(coords.y)}, ${formatNum(coords.z)}) [${wp?.waypointActive ? 'active' : 'inactive'} / ${wp?.waypointColor ?? 'blue'}]`;
 
     const r = selected.radar;
@@ -307,7 +311,9 @@ export function mountTreasureMapDiggingPanel(container, runtime, opts = {}) {
   }
 
   function renderGuardiansAndLoot(snapshot) {
-    const selected = snapshot.selectedMap;
+    const selected = snapshot.selectedMap && typeof snapshot.selectedMap === 'object' && !Array.isArray(snapshot.selectedMap)
+      ? snapshot.selectedMap
+      : null;
     clearChildren(guardiansList);
     clearChildren(lootList);
 

@@ -242,7 +242,7 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
   }
 
   function ensureSelectedPorts(snapshot) {
-    const ports = snapshot.ports || [];
+    const ports = Array.isArray(snapshot.ports) ? snapshot.ports : [];
     if (ports.length === 0) return;
     if (!fromPortId || !ports.some((p) => p.id === fromPortId)) {
       fromPortId = ports[0].id;
@@ -335,14 +335,15 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
 
   function renderDepartures(snapshot) {
     const planetItems = [{ value: 'all', label: 'All Planets' }];
-    const planets = snapshot.planets || [];
+    const planets = Array.isArray(snapshot.planets) ? snapshot.planets : [];
     for (let i = 0; i < planets.length; i += 1) {
       planetItems.push({ value: planets[i], label: planets[i] });
     }
     fillSelectOptions(doc, planetSelect, planetItems, planetFilter);
 
     clearChildren(depList);
-    const ports = (snapshot.ports || []).filter((p) => {
+    const ports = (Array.isArray(snapshot.ports) ? snapshot.ports : []).filter((p) => {
+      if (!p || typeof p !== 'object') return false;
       if (planetFilter !== 'all' && p.planet !== planetFilter) return false;
       if (searchQuery) {
         const hay = `${p.name} ${p.planet} ${p.id} ${p.type}`.toLowerCase();
@@ -423,7 +424,7 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
 
   function renderPlanner(snapshot) {
     ensureSelectedPorts(snapshot);
-    const portItems = (snapshot.ports || []).map((p) => ({
+    const portItems = (Array.isArray(snapshot.ports) ? snapshot.ports : []).filter((p) => p && typeof p === 'object').map((p) => ({
       value: p.id,
       label: `${p.name} (${p.planet})${p.status === 'closed' ? ' [CLOSED]' : ''}`,
     }));
@@ -479,7 +480,7 @@ export function mountCityShuttleportSchedulePanel(container, runtime, opts = {})
     }
 
     clearChildren(ticketsList);
-    const list = snapshot.tickets || [];
+    const list = Array.isArray(snapshot.tickets) ? snapshot.tickets : [];
     if (list.length === 0) {
       ticketsList.appendChild(makeEl(doc, 'div', 'css-empty', 'No tickets purchased yet.'));
       return;

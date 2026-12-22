@@ -124,26 +124,24 @@ function setupLibrary(t, entries) {
 test('F5-478: FrameReader rejects non-continuation frame smuggling after unstarted continuation (fin=0)', () => {
   const reader = new FrameReader();
   const smuggledHeader = Buffer.from([127, 0, 0, 1, 0x10, 0x00]);
-  assert.deepEqual(reader.push(makeClientFrame(smuggledHeader, { opcode: 0, fin: false })), []);
   assert.throws(
-    () => reader.push(makeClientFrame(Buffer.from('payload'), { opcode: 2, fin: true })),
+    () => reader.push(makeClientFrame(smuggledHeader, { opcode: 0, fin: false })),
     err => err.closeCode === 1002,
   );
 
   // Text frame following unstarted continuation must also be rejected.
   const reader2 = new FrameReader();
-  assert.deepEqual(reader2.push(makeClientFrame(Buffer.from('pre'), { opcode: 0, fin: false })), []);
   assert.throws(
-    () => reader2.push(makeClientFrame(Buffer.from('txt'), { opcode: 1, fin: true })),
+    () => reader2.push(makeClientFrame(Buffer.from('pre'), { opcode: 0, fin: false })),
     err => err.closeCode === 1002,
   );
 
-  // Single unstarted continuation (opcode=0, fin=1) remains accepted per existing contract.
+  // Single unstarted continuation (opcode=0, fin=1) is rejected per RFC 6455 §5.4 (RT-09-10).
   const reader3 = new FrameReader();
-  const out = reader3.push(makeClientFrame(Buffer.alloc(0), { opcode: 0, fin: true }));
-  assert.equal(out.length, 1);
-  assert.equal(out[0].opcode, 2);
-  assert.equal(out[0].data.length, 0);
+  assert.throws(
+    () => reader3.push(makeClientFrame(Buffer.alloc(0), { opcode: 0, fin: true })),
+    err => err.closeCode === 1002,
+  );
 
   // Normal fragmented binary frame still reassembles intact.
   const reader4 = new FrameReader();

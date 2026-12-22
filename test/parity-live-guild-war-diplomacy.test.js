@@ -326,7 +326,14 @@ test('diplomacy FSM enforces mutual acceptance across war and peace transitions'
   assert.equal(pendingSnap.wars[0].warPendingDurationMs, 2_000);
   assert.equal(pendingSnap.wars[0].warDurationMs, 0);
 
-  const acc = rt.acceptWar('IMP');
+  // Cannot self-accept an outgoing war declaration.
+  const selfAcc = rt.acceptWar('IMP');
+  assert.equal(selfAcc.ok, false);
+  assert.equal(selfAcc.reason, 'cannot-accept-own-offer');
+
+  const accMsg = rt.applyMessage({ type: 'GuildWarAccepted', guildTag: 'IMP' });
+  assert.equal(accMsg.handled, true);
+  const acc = accMsg.result;
   assert.equal(acc.ok, true);
   assert.equal(acc.state, DIPLOMACY_STATES.AT_WAR);
   assert.ok(acc.warId);
@@ -344,7 +351,14 @@ test('diplomacy FSM enforces mutual acceptance across war and peace transitions'
   assert.equal(off.state, DIPLOMACY_STATES.PEACE_OFFERED);
 
   clock.advance(5_000);
-  const treaty = rt.acceptPeace('IMP');
+  // Cannot self-accept an outgoing peace offer.
+  const selfTreaty = rt.acceptPeace('IMP');
+  assert.equal(selfTreaty.ok, false);
+  assert.equal(selfTreaty.reason, 'cannot-accept-own-offer');
+
+  const treatyMsg = rt.applyMessage({ type: 'GuildPeaceAccepted', guildTag: 'IMP' });
+  assert.equal(treatyMsg.handled, true);
+  const treaty = treatyMsg.result;
   assert.equal(treaty.ok, true);
   assert.equal(treaty.state, DIPLOMACY_STATES.NEUTRAL);
 
@@ -423,7 +437,7 @@ test('alliances, timeout expiration, and monotonic clock guards work determinist
 
   // Peace offer times out back to atWar.
   rt.declareWar('KAI');
-  rt.acceptWar('KAI');
+  rt.applyMessage({ type: 'GuildWarAccepted', guildTag: 'KAI' });
   rt.offerPeace('KAI');
   assert.equal(rt.getSnapshot().wars.find((w) => w.tag === 'KAI').state, DIPLOMACY_STATES.PEACE_OFFERED);
   rt.tick(13_500);
@@ -445,7 +459,7 @@ test('killboard tracks K/D ratios, streaks, caps, and rejects non-war or self ki
 
   rt.declareWar('IMP');
   assert.equal(rt.recordKill('IMP', 'Luke', 'Vader').ok, false);
-  rt.acceptWar('IMP');
+  rt.applyMessage({ type: 'GuildWarAccepted', guildTag: 'IMP' });
 
   // Self-kill rejected.
   assert.equal(rt.recordKill('IMP', 'Luke', 'luke').ok, false);
@@ -482,7 +496,7 @@ test('GILD packet integration, GuildResponseMessage, and GuildRosterModel wiring
 
   // Declare war on IMP first, then make sure GILD baseline doesn't clobber its state.
   rt.declareWar('IMP');
-  rt.acceptWar('IMP');
+  rt.applyMessage({ type: 'GuildWarAccepted', guildTag: 'IMP' });
 
   const gildBase = encodeGildBaseline(9001n, ['IMP', 'REB', 'ACE']);
   const baseRes = rt.applyPacket(gildBase);
@@ -563,7 +577,7 @@ test('prototype-key guards, non-finite guards, deep-frozen snapshots, subscribe,
   });
 
   rt.declareWar('IMP');
-  rt.acceptWar('IMP');
+  rt.applyMessage({ type: 'GuildWarAccepted', guildTag: 'IMP' });
   rt.recordKill('IMP', 'Alpha', 'Beta');
   assert.equal(notifications, 3);
 
@@ -606,19 +620,25 @@ test('mountGuildWarDiplomacyPanel renders tabs, handles buttons, escapes XSS, an
   declareBtn.dispatchEvent('click');
   assert.equal(rt.getSnapshot().wars[0].state, DIPLOMACY_STATES.WAR_PENDING);
 
-  // Accept war via row button.
+  // Self-accepting an outgoing war declaration via row button is rejected.
   const acceptWarBtn = panel.el.findByClass('pgwd-btn-accept-war');
   assert.ok(acceptWarBtn);
   acceptWarBtn.dispatchEvent('click');
+  assert.equal(rt.getSnapshot().wars[0].state, DIPLOMACY_STATES.WAR_PENDING);
+
+  // Authoritative server acceptance transitions to atWar.
+  rt.applyMessage({ type: 'GuildWarAccepted', guildTag: 'IMP' });
   assert.equal(rt.getSnapshot().wars[0].state, DIPLOMACY_STATES.AT_WAR);
 
-  // Offer & accept peace via row buttons.
+  // Offer peace via row button; self-accepting outgoing offer is rejected until authoritative acceptance.
   clock.advance(5_000);
   rt.tick();
   assert.match(panel.el.collectText(), /Duration: 5s/);
   panel.el.findByClass('pgwd-btn-offer-peace').dispatchEvent('click');
   assert.equal(rt.getSnapshot().wars[0].state, DIPLOMACY_STATES.PEACE_OFFERED);
   panel.el.findByClass('pgwd-btn-accept-peace').dispatchEvent('click');
+  assert.equal(rt.getSnapshot().wars[0].state, DIPLOMACY_STATES.PEACE_OFFERED);
+  rt.applyMessage({ type: 'GuildPeaceAccepted', guildTag: 'IMP' });
   assert.equal(rt.getSnapshot().diplomacy[0].state, DIPLOMACY_STATES.NEUTRAL);
 
   // Switch to Alliances tab and form/break alliance.
@@ -632,7 +652,7 @@ test('mountGuildWarDiplomacyPanel renders tabs, handles buttons, escapes XSS, an
 
   // Record XSS kill and verify safe textContent rendering in Killboard tab.
   rt.declareWar('IMP');
-  rt.acceptWar('IMP');
+  rt.applyMessage({ type: 'GuildWarAccepted', guildTag: 'IMP' });
   rt.recordKill('IMP', 'Killer<script>alert(1)</script>', 'Victim<img onerror=alert(2)>');
   panel.el.findByClass('pgwd-tab-killboard').dispatchEvent('click');
   const kbText = panel.el.collectText();

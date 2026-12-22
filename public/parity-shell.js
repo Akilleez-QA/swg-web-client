@@ -77,7 +77,39 @@ function isEditableTarget(target) {
   const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (target.isContentEditable === true) return true;
+  const role = typeof target.getAttribute === 'function' ? target.getAttribute('role') : target.role;
+  if (typeof role === 'string' && role.trim().toLowerCase() === 'textbox') return true;
   return false;
+}
+
+function isEditableEvent(event) {
+  if (!event || typeof event !== 'object') return false;
+  if (isEditableTarget(event.target)) return true;
+  if (typeof event.composedPath === 'function') {
+    const path = event.composedPath();
+    if (Array.isArray(path)) {
+      for (const node of path) {
+        if (isEditableTarget(node)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function clearChildren(node) {
+  if (!node) return;
+  if (typeof node.replaceChildren === 'function') {
+    node.replaceChildren();
+    return;
+  }
+  while (node.firstChild && typeof node.removeChild === 'function') {
+    node.removeChild(node.firstChild);
+  }
+  if (Array.isArray(node.children) && typeof node.removeChild === 'function') {
+    while (node.children.length > 0) {
+      node.removeChild(node.children[0]);
+    }
+  }
 }
 
 function isDescendantOrSelf(ancestor, node) {
@@ -90,11 +122,34 @@ function isDescendantOrSelf(ancestor, node) {
 }
 
 function formatStatusText(snapshot) {
-  const stats = snapshot && typeof snapshot === 'object' ? snapshot.stats : null;
-  if (!stats || typeof stats !== 'object') return 'Idle';
-  const rx = Number.isFinite(stats.received) ? stats.received : 0;
-  const ok = Number.isFinite(stats.handled) ? stats.handled : 0;
-  const err = Number.isFinite(stats.errors) ? stats.errors : 0;
+  if (!snapshot || typeof snapshot !== 'object') return 'Idle';
+  const stats =
+    snapshot.stats && typeof snapshot.stats === 'object'
+      ? snapshot.stats
+      : snapshot.session && snapshot.session.stats && typeof snapshot.session.stats === 'object'
+        ? snapshot.session.stats
+        : null;
+  if (!stats) return 'Idle';
+  const hasOrchestratorStats =
+    Number.isFinite(stats.packetsIngested) ||
+    Number.isFinite(stats.messagesIngested) ||
+    Number.isFinite(stats.totalErrors);
+  const rx = Number.isFinite(stats.received)
+    ? stats.received
+    : hasOrchestratorStats
+      ? (Number.isFinite(stats.packetsIngested) ? stats.packetsIngested : 0) +
+        (Number.isFinite(stats.messagesIngested) ? stats.messagesIngested : 0)
+      : 0;
+  const err = Number.isFinite(stats.errors)
+    ? stats.errors
+    : Number.isFinite(stats.totalErrors)
+      ? stats.totalErrors
+      : 0;
+  const ok = Number.isFinite(stats.handled)
+    ? stats.handled
+    : hasOrchestratorStats
+      ? Math.max(0, rx - err)
+      : 0;
   return `rx ${rx} · ok ${ok} · err ${err}`;
 }
 
@@ -368,7 +423,10 @@ export function createParityShell(container, opts) {
     if (prev) {
       unmountEntry(prev);
       const panel = panels.get(tier.id);
-      if (panel) removeAttr(panel, 'data-mounted');
+      if (panel) {
+        removeAttr(panel, 'data-mounted');
+        clearChildren(panel);
+      }
     }
 
     entries.set(tier.id, {
@@ -558,6 +616,7 @@ export function createParityShell(container, opts) {
   function handleTabKeydown(event) {
     if (destroyed || !event) return;
     if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.isComposing === true || isEditableEvent(event)) return;
     const key = event.key;
 
     if (key === 'Escape') {
@@ -568,7 +627,6 @@ export function createParityShell(container, opts) {
       return;
     }
 
-    if (isEditableTarget(event.target)) return;
     const count = PARITY_TIERS.length;
     let nextId = null;
 
@@ -593,6 +651,7 @@ export function createParityShell(container, opts) {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key !== 'Escape') return;
     if (event.repeat || event.defaultPrevented || !open) return;
+    if (event.isComposing === true || isEditableEvent(event)) return;
     // Let tablist handle its own Escape when bubbling matches.
     if (event.target && isDescendantOrSelf(tablist, event.target)) return;
     if (typeof event.preventDefault === 'function') event.preventDefault();

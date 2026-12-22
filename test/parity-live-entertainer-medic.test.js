@@ -347,45 +347,41 @@ test('real binary ObjControllerMessage ImageDesigner start/change/cancel packets
   assert.equal(idSnap.committedVars.length, 2);
 });
 
-test('medic heal/wound math clamps to effectiveMax and tracks overheal accurately', () => {
+test('medic heal math clamps to max (NGE Health & Action only) and tracks overheal accurately', () => {
   let now = 10000;
   const rt = createEntertainerMedicRuntime({
     clock: () => now,
     pools: {
-      health: { current: 400, max: 1000, wounds: 200 },
-      action: { current: 600, max: 800, wounds: 100 },
-      mind: { current: 500, max: 500, wounds: 0 },
+      health: { current: 400, max: 1000 },
+      action: { current: 600, max: 800 },
     },
   });
 
-  // Invalid inputs rejected cleanly.
+  // Invalid inputs rejected cleanly (including removed Pre-CU mind pool).
   assert.equal(rt.recordHeal('force', 50).code, 'invalid_pool');
+  assert.equal(rt.recordHeal('mind', 50).code, 'invalid_pool');
   assert.equal(rt.recordHeal('health', -10).code, 'invalid_amount');
-  assert.equal(rt.recordHeal('health', 10, -5).code, 'invalid_wound_amount');
 
-  // Heal 100 wounds (200->100, effectiveMax 800->900) then 600 HP (400->900 = 500 applied, 100 overheal).
+  // Heal 700 HP (400->1000 = 600 applied, 100 overheal).
   now += 1000;
-  const h1 = rt.recordHeal('health', 600, 100);
+  const h1 = rt.recordHeal('health', 700);
   assert.equal(h1.ok, true);
-  assert.equal(h1.appliedWoundHeal, 100);
-  assert.equal(h1.appliedHeal, 500);
+  assert.equal(h1.appliedHeal, 600);
   assert.equal(h1.overheal, 100);
-  assert.equal(h1.poolState.wounds, 100);
-  assert.equal(h1.poolState.effectiveMax, 900);
-  assert.equal(h1.poolState.current, 900);
+  assert.equal(h1.poolState.max, 1000);
+  assert.equal(h1.poolState.current, 1000);
 
-  // Heal action wounds beyond current wounds (100 capped) and exact HP.
+  // Heal action cleanly within max.
   now += 1000;
-  const h2 = rt.recordHeal('action', 150, 250);
-  assert.equal(h2.appliedWoundHeal, 100);
+  const h2 = rt.recordHeal('action', 150);
   assert.equal(h2.appliedHeal, 150);
   assert.equal(h2.overheal, 0);
   assert.equal(h2.poolState.current, 750);
-  assert.equal(h2.poolState.effectiveMax, 800);
+  assert.equal(h2.poolState.max, 800);
 
   const snap = rt.getSnapshot();
-  assert.equal(snap.medic.totalHealed, 650);
-  assert.equal(snap.medic.totalWoundsHealed, 200);
+  assert.equal(snap.medic.pools.mind, undefined);
+  assert.equal(snap.medic.totalHealed, 750);
   assert.equal(snap.medic.totalOverheal, 100);
   assert.equal(snap.medic.totalEvents, 2);
   assert.equal(Object.isFrozen(snap), true);
@@ -395,7 +391,6 @@ test('medic heal/wound math clamps to effectiveMax and tracks overheal accuratel
   // Reset restores initial pool values and clears history.
   const resetSnap = rt.reset();
   assert.equal(resetSnap.medic.pools.health.current, 400);
-  assert.equal(resetSnap.medic.pools.health.wounds, 200);
   assert.equal(resetSnap.medic.totalEvents, 0);
   assert.equal(resetSnap.seq, 0);
 });
@@ -424,7 +419,7 @@ test('mountEntertainerMedicPanel mounts, handles interactions, updates reactivel
   const container = doc.createElement('div');
   const rt = createEntertainerMedicRuntime({
     clock: () => 1000,
-    pools: { health: { current: 700, max: 1000, wounds: 50 } },
+    pools: { health: { current: 700, max: 1000 } },
   });
 
   const panel = mountEntertainerMedicPanel(container, rt, {
@@ -462,8 +457,8 @@ test('mountEntertainerMedicPanel mounts, handles interactions, updates reactivel
   assert.equal(rt.getSnapshot().imageDesigner.committedCount, 1);
 
   // Reactive medic heal update renders in tracker.
-  rt.recordHeal('health', 150, 25);
-  assert.match(panel.el.textAll(), /Healed 150 \| Wounds 25/);
+  rt.recordHeal('health', 150);
+  assert.match(panel.el.textAll(), /Healed 150 \| Overheal 0/);
 
   // Destroy cleans up listeners, unsubscribes, and removes DOM node idempotently.
   panel.destroy();

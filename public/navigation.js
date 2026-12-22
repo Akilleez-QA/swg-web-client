@@ -198,6 +198,7 @@ export function portalArmPart(room,part,index){
 // crossing the entrance slab. Never truncate the cached navigable shell.
 export function trimPortalArm(THREE,geometry,room){
   const {axis,sign}=room.arm,position=geometry.attributes.position,index=geometry.index;
+  if(axis!==0&&axis!==2)return false;
   const distances=new Float32Array(position.count);
   for(let i=0;i<position.count;i++){
     const v=axis===0?position.getX(i):-position.getZ(i);
@@ -208,14 +209,21 @@ export function trimPortalArm(THREE,geometry,room){
   // reach 4.52 m, beyond the straight view through the junction.
   const limit=room.index===19?10:5;
   const active=[];
+  let maxIdx=0;
   for(let i=0;i+2<index.count;i+=3){
     const a=index.getX(i),b=index.getX(i+1),c=index.getX(i+2);
     if(a>=distances.length||b>=distances.length||c>=distances.length)continue;
     const u=distances[a],v=distances[b],w=distances[c];
-    if(Math.max(u,v,w)>=-.01 && Math.min(u,v,w)<=limit)active.push(a,b,c);
+    if(Math.max(u,v,w)>=-.01 && Math.min(u,v,w)<=limit){
+      active.push(a,b,c);
+      if(a>maxIdx)maxIdx=a;
+      if(b>maxIdx)maxIdx=b;
+      if(c>maxIdx)maxIdx=c;
+    }
   }
   if(!active.length)return false;
-  geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(active),1));
+  const indices=maxIdx>65535?new Uint32Array(active):new Uint16Array(active);
+  geometry.setIndex(new THREE.BufferAttribute(indices,1));
   return true;
 }
 
@@ -230,7 +238,6 @@ export function roomClearance(THREE){
   function attach(id,root){
     const grid=new Map(),parts=[];
     let refs=0;
-    active.delete(id);
     for(const m of root.children){
       const mat=m.material,g=m.geometry;
       if(!m.isMesh || !m.visible || !mat?.uniforms?.wallTexture || mat.transparent ||

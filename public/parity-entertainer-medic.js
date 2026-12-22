@@ -105,7 +105,7 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
   const buffBuilderSec = makeSection(doc, 'buffBuilder', 'Buff Builder');
   const imageDesignerSec = makeSection(doc, 'imageDesigner', 'Image Designer');
   const activeBuffsSec = makeSection(doc, 'activeBuffs', 'Active Buffs');
-  const medicSec = makeSection(doc, 'medic', 'Medic Heal & Wound Tracker');
+  const medicSec = makeSection(doc, 'medic', 'Medic Heal Tracker');
 
   el.appendChild(buffBuilderSec.section);
   el.appendChild(imageDesignerSec.section);
@@ -307,20 +307,20 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
       makeKvRow(
         doc,
         'Totals',
-        `Healed ${formatNum(medic.totalHealed)} | Wounds ${formatNum(medic.totalWoundsHealed)} | Overheal ${formatNum(medic.totalOverheal)}`,
+        `Healed ${formatNum(medic.totalHealed)} | Overheal ${formatNum(medic.totalOverheal)}`,
       ),
     );
 
     const poolGrid = makeEl(doc, 'div', 'pem-medic-pools');
     setData(poolGrid, 'role', 'medic-pools');
-    for (const name of ['health', 'action', 'mind']) {
-      const p = pools[name] ?? { current: 0, effectiveMax: 0, max: 0, wounds: 0, healed: 0, woundsHealed: 0 };
+    for (const name of ['health', 'action']) {
+      const p = pools[name] ?? { current: 0, max: 0, healed: 0 };
       const label = name.charAt(0).toUpperCase() + name.slice(1);
       poolGrid.appendChild(
         makeKvRow(
           doc,
           label,
-          `${formatNum(p.current)}/${formatNum(p.effectiveMax)} (max ${formatNum(p.max)}, wounds ${formatNum(p.wounds)}, healed ${formatNum(p.healed)})`,
+          `${formatNum(p.current)}/${formatNum(p.max)} (healed ${formatNum(p.healed)})`,
         ),
       );
     }
@@ -338,7 +338,7 @@ export function mountEntertainerMedicPanel(container, runtime, opts = {}) {
           doc,
           'li',
           'pem-list-item',
-          `${item.pool}: +${formatNum(item.appliedHeal)} hp, -${formatNum(item.appliedWoundHeal)} wounds (overheal ${formatNum(item.overheal)})`,
+          `${item.pool}: +${formatNum(item.appliedHeal)} hp (overheal ${formatNum(item.overheal)})`,
         ),
       );
     }

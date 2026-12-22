@@ -658,8 +658,8 @@ export function projectAabbToScreenRect(
           return { valid: false, behindNear: true, offscreen: false };
         }
 
-        if (ndcZ < -1.0) {
-          // Straddles WebGL2 near clip plane (NDC z < -1).
+        if (reversedZ ? ndcZ > 1.0 : ndcZ < -1.0) {
+          // Straddles WebGL2 near clip plane (NDC z < -1 standard, > +1 reversed-Z).
           return { valid: false, behindNear: true, offscreen: false };
         }
 

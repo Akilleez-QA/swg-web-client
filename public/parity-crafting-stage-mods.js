@@ -111,7 +111,7 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
     setData(btn, 'stage', stageName);
     btn.setAttribute('aria-pressed', 'false');
     listen(btn, 'click', () => {
-      if (destroyed) return;
+      if (destroyed || !runtime || typeof runtime.selectStage !== 'function') return;
       runtime.selectStage(stageName);
     });
     stageBar.appendChild(btn);
@@ -135,7 +135,7 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
   complexityBtn.type = 'button';
   setData(complexityBtn, 'action', 'set-complexity');
   listen(complexityBtn, 'click', () => {
-    if (destroyed) return;
+    if (destroyed || !runtime || typeof runtime.setComplexity !== 'function') return;
     const parsed = Number(complexityInput.value);
     if (Number.isFinite(parsed)) {
       runtime.setComplexity(parsed);
@@ -154,7 +154,7 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
   applyModBtn.type = 'button';
   setData(applyModBtn, 'action', 'apply-mod');
   listen(applyModBtn, 'click', () => {
-    if (destroyed) return;
+    if (destroyed || !runtime || typeof runtime.applyMod !== 'function') return;
     const key = String(modKeyInput.value ?? '').trim();
     const val = Number(modValInput.value);
     if (key && Number.isFinite(val)) {
@@ -166,7 +166,7 @@ export function mountCraftingStageModsPanel(container, runtime, opts = {}) {
   resetBtn.type = 'button';
   setData(resetBtn, 'action', 'reset');
   listen(resetBtn, 'click', () => {
-    if (destroyed) return;
+    if (destroyed || !runtime || typeof runtime.reset !== 'function') return;
     runtime.reset();
   });
 

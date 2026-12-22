@@ -139,30 +139,50 @@ async function copyOne(dir, storage, request, row, report) {
   }
   if (typeof part.move !== 'function') throw Error('Atomic archive rename unavailable');
   const writer = await part.createSyncAccessHandle();
+  let discardPart = false;
   try {
-    let at = writer.getSize();
-    if (!Number.isSafeInteger(at) || at < 0) throw Error('Invalid partial archive length');
-    if (at > row.bytes) {
-      writer.truncate(0);
-      at = 0;
-    }
-    await checkRoom(row.bytes - at);
-    while (at < row.bytes) {
-      const chunk = await fetchChunk(request, row, at, Math.min(at + RANGE, row.bytes));
-      for (let used = 0; used < chunk.length;) {
-        const n = checkCount(writer.write(chunk.subarray(used), { at }), chunk.length - used);
-        at += n;
-        used += n;
+    try {
+      let at = writer.getSize();
+      if (!Number.isSafeInteger(at) || at < 0) throw Error('Invalid partial archive length');
+      if (at > row.bytes) {
+        writer.truncate(0);
+        at = 0;
       }
-      report('copy', at);
-    }
-    writer.flush();
-    if (!verify(writer, row, report)) {
-      writer.truncate(0);
-      throw Error('Archive copy did not match the catalog');
+      await checkRoom(row.bytes - at);
+      while (at < row.bytes) {
+        const chunk = await fetchChunk(request, row, at, Math.min(at + RANGE, row.bytes));
+        for (let used = 0; used < chunk.length;) {
+          let n;
+          try {
+            n = checkCount(writer.write(chunk.subarray(used), { at }), chunk.length - used);
+          } catch (writeError) {
+            discardPart = true;
+            try { writer.truncate(0); } catch {}
+            throw writeError;
+          }
+          at += n;
+          used += n;
+        }
+        report('copy', at);
+      }
+      writer.flush();
+      if (!verify(writer, row, report)) {
+        writer.truncate(0);
+        throw Error('Archive copy did not match the catalog');
+      }
+    } catch (error) {
+      if (!discardPart && error?.name === 'QuotaExceededError') {
+        discardPart = true;
+        try { writer.truncate(0); } catch {}
+      }
+      throw error;
+    } finally {
+      writer.close();
     }
   } finally {
-    writer.close();
+    if (discardPart) {
+      try { await dir.removeEntry?.(key + '.part'); } catch {}
+    }
   }
   await part.move(key);
 }

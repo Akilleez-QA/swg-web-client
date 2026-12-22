@@ -26,7 +26,7 @@ export function panels({signal, preview, action, pause}) {
   const pageNote=$('interaction-status'), toast=$('action-notice'), close=$('interaction-close');
   const stack=new Map();
   const send=preview ? previewDialogues(receive) : action;
-  let active, busy=false, returnTo, timer, starting=false;
+  let active, busy=false, returnTo, toastTimer, replyTimer, starting=false;
   const bubbles=conversationBubbles({signal,
     reply:(state,index)=>submit(state,{kind:'respond',index}),
     end:escape=>{ if (escape) pause(); dismiss(); },
@@ -40,20 +40,24 @@ export function panels({signal, preview, action, pause}) {
   let surface=dialog, note=pageNote;
   const top=()=>[...stack.values()].at(-1);
   function notice(message='') {
-    clearTimeout(timer);
+    clearTimeout(toastTimer);
+    toastTimer=undefined;
     toast.textContent='';
     if (!message) return;
     if (active) note.textContent=message;
     else {
       toast.textContent=message;
-      timer=setTimeout(()=>{toast.textContent='';},5000);
+      toastTimer=setTimeout(()=>{toast.textContent='';},5000);
     }
   }
 
   function hide() {
     active=undefined;
     busy=false;
-    clearTimeout(timer);
+    clearTimeout(toastTimer);
+    toastTimer=undefined;
+    clearTimeout(replyTimer);
+    replyTimer=undefined;
     bubbles.hide();
     if (dialog.open) {
       dialog.close();
@@ -126,8 +130,9 @@ export function panels({signal, preview, action, pause}) {
       } else {
         note.textContent='Waiting for the server…';
         // Do not replay a submitted choice on a delayed or lost stream.
-        clearTimeout(timer);
-        timer=setTimeout(()=>{
+        clearTimeout(replyTimer);
+        replyTimer=setTimeout(()=>{
+          replyTimer=undefined;
           if (state===active && !signal.aborted) { busy=false; state.uncertain=true; surface.removeAttribute('aria-busy'); note.textContent='No confirmation. Close this window to continue.'; }
         },8000);
       }
@@ -174,6 +179,8 @@ export function panels({signal, preview, action, pause}) {
     const old=active, focused=document.activeElement?.dataset?.row;
     active=state;
     busy=false;
+    clearTimeout(replyTimer);
+    replyTimer=undefined;
     notice();
     surface=npc?bubbles.root:dialog;
     note=npc?bubbles.note:pageNote;

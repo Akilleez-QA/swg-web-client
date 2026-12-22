@@ -795,7 +795,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
         const prefix='portable:'+index+':';
         for(const [id,value] of models)if(id.startsWith(prefix)){
           models.delete(id);
-          value.then(source=>dispose(source?.group));
+          value.then(source=>dispose(source?.group)).catch(()=>{});
         }
         sectionLights.delete(index);
       }
@@ -1285,7 +1285,7 @@ export function viewport({signal,preview,outdoorPreview=false,action,interact,bu
     if(cellWalls)for(const walls of cellWalls.values())walls.setFloor(null);
     screens.dispose();
     textures.dispose();
-    for(const value of models.values())value.then(source=>dispose(source?.group));
+    for(const value of models.values())value.then(source=>dispose(source?.group)).catch(()=>{});
     renderer?.dispose();renderer?.forceContextLoss();
     stage.replaceChildren();
     $('radar').getContext('2d')?.clearRect(0,0,288,288);

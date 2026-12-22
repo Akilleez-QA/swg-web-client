@@ -140,8 +140,8 @@ test('BuffBuilderChangeMessage round-trips components, origin, and bool strictly
 
 test('CommoditiesItemTypeListRequest and CommoditiesResourceTypeListRequest round-trip', () => {
   const itemPkt = encodeCommoditiesItemTypeListRequest({ version: '2026.1' });
-  assert.equal(itemPkt.readUInt16LE(0), 2);
-  assert.equal(itemPkt.readUInt32LE(2), opcode('CommoditiesItemTypeListRequest'));
+  assert.equal(new DataView(itemPkt.buffer, itemPkt.byteOffset, itemPkt.byteLength).getUint16(0, true), 2);
+  assert.equal(new DataView(itemPkt.buffer, itemPkt.byteOffset, itemPkt.byteLength).getUint32(2, true), opcode('CommoditiesItemTypeListRequest'));
   assert.deepEqual(parseCraftingBuffMessage(itemPkt), {
     type: 'CommoditiesItemTypeListRequest',
     version: '2026.1',
@@ -152,8 +152,8 @@ test('CommoditiesItemTypeListRequest and CommoditiesResourceTypeListRequest roun
   });
 
   const resPkt = encodeCommoditiesResourceTypeListRequest({ version: 'res-v4' });
-  assert.equal(resPkt.readUInt16LE(0), 2);
-  assert.equal(resPkt.readUInt32LE(2), opcode('CommoditiesResourceTypeListRequest'));
+  assert.equal(new DataView(resPkt.buffer, resPkt.byteOffset, resPkt.byteLength).getUint16(0, true), 2);
+  assert.equal(new DataView(resPkt.buffer, resPkt.byteOffset, resPkt.byteLength).getUint32(2, true), opcode('CommoditiesResourceTypeListRequest'));
   assert.deepEqual(parseCraftingBuffMessage(resPkt), {
     type: 'CommoditiesResourceTypeListRequest',
     version: 'res-v4',
@@ -176,7 +176,7 @@ test('CreateTicketMessage and CancelTicketResponseMessage round-trip with UTF-16
     stationId: 424242,
     isBug: true,
   });
-  assert.equal(ticketPkt.readUInt16LE(0), 10);
+  assert.equal(new DataView(ticketPkt.buffer, ticketPkt.byteOffset, ticketPkt.byteLength).getUint16(0, true), 10);
   assert.deepEqual(parseCraftingBuffMessage(ticketPkt), {
     type: 'CreateTicketMessage',
     characterName: 'Luke',

@@ -56,8 +56,16 @@ function makeMemoryStore({
   const published = [];
   const createdParts = [];
   const truncated = [];
+  const removed = [];
 
   const dir = {
+    async removeEntry(name) {
+      assert.equal(active.has(name), false, `removeEntry while handle still open on ${name}`);
+      if (!files.delete(name)) {
+        throw Object.assign(Error('missing'), { name: 'NotFoundError' });
+      }
+      removed.push(name);
+    },
     async getFileHandle(name, { create = false } = {}) {
       if (!files.has(name) && !create) {
         throw Object.assign(Error('missing'), { name: 'NotFoundError' });
@@ -136,7 +144,7 @@ function makeMemoryStore({
   };
   if (estimate !== 'omit') storage.estimate = estimate;
 
-  return { storage, files, active, published, createdParts, truncated };
+  return { storage, files, active, published, createdParts, truncated, removed };
 }
 
 test('F5-747 QUOTA: handles NaN, Infinity, -Infinity, -0, negative, 0, BigInt, overflow, negative usage, and malformed estimate()', async () => {
@@ -232,7 +240,7 @@ test('F5-747 IO-VERIFY: partial readbacks, mid-copy quota failure, stalled handl
   const payload = makeBytes(250, 7);
   const src = makeSource(payload);
 
-  // Mid-copy QuotaExceededError leaves resumable .part and skips in fit mode.
+  // Mid-copy QuotaExceededError truncates and removes .part, skipping cleanly in fit mode.
   {
     const s = makeMemoryStore({ failWriteAtBytes: 60, writeStep: 20 });
     let ready;
@@ -242,12 +250,14 @@ test('F5-747 IO-VERIFY: partial readbacks, mid-copy quota failure, stalled handl
     );
     assert.deepEqual(ready, []);
     assert.equal(s.files.has(src.key), false);
-    assert.equal(s.files.get(src.key + '.part').length, 60);
+    assert.equal(s.files.has(src.key + '.part'), false);
+    assert.deepEqual(s.truncated, [[src.key + '.part', 0]]);
+    assert.deepEqual(s.removed, [src.key + '.part']);
     assert.equal(s.active.size, 0);
 
-    // Resume from offset 60 to completion.
+    // Pre-existing valid partial .part still resumes from offset 60 to completion.
     const resumed = makeMemoryStore({ readStep: 13, writeStep: 29 });
-    resumed.files.set(src.key + '.part', s.files.get(src.key + '.part'));
+    resumed.files.set(src.key + '.part', Buffer.from(payload.subarray(0, 60)));
     const resumedCalls = [];
     const req = async (u, init) => { resumedCalls.push(init.headers.Range); return src.request(u, init); };
     assert.equal(await importArchives([src.row], resumed.storage, req, undefined, { fit: true }), 1);

@@ -50,7 +50,7 @@ const ROLE_OPTIONS = [
   'support',
   'entertainer',
   'crafter',
-  'scout',
+  'spy',
   'leader',
 ];
 

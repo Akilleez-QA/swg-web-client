@@ -453,7 +453,14 @@ test('Scene, StructurePlacement, world-floor, World, rori*, captive*, dragonfly*
       if (len % 32 === 0 && len % 6 === 0) pillarCorners(buf, buf);
       else assert.equal(pillarCorners(buf, buf), undefined);
       assert.equal(correctTree('appearance/mesh/decd_mkpodtree_l0.msh', buf, () => buf), undefined);
-      try { assert.ok(Array.isArray(buildoutAreas(() => buf, 's'))); } catch {}
+      let areas;
+      try {
+        areas = buildoutAreas(() => buf, 's');
+      } catch (err) {
+        assert.ok(err instanceof Error && !(err instanceof assert.AssertionError));
+        continue;
+      }
+      assert.ok(Array.isArray(areas));
     }
 
     // Check pinned hash helper sanity

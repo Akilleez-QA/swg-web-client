@@ -328,14 +328,15 @@ test('boundary & adversarial validation across Wave 3 codecs', () => {
 
   // CM_updateShipOnCollision non-finite float rejected.
   const badCol = encodeUpdateShipOnCollision(FIXTURES.find(f => f[0] === 'CM_updateShipOnCollision')[4]);
-  badCol.writeFloatLE(Number.NaN, badCol.length - 4);
+  new DataView(badCol.buffer, badCol.byteOffset, badCol.byteLength)
+    .setFloat32(badCol.length - 4, Number.NaN, true);
   assertError(() => parseUpdateShipOnCollision(badCol), 'protocol', 'collision NaN strength');
 
   // CM_createSaga negative task count & invalid recipe bool.
   const badSaga = Buffer.from([0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
   assertError(() => parseCreateSaga(badSaga), 'protocol', 'createSaga numTasks=-1');
   const sagaOk = encodeCreateSaga(FIXTURES.find(f => f[0] === 'CM_createSaga')[4]);
-  const badSagaBool = Buffer.from(sagaOk);
+  const badSagaBool = new Uint8Array(sagaOk);
   badSagaBool[badSagaBool.length - 13] = 5; // recipe bool before i64 recipeOID + i32 shareAmount
   assertError(() => parseCreateSaga(badSagaBool), 'protocol', 'createSaga recipe bool=5');
 });

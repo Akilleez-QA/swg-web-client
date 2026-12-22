@@ -692,7 +692,7 @@ test('all controller codecs round-trip standalone and inside ObjControllerMessag
     assert.equal(env.value, 1.5);
     assert.equal(env.decoded, true);
     approxDeepEqual(env.payload, fx.payload);
-    assert.deepEqual(Buffer.from(env.rawPayload), encoded);
+    assert.deepEqual(new Uint8Array(env.rawPayload), encoded);
   }
 });
 
@@ -740,14 +740,14 @@ test('unknown CM_* codes pass through raw bytes safely', () => {
   assert.equal(hasControllerCodec(CM_CODES.CM_nothing), false);
   assert.equal(hasControllerCodec(999999), false);
   assert.equal(hasControllerCodec('CM_doesNotExist'), false);
-  const raw = Buffer.from([1, 2, 3, 4, 5]);
+  const raw = new Uint8Array([1, 2, 3, 4, 5]);
   const pkt = encodeObjControllerMessage({ code: 999999, target: '1', rawPayload: raw });
   const env = parseObjControllerMessage(pkt);
   assert.equal(env.code, 999999);
   assert.equal(env.name, null);
   assert.equal(env.decoded, false);
   assert.equal(env.payload, null);
-  assert.deepEqual(Buffer.from(env.rawPayload), raw);
+  assert.deepEqual(new Uint8Array(env.rawPayload), raw);
 });
 
 test('adversarial truncation, trailing bytes, and malformed field guards', () => {

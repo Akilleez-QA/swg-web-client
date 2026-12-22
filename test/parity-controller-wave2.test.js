@@ -319,18 +319,20 @@ test('boundary & adversarial validation across codecs', () => {
 
   // Non-finite floats rejected.
   const badShipHit = encodeShipHit(FIXTURES.find(f => f[0] === 'CM_spaceShipHit')[4]);
-  badShipHit.writeFloatLE(Number.NaN, 0);
+  const badShipHitView = new DataView(badShipHit.buffer, badShipHit.byteOffset, badShipHit.byteLength);
+  badShipHitView.setFloat32(0, Number.NaN, true);
   assertError(() => parseShipHit(badShipHit), 'protocol', 'shipHit NaN');
-  badShipHit.writeFloatLE(Number.POSITIVE_INFINITY, 0);
+  badShipHitView.setFloat32(0, Number.POSITIVE_INFINITY, true);
   assertError(() => parseShipHit(badShipHit), 'protocol', 'shipHit +Infinity');
 
   const badCombatText = encodeShowCombatText(FIXTURES.find(f => f[0] === 'CM_showCombatText')[4]);
-  badCombatText.writeFloatLE(Number.NEGATIVE_INFINITY, badCombatText.length - 8);
+  new DataView(badCombatText.buffer, badCombatText.byteOffset, badCombatText.byteLength)
+    .setFloat32(badCombatText.length - 8, Number.NEGATIVE_INFINITY, true);
   assertError(() => parseShowCombatText(badCombatText), 'protocol', 'showCombatText -Infinity');
 
   // ImageDesignChangeMessage bool & non-finite morph value rejected.
   const baseIdc = encodeImageDesignChange(FIXTURES.find(f => f[0] === 'CM_imageDesignerChange')[4]);
-  const badIdcBool = Buffer.from(baseIdc);
+  const badIdcBool = new Uint8Array(baseIdc);
   badIdcBool[24] = 9; // newHairSet sits right after 3 NetworkIds (24 bytes)
   assertError(() => parseImageDesignChange(badIdcBool), 'protocol', 'imageDesignChange newHairSet=9');
 

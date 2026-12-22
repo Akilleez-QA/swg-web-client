@@ -80,6 +80,7 @@ export const SYNTAX_TARGETS = [
   { dir: 'tools', ext: '.mjs' },
   { dir: 'lib', ext: '.js' },
   { dir: 'public/native', ext: '.mjs' },
+  { dir: 'public', ext: '.js' },
 ];
 
 const TRACKED_FORBIDDEN_RULES = [
@@ -154,6 +155,10 @@ function checkExtraPushDestinations(repoRoot) {
     if (branchPushIssue) return branchPushIssue;
     const branchRemoteIssue = checkConfiguredRef(`branch.${branch}.remote`);
     if (branchRemoteIssue) return branchRemoteIssue;
+  }
+  const gate = runGateRemotes(repoRoot);
+  if (!gate.ok && gate.targets.some(t => t === 'other' || t === 'invalid')) {
+    return 'git url rewrite or remote config targets an unapproved destination';
   }
   const commonRes = gitRun(repoRoot, ['rev-parse', '--git-common-dir']);
   if (commonRes.status !== 0 || commonRes.error || commonRes.signal || !commonRes.stdout.trim()) {
@@ -431,22 +436,37 @@ function nodeSyntaxCheck(fullPath) {
   });
 }
 
+function collectSyntaxFiles(absDir, relDir, ext, out) {
+  let entries;
+  try {
+    entries = readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const nextRel = `${relDir}/${entry.name}`;
+    const nextAbs = join(absDir, entry.name);
+    if (entry.isDirectory()) {
+      collectSyntaxFiles(nextAbs, nextRel, ext, out);
+    } else if (entry.isFile() && entry.name.endsWith(ext)) {
+      out.push(nextRel);
+    }
+  }
+  return true;
+}
+
 export async function checkSyntax(repoRoot, { targets = SYNTAX_TARGETS, concurrency = 8 } = {}) {
   const files = [];
   const missingDirs = [];
   for (const { dir, ext } of targets) {
     const absDir = join(repoRoot, dir);
-    let entries;
-    try {
-      entries = readdirSync(absDir, { withFileTypes: true });
-    } catch {
+    const matched = [];
+    if (!collectSyntaxFiles(absDir, dir, ext, matched)) {
       missingDirs.push(dir);
       continue;
     }
-    const matched = entries
-      .filter(e => e.isFile() && e.name.endsWith(ext))
-      .map(e => `${dir}/${e.name}`)
-      .sort();
+    matched.sort();
     files.push(...matched);
   }
 

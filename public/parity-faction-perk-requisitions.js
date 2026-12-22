@@ -165,7 +165,7 @@ export function mountFactionPerkRequisitionsPanel(container, runtime, opts = {})
   }
 
   function renderHeaderAndKpis(snapshot) {
-    const factionLabel = snapshot.faction
+    const factionLabel = typeof snapshot.faction === 'string' && snapshot.faction.length > 0
       ? `${snapshot.faction.charAt(0).toUpperCase()}${snapshot.faction.slice(1)}`
       : 'Neutral';
     factionBadge.textContent = factionLabel;

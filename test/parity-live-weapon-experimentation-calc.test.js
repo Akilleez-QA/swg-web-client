@@ -237,10 +237,10 @@ test('experimentation point pool, bonuses, caps, allocation, presets, and reset'
 
   // Verify preset catalog has expected keys.
   assert.ok(WEAPON_EXP_PRESETS.max_dps);
-  assert.ok(WEAPON_EXP_PRESETS.ham_efficient);
+  assert.ok(WEAPON_EXP_PRESETS.action_efficient);
 });
 
-test('deterministic outcome projection and derived DPS / HAM efficiency math', () => {
+test('deterministic outcome projection and derived DPS / Action efficiency math', () => {
   const highRoll = projectDeterministicRoll({ qualityPct: 95, experimentationSkill: 125, assemblySkill: 125, pointsAllocated: 1, rollIndex: 2 });
   const lowRoll = projectDeterministicRoll({ qualityPct: 95, experimentationSkill: 125, assemblySkill: 125, pointsAllocated: 1, rollIndex: 99.5 });
   assert.equal(highRoll.selectedTier, 'amazing_success');
@@ -259,12 +259,12 @@ test('deterministic outcome projection and derived DPS / HAM efficiency math', (
   assert.ok(dpsOut.dps > baseOut.dps);
   assert.equal(dpsOut.avgDamage, (dpsOut.minDamage + dpsOut.maxDamage) / 2);
   assert.equal(dpsOut.dps, Math.round((dpsOut.avgDamage / dpsOut.speed) * 100) / 100);
-  assert.equal(dpsOut.dpsPerHam, Math.round((dpsOut.dps / dpsOut.hamCost) * 10000) / 10000);
+  assert.equal(dpsOut.dpsPerAction, Math.round((dpsOut.dps / dpsOut.actionCost) * 10000) / 10000);
 
-  rt.applyPresetAllocation('ham_efficient');
+  rt.applyPresetAllocation('action_efficient');
   const effOut = rt.getSnapshot().output;
-  assert.ok(effOut.hamCost < baseOut.hamCost);
-  assert.ok(effOut.dpsPerHam > baseOut.dpsPerHam);
+  assert.ok(effOut.actionCost < baseOut.actionCost);
+  assert.ok(effOut.dpsPerAction > baseOut.dpsPerAction);
 
   // Critical simulation boosts output; failure lowers it.
   rt.simulateRollOutcome({ rollIndex: 0 });

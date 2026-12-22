@@ -369,8 +369,8 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
     const tips = snap.tips ?? {};
     audienceSummaryBody.appendChild(makeKvRow(doc, 'Listeners', formatNum(aud.listenerCount)));
     audienceSummaryBody.appendChild(makeKvRow(doc, 'Buff Ticks', formatNum(aud.totalTicks)));
-    audienceSummaryBody.appendChild(makeKvRow(doc, 'Mind Buff Total', formatNum(aud.totalBuffPointsApplied)));
-    audienceSummaryBody.appendChild(makeKvRow(doc, 'Fatigue Healed', formatNum(aud.totalFatigueHealed)));
+    audienceSummaryBody.appendChild(makeKvRow(doc, 'Inspiration Total', formatNum(aud.totalBuffPointsApplied)));
+    audienceSummaryBody.appendChild(makeKvRow(doc, 'Inspiration Duration', `${formatNum(aud.totalInspirationDurationSec)}s`));
     audienceSummaryBody.appendChild(makeKvRow(doc, 'Tips Total', `${formatNum(tips.totalTips)} cr (${formatNum(tips.tipCount)})`));
 
     const listenerList = Array.isArray(aud.listeners) ? aud.listeners : [];
@@ -383,7 +383,7 @@ export function mountEntertainerBandPanel(container, runtime, opts = {}) {
             doc,
             'div',
             'peb-listener-row',
-            `${listener.name} | Buff ${formatNum(listener.mindBuff)}/${formatNum(listener.mindBuffMax)} | Fatigue ${formatNum(listener.battleFatigue)} | Healed ${formatNum(listener.fatigueHealed)}`,
+            `${listener.name} | Inspiration ${formatNum(listener.inspirationProgress)}/${formatNum(listener.inspirationMax)} | Duration ${formatNum(listener.inspirationDurationSec)}s`,
           ),
         );
       }

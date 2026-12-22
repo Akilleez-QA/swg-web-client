@@ -303,7 +303,8 @@ test('boundary & adversarial validation across Wave 7 codecs', () => {
 
   // Sphere NaN radius rejected.
   const badSpheres = encodeServerAsteroidDebugData(FIXTURES.find(f => f[0] === 'CM_serverAsteroidDebugData')[4]);
-  badSpheres.writeFloatLE(Number.NaN, badSpheres.length - 4);
+  new DataView(badSpheres.buffer, badSpheres.byteOffset, badSpheres.byteLength)
+    .setFloat32(badSpheres.length - 4, Number.NaN, true);
   assertError(() => parseServerAsteroidDebugData(badSpheres), 'protocol', 'sphere NaN radius');
 
   // StartingLocationSelectionResult invalid bool.

@@ -61,7 +61,7 @@ export function indexReleaseArtwork(options, catalog = release) {
     if (!info) throw Error('Missing from the installed HD library: ' + name);
     const { archive, length: bytes, offset, packed, method } = info;
     if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(packed) ||
-        !Number.isSafeInteger(offset) || offset < 0 ||
+        !Number.isSafeInteger(offset) || offset < 36 ||
         bytes < 36 || bytes > maxFile || packed < 1 || packed > maxFile ||
         (total += bytes) > maxTotal || (stored += packed) > maxTotal)
       throw Error('Artwork budget exceeded at ' + name);

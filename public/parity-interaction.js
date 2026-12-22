@@ -93,10 +93,14 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
     statusLine.textContent = String(text ?? '');
   }
 
-  function runAction(label, fn) {
+  function runAction(label, methodName, ...args) {
     if (destroyed || !runtime) return;
+    if (typeof runtime[methodName] !== 'function') {
+      setStatus(`${label} unavailable`);
+      return;
+    }
     try {
-      fn();
+      runtime[methodName](...args);
     } catch (err) {
       const detail = err && typeof err.message === 'string' ? err.message : String(err);
       setStatus(`${label} failed: ${detail}`);
@@ -150,17 +154,17 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
 
   bindStatic(setMoneyBtn, 'click', () => {
     const amount = Number.parseInt(moneyInput.value, 10);
-    runAction('Set money', () => runtime.tradeSetMoney(Number.isFinite(amount) ? amount : 0));
+    runAction('Set money', 'tradeSetMoney', Number.isFinite(amount) ? amount : 0);
   });
   bindStatic(addItemBtn, 'click', () => {
     const itemId = String(addItemInput.value ?? '').trim();
     if (!itemId) return;
-    runAction('Add item', () => runtime.tradeAddItem(itemId));
+    runAction('Add item', 'tradeAddItem', itemId);
   });
-  bindStatic(acceptBtn, 'click', () => runAction('Accept', () => runtime.tradeAccept()));
-  bindStatic(verifyBtn, 'click', () => runAction('Verify', () => runtime.tradeVerify()));
-  bindStatic(denyBtn, 'click', () => runAction('Deny', () => runtime.tradeDeny()));
-  bindStatic(abortBtn, 'click', () => runAction('Abort', () => runtime.tradeAbort()));
+  bindStatic(acceptBtn, 'click', () => runAction('Accept', 'tradeAccept'));
+  bindStatic(verifyBtn, 'click', () => runAction('Verify', 'tradeVerify'));
+  bindStatic(denyBtn, 'click', () => runAction('Deny', 'tradeDeny'));
+  bindStatic(abortBtn, 'click', () => runAction('Abort', 'tradeAbort'));
 
   tradeControls.appendChild(moneyInput);
   tradeControls.appendChild(setMoneyBtn);
@@ -246,7 +250,7 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
         disabled: stateName !== 'negotiating',
         dataset: { action: 'trade-remove-item', itemId },
       }, 'Remove');
-      bindDynamic(removeBtn, 'click', () => runAction('Remove item', () => runtime.tradeRemoveItem(itemId)));
+      bindDynamic(removeBtn, 'click', () => runAction('Remove item', 'tradeRemoveItem', itemId));
       li.appendChild(removeBtn);
       tradeSelfList.appendChild(li);
     }
@@ -311,8 +315,8 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
           type: 'button',
           dataset: { action: 'consent-deny', consentId: prompt.id },
         }, 'Deny');
-        bindDynamic(okBtn, 'click', () => runAction('Accept consent', () => runtime.answerConsent(prompt.id, true)));
-        bindDynamic(noBtn, 'click', () => runAction('Deny consent', () => runtime.answerConsent(prompt.id, false)));
+        bindDynamic(okBtn, 'click', () => runAction('Accept consent', 'answerConsent', prompt.id, true));
+        bindDynamic(noBtn, 'click', () => runAction('Deny consent', 'answerConsent', prompt.id, false));
         li.appendChild(okBtn);
         li.appendChild(noBtn);
         consentList.appendChild(li);
@@ -365,7 +369,7 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
       }, label);
       bindDynamic(btn, 'click', () => {
         if (disabled || !r.objectId) return;
-        runAction('Radial select', () => runtime.chooseRadial(r.objectId, entry.id));
+        runAction('Radial select', 'chooseRadial', r.objectId, entry.id);
       });
       radialButtons.appendChild(btn);
     }
@@ -402,7 +406,7 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
           type: 'button',
           dataset: { action: 'sui-respond', pageId: page.pageId },
         }, 'Respond');
-        bindDynamic(respondBtn, 'click', () => runAction('SUI respond', () => runtime.respondSui(page.pageId, { subscribedEventIndex: 0 })));
+        bindDynamic(respondBtn, 'click', () => runAction('SUI respond', 'respondSui', page.pageId, { subscribedEventIndex: 0 }));
         li.appendChild(respondBtn);
       }
       suiList.appendChild(li);
@@ -435,8 +439,10 @@ export function mountInteractionPanel(container, runtime, opts = {}) {
         target.removeEventListener(eventName, handler);
       }
     }
-    if (container && root.parentNode === container && typeof container.removeChild === 'function') {
-      container.removeChild(root);
+    if (root.parentNode && typeof root.parentNode.removeChild === 'function') {
+      root.parentNode.removeChild(root);
+    } else if (typeof root.remove === 'function') {
+      root.remove();
     }
   }
 

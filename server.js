@@ -153,7 +153,6 @@ const files = new Map([
   ['/parity-appearance-tab-wardrobe.js', ['parity-appearance-tab-wardrobe.js', 'text/javascript']],
   ['/parity-datapad-pcd-manager.js', ['parity-datapad-pcd-manager.js', 'text/javascript']],
   ['/parity-entertainer-band.js', ['parity-entertainer-band.js', 'text/javascript']],
-  ['/parity-jedi-force-frs.js', ['parity-jedi-force-frs.js', 'text/javascript']],
   ['/parity-lfg-community-search.js', ['parity-lfg-community-search.js', 'text/javascript']],
   ['/parity-vendor-marketplace-mgmt.js', ['parity-vendor-marketplace-mgmt.js', 'text/javascript']],
   ['/parity-armor-sockets-sealing.js', ['parity-armor-sockets-sealing.js', 'text/javascript']],
@@ -205,6 +204,17 @@ const files = new Map([
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const PARITY_FORBIDDEN_ACTIONS = new Set([
+  'applyMessage',
+  'applyPacket',
+  'reset',
+  'subscribe',
+  'getSnapshot',
+  'ingestPacket',
+  'tick',
+  'dispose',
+  'destroy',
+]);
 const PARITY_TIERS = new Set(['worldEnv', 'hud', 'interaction', 'combat', 'character', 'economy', 'galaxy', 'space']);
 const PARITY_RATE_WINDOW_MS = 1000;
 const PARITY_RATE_MAX = 30;
@@ -254,9 +264,11 @@ function allowParityRequest(sessionKey) {
   return bucket.count <= PARITY_RATE_MAX;
 }
 
+const parityJsonReplacer = (_, v) => (typeof v === 'bigint' ? v.toString() : v);
+
 function jsonParity(res, status, value) {
   if (res.destroyed || res.headersSent || res.writableEnded) return;
-  const body = JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? v.toString() : v));
+  const body = JSON.stringify(value, parityJsonReplacer);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(body);
 }
@@ -304,13 +316,15 @@ function streamWorld(res, ticket, target, release, assets) {
   }
   const key = randomUUID();
   let heartbeat;
+  let closed = false;
   function emit(event) {
     if (res.destroyed || res.writableEnded) return;
     if (res.writableLength > 1024 * 1024) return res.destroy();
-    try { res.write(JSON.stringify(event) + '\n'); }
+    try { res.write(JSON.stringify(event, parityJsonReplacer) + '\n'); }
     catch { res.destroy(); }
   }
   const world = new World(ticket, emit, reason => {
+    closed = true;
     clearInterval(heartbeat);
     release();
     emit({ type: 'end', reason });
@@ -323,6 +337,7 @@ function streamWorld(res, ticket, target, release, assets) {
       'X-Accel-Buffering': 'no',
     });
   } catch {
+    closed = true;
     ticket.token.fill(0);
     release();
     return;
@@ -332,7 +347,7 @@ function streamWorld(res, ticket, target, release, assets) {
   heartbeat.unref?.();
   try { world.start(target); }
   catch { world.close('gameOffline'); return; }
-  return { key, world };
+  return closed ? undefined : { key, world };
 }
 
 function hasDuplicateContentType(req) {
@@ -438,7 +453,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         if (req.method === 'POST') {
           if (req.headers.origin !== 'http://' + local ||
               typeof req.headers['content-type'] !== 'string' ||
-              req.headers['content-type'].split(';')[0] !== 'application/json') {
+              req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json') {
             return json(403, { error: 'origin' });
           }
         }
@@ -466,7 +481,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           return jsonParity(res, 200, active.world.parityBridgeSnapshot());
         }
         if (data.kind === 'dispatch') {
-          if (!PARITY_TIERS.has(data.tier) || typeof data.action !== 'string' || !/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(data.action) || PARITY_FORBIDDEN_KEYS.has(data.action)) {
+          if (!PARITY_TIERS.has(data.tier) || typeof data.action !== 'string' || !/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(data.action) || PARITY_FORBIDDEN_KEYS.has(data.action) || PARITY_FORBIDDEN_ACTIONS.has(data.action)) {
             throw new LoginError('invalid');
           }
           const args = data.args === undefined ? [] : data.args;

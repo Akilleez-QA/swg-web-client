@@ -32,7 +32,7 @@ export function stockWater({scene,sun,geometry,maps={},lights}){
         toEye=eye*vec3(1.,1.,-1.);
         // SWG X,Z become Three X,-Z. The two-metre texture period
         // aligns at both even-integer survey centre coordinates.
-        float d=clamp(dot(eye,eye)*inversesqrt(32.),0.,1.);
+        float d=clamp(length(eye)*inversesqrt(32.),0.,1.);
         float amp=.03*(1.-pow(d,8.));
         float angle=wp.x-wp.z+phaseAngle;
         vec2 motion=amp*vec2(cos(angle),sin(angle));

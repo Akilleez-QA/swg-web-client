@@ -108,6 +108,7 @@ test('relative motion rotates immediately once, with no drift or edge steering a
   assert.equal(c.turns[1].tilt,-c.turns[0].tilt);
   assert.equal(c.input().forward,0);
   c.key('AltLeft');
+  c.key('AltLeft',false);
   c.relative(250,125);
   c.move(250,125);
   assert.equal(c.turns.length,2);
@@ -161,6 +162,7 @@ test('cursor mode retains drags and mouse look picks at the center when locked',
   assert.equal(c.turns[1].turnPlayer,true);
   assert.equal(c.taps.length,0);
   c.key('AltLeft');
+  c.key('AltLeft',false);
   c.locked();
   c.mouse('pointerdown',2,2,700);
   c.mouse('pointerup',2,0,700);

@@ -38,7 +38,7 @@ flowchart TD
 
     Dispatch -- "No" --> Legacy{"previewOnly?"}
     Legacy -- "Yes" --> PrevGate["Allow only static files, GET /api/target,<br/>POST /api/game-files, /api/preview, /api/visual<br/>(else 404 { error: 'missing' })"]
-    Legacy -- "No" --> LegPost["GET static / /api/target, or POST /api/*<br/>Required Origin + application/json<br/>Body limit (2 KiB; 12 KiB /api/action)"]
+    Legacy -- "No" --> LegPost["GET static / /api/target, GET/POST /api/parity,<br/>or POST /api/* (Origin + application/json)<br/>Body limit (2 KiB; 12 KiB /api/action);<br/>/api/parity adds X-World-Session + 30/s limit"]
 
     WS["HTTP Upgrade"] --> WSEn{"previewOnly?"}
     WSEn -- "Yes" --> WS404["No relay attached<br/>404 { error: 'missing' }"]
@@ -104,14 +104,16 @@ always takes precedence over `405`).
 | DNS-rebinding `Host` | `server.js`, `lib/native-app.js`, `lib/udp-relay.js` | Exact `'127.0.0.1:' + port` | `evil.example:<port>`, `127.0.0.1.evil.example:<port>`, `127.0.0.1:<port>.evil.example`, `localhost:<port>`, `[::1]:<port>`, bare `127.0.0.1`, wrong port, trailing whitespace, missing `Host` | `403 { error: 'origin' }` (missing `Host` may return HTTP `400` from parser or `403`) |
 | `Origin` (`/native*`) | `lib/native-app.js` | Absent, or exact `'http://127.0.0.1:' + port` | `https://127.0.0.1:<port>`, `http://localhost:<port>`, wrong port, suffix spoof, `'null'`, `''`, foreign origin | `403 { error: 'origin' }` |
 | `Origin` (legacy `POST /api/*`) | `server.js` | **Required**; exact `'http://127.0.0.1:' + port` plus `Content-Type: application/json` (media type before `;`) | Missing, foreign, non-JSON content type | `403 { error: 'origin' }` |
+| `GET/POST /api/parity` headers & rate | `server.js` | Exact `X-World-Session` matching active session, no duplicate `X-World-Session` or `Content-Type`, `Sec-Fetch-Site` absent or `'same-origin'`, `Origin` + `Content-Type: application/json` on `POST`, `<= 30` req/`1000 ms` per session | Duplicate header (`400`), foreign `Sec-Fetch-Site` / bad `POST` `Origin` or `Content-Type` (`403`), missing/stale `X-World-Session` (`403`), over rate limit (`429`) | `400 { error: 'invalid' }`, `403 { error: 'origin' \| 'session' }`, or `429 { error: 'busy' }` |
 | `Origin` (`/udp` WS upgrade) | `lib/udp-relay.js` | **Required**; exact `'http://127.0.0.1:' + port` | Missing or mismatched origin | `403` and increments `rejectedOrigins` |
 | `Sec-Fetch-Site` (`/native*`) | `lib/native-app.js` | Absent (non-browser CLI probes), `'same-origin'` on any `/native*` route, or `'none'` **solely** on `/native/` HTML page | `'cross-site'`, `'same-site'`, `''`, unknown values, whitespace-padded values (exact untrimmed compare), `'none'` on `/native` or any subresource | `403 { error: 'origin' }` |
 | HTTP method (`405`) | `lib/native-app.js` | `GET` only on `/native` and `/native/*` | `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`, `HEAD` | `405 { error: 'method' }` with `nativeHeaders(port)` and `Allow: GET` (`HEAD` has empty body) |
 
 Additional legacy API guards in `server.js` and `lib/destination.js`:
-- Body limits: `2048` bytes default for `POST /api/*`; `12288` bytes for `POST /api/action`.
+- Body limits: `2048` bytes default for `POST /api/*` (including `POST /api/parity`); `12288` bytes for `POST /api/action`.
 - Malformed or non-object JSON bodies return `400 { error: 'invalid' }`.
 - `POST /api/action` requires an active world session matching `X-World-Session` (`403 { error: 'session' }`).
+- `GET/POST /api/parity` additionally rejects non-`GET`/`POST` methods (`404 { error: 'missing' }`), duplicate `X-World-Session` / `Content-Type` headers (`400 { error: 'invalid' }`), foreign `Sec-Fetch-Site` values (`403 { error: 'origin' }`), forbidden prototype keys (`__proto__`, `constructor`, `prototype`) recursively via `hasForbiddenParityKey()`, unknown `kind` / `tier` values (`kind` in `snapshot`/`reset`/`dispatch`; `tier` in `PARITY_TIERS`), invalid action names (must match `/^[a-zA-Z][a-zA-Z0-9]{0,63}$/`), and `args` arrays longer than `8` entries. Rate-limited per session (`30` requests per `1000 ms`, else `429 { error: 'busy' }`).
 - Scene endpoints validate `X-Visual-Edition` against the active installation edition (`409 { error: 'gameFiles' }`).
 - `destination()` and `validHost()` (`public/endpoint.js`) accept a single numeric IPv4 destination (`1..223`, excluding `169.254.*` and `.255`) and integer port `1..65535`; galaxy-advertised hosts are never trusted.
 
@@ -242,6 +244,7 @@ When `gateway(..., { previewOnly: true })` or `node server.js --preview-only` is
 | --- | --- | --- |
 | `/native` & `/native/*` | Active when `SWG_NATIVE_APP` / `--native-app` is set | `nativeRoute` is `null` (`createNativeApp()` is never called; invalid `appDir` is skipped); returns `404 { error: 'missing' }` with legacy headers |
 | `/udp` WebSocket relay | `attachUdpRelay(server)` upgrades valid requests to `101` | `relay` is `null` (no `upgrade` listener attached); requests do not upgrade and return `404 { error: 'missing' }` |
+| `GET/POST /api/parity` | Enabled (requires active `X-World-Session`) | Blocked with `404 { error: 'missing' }` |
 | `POST /api/check`, `/api/login`, `/api/enter`, `/api/action` | Enabled | Blocked with `404 { error: 'missing' }` |
 | `GET /api/target` | Configured target defaults | `{ host: '', port: '', previewOnly: true, survey, ... }` |
 | `POST /api/game-files`, `/api/preview`, `/api/visual` | Enabled | Enabled (unverified local surveys remain disabled and private) |

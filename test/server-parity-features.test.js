@@ -113,10 +113,10 @@ test('default orchestrator preserves exact 8-tier behavior when options.features
   assert.equal(orch.getFeatureSnapshot('terrainStream'), null);
 });
 
-test('PARITY_FEATURE_KEYS registry exposes all 60 Wave 9C keys with accurate special names', () => {
+test('PARITY_FEATURE_KEYS registry exposes all 59 Wave 9C keys with accurate special names', () => {
   assert.equal(PARITY_FEATURE_KEYS_COMMITTED.length, 32);
-  assert.equal(PARITY_FEATURE_KEYS_STAGED.length, 28);
-  assert.equal(PARITY_FEATURE_KEYS.length, 60);
+  assert.equal(PARITY_FEATURE_KEYS_STAGED.length, 27);
+  assert.equal(PARITY_FEATURE_KEYS.length, 59);
   assert.equal(Object.isFrozen(PARITY_FEATURE_KEYS), true);
   assert.equal(Object.isFrozen(PARITY_FEATURE_REGISTRY), true);
   assert.deepEqual(PARITY_FEATURE_PANEL_KEYS, PARITY_FEATURE_KEYS);

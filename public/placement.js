@@ -15,7 +15,11 @@ export function placementPanel({ signal, action, notice }) {
   const dialog = $('placement'), canvas = $('place-map'), status = $('place-status');
   const confirm = $('place-confirm');
   const g = canvas.getContext('2d');
-  let session, rotation = 0, hover, result, asking = false, queued = false, view = 0, callSeq = 0;
+  let session, rotation = 0, hover, result, lastChecked, asking = false, queued = false, view = 0, callSeq = 0;
+
+  const matchesChecked = (pt, rot = rotation) =>
+    Boolean(lastChecked && pt && lastChecked.rotation === rot &&
+      Math.abs(pt[0] - lastChecked.x) <= 1e-6 && Math.abs(pt[1] - lastChecked.z) <= 1e-6);
 
   const scale = () => canvas.width / (2 * session.range);
   const toWorld = (px, py) => [session.origin[0] + (px - canvas.width / 2) / scale(), session.origin[2] - (py - canvas.height / 2) / scale()];
@@ -85,7 +89,7 @@ export function placementPanel({ signal, action, notice }) {
     const rise = typeof result.rise === 'number' && Number.isFinite(result.rise) ? ' · rise ' + result.rise.toFixed(1) + ' m' : '';
     status.textContent = (result.ok ? 'Lot available' : Object.hasOwn(reasons,result.reason)?reasons[result.reason]:'This lot is not available.') +
       ' · ' + where + ' · facing ' + (names[rotation] ?? '') + rise;
-    confirm.disabled = !result.ok || asking;
+    confirm.disabled = !result.ok || asking || !matchesChecked(hover);
   }
 
   async function check() {
@@ -93,11 +97,15 @@ export function placementPanel({ signal, action, notice }) {
     if (asking) { queued = true; return; }
     asking = true;
     const ticket = view, id = ++callSeq;
+    const x = hover[0], z = hover[1], rot = rotation;
     try {
-      const r = await action({ kind:'placementCheck', x:hover[0], z:hover[1], rotation });
-      if (!signal.aborted && ticket === view && session) result = r;
+      const r = await action({ kind:'placementCheck', x, z, rotation: rot });
+      if (!signal.aborted && ticket === view && session) {
+        result = r;
+        lastChecked = r ? { x, z, rotation: rot } : undefined;
+      }
     } catch (e) {
-      if (!signal.aborted && ticket === view && session) { result = undefined; confirm.disabled = true; status.textContent = e?.message === 'range' ? 'Stay within ' + session.range + ' m of your character.' : 'Could not check this lot.'; }
+      if (!signal.aborted && ticket === view && session) { result = lastChecked = undefined; confirm.disabled = true; status.textContent = e?.message === 'range' ? 'Stay within ' + session.range + ' m of your character.' : 'Could not check this lot.'; }
     } finally {
       if (id === callSeq) asking = false;
       if (!signal.aborted && ticket === view && session) {
@@ -114,12 +122,13 @@ export function placementPanel({ signal, action, notice }) {
   }
 
   async function place() {
-    if (signal.aborted || !session || !result?.ok || asking) return;
+    if (signal.aborted || !session || !result?.ok || asking || !matchesChecked(hover)) return;
     asking = true;
     const ticket = view, id = ++callSeq;
+    const x = lastChecked.x, z = lastChecked.z, rot = lastChecked.rotation;
     confirm.disabled = true;
     try {
-      const r = await action({ kind:'place', x:hover[0], z:hover[1], rotation });
+      const r = await action({ kind:'place', x, z, rotation: rot });
       if (signal.aborted || ticket !== view || !session) return;
       if (r?.placed) {
         notice?.('Placement requested. Construction status will appear in chat.');
@@ -127,6 +136,7 @@ export function placementPanel({ signal, action, notice }) {
         return;
       }
       result = r?.result;
+      lastChecked = result ? { x, z, rotation: rot } : undefined;
     } catch { if (!signal.aborted && ticket === view && session) status.textContent = 'The placement request was not accepted. Try again.'; }
     finally {
       if (id === callSeq) asking = false;
@@ -138,7 +148,7 @@ export function placementPanel({ signal, action, notice }) {
     cancelAnimationFrame(pending);
     if (cancel && session) action({ kind:'cancelPlacement' }).catch(() => {});
     session = undefined;
-    result = hover = undefined;
+    result = lastChecked = hover = undefined;
     asking = false;
     queued = false;
     callSeq++;
@@ -151,9 +161,11 @@ export function placementPanel({ signal, action, notice }) {
         !Number.isFinite(event.origin[0]) || !Number.isFinite(event.origin[2]) ||
         !Number.isFinite(event.range) || event.range <= 0 ||
         !Number.isFinite(event.chunk) || event.chunk <= 0) return;
+    cancelAnimationFrame(pending);
+    queued = false;
     session = event;
     rotation = 0;
-    result = hover = undefined;
+    result = lastChecked = hover = undefined;
     view++;
     $('place-title').textContent = 'Choose a lot';
     if (!dialog.open) dialog.showModal();
@@ -176,7 +188,14 @@ export function placementPanel({ signal, action, notice }) {
     cancelAnimationFrame(pending);
     pending = requestAnimationFrame(check);
   }, { signal });
-  canvas.addEventListener('click', e => { const pt = at(e); if (!pt) return; hover = pt; place(); }, { signal });
+  canvas.addEventListener('click', e => {
+    const pt = at(e);
+    if (!pt) return;
+    hover = pt;
+    cancelAnimationFrame(pending);
+    if (matchesChecked(pt) && result?.ok) place();
+    else check();
+  }, { signal });
   signal.addEventListener('abort', () => { cancelAnimationFrame(pending); close(false); }, { once: true });
   canvas.addEventListener('contextmenu', e => { e.preventDefault(); rotate(); }, { signal });
   dialog.addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') { e.preventDefault(); rotate(); } }, { signal });

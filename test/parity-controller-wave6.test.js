@@ -186,7 +186,8 @@ test('boundary & adversarial validation across Wave 6 codecs', () => {
   assertError(() => parseShowLootBox(badLoot), 'protocol', 'showLootBox count=1025');
 
   const badQuat = encodeTransferObjectToCell(FIXTURES.find(f => f[0] === 'CM_transferObjectToCell')[4]);
-  badQuat.writeFloatLE(Number.NaN, 8);
+  new DataView(badQuat.buffer, badQuat.byteOffset, badQuat.byteLength)
+    .setFloat32(8, Number.NaN, true);
   assertError(() => parseTransferObjectToCell(badQuat), 'protocol', 'transfer NaN quaternion');
 
   const badMental = Buffer.alloc(8);

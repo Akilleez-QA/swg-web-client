@@ -304,16 +304,16 @@ test('all 20 decoders and 12 encoders match exact C++ wire order', () => {
 
   // Verify exact raw wire order for reversed/subtle messages
   const rawEnter = msg('ChatEnterRoom', u32(77), str('SWG.Bria.General'));
-  assert.deepEqual(encodeChatEnterRoom({ sequence: 77, roomName: 'SWG.Bria.General' }), rawEnter);
+  assert.deepEqual([...encodeChatEnterRoom({ sequence: 77, roomName: 'SWG.Bria.General' })], [...rawEnter]);
 
   const rawDestroy = msg('ChatDestroyRoom', u32(99), u32(88));
-  assert.deepEqual(encodeChatDestroyRoom({ roomId: 99, sequence: 88 }), rawDestroy);
+  assert.deepEqual([...encodeChatDestroyRoom({ roomId: 99, sequence: 88 })], [...rawDestroy]);
 
   const rawSend = msg('ChatSendToRoom', wide('hi'), wide(''), u32(12), u32(34));
-  assert.deepEqual(encodeChatSendToRoom({ message: 'hi', roomId: 12, sequence: 34 }), rawSend);
+  assert.deepEqual([...encodeChatSendToRoom({ message: 'hi', roomId: 12, sequence: 34 })], [...rawSend]);
 
   const rawKick = msg('ChatKickAvatarFromRoom', avatar(USER), str(ROOM_PATH));
-  assert.deepEqual(encodeChatKickAvatarFromRoom({ avatarId: USER, roomName: ROOM_PATH }), rawKick);
+  assert.deepEqual([...encodeChatKickAvatarFromRoom({ avatarId: USER, roomName: ROOM_PATH })], [...rawKick]);
 
   const rawBanOn = msg(
     'ChatOnBanAvatarFromRoom',

@@ -308,13 +308,17 @@ export function mountBazaarPriceTrackerPanel(container, runtime, opts = {}) {
     clearChildren(statsContainer);
     clearChildren(listingsContainer);
 
-    if (snapshot.commodities.length === 0) {
+    const commodities = Array.isArray(snapshot.commodities) ? snapshot.commodities : [];
+    const listings = Array.isArray(snapshot.listings) ? snapshot.listings : [];
+
+    if (commodities.length === 0) {
       statsContainer.appendChild(makeEl(doc, 'p', 'bpt-empty', 'No active market history.'));
       return;
     }
 
-    for (let i = 0; i < snapshot.commodities.length; i += 1) {
-      const s = snapshot.commodities[i];
+    for (let i = 0; i < commodities.length; i += 1) {
+      const s = commodities[i];
+      if (!s || typeof s !== 'object') continue;
       const card = makeEl(doc, 'article', 'bpt-stat-card');
       setData(card, 'commodity', s.commodity);
       card.appendChild(makeEl(doc, 'h3', 'bpt-stat-title', `${s.label} (${s.commodity})`));
@@ -329,8 +333,9 @@ export function mountBazaarPriceTrackerPanel(container, runtime, opts = {}) {
       statsContainer.appendChild(card);
     }
 
-    for (let i = 0; i < snapshot.listings.length; i += 1) {
-      const item = snapshot.listings[i];
+    for (let i = 0; i < listings.length; i += 1) {
+      const item = listings[i];
+      if (!item || typeof item !== 'object') continue;
       const row = makeEl(doc, 'div', 'bpt-listing-row');
       setData(row, 'listingId', item.id);
       row.appendChild(
@@ -349,14 +354,18 @@ export function mountBazaarPriceTrackerPanel(container, runtime, opts = {}) {
     clearChildren(activeRulesList);
     clearChildren(triggeredList);
 
-    const rulesHeading = makeEl(doc, 'h3', 'bpt-subheading', `Alert Rules (${snapshot.alerts.length})`);
+    const alerts = Array.isArray(snapshot.alerts) ? snapshot.alerts : [];
+    const triggeredAlerts = Array.isArray(snapshot.triggeredAlerts) ? snapshot.triggeredAlerts : [];
+
+    const rulesHeading = makeEl(doc, 'h3', 'bpt-subheading', `Alert Rules (${alerts.length})`);
     activeRulesList.appendChild(rulesHeading);
 
-    if (snapshot.alerts.length === 0) {
+    if (alerts.length === 0) {
       activeRulesList.appendChild(makeEl(doc, 'p', 'bpt-empty', 'No alert rules configured.'));
     } else {
-      for (let i = 0; i < snapshot.alerts.length; i += 1) {
-        const rule = snapshot.alerts[i];
+      for (let i = 0; i < alerts.length; i += 1) {
+        const rule = alerts[i];
+        if (!rule || typeof rule !== 'object') continue;
         const row = makeEl(doc, 'div', 'bpt-rule-row');
         setData(row, 'alertId', rule.id);
         row.appendChild(
@@ -389,15 +398,16 @@ export function mountBazaarPriceTrackerPanel(container, runtime, opts = {}) {
       doc,
       'h3',
       'bpt-subheading',
-      `Triggered Alerts (${snapshot.triggeredAlerts.length})`,
+      `Triggered Alerts (${triggeredAlerts.length})`,
     );
     triggeredList.appendChild(trigHeading);
 
-    if (snapshot.triggeredAlerts.length === 0) {
+    if (triggeredAlerts.length === 0) {
       triggeredList.appendChild(makeEl(doc, 'p', 'bpt-empty', 'No triggered alerts.'));
     } else {
-      for (let i = 0; i < snapshot.triggeredAlerts.length; i += 1) {
-        const trig = snapshot.triggeredAlerts[i];
+      for (let i = 0; i < triggeredAlerts.length; i += 1) {
+        const trig = triggeredAlerts[i];
+        if (!trig || typeof trig !== 'object') continue;
         const row = makeEl(doc, 'div', 'bpt-triggered-row');
         setData(row, 'triggerId', trig.id);
         row.appendChild(
@@ -434,13 +444,16 @@ export function mountBazaarPriceTrackerPanel(container, runtime, opts = {}) {
   }
 
   function render(snapshot) {
-    if (destroyed || !snapshot) return;
+    if (destroyed || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
     lastSnapshot = snapshot;
     clearDynamicListeners();
 
-    alertBadge.textContent = `${snapshot.summary.unacknowledgedAlertCount} unread / ${snapshot.summary.triggeredAlertCount} alerts`;
-    renderPlanetOptions(snapshot.planets || ['all'], snapshot.filters?.planet || 'all');
-    commodityFilterInput.value = snapshot.filters?.commodity || '';
+    const summary = snapshot.summary && typeof snapshot.summary === 'object' ? snapshot.summary : {};
+    const planets = Array.isArray(snapshot.planets) ? snapshot.planets : ['all'];
+    const filters = snapshot.filters && typeof snapshot.filters === 'object' ? snapshot.filters : {};
+    alertBadge.textContent = `${summary.unacknowledgedAlertCount ?? 0} unread / ${summary.triggeredAlertCount ?? 0} alerts`;
+    renderPlanetOptions(planets, filters.planet || 'all');
+    commodityFilterInput.value = typeof filters.commodity === 'string' ? filters.commodity : '';
 
     for (const [id, btn] of tabButtons.entries()) {
       const isActive = id === activeTab;
@@ -460,8 +473,10 @@ export function mountBazaarPriceTrackerPanel(container, runtime, opts = {}) {
 
   function update(snapshot) {
     if (destroyed) return;
-    const next = snapshot ?? (typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
-    if (next) render(next);
+    const next = snapshot === undefined
+      ? (typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null)
+      : snapshot;
+    if (next && typeof next === 'object' && !Array.isArray(next)) render(next);
   }
 
   function destroy() {

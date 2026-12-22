@@ -11,7 +11,7 @@ import {
   TAILOR_WEARABLE_SLOTS,
   TANO_WIRE_TAG,
   aggregateSeaModifiers,
-  computeDurabilityAndEncumbrance,
+  computeDurability,
   createTailorWearablesDyesRuntime,
   validateDyeColor,
 } from '../lib/parity/live-tailor-wearables-dyes.js';
@@ -136,7 +136,7 @@ test('parity wiring, constants, and frozen exports', () => {
   assertDeepFrozen(TAILOR_LIMITS);
 });
 
-test('wearable slots equip/unequip, durability, encumbrance, and deep-frozen snapshots', () => {
+test('wearable slots equip/unequip, durability, and deep-frozen snapshots (no NGE encumbrance)', () => {
   let now = 100;
   const rt = createTailorWearablesDyesRuntime({
     clock: () => now,
@@ -155,7 +155,6 @@ test('wearable slots equip/unequip, durability, encumbrance, and deep-frozen sna
       sockets: slot === 'shirt' || slot === 'jacket' ? 4 : 1,
       condition: slot === 'boots' ? 0 : 800,
       maxCondition: 1000,
-      encumbrance: { health: 5, action: 10, mind: 2 },
     });
     assert.equal(res.ok, true, `equip ${slot} should succeed`);
     assert.equal(res.garment.objectTag, OBJECT_TAGS.TANO);
@@ -168,17 +167,14 @@ test('wearable slots equip/unequip, durability, encumbrance, and deep-frozen sna
   assert.equal(snap.durability.totalMaxCondition, 9000);
   assert.deepEqual(snap.durability.brokenSlots, ['boots']);
   assert.equal(snap.durability.lowestSlot, 'boots');
-  assert.equal(snap.encumbrance.health, 45);
-  assert.equal(snap.encumbrance.action, 90);
-  assert.equal(snap.encumbrance.mind, 18);
-  assert.equal(snap.encumbrance.total, 153);
+  assert.equal(snap.encumbrance, undefined);
 
   const unequip = rt.unequipGarment('cloak');
   assert.equal(unequip.ok, true);
   assert.equal(unequip.snapshot.slots.cloak, null);
   assert.equal(rt.unequipGarment('cloak').ok, false);
 
-  const direct = computeDurabilityAndEncumbrance(unequip.snapshot.slots);
+  const direct = computeDurability(unequip.snapshot.slots);
   assert.equal(direct.durability.equippedCount, 8);
 });
 
@@ -275,7 +271,7 @@ test('saved outfits CRUD, bounded caps, monotonic tick, subscribe, and reset', (
   const unsub = rt.subscribe((snap) => events.push(snap.revision));
 
   rt.equipGarment('hat', { id: 'h1', name: 'Bounty Hat', sockets: 1 });
-  const o1 = rt.saveOutfit('scout_kit', 'Scout Kit');
+  const o1 = rt.saveOutfit('spy_kit', 'Spy Kit');
   assert.equal(o1.ok, true);
   assert.equal(o1.outfit.savedAtMs, 500);
 
@@ -285,7 +281,7 @@ test('saved outfits CRUD, bounded caps, monotonic tick, subscribe, and reset', (
   assert.equal(o2.ok, true);
 
   // Overwrite existing id stays within cap.
-  assert.equal(rt.saveOutfit('scout_kit', 'Scout Kit v2').ok, true);
+  assert.equal(rt.saveOutfit('spy_kit', 'Spy Kit v2').ok, true);
   // New id beyond cap fails.
   assert.equal(rt.saveOutfit('third_kit', 'Third Kit').code, 'outfit_cap_reached');
 
@@ -321,7 +317,6 @@ test('prototype-key and non-finite guards reject unsafe inputs', () => {
   assert.equal(rt.equipGarment('shirt', { id: 'g1', sockets: 10 }).ok, false);
   assert.equal(rt.equipGarment('shirt', { id: 'g1', condition: Infinity }).ok, false);
   assert.equal(rt.equipGarment('shirt', { id: 'g1', maxCondition: -1 }).ok, false);
-  assert.equal(rt.equipGarment('shirt', { id: 'g1', encumbrance: { health: NaN } }).ok, false);
 
   const protoObj = JSON.parse('{"__proto__":{"polluted":true},"id":"g_ok"}');
   assert.equal(rt.equipGarment('shirt', protoObj).ok, false);

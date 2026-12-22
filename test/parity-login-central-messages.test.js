@@ -123,7 +123,7 @@ test('LoginClientId parses 3-field (interops with login.js) and 4-field (with gu
     version: NETWORK_VERSION,
   });
   assert.deepEqual(
-    encodeLoginClientId({ id: 'pilot', key: '', version: NETWORK_VERSION }),
+    Buffer.from(encodeLoginClientId({ id: 'pilot', key: '', version: NETWORK_VERSION })),
     fromLoginJs,
   );
 
@@ -143,7 +143,7 @@ test('LoginClientId parses 3-field (interops with login.js) and 4-field (with gu
     guid: 'guid-123',
   });
   assert.deepEqual(
-    encodeLoginClientId({ id: 'pilot', key: 'secret', version: NETWORK_VERSION, guid: 'guid-123' }),
+    Buffer.from(encodeLoginClientId({ id: 'pilot', key: 'secret', version: NETWORK_VERSION, guid: 'guid-123' })),
     withGuid,
   );
 
@@ -174,7 +174,7 @@ test('LoginEnumCluster round-trip and truncation', () => {
   };
   assert.deepEqual(parseLoginCentralMessage(raw), expected);
   assert.deepEqual(parseLoginEnumCluster(raw), expected);
-  assert.deepEqual(encodeLoginEnumCluster(expected), raw);
+  assert.deepEqual(Buffer.from(encodeLoginEnumCluster(expected)), raw);
 
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseLoginEnumCluster(raw.subarray(0, len)), `trunc ${len}`);
@@ -221,7 +221,7 @@ test('LoginClusterStatus exact 14-field native ClusterData layout and strict boo
   const expected = { type: 'LoginClusterStatus', data: [cluster] };
   assert.deepEqual(parseLoginCentralMessage(raw), expected);
   assert.deepEqual(parseLoginClusterStatus(raw), expected);
-  assert.deepEqual(encodeLoginClusterStatus(expected), raw);
+  assert.deepEqual(Buffer.from(encodeLoginClusterStatus(expected)), raw);
 
   // Strict bool check on trailing isSecret byte.
   const badBool = Buffer.from(raw);
@@ -260,7 +260,7 @@ test('LoginClusterStatusEx round-trip and truncation', () => {
   };
   assert.deepEqual(parseLoginCentralMessage(raw), expected);
   assert.deepEqual(parseLoginClusterStatusEx(raw), expected);
-  assert.deepEqual(encodeLoginClusterStatusEx(expected), raw);
+  assert.deepEqual(Buffer.from(encodeLoginClusterStatusEx(expected)), raw);
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseLoginClusterStatusEx(raw.subarray(0, len)), `trunc ${len}`);
   }
@@ -290,7 +290,7 @@ test('EnumerateCharacterId uses signed int32 objectTemplateId (native ClientCent
   };
   assert.deepEqual(parseLoginCentralMessage(raw), expected);
   assert.deepEqual(parseEnumerateCharacterId(raw), expected);
-  assert.deepEqual(encodeEnumerateCharacterId(expected), raw);
+  assert.deepEqual(Buffer.from(encodeEnumerateCharacterId(expected)), raw);
 
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseEnumerateCharacterId(raw.subarray(0, len)), `trunc ${len}`);
@@ -301,19 +301,19 @@ test('EnumerateCharacterId uses signed int32 objectTemplateId (native ClientCent
 test('SelectCharacter, ClientIdMsg, RefreshCharacterList, ClientCreateCharacterSuccess', () => {
   const selRaw = msg('SelectCharacter', 2, i64('9988776655'));
   assert.deepEqual(parseSelectCharacter(selRaw), { type: 'SelectCharacter', id: '9988776655' });
-  assert.deepEqual(encodeSelectCharacter({ id: '9988776655' }), selRaw);
+  assert.deepEqual(Buffer.from(encodeSelectCharacter({ id: '9988776655' })), selRaw);
   assertProtocolError(() => parseSelectCharacter(selRaw.subarray(0, selRaw.length - 1)), 'sel trunc');
 
   const tok = Buffer.from([1, 2, 3, 255]);
   const cidRaw = msg('ClientIdMsg', 4, u32(0x10), u32(tok.length), tok, ascii(NETWORK_VERSION));
   const cidParsed = parseLoginCentralMessage(cidRaw);
-  assert.deepEqual(cidParsed, {
+  assert.deepEqual({ ...cidParsed, token: Buffer.from(cidParsed.token) }, {
     type: 'ClientIdMsg',
     gameBitsToClear: 0x10,
     token: tok,
     version: NETWORK_VERSION,
   });
-  assert.deepEqual(encodeClientIdMsg(cidParsed), cidRaw);
+  assert.deepEqual(Buffer.from(encodeClientIdMsg(cidParsed)), cidRaw);
   // Decoded token buffer must be isolated from input buffer mutations.
   cidParsed.token[0] = 0xee;
   assert.equal(cidRaw[14], 1);
@@ -322,13 +322,13 @@ test('SelectCharacter, ClientIdMsg, RefreshCharacterList, ClientCreateCharacterS
 
   const refRaw = msg('RefreshCharacterList', 1);
   assert.deepEqual(parseRefreshCharacterList(refRaw), { type: 'RefreshCharacterList' });
-  assert.deepEqual(encodeRefreshCharacterList(), refRaw);
+  assert.deepEqual(Buffer.from(encodeRefreshCharacterList()), refRaw);
   assertProtocolError(() => parseRefreshCharacterList(msg('RefreshCharacterList', 2)), 'ref mc');
   assertProtocolError(() => parseRefreshCharacterList(cat(refRaw, u8(0))), 'ref trailing');
 
   const okRaw = msg('ClientCreateCharacterSuccess', 2, i64('424242'));
   assert.deepEqual(parseClientCreateCharacterSuccess(okRaw), { type: 'ClientCreateCharacterSuccess', networkId: '424242' });
-  assert.deepEqual(encodeClientCreateCharacterSuccess({ networkId: '424242' }), okRaw);
+  assert.deepEqual(Buffer.from(encodeClientCreateCharacterSuccess({ networkId: '424242' })), okRaw);
   assertProtocolError(() => parseClientCreateCharacterSuccess(okRaw.subarray(0, 6)), 'ok trunc');
 });
 
@@ -339,7 +339,7 @@ test('Character name/create failure StringId messages round-trip accurately', ()
   const fail = { type: 'ClientCreateCharacterFailed', name: 'Han', errorMessage: errId };
   assert.deepEqual(parseLoginCentralMessage(failRaw), fail);
   assert.deepEqual(parseClientCreateCharacterFailed(failRaw), fail);
-  assert.deepEqual(encodeClientCreateCharacterFailed(fail), failRaw);
+  assert.deepEqual(Buffer.from(encodeClientCreateCharacterFailed(fail)), failRaw);
 
   const randReqRaw = msg('ClientRandomNameRequest', 2, ascii('object/creature/player/human_male.iff'));
   assert.deepEqual(parseClientRandomNameRequest(randReqRaw), {
@@ -347,7 +347,7 @@ test('Character name/create failure StringId messages round-trip accurately', ()
     creatureTemplate: 'object/creature/player/human_male.iff',
   });
   assert.deepEqual(
-    encodeClientRandomNameRequest({ creatureTemplate: 'object/creature/player/human_male.iff' }),
+    Buffer.from(encodeClientRandomNameRequest({ creatureTemplate: 'object/creature/player/human_male.iff' })),
     randReqRaw,
   );
 
@@ -365,7 +365,7 @@ test('Character name/create failure StringId messages round-trip accurately', ()
     errorMessage: { table: 'ui', textIndex: 5, text: 'ok' },
   };
   assert.deepEqual(parseClientRandomNameResponse(randResRaw), randRes);
-  assert.deepEqual(encodeClientRandomNameResponse(randRes), randResRaw);
+  assert.deepEqual(Buffer.from(encodeClientRandomNameResponse(randRes)), randResRaw);
 
   const lockReqRaw = msg('ClientVerifyAndLockNameRequest', 3, ascii('tmpl'), wide('Leia'));
   assert.deepEqual(parseClientVerifyAndLockNameRequest(lockReqRaw), {
@@ -374,7 +374,7 @@ test('Character name/create failure StringId messages round-trip accurately', ()
     characterName: 'Leia',
   });
   assert.deepEqual(
-    encodeClientVerifyAndLockNameRequest({ templateName: 'tmpl', characterName: 'Leia' }),
+    Buffer.from(encodeClientVerifyAndLockNameRequest({ templateName: 'tmpl', characterName: 'Leia' })),
     lockReqRaw,
   );
 
@@ -385,7 +385,7 @@ test('Character name/create failure StringId messages round-trip accurately', ()
     errorMessage: errId,
   });
   assert.deepEqual(
-    encodeClientVerifyAndLockNameResponse({ characterName: 'Leia', errorMessage: errId }),
+    Buffer.from(encodeClientVerifyAndLockNameResponse({ characterName: 'Leia', errorMessage: errId })),
     lockResRaw,
   );
 
@@ -404,7 +404,7 @@ test('ErrorMessage and obfuscated ClientInactivityMessage round-trip with strict
     fatal: true,
   });
   assert.deepEqual(
-    encodeErrorMessage({ errorName: 'LoginFailed', description: 'Bad account', fatal: true }),
+    Buffer.from(encodeErrorMessage({ errorName: 'LoginFailed', description: 'Bad account', fatal: true })),
     errRaw,
   );
   const badFatal = msg('ErrorMessage', 4, ascii('a'), ascii('b'), u8(2));
@@ -419,7 +419,7 @@ test('ErrorMessage and obfuscated ClientInactivityMessage round-trip with strict
     type: CLIENT_INACTIVITY_WIRE_NAME,
     inactive: true,
   });
-  assert.deepEqual(encodeClientInactivityMessage({ inactive: true }), inactRaw);
+  assert.deepEqual(Buffer.from(encodeClientInactivityMessage({ inactive: true })), inactRaw);
   assertProtocolError(() => parseClientInactivityMessage(msg(CLIENT_INACTIVITY_WIRE_NAME, 2, u8(9))), 'bool=9');
   assertProtocolError(() => parseClientInactivityMessage(cat(inactRaw, u8(0))), 'trailing');
 });

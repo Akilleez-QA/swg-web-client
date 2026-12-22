@@ -43,7 +43,7 @@ function makeSection(doc, name, title) {
 
 export function mountCharacterPanel(container, runtime, opts = {}) {
   const options = opts && typeof opts === 'object' ? opts : {};
-  const doc = options.document ?? globalThis.document;
+  const doc = options.document ?? container?.ownerDocument ?? globalThis.document;
   if (!doc || typeof doc.createElement !== 'function') {
     throw new TypeError('mountCharacterPanel requires a DOM document');
   }

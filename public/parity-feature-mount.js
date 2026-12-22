@@ -65,7 +65,6 @@ export const PARITY_FEATURE_PANEL_KEYS = Object.freeze([
   'spaceGroupLaunch',
   'appearanceTabWardrobe',
   'datapadPcdManager',
-  'jediForceFrs',
   'vendorMarketplaceMgmt',
 ]);
 
@@ -363,11 +362,6 @@ export const PARITY_FEATURE_PANEL_REGISTRY = Object.freeze({
     featureKey: 'datapadPcdManager',
     panelFile: 'parity-datapad-pcd-manager.js',
     panelMount: 'mountDatapadPcdManagerPanel',
-  }),
-  jediForceFrs: Object.freeze({
-    featureKey: 'jediForceFrs',
-    panelFile: 'parity-jedi-force-frs.js',
-    panelMount: 'mountJediForceFrsPanel',
   }),
   vendorMarketplaceMgmt: Object.freeze({
     featureKey: 'vendorMarketplaceMgmt',

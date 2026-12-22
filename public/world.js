@@ -158,7 +158,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
   const earlyResults = new Map();
   const unread = { local: 0, tell: 0 };
   const drafts = { local: '', tell: '' };
-  let key, phase, currentLetter, mailTimer, parityTimer, parityOverlay, parityRoot, channel = 'local', sending = false;
+  let key, phase, currentLetter, mailTimer, mailSendTimer, parityTimer, parityOverlay, parityRoot, channel = 'local', sending = false;
   let timeout;
   const feedback = (message = '') => { $('feedback').textContent = message; };
   const firstName = player => (typeof player === 'string' ? player : '').split(/\s+/)[0] || '';
@@ -191,8 +191,7 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
       try {
         const snap = await getParity(signal, key);
         if (!signal.aborted && snap && typeof snap === 'object') {
-          if (snap.session) parityOverlay.shell.updateFromSession(snap.session);
-          else parityOverlay.shell.updateFromSession(snap);
+          parityOverlay.shell.updateFromSession(snap);
         }
       } catch {}
     };
@@ -203,6 +202,8 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     if (signal.aborted) return;
     clearTimeout(timeout);
     clearTimeout(mailTimer);
+    clearTimeout(mailSendTimer);
+    mailSendTimer = undefined;
     clearInterval(parityTimer);
     try { parityOverlay?.destroy?.(); } catch {}
     parityRoot?.remove?.();
@@ -389,6 +390,8 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     if (item.status) item.status.textContent = message;
     if (error || isMail) feedback(message);
     if (isMail) {
+      clearTimeout(mailSendTimer);
+      mailSendTimer = undefined;
       sending = false;
       controls();
       if (!error) {
@@ -457,6 +460,16 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
           feedback('Preview only. No mail was sent.');
         } else if (result?.sequence != null) {
           waiting = true;
+          const pendingSeq = result.sequence;
+          clearTimeout(mailSendTimer);
+          mailSendTimer = setTimeout(() => {
+            mailSendTimer = undefined;
+            if (signal.aborted || !sending) return;
+            sent.delete(pendingSeq);
+            sending = false;
+            controls();
+            feedback('Mail confirmation timed out. Check before resending.');
+          }, 25000);
           feedback('Waiting for mail confirmation…');
         } else {
           feedback('No confirmation. Check before resending.');
@@ -608,16 +621,26 @@ export async function enterWorld({ character, galaxy, preview, scene, username, 
     const stream = response.body.pipeThrough(new TextDecoderStream()).getReader();
     const cancelStream = () => { stream.cancel?.().catch?.(() => {}); };
     signal.addEventListener('abort', cancelStream, { once: true });
+    const MAX_STREAM_LINE = 2 * 1024 * 1024;
     let partial = '';
     let eof = false;
     try {
       while (!signal.aborted) {
         const { value, done } = await stream.read();
         if (done) { eof = true; break; }
+        const newline = value.indexOf('\n');
+        if (newline === -1) {
+          if (partial.length + value.length > MAX_STREAM_LINE) return finish('invalidStream');
+          partial += value;
+          continue;
+        }
+        if (partial.length + newline > MAX_STREAM_LINE) return finish('invalidStream');
         const rows = (partial + value).split('\n');
         partial = rows.pop();
+        if (partial.length > MAX_STREAM_LINE) return finish('invalidStream');
         for (const row of rows) {
           if (!row || signal.aborted) continue;
+          if (row.length > MAX_STREAM_LINE) return finish('invalidStream');
           let event;
           try { event=JSON.parse(row); }
           catch { return finish('invalidStream'); }

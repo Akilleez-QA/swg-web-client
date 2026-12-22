@@ -307,12 +307,15 @@ export function floorQueue(T,quality,signal,start=()=>new Worker(
     if(data && !signal.aborted && job.owns())job.receive(upload(T,data));
     pump();
   }
+  function safeRaster(input){
+    try{return rasterFloor(input);}catch{return undefined;}
+  }
   function fallback(){
     if(local || signal.aborted)return;
     local=true;
     worker?.terminate();
     worker=undefined;
-    if(active)complete(active.owns()?rasterFloor(active.input):undefined);
+    if(active)complete(active.owns()?safeRaster(active.input):undefined);
   }
   function pump(){
     if(active || signal.aborted)return;
@@ -323,12 +326,13 @@ export function floorQueue(T,quality,signal,start=()=>new Worker(
       if(!input)continue;
       const id=++serial;
       active={input,id,owns:job.owns,receive:job.receive};
-      if(local){complete(rasterFloor(input));return;}
+      if(local){complete(safeRaster(input));return;}
       try{
         if(!worker){
           const instance=worker=start();
           instance.onmessage=({data})=>{
-            if(instance===worker && data && typeof data==='object' && data.id===active?.id)complete(data.output);
+            if(instance===worker && data && typeof data==='object' && data.id===active?.id)
+              complete(data.error?undefined:data.output);
           };
           instance.onerror=event=>{
             event.preventDefault();

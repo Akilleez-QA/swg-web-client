@@ -195,7 +195,6 @@ async function eyeMaterial(THREE,controller,part,geo,texture,rank){
         #else
           gl_FragColor=vec4(spec,opacity);
         #endif
-        #include <colorspace_fragment>
         #if !defined(CELL_LIGHTS) && defined(USE_FOG)
           #ifdef FOG_EXP2
             float fog=1.-exp(-fogDensity*fogDensity*vFogDepth*vFogDepth);
@@ -204,6 +203,7 @@ async function eyeMaterial(THREE,controller,part,geo,texture,rank){
           #endif
           gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor*opacity,fog);
         #endif
+        #include <colorspace_fragment>
       }`
   });
 }

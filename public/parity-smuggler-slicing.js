@@ -132,8 +132,10 @@ export function mountSmugglerSlicingPanel(container, runtime, opts = {}) {
       body.appendChild(banner);
     }
 
-    const active = snap.activeSlice;
-    if (!active) {
+    const active = snap.activeSlice && typeof snap.activeSlice === 'object' && !Array.isArray(snap.activeSlice)
+      ? snap.activeSlice
+      : null;
+    if (!active || !active.target || typeof active.target !== 'object') {
       const idleBox = makeEl(doc, 'div', 'pss-idle-box');
       const statusText = snap.lastOutcome
         ? `Last slice: ${snap.lastOutcome.label} (${snap.lastOutcome.outcome}, tier: ${snap.lastOutcome.bonusTier})`

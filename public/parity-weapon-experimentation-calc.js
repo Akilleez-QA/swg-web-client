@@ -4,13 +4,13 @@
 
 const WEAPON_RESOURCE_ATTRS = Object.freeze(["CR","CD","DR","FL","HR","MA","OQ","PE","SR","UT","ER"]);
 const WEAPON_RESOURCE_ATTR_LABELS = Object.freeze({"CR":"Cold Resistance","CD":"Conductivity","DR":"Decay Resistance","FL":"Flavor","HR":"Heat Resistance","MA":"Malleability","OQ":"Overall Quality","PE":"Potential Energy","SR":"Shock Resistance","UT":"Unit Toughness","ER":"Entangle Resistance"});
-const WEAPON_EXP_ATTRS = Object.freeze(["damage","speed","wound","ham_cost","range"]);
-const WEAPON_EXP_ATTR_LABELS = Object.freeze({"damage":"Damage","speed":"Attack Speed","wound":"Wound Chance","ham_cost":"HAM Cost","range":"Optimal Range"});
+const WEAPON_EXP_ATTRS = Object.freeze(["damage","speed","elemental_damage","action_cost","range"]);
+const WEAPON_EXP_ATTR_LABELS = Object.freeze({"damage":"Damage","speed":"Attack Speed","elemental_damage":"Elemental Damage","action_cost":"Action Cost","range":"Optimal Range"});
 const WEAPON_SCHEMATIC_IDS = Object.freeze(["rifle","carbine","pistol","sword_1h","sword_2h","polearm","knuckler","heavy_weapon"]);
 const WEAPON_SCHEMATIC_CATALOG = Object.freeze({"rifle":{"label":"T-21 Rifle"},"carbine":{"label":"DXR-6 Carbine"},"pistol":{"label":"Scatter Pistol"},"sword_1h":{"label":"Curved 1H Sword"},"sword_2h":{"label":"Power Hammer 2H Sword"},"polearm":{"label":"Vibro Lance Polearm"},"knuckler":{"label":"Vibro Unarmed Knuckler"},"heavy_weapon":{"label":"Heavy Particle Cannon"}});
-const WEAPON_EXP_PRESET_IDS = Object.freeze(["max_dps","balanced","ham_efficient","wound_focus","range_speed"]);
+const WEAPON_EXP_PRESET_IDS = Object.freeze(["max_dps","balanced","action_efficient","elemental_focus","range_speed"]);
 const WEAPON_OUTCOME_TIERS = Object.freeze(["amazing_success","great_success","good_success","moderate_success","marginal_success","failure","critical_failure"]);
-const WEAPON_EXP_PRESETS = Object.freeze({"max_dps":{"label":"Max DPS"},"balanced":{"label":"Balanced"},"ham_efficient":{"label":"HAM Efficient"},"wound_focus":{"label":"Wound Focus"},"range_speed":{"label":"Range & Speed"}});
+const WEAPON_EXP_PRESETS = Object.freeze({"max_dps":{"label":"Max DPS"},"balanced":{"label":"Balanced"},"action_efficient":{"label":"Action Efficient"},"elemental_focus":{"label":"Elemental Focus"},"range_speed":{"label":"Range & Speed"}});
 
 const TABS = [
   { id: 'resources', label: 'Resource Mix' },
@@ -399,9 +399,9 @@ export function mountWeaponExperimentationCalcPanel(container, runtime, opts = {
       ['avgDamage', 'Avg Damage', out.avgDamage ?? 0],
       ['speed', 'Attack Speed', `${out.speed ?? 0}s`],
       ['dps', 'DPS', out.dps ?? 0],
-      ['hamCost', 'HAM Cost', out.hamCost ?? 0],
-      ['dpsPerHam', 'Effective DPS / HAM', out.dpsPerHam ?? 0],
-      ['wound', 'Wound Chance', `${out.wound ?? 0}%`],
+      ['actionCost', 'Action Cost', out.actionCost ?? 0],
+      ['dpsPerAction', 'Effective DPS / Action', out.dpsPerAction ?? 0],
+      ['elementalDamage', 'Elemental Damage', out.elementalDamage ?? 0],
       ['range', 'Optimal Range', `${out.range ?? 0}m`],
       ['qualityPct', 'Weighted Quality', `${snap?.weighted?.qualityPct ?? 0}%`],
       ['maxExpCap', 'Max Exp Cap', `${snap?.weighted?.maxExpCap ?? 0}%`],

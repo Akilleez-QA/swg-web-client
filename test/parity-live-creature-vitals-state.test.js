@@ -358,8 +358,7 @@ test('binary round-trip handles ALL 18 CM_* codes (329-340, 342-345, 555, 556)',
   assert.equal(v.ham.health.max, 1500);
   assert.equal(v.ham.action.current, 700);
   assert.equal(v.ham.action.max, 1100);
-  assert.equal(v.ham.mind.current, 650);
-  assert.equal(v.ham.mind.max, 900);
+  assert.equal(v.ham.mind, undefined);
 
   assert.equal(v.mentalStates[MENTAL_STATES.Fear].value, 0.75);
   assert.equal(v.mentalStates[MENTAL_STATES.Fear].max, 2.0);
@@ -399,34 +398,30 @@ test('binary round-trip handles ALL 18 CM_* codes (329-340, 342-345, 555, 556)',
   assert.equal(snap.counts.rejected, 0);
 });
 
-test('effectiveMax wound clamping, encumbrance, shockWounds, and incapacity computation', () => {
+test('NGE Health-only incapacitation: Action or Mind at 0 does not incapacitate', () => {
   const rt = createCreatureVitalsStateRuntime({ clock: makeClock(500, 5) });
   const cid = '9001';
 
   rt.applyMessage({ type: 'CM_setMaxAttribute', target: cid, attribute: ATTRIBUTES.Health, value: 1000 });
   rt.applyMessage({ type: 'CM_setAttribute', target: cid, attribute: ATTRIBUTES.Health, value: 900 });
-  rt.applyMessage({ type: 'setWounds', objectId: cid, attribute: 'health', value: 350 });
-  rt.applyMessage({ type: 'setEncumbrance', objectId: cid, attribute: 'health', value: 150 });
-  rt.applyMessage({ type: 'setVitals', objectId: cid, shockWounds: 200 });
+  rt.applyMessage({ type: 'CM_setMaxAttribute', target: cid, attribute: ATTRIBUTES.Action, value: 800 });
+  rt.applyMessage({ type: 'CM_setAttribute', target: cid, attribute: ATTRIBUTES.Action, value: 0 });
+  rt.applyMessage({ type: 'CM_setMaxAttribute', target: cid, attribute: ATTRIBUTES.Mind, value: 500 });
+  rt.applyMessage({ type: 'CM_setAttribute', target: cid, attribute: ATTRIBUTES.Mind, value: 0 });
 
   let v = rt.getVitals(cid);
   assert.equal(v.ham.health.max, 1000);
-  assert.equal(v.ham.health.wounds, 350);
-  assert.equal(v.ham.health.effectiveMax, 650);
-  assert.equal(v.ham.health.clampedCurrent, 650);
-  assert.equal(v.ham.health.encumbrance, 150);
-  assert.equal(v.ham.health.effectiveAfterEncumbrance, 500);
-  assert.equal(v.ham.health.woundRatio, 0.35);
-  assert.equal(v.ham.health.encumbranceRatio, 0.15);
-  assert.equal(v.shockWounds, 200);
+  assert.equal(v.ham.health.clampedCurrent, 900);
+  assert.equal(v.ham.action.clampedCurrent, 0);
+  assert.equal(v.ham.mind, undefined);
+  assert.equal(v.attributes.length, 2);
   assert.equal(v.incapacitated, false);
 
-  // Wounds >= max forces effectiveMax = 0, clampedCurrent = 0, incapacitated = true.
-  rt.applyMessage({ type: 'setWounds', objectId: cid, attribute: 'health', value: 1200 });
+  // Only Health reaching 0 incapacitates in NGE.
+  rt.applyMessage({ type: 'CM_setAttribute', target: cid, attribute: ATTRIBUTES.Health, value: 0 });
   v = rt.getVitals(cid);
-  assert.equal(v.ham.health.effectiveMax, 0);
   assert.equal(v.ham.health.clampedCurrent, 0);
-  assert.equal(v.ham.health.effectiveRatio, 0);
+  assert.equal(v.ham.health.ratio, 0);
   assert.equal(v.incapacitated, true);
 });
 
@@ -663,9 +658,8 @@ test('mock DOM panel mount, selector, filter toggles, XSS safety, and idempotent
     name: xssName,
     animationMood: xssMood,
     attributes: {
-      health: { current: 500, max: 1000, wounds: 200, encumbrance: 100 },
-      action: { current: 400, max: 800, wounds: 0, encumbrance: 0 },
-      mind: { current: 300, max: 600, wounds: 50, encumbrance: 25 },
+      health: { current: 500, max: 1000 },
+      action: { current: 400, max: 800 },
     },
     states: 1n << BigInt(CREATURE_STATES.Combat),
   });
@@ -683,7 +677,10 @@ test('mock DOM panel mount, selector, filter toggles, XSS safety, and idempotent
   const fullText = panel.el.textAll();
   assert.ok(fullText.includes(xssName));
   assert.ok(fullText.includes(xssMood));
-  assert.ok(fullText.includes('500/800 (max 1000, wounds 200, enc 100)'));
+  assert.ok(fullText.includes('500/1000'));
+  assert.ok(fullText.includes('400/800'));
+  assert.ok(!fullText.includes('wounds'));
+  assert.ok(!fullText.includes('Shock wounds'));
   assert.ok(fullText.includes('player 999 @ 42'));
   assert.equal(panel.el.findAll((n) => n.tagName === 'SCRIPT' || n.tagName === 'IMG').length, 0);
 

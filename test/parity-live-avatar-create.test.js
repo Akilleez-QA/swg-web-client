@@ -153,7 +153,7 @@ test('PLAYABLE_SPECIES and STARTER_PROFESSIONS are frozen SWG catalogs', () => {
   assert.ok(Object.isFrozen(PLAYABLE_SPECIES));
   assert.ok(Object.isFrozen(STARTER_PROFESSIONS));
   assert.equal(PLAYABLE_SPECIES.length, 10);
-  assert.equal(STARTER_PROFESSIONS.length, 6);
+  assert.equal(STARTER_PROFESSIONS.length, 9);
 
   const ids = PLAYABLE_SPECIES.map((s) => s.id);
   for (const expected of ['bothan', 'human', 'ithorian', 'moncal', 'rodian', 'sullustan', 'trandoshan', 'twilek', 'wookiee', 'zabrak']) {
@@ -165,7 +165,7 @@ test('PLAYABLE_SPECIES and STARTER_PROFESSIONS are frozen SWG catalogs', () => {
   assert.ok(Object.isFrozen(wookiee.appearanceVars));
 
   const profIds = STARTER_PROFESSIONS.map((p) => p.id);
-  for (const expected of ['artisan', 'brawler', 'entertainer', 'marksman', 'medic', 'scout']) {
+  for (const expected of ['bounty_hunter', 'commando', 'entertainer', 'jedi', 'medic', 'officer', 'smuggler', 'spy', 'trader']) {
     assert.ok(profIds.includes(expected), `missing profession ${expected}`);
   }
   assert.ok(Object.isFrozen(STARTER_PROFESSIONS[0]));
@@ -174,7 +174,7 @@ test('PLAYABLE_SPECIES and STARTER_PROFESSIONS are frozen SWG catalogs', () => {
 test('ClientCreateCharacter binary round-trip via buildCreatePacket and parity parsers', () => {
   const rt = createAvatarCreateRuntime({ clusterId: 7 });
   assert.equal(rt.selectSpecies({ id: 'twilek', sex: 'female' }).ok, true);
-  assert.equal(rt.selectProfession('marksman').ok, true);
+  assert.equal(rt.selectProfession('commando').ok, true);
   assert.equal(rt.setScale(1.05).ok, true);
   assert.equal(rt.setAppearanceVar('index_color_skin', 12).ok, true);
   assert.equal(rt.setAppearanceVar('blend_jaw', 0.75).ok, true);
@@ -189,9 +189,9 @@ test('ClientCreateCharacter binary round-trip via buildCreatePacket and parity p
   assert.equal(parsedDirect.type, 'ClientCreateCharacter');
   assert.equal(parsedDirect.characterName, "Ayla'Secura Starwind");
   assert.equal(parsedDirect.templateName, 'object/creature/player/shared_twilek_female.iff');
-  assert.equal(parsedDirect.profession, 'combat_marksman_novice');
-  assert.equal(parsedDirect.skillTemplate, 'combat_marksman_novice');
-  assert.equal(parsedDirect.workingSkill, 'combat_marksman_novice');
+  assert.equal(parsedDirect.profession, 'commando_1a');
+  assert.equal(parsedDirect.skillTemplate, 'commando_1a');
+  assert.equal(parsedDirect.workingSkill, 'commando_1a');
   assert.equal(parsedDirect.startingLocation, 'corellia:coronet');
   assert.equal(parsedDirect.jedi, false);
   assert.ok(Math.abs(parsedDirect.scaleFactor - 1.05) < 1e-5);
@@ -456,16 +456,16 @@ test('mountAvatarCreatePanel mounts, reacts to controls, confirms/cancels delete
   assert.equal(createBtn.disabled, true);
   assert.equal(deleteDialog.hidden, true);
   assert.equal(speciesSelect.children.length, 10);
-  assert.equal(profSelect.children.length, 6);
+  assert.equal(profSelect.children.length, 9);
 
   // Species, profession, scale, skin slider, name -> Create packet
   speciesSelect.value = 'rodian';
   speciesSelect.dispatch('change');
   assert.equal(rt.getSnapshot().species, 'rodian');
 
-  profSelect.value = 'scout';
+  profSelect.value = 'spy';
   profSelect.dispatch('change');
-  assert.equal(rt.getSnapshot().profession, 'scout');
+  assert.equal(rt.getSnapshot().profession, 'spy');
 
   scaleInput.value = '1.02';
   scaleInput.dispatch('input');

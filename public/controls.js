@@ -68,6 +68,8 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
   const playing = () => ready() && !targeting.open;
   const locked = () => document.pointerLockElement===canvas;
   let looking=false;
+  let altCode=null;
+  let altChording=false;
 
   function rotate(dx,dy,turnPlayer=true) {
     const angles=mouseAngles(dx,dy,canvas.getBoundingClientRect());
@@ -111,6 +113,8 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
   function reset() {
     for (const timer of leases.values()) clearTimeout(timer);
     leases.clear();
+    altCode=null;
+    altChording=false;
     releaseLook();
     keys.clear();
     touches.clear();
@@ -126,6 +130,8 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
     },2000));
   }
   ui(window,'keydown',e => {
+    const isAlt=e.code==='AltLeft' || e.code==='AltRight';
+    if (altCode && !isAlt) altChording=true;
     if (e.defaultPrevented || editing(e.target) || e.ctrlKey || e.metaKey || !ready()) return;
     if (e.code === 'Escape') {
       reset();
@@ -133,11 +139,11 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
       return;
     }
     if (targeting.open || (e.target?.closest?.('button,#comms') && !e.target?.closest?.('#conversation-bubbles'))) return;
-    if (e.code==='AltLeft' || e.code==='AltRight') {
+    if (isAlt) {
       e.preventDefault();
       if (!e.repeat) {
-        if (looking) releaseLook();
-        else startLook();
+        altCode=e.code;
+        altChording=false;
       }
       return;
     }
@@ -166,7 +172,21 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
     }
     e.preventDefault();
   });
-  ui(window,'keyup',e=>{ if (keys.has(e.code)) release(e.code); },true);
+  ui(window,'keyup',e=>{
+    if (e.code==='AltLeft' || e.code==='AltRight') {
+      const shouldToggle=altCode===e.code && !altChording && ready() && !targeting.open && !editing(e.target) && !(e.ctrlKey || e.metaKey || e.shiftKey);
+      if (altCode===e.code) {
+        altCode=null;
+        altChording=false;
+      }
+      if (shouldToggle) {
+        if (looking) releaseLook();
+        else startLook();
+      }
+      return;
+    }
+    if (keys.has(e.code)) release(e.code);
+  },true);
   ui(window,'pagehide',reset);
   ui(canvas,'blur',reset);
   ui(document.getElementById('stop-moving'),'click',()=>{ reset(); focus(); });
@@ -192,6 +212,7 @@ export function bindControls({ ui, canvas, keys, targeting, ready, switchCamera,
   ui(world,'contextmenu',e => { if (!editing(e.target)) e.preventDefault(); });
   ui(canvas,'pointerdown',e => {
     if (!ready() || !drag.begin(e)) return;
+    if (altCode) altChording=true;
     e.preventDefault();
     targeting.dismiss();
     focus();

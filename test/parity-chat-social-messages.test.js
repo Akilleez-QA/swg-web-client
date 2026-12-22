@@ -289,12 +289,12 @@ test('all 18 decoders and 8 encoders match exact C++ wire order', () => {
 
   // Verify raw bytes of reversed/mixed-type messages
   assert.deepEqual(
-    encodeChatPutAvatarInRoom({ avatarName: 'a', roomName: 'r', forceCreate: true }),
-    msg('ChatPutAvatarInRoom', str('a'), str('r'), u8(1), u8(0)),
+    [...encodeChatPutAvatarInRoom({ avatarName: 'a', roomName: 'r', forceCreate: true })],
+    [...msg('ChatPutAvatarInRoom', str('a'), str('r'), u8(1), u8(0))],
   );
   assert.deepEqual(
-    encodeChatRequestLog({ player: 'p', sequence: 9 }),
-    msg('ChatRequestLog', wide('p'), u32(9)),
+    [...encodeChatRequestLog({ player: 'p', sequence: 9 })],
+    [...msg('ChatRequestLog', wide('p'), u32(9))],
   );
 });
 

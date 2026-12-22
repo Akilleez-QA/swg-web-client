@@ -129,6 +129,25 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
   root.appendChild(ticketSec.section);
   root.appendChild(holoSec.section);
 
+  const MAX_UINT32 = 0xffffffff;
+  function parseUint32RoomId(raw) {
+    if (!/^\d+$/.test(raw)) return null;
+    const n = Number(raw);
+    if (!Number.isSafeInteger(n) || n < 0 || n > MAX_UINT32) return null;
+    return n;
+  }
+
+  function reportError(message, err) {
+    statusEl.textContent = message;
+    if (err && typeof opts.onError === 'function') {
+      try {
+        opts.onError(err);
+      } catch {
+        // Error observer must not break panel handlers.
+      }
+    }
+  }
+
   const emitPacket = typeof opts.onSendPacket === 'function' ? opts.onSendPacket : null;
 
   bind(chatForm, 'submit', (ev) => {
@@ -136,36 +155,78 @@ export function mountGalaxyPanel(container, runtime, opts = {}) {
     const rawRoom = String(roomInput.value ?? '').trim();
     const text = String(msgInput.value ?? '').trim();
     if (!text) return;
-    const numericRoom = /^\d+$/.test(rawRoom) ? Number(rawRoom) : 0;
-    if (typeof opts.onChatSend === 'function') {
-      opts.onChatSend(numericRoom, text);
-    } else if (typeof runtime?.buildChatSend === 'function') {
-      const packet = runtime.buildChatSend(numericRoom, text);
-      if (emitPacket) emitPacket(packet);
+    let numericRoom = 0;
+    if (/^\d+$/.test(rawRoom)) {
+      const parsed = parseUint32RoomId(rawRoom);
+      if (parsed === null) {
+        reportError(`Invalid room ID (must be 0..${MAX_UINT32}).`, new RangeError('roomId must be an unsigned 32-bit integer'));
+        return;
+      }
+      numericRoom = parsed;
     }
-    msgInput.value = '';
+    let sent = false;
+    try {
+      if (typeof opts.onChatSend === 'function') {
+        sent = opts.onChatSend(numericRoom, text) !== false;
+      } else if (typeof runtime?.buildChatSend === 'function') {
+        const packet = runtime.buildChatSend(numericRoom, text);
+        if (emitPacket) {
+          sent = emitPacket(packet) !== false;
+        } else {
+          reportError('Chat send is not connected to a packet transport.');
+        }
+      } else {
+        reportError('Chat send is unavailable.');
+      }
+    } catch (err) {
+      reportError(`Chat send failed: ${err?.message || String(err)}`, err);
+      return;
+    }
+    if (sent) {
+      msgInput.value = '';
+    }
   });
 
   bind(joinBtn, 'click', () => {
     const rawRoom = String(roomInput.value ?? '').trim();
     if (!rawRoom) return;
-    const target = /^\d+$/.test(rawRoom) ? Number(rawRoom) : rawRoom;
-    if (typeof opts.onRoomJoin === 'function') {
-      opts.onRoomJoin(target);
-    } else if (typeof runtime?.buildRoomJoin === 'function') {
-      const packet = runtime.buildRoomJoin(target);
-      if (emitPacket) emitPacket(packet);
+    let target = rawRoom;
+    if (/^\d+$/.test(rawRoom)) {
+      const parsed = parseUint32RoomId(rawRoom);
+      if (parsed === null) {
+        reportError(`Invalid room ID (must be 0..${MAX_UINT32}).`, new RangeError('roomId must be a uint32 room id or non-empty room path'));
+        return;
+      }
+      target = parsed;
+    }
+    try {
+      if (typeof opts.onRoomJoin === 'function') {
+        opts.onRoomJoin(target);
+      } else if (typeof runtime?.buildRoomJoin === 'function') {
+        const packet = runtime.buildRoomJoin(target);
+        if (emitPacket) emitPacket(packet);
+      } else {
+        reportError('Room join is unavailable.');
+      }
+    } catch (err) {
+      reportError(`Room join failed: ${err?.message || String(err)}`, err);
     }
   });
 
   bind(whoForm, 'submit', (ev) => {
     if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
     const query = String(whoInput.value ?? '').trim();
-    if (typeof opts.onWhoQuery === 'function') {
-      opts.onWhoQuery(query);
-    } else if (typeof runtime?.buildWhoQuery === 'function') {
-      const packet = runtime.buildWhoQuery(query);
-      if (emitPacket) emitPacket(packet);
+    try {
+      if (typeof opts.onWhoQuery === 'function') {
+        opts.onWhoQuery(query);
+      } else if (typeof runtime?.buildWhoQuery === 'function') {
+        const packet = runtime.buildWhoQuery(query);
+        if (emitPacket) emitPacket(packet);
+      } else {
+        reportError('Who query is unavailable.');
+      }
+    } catch (err) {
+      reportError(`Who query failed: ${err?.message || String(err)}`, err);
     }
   });
 

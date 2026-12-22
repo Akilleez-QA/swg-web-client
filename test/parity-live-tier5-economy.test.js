@@ -410,9 +410,10 @@ test('outgoing builders encode real wire packets that round-trip through parity 
   runtime.applyPacket(listPkt);
 
   const surveyPkt = runtime.buildSurveyRequest('5000006', 'Doonium');
-  assert.equal(surveyPkt.readUInt16LE(0), 5);
-  assert.equal(surveyPkt.readUInt32LE(2), opcode('ObjControllerMessage'));
-  assert.equal(surveyPkt.readInt32LE(10), CONTROLLER_WAVE3_CODES.CM_clientResourceHarvesterSurvey);
+  const surveyView = new DataView(surveyPkt.buffer, surveyPkt.byteOffset, surveyPkt.byteLength);
+  assert.equal(surveyView.getUint16(0, true), 5);
+  assert.equal(surveyView.getUint32(2, true), opcode('ObjControllerMessage'));
+  assert.equal(surveyView.getInt32(10, true), CONTROLLER_WAVE3_CODES.CM_clientResourceHarvesterSurvey);
   const surveyPayload = parseParityControllerPayload(
     CONTROLLER_WAVE3_CODES.CM_clientResourceHarvesterSurvey,
     surveyPkt.subarray(26),

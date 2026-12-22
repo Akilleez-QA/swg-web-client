@@ -91,11 +91,13 @@ const fragmentShader=/* glsl */`
 // Never hide a scene render error or publish a partially rendered target.
 export function riverTarget(renderer,target){
   if(!renderer || !target)return;
-  let ready=false,disabled=false;
+  const maxFailures=3;
+  let ready=false,disabled=false,disposed=false,failures=0;
   function invalidate(){ready=false;}
+  function restore(){ready=false;failures=0;if(!disposed)disabled=false;}
   const canvas=renderer.domElement;
   canvas?.addEventListener?.('webglcontextlost',invalidate);
-  canvas?.addEventListener?.('webglcontextrestored',invalidate);
+  canvas?.addEventListener?.('webglcontextrestored',restore);
   target.addEventListener?.('dispose',invalidate);
   return {
     ready:()=>ready,
@@ -119,18 +121,22 @@ export function riverTarget(renderer,target){
              !texture(gl.COLOR_ATTACHMENT0) || (target.depthTexture&&!texture(gl.DEPTH_ATTACHMENT)))
             throw Error('incomplete color or depth attachments');
         }
+        failures=0;
         ready=true;
         return true;
       }catch(error){
         console.warn('River offscreen target unavailable',target.texture?.name,error);
-        disabled=true;
+        ready=false;
+        failures+=1;
+        if(failures>=maxFailures)disabled=true;
         return false;
       }
     },
     dispose(){
+      disposed=true;
       disabled=true;
       canvas?.removeEventListener?.('webglcontextlost',invalidate);
-      canvas?.removeEventListener?.('webglcontextrestored',invalidate);
+      canvas?.removeEventListener?.('webglcontextrestored',restore);
       target.removeEventListener?.('dispose',invalidate);
       ready=false;
       target.dispose?.();

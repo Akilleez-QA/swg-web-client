@@ -83,7 +83,7 @@ function makeDeltaPacket(target, wireTag, packageId, updates) {
 
 function withByteOffset(buf, offset = 3) {
   const padded = Buffer.alloc(buf.length + offset + 2, 0xaa);
-  buf.copy(padded, offset);
+  padded.set(buf, offset);
   return new Uint8Array(padded.buffer, padded.byteOffset + offset, buf.length);
 }
 

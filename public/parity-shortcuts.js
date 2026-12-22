@@ -45,6 +45,11 @@ function isContentEditableFlag(node) {
   return false;
 }
 
+function isTextboxRole(node) {
+  const role = typeof node.getAttribute === 'function' ? node.getAttribute('role') : node.role;
+  return typeof role === 'string' && role.trim().toLowerCase() === 'textbox';
+}
+
 function isEditableElement(node) {
   let cur = node;
   let depth = 0;
@@ -52,8 +57,22 @@ function isEditableElement(node) {
     const tag = typeof cur.tagName === 'string' ? cur.tagName.toUpperCase() : '';
     if (EDITABLE_TAGS.has(tag)) return true;
     if (isContentEditableFlag(cur)) return true;
+    if (isTextboxRole(cur)) return true;
     cur = cur.parentNode ?? null;
     depth += 1;
+  }
+  return false;
+}
+
+function hasEditableEventTarget(event) {
+  if (isEditableElement(event.target)) return true;
+  if (typeof event.composedPath === 'function') {
+    const path = event.composedPath();
+    if (Array.isArray(path)) {
+      for (const node of path) {
+        if (isEditableElement(node)) return true;
+      }
+    }
   }
   return false;
 }
@@ -183,12 +202,13 @@ function lookupEventCombo(event, map) {
   if (event.altKey === true) mods.push('Alt');
   if (event.metaKey === true) mods.push('Meta');
 
-  // Prefer explicit Shift-qualified combo if present in keymap.
+  // Require an explicit Shift-qualified combo when Shift is held.
   if (event.shiftKey === true) {
     const withShift = [...mods, 'Shift', keyToken].join('+');
     if (Object.hasOwn(map, withShift)) {
       return { combo: withShift, binding: map[withShift] };
     }
+    return null;
   }
 
   const baseCombo = [...mods, keyToken].join('+');
@@ -201,15 +221,16 @@ function lookupEventCombo(event, map) {
 function hasUnexpectedModifiers(event, map) {
   const ctrl = event.ctrlKey === true;
   const meta = event.metaKey === true;
-  if (!ctrl && !meta) return false;
-  // Allow Ctrl/Meta ONLY when the active keymap explicitly binds that exact combo.
+  const shift = event.shiftKey === true;
+  if (!ctrl && !meta && !shift) return false;
+  // Allow Ctrl/Meta/Shift ONLY when the active keymap explicitly binds that exact combo.
   return lookupEventCombo(event, map) === null;
 }
 
 function isEventSuppressed(event, map, doc, listenerTarget) {
   if (!event || typeof event !== 'object') return true;
-  if (event.repeat === true || event.defaultPrevented === true) return true;
-  if (isEditableElement(event.target)) return true;
+  if (event.repeat === true || event.defaultPrevented === true || event.isComposing === true) return true;
+  if (hasEditableEventTarget(event)) return true;
   if (
     doc &&
     doc.activeElement &&
@@ -229,8 +250,17 @@ function isEventSuppressed(event, map, doc, listenerTarget) {
 export function resolveParityShortcut(event, keymap) {
   const map = keymap === undefined || keymap === null ? SWG_DEFAULT_KEYMAP : normalizeKeymap(keymap);
   if (!event || typeof event !== 'object') return null;
-  if (event.repeat === true || event.defaultPrevented === true) return null;
-  if (isEditableElement(event.target)) return null;
+  if (event.repeat === true || event.defaultPrevented === true || event.isComposing === true) return null;
+  if (hasEditableEventTarget(event)) return null;
+  const doc = event.target && typeof event.target === 'object' ? event.target.ownerDocument : null;
+  if (
+    doc &&
+    doc.activeElement &&
+    (event.target === doc || event.target === doc.body) &&
+    isEditableElement(doc.activeElement)
+  ) {
+    return null;
+  }
   if (hasUnexpectedModifiers(event, map)) return null;
 
   const match = lookupEventCombo(event, map);

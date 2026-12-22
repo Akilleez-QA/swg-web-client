@@ -230,7 +230,9 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
     const list = makeEl(doc, 'div', 'hil-instance-list');
     setData(list, 'role', 'instance-list');
 
-    for (const inst of snap.instances ?? []) {
+    const instances = Array.isArray(snap.instances) ? snap.instances : [];
+    for (const inst of instances) {
+      if (!inst || typeof inst !== 'object') continue;
       const card = makeEl(doc, 'article', 'hil-instance-card');
       setData(card, 'instanceId', inst.id);
       const isSelected = inst.id === snap.selectedInstanceId;
@@ -430,7 +432,14 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
   function renderTokenLedger(snap) {
     clearNode(tokenContent);
 
-    const ledger = snap.tokenLedger ?? { totals: [], totalTokens: 0, entries: [] };
+    const rawLedger = snap.tokenLedger && typeof snap.tokenLedger === 'object' && !Array.isArray(snap.tokenLedger)
+      ? snap.tokenLedger
+      : {};
+    const ledger = {
+      totals: Array.isArray(rawLedger.totals) ? rawLedger.totals : [],
+      totalTokens: Number.isFinite(rawLedger.totalTokens) ? rawLedger.totalTokens : 0,
+      entries: Array.isArray(rawLedger.entries) ? rawLedger.entries : [],
+    };
     tokenContent.appendChild(makeEl(doc, 'div', 'hil-token-summary', `Total Heroic Tokens: ${ledger.totalTokens}`));
 
     const totalsWrap = makeEl(doc, 'div', 'hil-token-totals');
@@ -470,9 +479,13 @@ export function mountHeroicInstanceLockoutsPanel(container, runtime, opts = {}) 
     if (destroyed || !snapshot || typeof snapshot !== 'object') return;
     lastSnapshot = snapshot;
 
-    const lockedCount = (snapshot.instances ?? []).filter((i) => i.lockout?.locked).length;
-    const totalTokens = snapshot.tokenLedger?.totalTokens ?? 0;
-    summaryMeta.textContent = `Locked: ${lockedCount}/${(snapshot.instances ?? []).length} · Tokens: ${totalTokens}`;
+    const instances = Array.isArray(snapshot.instances) ? snapshot.instances : [];
+    const lockedCount = instances.filter((i) => i && typeof i === 'object' && i.lockout?.locked).length;
+    const rawLedger = snapshot.tokenLedger && typeof snapshot.tokenLedger === 'object' && !Array.isArray(snapshot.tokenLedger)
+      ? snapshot.tokenLedger
+      : {};
+    const totalTokens = Number.isFinite(rawLedger.totalTokens) ? rawLedger.totalTokens : 0;
+    summaryMeta.textContent = `Locked: ${lockedCount}/${instances.length} · Tokens: ${totalTokens}`;
 
     for (const [id, btn] of tabButtons) {
       const selected = id === activeTab;

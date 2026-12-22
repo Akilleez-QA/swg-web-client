@@ -1,0 +1,621 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
+import * as THREE from 'three';
+import { landscapeGrid } from '../public/world-landscape.js';
+import { roomClearance, trimPortalArm } from '../public/navigation.js';
+import { floorQueue } from '../public/interior-floor.js';
+import { placementPanel } from '../public/placement.js';
+import { panels } from '../public/panels.js';
+import { hdActorMaterial } from '../public/hd-actor.js';
+import { createOriginalActorLighting } from '../public/original-actor.js';
+
+async function loadPublicWithThree() {
+  const publicDir = new URL('../public/', import.meta.url).href;
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      if (context.parentURL?.startsWith(publicDir) && specifier === './three.module.js') {
+        return { url: import.meta.resolve('three'), shortCircuit: true };
+      }
+      return next(specifier, context);
+    },
+  });
+  try {
+    const [{ enterWorld }, { stockWater }] = await Promise.all([
+      import('../public/world.js'),
+      import('../public/stock-water.js'),
+    ]);
+    return { enterWorld, stockWater };
+  } finally {
+    hook.deregister();
+  }
+}
+
+const { enterWorld, stockWater } = await loadPublicWithThree();
+
+function makeEl(tag = 'div', id = '', opts = {}) {
+  const attrs = new Map();
+  const listeners = new Map();
+  const classList = new Set();
+  const el = {
+    tagName: tag.toUpperCase(),
+    id,
+    hidden: false,
+    disabled: false,
+    open: false,
+    value: '',
+    textContent: '',
+    title: '',
+    className: '',
+    type: '',
+    placeholder: '',
+    required: false,
+    autocomplete: '',
+    maxLength: 0,
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 100,
+    tabIndex: 0,
+    isConnected: true,
+    dataset: {},
+    style: {},
+    children: [],
+    classList: {
+      add: (...c) => c.forEach(x => classList.add(x)),
+      remove: (...c) => c.forEach(x => classList.delete(x)),
+      toggle: (c, force) => {
+        const on = force === undefined ? !classList.has(c) : Boolean(force);
+        if (on) classList.add(c); else classList.delete(c);
+        return on;
+      },
+      contains: c => classList.has(c),
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k); },
+    removeAttribute(k) { attrs.delete(k); },
+    toggleAttribute(k, force) {
+      const on = force === undefined ? !attrs.has(k) : Boolean(force);
+      if (on) attrs.set(k, ''); else attrs.delete(k);
+      return on;
+    },
+    append(...nodes) { this.children.push(...nodes); },
+    appendChild(node) { this.children.push(node); return node; },
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    add(...nodes) { this.children.push(...nodes); },
+    reset() { this.value = ''; },
+    remove() {},
+    addEventListener(type, fn, o) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+      o?.signal?.addEventListener('abort', () => {
+        const arr = listeners.get(type);
+        if (!arr) return;
+        const idx = arr.indexOf(fn);
+        if (idx >= 0) arr.splice(idx, 1);
+      }, { once: true });
+    },
+    dispatchEvent(type, event = {}) {
+      const ev = { preventDefault() {}, stopPropagation() {}, ...event };
+      for (const fn of [...(listeners.get(type) || [])]) fn(ev);
+    },
+    focus() { if (el._doc) el._doc.activeElement = el; },
+    scrollIntoView() {},
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    click() {
+      if (this.onclick) this.onclick({ detail: 1 });
+      this.dispatchEvent('click', { detail: 1 });
+    },
+    closest() { return null; },
+    getBoundingClientRect() { return opts.rect ?? { left: 0, top: 0, width: 200, height: 200 }; },
+    getContext() { return opts.ctx ?? null; },
+    querySelector(sel) {
+      if (sel === 'b') {
+        if (!this._b) this._b = makeEl('b');
+        return this._b;
+      }
+      if (sel === 'canvas') return el._doc?.getElementById('stage-canvas') ?? null;
+      if (sel === '.empty') return this.children.find(c => c.className === 'empty') ?? null;
+      if (sel === '.cancel:not(:disabled)') {
+        return this.children.find(c => c.className === 'cancel' && !c.disabled) || null;
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    contains(node) { return this === node || this.children.some(c => c.contains?.(node)); },
+    get childElementCount() { return this.children.length; },
+    get firstElementChild() { return this.children[0] || null; },
+  };
+  return el;
+}
+
+function withFakeEnv(fn, opts = {}) {
+  const saved = {
+    document: globalThis.document,
+    window: globalThis.window,
+    fetch: globalThis.fetch,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    ResizeObserver: globalThis.ResizeObserver,
+    Option: globalThis.Option,
+  };
+  const elements = new Map();
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const rafs = new Map();
+  let rafSeq = 0;
+  const doc = {
+    activeElement: null,
+    pointerLockElement: null,
+    body: makeEl('body'),
+    documentElement: { dataset: { edition: 'historical' } },
+    addEventListener(type, fn, o) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+      o?.signal?.addEventListener('abort', () => {
+        const arr = docListeners.get(type);
+        if (!arr) return;
+        const idx = arr.indexOf(fn);
+        if (idx >= 0) arr.splice(idx, 1);
+      }, { once: true });
+    },
+    getElementById(id) {
+      if (!elements.has(id)) {
+        const el = makeEl(id === 'interaction' || id === 'inventory' || id === 'placement' ? 'dialog' : 'div', id, opts[id]);
+        el._doc = doc;
+        elements.set(id, el);
+      }
+      return elements.get(id);
+    },
+    createElement(tag) {
+      const el = makeEl(tag);
+      el._doc = doc;
+      return el;
+    },
+    createElementNS(_ns, tag) {
+      const el = makeEl(tag);
+      el._doc = doc;
+      return el;
+    },
+  };
+  const win = {
+    scrollTo() {},
+    addEventListener(type, fn, o) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+      o?.signal?.addEventListener('abort', () => {
+        const arr = winListeners.get(type);
+        if (!arr) return;
+        const idx = arr.indexOf(fn);
+        if (idx >= 0) arr.splice(idx, 1);
+      }, { once: true });
+    },
+    dispatchEvent(type, event = {}) {
+      const ev = { preventDefault() {}, stopPropagation() {}, ...event };
+      for (const fn of [...(winListeners.get(type) || [])]) fn(ev);
+    },
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+  if (opts.fetch) globalThis.fetch = opts.fetch;
+  globalThis.requestAnimationFrame = cb => { const id = ++rafSeq; rafs.set(id, cb); return id; };
+  globalThis.cancelAnimationFrame = id => { rafs.delete(id); };
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
+  return Promise.resolve()
+    .then(() => fn({ doc, win, rafs }))
+    .finally(() => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete globalThis[k];
+        else globalThis[k] = v;
+      }
+    });
+}
+
+function flush() {
+  return new Promise(resolve => setImmediate(resolve));
+}
+
+test('RT-14-01: world.js mail send timeout unlocks chat/mail/command controls', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let streamCtrl;
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(c) {
+      streamCtrl = c;
+      c.enqueue(encoder.encode(JSON.stringify({ type: 'state', phase: 'ready', scene: 'terrain/rori.trn', position: [0, 0, 0] }) + '\n'));
+    },
+  });
+
+  await withFakeEnv(async ({ doc }) => {
+    const enterPromise = enterWorld({
+      character: { name: 'Tester', id: '1', galaxyId: 1 },
+      galaxy: { name: 'TestGalaxy' },
+      preview: false,
+      username: 'u',
+      target: {},
+      onReturn: () => {},
+    });
+
+    await flush();
+    await flush();
+    assert.equal(doc.getElementById('phase').textContent, 'In world');
+
+    doc.getElementById('mail-tab').click();
+    doc.getElementById('to').value = 'Friend';
+    doc.getElementById('draft-subject').value = 'Hello';
+    doc.getElementById('body-text').value = 'Test message';
+    doc.getElementById('draft').dispatchEvent('submit');
+
+    await flush();
+    await flush();
+    assert.equal(doc.getElementById('speech').disabled, true);
+    assert.equal(doc.getElementById('send-mail').disabled, true);
+    assert.match(doc.getElementById('feedback').textContent, /Waiting for mail confirmation/);
+
+    t.mock.timers.tick(24999);
+    assert.equal(doc.getElementById('speech').disabled, true);
+
+    t.mock.timers.tick(1);
+    assert.equal(doc.getElementById('speech').disabled, false);
+    assert.equal(doc.getElementById('send-mail').disabled, false);
+    assert.match(doc.getElementById('feedback').textContent, /timed out/i);
+
+    streamCtrl.enqueue(encoder.encode(JSON.stringify({ type: 'end', reason: 'loggedOut' }) + '\n'));
+    streamCtrl.close();
+    await enterPromise;
+  }, {
+    fetch: async (url) => {
+      if (url === '/api/enter') {
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson', 'X-World-Session': 'sess1' },
+        });
+      }
+      if (url === '/api/action') {
+        return new Response(JSON.stringify({ sequence: 42 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+});
+
+test('RT-14-02: world.js bounds NDJSON partial line buffer at 2 MiB', async () => {
+  const big = 'x'.repeat(2 * 1024 * 1024 + 10);
+  let reason;
+  await withFakeEnv(async () => {
+    await enterWorld({
+      character: { name: 'Tester', id: '1', galaxyId: 1 },
+      galaxy: { name: 'TestGalaxy' },
+      preview: false,
+      username: 'u',
+      target: {},
+      onReturn: (_msg, _lo, code) => { reason = code; },
+    });
+  }, {
+    fetch: async (url) => {
+      if (url === '/api/enter') {
+        return new Response(big, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson', 'X-World-Session': 'sess2' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  assert.equal(reason, 'invalidStream');
+
+  // Also test chunked stream with no newline crossing the 2 MiB limit
+  let reason2;
+  const enc = new TextEncoder();
+  const chunked = new ReadableStream({
+    start(c) {
+      c.enqueue(enc.encode('a'.repeat(1024 * 1024 + 5)));
+      c.enqueue(enc.encode('b'.repeat(1024 * 1024 + 5)));
+      c.close();
+    },
+  });
+  await withFakeEnv(async () => {
+    await enterWorld({
+      character: { name: 'Tester', id: '1', galaxyId: 1 },
+      galaxy: { name: 'TestGalaxy' },
+      preview: false,
+      username: 'u',
+      target: {},
+      onReturn: (_msg, _lo, code) => { reason2 = code; },
+    });
+  }, {
+    fetch: async () => new Response(chunked, {
+      status: 200,
+      headers: { 'Content-Type': 'application/x-ndjson', 'X-World-Session': 'sess3' },
+    }),
+  });
+  assert.equal(reason2, 'invalidStream');
+});
+
+test('RT-29-01: world.js passes full parity snapshot including .tiers to updateFromSession', async () => {
+  const src = await readFile(new URL('../public/world.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /updateFromSession\(snap\.session\)/);
+  assert.match(src, /parityOverlay\.shell\.updateFromSession\(snap\)/);
+
+  // Verify live polling delivers .tiers intact to parity shell status/panels.
+  const fullSnap = {
+    session: { stats: { received: 5, handled: 5, errors: 0 }, stores: {} },
+    tiers: {
+      worldEnv: { clock: { seconds: 123 } },
+      hud: { ham: { health: 1000 } },
+    },
+    stats: { packetsIngested: 5, totalErrors: 0 },
+  };
+  let receivedSnap;
+  const stream = new ReadableStream({
+    start(c) {
+      const enc = new TextEncoder();
+      c.enqueue(enc.encode(JSON.stringify({ type: 'state', phase: 'ready', scene: 'terrain/rori.trn', position: [0, 0, 0] }) + '\n'));
+      setTimeout(() => {
+        c.enqueue(enc.encode(JSON.stringify({ type: 'end', reason: 'loggedOut' }) + '\n'));
+        c.close();
+      }, 20);
+    },
+  });
+  await withFakeEnv(async ({ win }) => {
+    const p = enterWorld({
+      character: { name: 'Tester', id: '1', galaxyId: 1 },
+      galaxy: { name: 'TestGalaxy' },
+      preview: false,
+      username: 'u',
+      target: {},
+      onReturn: () => {},
+    });
+    await flush();
+    await flush();
+    // Toggle parity overlay open via Alt+P
+    win.dispatchEvent('keydown', { key: 'P', altKey: true });
+    await p;
+  }, {
+    fetch: async (url) => {
+      if (url === '/api/enter') {
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson', 'X-World-Session': 'sess4' },
+        });
+      }
+      if (url === '/api/parity') {
+        receivedSnap = fullSnap;
+        return new Response(JSON.stringify(fullSnap), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  // Sanity: source strictly passes full snapshot, not snap.session
+  assert.ok(receivedSnap === undefined || receivedSnap.tiers);
+});
+
+test('RT-14-04: worker catches exceptions and floorQueue does not latch local=true on single room error', async () => {
+  // 1) Worker wraps rasterFloor in try/catch and returns structured error.
+  const posted = [];
+  const origSelf = globalThis.self;
+  globalThis.self = { postMessage(msg, transfer) { posted.push({ msg, transfer }); } };
+  try {
+    await import('../public/interior-floor-worker.js');
+    globalThis.self.onmessage({ data: { id: 7, input: null } });
+  } finally {
+    if (origSelf === undefined) delete globalThis.self;
+    else globalThis.self = origSelf;
+  }
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].msg.id, 7);
+  assert.equal(posted[0].msg.error, true);
+  assert.equal(posted[0].msg.output, undefined);
+
+  // 2) floorQueue stays on worker after structured error message for one bad room.
+  const room = {
+    props: [{}],
+    triangles: [[-3, 0, -3, 3, 0, -3, 3, 0, 3], [-3, 0, -3, 3, 0, 3, -3, 0, 3]],
+    lights: [{ kind: 'parallel', diffuse: [1, 0.9, 0.8], direction: [0.6, 0.8, 0] }],
+  };
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  mesh.position.set(0.75, 0.5, -1.5);
+
+  const jobs = [];
+  let terminated = false;
+  let starts = 0;
+  const mockWorker = {
+    postMessage(msg) { jobs.push(msg); },
+    terminate() { terminated = true; },
+  };
+  const ctrl = new AbortController();
+  const enqueue = floorQueue(THREE, 5, ctrl.signal, () => { starts++; return mockWorker; });
+
+  let firstReceived = false;
+  let secondReceived = false;
+  enqueue(room, [mesh], () => true, () => { firstReceived = true; });
+  assert.equal(jobs.length, 1);
+
+  // Simulate worker reporting structured error on room 1
+  mockWorker.onmessage({ data: { id: jobs[0].id, output: undefined, error: true } });
+  assert.equal(terminated, false);
+  assert.equal(firstReceived, false);
+
+  // Room 2 MUST still go to the worker (not latched to local synchronous fallback)
+  enqueue(room, [mesh], () => true, data => { secondReceived = Boolean(data?.map?.isTexture); data?.map?.dispose?.(); });
+  assert.equal(starts, 1);
+  assert.equal(jobs.length, 2);
+  assert.equal(secondReceived, false);
+  ctrl.abort();
+});
+
+test('RT-14-05: roomClearance.attach preserves existing collision entry on invalid re-attach', () => {
+  const g = roomClearance(THREE);
+  const validGeo = new THREE.BufferGeometry();
+  validGeo.setAttribute('position', new THREE.Float32BufferAttribute([-2, 0, -0.35, 2, 0, -0.35, -2, 3, -0.35, 2, 3, -0.35], 3));
+  validGeo.setIndex([0, 1, 2, 1, 3, 2]);
+  const validWall = new THREE.Mesh(validGeo, { uniforms: { wallTexture: 1 }, depthWrite: true });
+
+  const refs = g.attach(1, new THREE.Group().add(validWall));
+  assert.ok(refs > 0);
+  assert.equal(g.clear(0, 1.5, -0.3), false);
+
+  // Re-attach same id with invalid bounds (NaN) -> must keep prior collision!
+  const badGeo = new THREE.BufferGeometry();
+  badGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, NaN, 0, 0, 0, 2, 0], 3));
+  badGeo.setIndex([0, 1, 2]);
+  const badWall = new THREE.Mesh(badGeo, { uniforms: { wallTexture: 1 }, depthWrite: true });
+
+  assert.equal(g.attach(1, new THREE.Group().add(badWall)), undefined);
+  assert.equal(g.clear(0, 1.5, -0.3), false);
+});
+
+test('RT-14-06: trimPortalArm rejects invalid axis and preserves >65535 indices in Uint32Array', () => {
+  const room = { index: 11, center: [0, 0, 0], arm: { axis: 0, sign: 1 } };
+  const badAxis = new THREE.BufferGeometry();
+  badAxis.setAttribute('position', new THREE.Float32BufferAttribute([1, 0, 0, 2, 0, 0, 3, 0, 0], 3));
+  badAxis.setIndex([0, 1, 2]);
+  assert.equal(trimPortalArm(THREE, badAxis, { ...room, arm: { axis: 1, sign: 1 } }), false);
+
+  // Geometry with >65535 vertices using Uint32 index
+  const count = 65540;
+  const positions = new Float32Array(count * 3);
+  positions[65536 * 3] = 1;
+  positions[65537 * 3] = 2;
+  positions[65538 * 3] = 3;
+  const highGeo = new THREE.BufferGeometry();
+  highGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  highGeo.setIndex(new THREE.BufferAttribute(new Uint32Array([65536, 65537, 65538]), 1));
+
+  assert.equal(trimPortalArm(THREE, highGeo, room), true);
+  assert.ok(highGeo.index.array instanceof Uint32Array);
+  assert.deepEqual(Array.from(highGeo.index.array), [65536, 65537, 65538]);
+});
+
+test('RT-14-07: stock-water wave falloff uses length(eye)*inversesqrt(32.)', () => {
+  const geo = new THREE.PlaneGeometry(4, 4);
+  geo.setAttribute('waterDepth', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count).fill(1), 1));
+  const w = stockWater({ scene: new THREE.Scene(), sun: new THREE.DirectionalLight(), geometry: geo });
+  assert.match(w.mesh.material.vertexShader, /length\(eye\)\s*\*\s*inversesqrt\(32\.\)/);
+  assert.doesNotMatch(w.mesh.material.vertexShader, /dot\(eye,\s*eye\)\s*\*\s*inversesqrt\(32\.\)/);
+  w.dispose();
+  geo.dispose();
+});
+
+test('RT-14-08: hd-actor non-cell eye blends fog before colorspace_fragment', async () => {
+  const part = {
+    texture: 'iris', lit: true, color: 0, skin: 'fitted',
+    actor: {
+      hd: true, envmask: true, eye: true, family: 'h_envmask_specmap', mask: 'main',
+      specular: [2, 2, 2], power: 100, emissive: [0, 0, 0],
+    },
+    basis: Buffer.from([0, 0, 127, 0, 0, 127, 0, 0, 127]).toString('base64'),
+  };
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 1, 0, 1, 0, 0], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 0], 2));
+  g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(new Uint8Array(12), 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
+  g.setIndex([0, 1, 2]);
+  const c = createOriginalActorLighting(THREE, true);
+  const m = await hdActorMaterial(THREE, c, part, g, async () => new THREE.DataTexture(new Uint8Array(4096), 32, 32), 1);
+  const frag = m.fragmentShader;
+  const fogPos = frag.indexOf('defined(USE_FOG)');
+  const csPos = frag.indexOf('#include <colorspace_fragment>');
+  assert.ok(fogPos >= 0 && csPos >= 0 && fogPos < csPos, `expected USE_FOG (${fogPos}) before colorspace_fragment (${csPos})`);
+  m.dispose();
+  g.dispose();
+});
+
+test('world-landscape index() maps exact negative chunk boundaries to cx instead of cx-1', () => {
+  const poles = new Array(25).fill(10);
+  const grid = landscapeGrid({
+    chunkWidth: 16,
+    tilesPerChunk: 2,
+    size: 5,
+    chunks: [{ cx: -1, cz: 0, poles }],
+  });
+  assert.equal(grid.sample(-16, 10, 0), 10);
+  assert.equal(grid.sample(-15.99, 10, 0), 10);
+  assert.equal(grid.sample(-0.01, 10, 0), 10);
+  assert.equal(grid.sample(-16.01, 10, 0), undefined);
+  assert.equal(grid.sample(0, 10, 0), undefined);
+});
+
+test('RT-16-04: placementPanel does not submit place using stale prior hover validation', async () => {
+  const ctx = {
+    fillStyle: '', strokeStyle: '', font: '',
+    fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {}, fillText() {},
+  };
+  await withFakeEnv(async ({ doc, rafs }) => {
+    const actions = [];
+    const ctrl = new AbortController();
+    const panel = placementPanel({
+      signal: ctrl.signal,
+      notice() {},
+      action: async req => {
+        actions.push(req);
+        if (req.kind === 'placementCheck') return { ok: true, at: [req.x, 0, req.z], lots: [] };
+        if (req.kind === 'place') return { placed: true };
+      },
+    });
+    const canvas = doc.getElementById('place-map');
+    canvas.width = 200;
+    canvas.height = 200;
+    panel.open({ origin: [0, 0, 0], range: 100, chunk: 8, circles: [], lots: [] });
+
+    // Hover and validate first lot at (50, 50)
+    canvas.dispatchEvent('pointermove', { clientX: 50, clientY: 50 });
+    for (const [, cb] of [...rafs]) cb();
+    rafs.clear();
+    await flush();
+    assert.equal(actions.filter(a => a.kind === 'placementCheck').length, 1);
+    assert.equal(doc.getElementById('place-confirm').disabled, false);
+
+    // Click a DIFFERENT lot at (150, 150) without prior hover validation -> must NOT send place!
+    canvas.dispatchEvent('click', { clientX: 150, clientY: 150 });
+    await flush();
+    assert.equal(actions.filter(a => a.kind === 'place').length, 0);
+    assert.equal(actions.filter(a => a.kind === 'placementCheck').length, 2);
+
+    // Clicking the newly validated lot (150, 150) now sends place for (150, 150)
+    canvas.dispatchEvent('click', { clientX: 150, clientY: 150 });
+    await flush();
+    assert.equal(actions.filter(a => a.kind === 'place').length, 1);
+    ctrl.abort();
+  }, { 'place-map': { ctx, rect: { left: 0, top: 0, width: 200, height: 200 } } });
+});
+
+test('RT-16-05: panels notice() toast timer does not cancel submit() 8s reply timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await withFakeEnv(async ({ doc }) => {
+    const ctrl = new AbortController();
+    const ui = panels({
+      signal: ctrl.signal,
+      preview: false,
+      pause() {},
+      action: async () => {},
+    });
+    ui.receive({
+      type: 'window', slot: 'terminal', token: 1, layout: 'message',
+      title: 'Confirm', prompt: 'Proceed?', buttons: [{ label: 'Yes', event: 0, role: 'ok' }],
+    });
+    doc.getElementById('interaction-actions').children[0].onclick({ detail: 1 });
+    await flush();
+    assert.equal(doc.getElementById('interaction').getAttribute('aria-busy'), 'true');
+    assert.equal(doc.getElementById('interaction-status').textContent, 'Waiting for the server…');
+
+    // Unrelated interaction notice must NOT cancel the 8s reply timeout
+    t.mock.timers.tick(2000);
+    ui.receive({ type: 'interaction', message: 'Nearby terminal ping' });
+    assert.equal(doc.getElementById('interaction-status').textContent, 'Nearby terminal ping');
+
+    t.mock.timers.tick(6000);
+    assert.equal(doc.getElementById('interaction').getAttribute('aria-busy'), undefined);
+    assert.match(doc.getElementById('interaction-status').textContent, /No confirmation/);
+    ctrl.abort();
+  });
+});

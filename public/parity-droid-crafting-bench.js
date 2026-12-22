@@ -411,9 +411,10 @@ export function mountDroidCraftingBenchPanel(container, runtime, opts = {}) {
   container.appendChild(root);
   render(runtime.getSnapshot());
 
-  function update() {
+  function update(snapshot) {
     if (destroyed) return;
-    render(runtime.getSnapshot());
+    const next = snapshot && typeof snapshot === 'object' ? snapshot : runtime.getSnapshot();
+    render(next);
   }
 
   function destroy() {

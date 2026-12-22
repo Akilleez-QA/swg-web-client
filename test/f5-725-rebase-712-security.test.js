@@ -427,18 +427,17 @@ test('F5-725: lib/udp-relay.js enforces address.port bounds and Sec-Fetch-Site w
 });
 
 test('F5-725: lib/udp-relay.js preserves F5-478 single unstarted continuation frame contract', async (t) => {
-  // Single unstarted continuation (opcode=0, fin=1) remains accepted and promoted to binary opcode 2.
+  // Single unstarted continuation (opcode=0, fin=1) is rejected with 1002 per RFC 6455 §5.4 (RT-09-10).
   const reader = new FrameReader();
-  const out = reader.push(makeClientFrame(Buffer.alloc(0), { opcode: 0, fin: true }));
-  assert.equal(out.length, 1);
-  assert.equal(out[0].opcode, 2);
-  assert.equal(out[0].data.length, 0);
-
-  // Unstarted continuation with fin=0 followed by non-continuation frame still throws 1002.
-  const smuggleReader = new FrameReader();
-  assert.deepEqual(smuggleReader.push(makeClientFrame(Buffer.from([127, 0, 0, 1, 0x10, 0x00]), { opcode: 0, fin: false })), []);
   assert.throws(
-    () => smuggleReader.push(makeClientFrame(Buffer.from('payload'), { opcode: 2, fin: true })),
+    () => reader.push(makeClientFrame(Buffer.alloc(0), { opcode: 0, fin: true })),
+    (err) => err?.closeCode === 1002,
+  );
+
+  // Unstarted continuation with fin=0 is rejected immediately with 1002 per RFC 6455 §5.4 (RT-09-10).
+  const smuggleReader = new FrameReader();
+  assert.throws(
+    () => smuggleReader.push(makeClientFrame(Buffer.from([127, 0, 0, 1, 0x10, 0x00]), { opcode: 0, fin: false })),
     (err) => err?.closeCode === 1002,
   );
 

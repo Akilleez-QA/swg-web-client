@@ -401,8 +401,10 @@ export function mountTicketTravelMapPanel(container, runtime, opts = {}) {
 
     roundTripToggle.checked = Boolean(snapshot.roundTrip);
 
-    if (snapshot.quote) {
-      const q = snapshot.quote;
+    const q = snapshot.quote && typeof snapshot.quote === 'object' && !Array.isArray(snapshot.quote)
+      ? snapshot.quote
+      : null;
+    if (q && q.origin && typeof q.origin === 'object' && q.destination && typeof q.destination === 'object') {
       const tripLabel = q.roundTrip ? 'Round-trip' : 'One-way';
       fareReadout.textContent = `Fare: ${formatNum(q.totalFare)} cr (${tripLabel}, ${q.routeType})`;
       routeOverviewEl.textContent = `${q.origin.planet} / ${q.origin.name} → ${q.destination.planet} / ${q.destination.name} (${q.routeType})`;
@@ -416,8 +418,10 @@ export function mountTicketTravelMapPanel(container, runtime, opts = {}) {
       purchaseBtn.disabled = true;
     }
 
-    if (snapshot.lastPurchase) {
-      const lp = snapshot.lastPurchase;
+    const lp = snapshot.lastPurchase && typeof snapshot.lastPurchase === 'object' && !Array.isArray(snapshot.lastPurchase)
+      ? snapshot.lastPurchase
+      : null;
+    if (lp && lp.origin && typeof lp.origin === 'object' && lp.destination && typeof lp.destination === 'object') {
       lastTicketEl.textContent = `Last Ticket: ${lp.ticketId} — ${lp.origin.planet}/${lp.origin.name} → ${lp.destination.planet}/${lp.destination.name} (${formatNum(lp.totalFare)} cr)`;
     } else {
       lastTicketEl.textContent = 'Last Ticket: None';

@@ -266,22 +266,22 @@ test('band sync tracks leader promotion, instruments, caps, and prototype-key gu
   assert.equal(band.syncBonusMultiplier, 1);
 });
 
-test('audience mind-buff and battle-fatigue ticks scale with band sync and flourish combo deterministically', () => {
+test('audience NGE inspiration buff ticks scale with band sync and flourish combo deterministically', () => {
   let now = 0;
   const rt = createEntertainerBandRuntime({
     clock: () => now,
     tickIntervalMs: 5000,
     buffStrengthPerTick: 10,
-    fatigueHealPerTick: 20,
+    inspirationDurationPerTickSec: 20,
     buffMax: 50,
-    defaultInitialFatigue: 45,
+    inspirationMaxDurationSec: 45,
     maxListeners: 2,
   });
 
   // Prototype keys and non-finite inputs rejected.
   assert.equal(rt.addListener('__proto__').code, 'invalid_id');
-  assert.equal(rt.addListener({ id: 'p1', battleFatigue: NaN }).code, 'invalid_fatigue');
-  assert.equal(rt.addListener({ id: 'p1', battleFatigue: -5 }).code, 'invalid_fatigue');
+  assert.equal(rt.addListener({ id: 'p1', inspirationDurationSec: NaN }).code, 'invalid_duration');
+  assert.equal(rt.addListener({ id: 'p1', inspirationDurationSec: -5 }).code, 'invalid_duration');
   assert.equal(rt.tick(NaN).code, 'invalid_time');
   assert.equal(rt.tick(Infinity).code, 'invalid_time');
 
@@ -307,23 +307,37 @@ test('audience mind-buff and battle-fatigue ticks scale with band sync and flour
   // Backwards clock does not grant negative ticks.
   assert.equal(rt.tick(9_000).ticks, 0);
 
-  // Exactly 1 tick at 15000ms: buff = 13.75, fatigue heal = 27.5.
+  // Exactly 1 tick at 15000ms: progress = 13.75, duration = 27.5s.
   const t1 = rt.tick(15_000);
   assert.equal(t1.ok, true);
   assert.equal(t1.ticks, 1);
-  assert.equal(t1.effectiveBuffPerTick, 13.75);
-  assert.equal(t1.effectiveFatiguePerTick, 27.5);
+  assert.equal(t1.effectiveDurationPerTickSec, 27.5);
   assert.equal(t1.buffsApplied, 27.5);
-  assert.equal(t1.fatigueHealed, 55);
+  assert.equal(t1.inspirationDurationAddedSec, 55);
 
-  // Advance 20000ms (4 ticks) -> clamps cleanly to buffMax (50) and fatigue 0.
+  // Advance 20000ms (4 ticks) -> clamps cleanly to buffMax (50) and max duration (45s).
   const t2 = rt.tick(35_000);
   assert.equal(t2.ticks, 4);
   const snap = rt.getSnapshot();
-  assert.equal(snap.audience.listeners[0].mindBuff, 50);
-  assert.equal(snap.audience.listeners[0].battleFatigue, 0);
-  assert.equal(snap.audience.listeners[0].fatigueHealed, 45);
+  assert.equal(snap.audience.listeners[0].inspirationProgress, 50);
+  assert.equal(snap.audience.listeners[0].inspirationDurationSec, 45);
   assert.equal(snap.audience.totalTicks, 5);
+});
+
+test('tick retains excess elapsed ticks beyond maxTicksPerCall (RT-22-02)', () => {
+  let now = 0;
+  const rt = createEntertainerBandRuntime({
+    clock: () => now,
+    tickIntervalMs: 1000,
+    buffStrengthPerTick: 1,
+    buffMax: 1000,
+  });
+  rt.addListener('patron_a');
+  rt.startPerformance('music', 'rock');
+  const first = rt.tick(ENTERTAINER_BAND_LIMITS.maxTicksPerCall * 1000 + 5000);
+  assert.equal(first.ticks, ENTERTAINER_BAND_LIMITS.maxTicksPerCall);
+  const second = rt.tick(ENTERTAINER_BAND_LIMITS.maxTicksPerCall * 1000 + 5000);
+  assert.equal(second.ticks, 5);
 });
 
 test('tip ledger bounds history while preserving lifetime totals and rejecting invalid amounts', () => {

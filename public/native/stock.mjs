@@ -67,7 +67,7 @@ const stripInvisibleAll = s => s
 function isBidiFormatUnit(c) {
   return c === 0x00ad || c === 0x034f || c === 0x061c || c === 0x180e ||
     c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e) ||
-    (c >= 0x2061 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069);
+    (c >= 0x2061 && c <= 0x2064) || (c >= 0x2066 && c <= 0x206f);
 }
 function stripBidiFormat(s) {
   let out = null;
@@ -85,7 +85,7 @@ function stripBidiFormat(s) {
         const c2 = s.charCodeAt(i + 2);
         if ((c === 0xe1 && c1 === 0xa0 && c2 === 0x8e) ||
             (c === 0xe2 && c1 === 0x80 && (c2 === 0x8e || c2 === 0x8f || (c2 >= 0xaa && c2 <= 0xae))) ||
-            (c === 0xe2 && c1 === 0x81 && ((c2 >= 0xa1 && c2 <= 0xa4) || (c2 >= 0xa6 && c2 <= 0xa9)))) {
+            (c === 0xe2 && c1 === 0x81 && ((c2 >= 0xa1 && c2 <= 0xa4) || (c2 >= 0xa6 && c2 <= 0xaf)))) {
           skip = 3;
         }
       }
@@ -191,6 +191,25 @@ function hasUnsafePathValue(line) {
   return false;
 }
 
+function hasUnsafeSlashTrailer(line) {
+  let inQuote = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuote) {
+      if (ch === '\\' && i + 1 < line.length) i++;
+      else if (ch === '"') inQuote = false;
+    } else if (ch === '"') {
+      inQuote = true;
+    } else if (ch === '#' || ch === ';') {
+      return false;
+    } else if (ch === '/' && line[i + 1] === '/') {
+      const rest = line.slice(i + 2);
+      return rest.includes('=') || rest.includes('&');
+    }
+  }
+  return false;
+}
+
 function trimBomEdge(value) {
   return stripFilterEdges(value);
 }
@@ -260,7 +279,8 @@ export function filterStockConfig(name, text, overridden) {
     }
     // A quoted value can contain an ampersand without assigning another key.
     // Trailing '//' comments are only allowed when they carry no '=' or '&'.
-    const chained = line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*|\/\/[^=&]*)?$/i.test(line);
+    const chained = (line.includes('&') && !/^[a-z0-9_]+\s*=\s*"[^"]*"\s*(?:[#;].*|\/\/[^=&]*)?$/i.test(line)) ||
+      hasUnsafeSlashTrailer(policyLine);
     // Keep existing native preferences. The stock mount table is authoritative.
     const key = /^([a-z0-9_]+)\s*=/i.exec(line)?.[1];
     const suspectMatch = !key ? /^([^=]+)=/.exec(policyLine)?.[1] : undefined;

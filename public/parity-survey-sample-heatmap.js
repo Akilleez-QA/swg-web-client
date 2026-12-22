@@ -458,12 +458,15 @@ export function mountSurveySampleHeatmapPanel(container, runtime, opts = {}) {
       `Success: ${formatNum(est.successChance * 100, 1)}%`;
   }
 
-  function update() {
+  function update(snapshot) {
     if (destroyed) return null;
+    const snap = snapshot !== undefined
+      ? snapshot
+      : (typeof runtime.getSnapshot === 'function' ? runtime.getSnapshot() : null);
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return null;
     clearDynamicListeners();
-    const snap = runtime.getSnapshot();
-    planetSelect.value = snap.planet;
-    classSelect.value = snap.resourceClass;
+    planetSelect.value = snap.planet ?? '';
+    classSelect.value = snap.resourceClass ?? '';
     statusEl.textContent = statusText;
     syncTabVisibility();
     renderHeatmap(snap);

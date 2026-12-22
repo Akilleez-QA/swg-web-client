@@ -382,7 +382,9 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
       coverageSummaryEl.textContent = `Total Arc Coverage: ${fmtNum(cov.totalCoveragePct, 1)}% · Manned Coverage: ${fmtNum(cov.mannedCoveragePct, 1)}% · Blind-Spot Samples: ${cov.blindSpotSamples}/${cov.totalSamples}`;
     }
 
-    const tgt = snapshot.target;
+    const tgt = snapshot.target && typeof snapshot.target === 'object' && !Array.isArray(snapshot.target)
+      ? snapshot.target
+      : null;
     if (tgt?.isBlindSpot) {
       blindSpotBannerEl.textContent = `BLIND SPOT: ${tgt.blindSpotReason ?? 'No turret covers current bearing.'}`;
       setData(blindSpotBannerEl, 'blindSpot', 'true');
@@ -390,7 +392,8 @@ export function mountSpaceGunnerTurretsPanel(container, runtime, opts = {}) {
       blindSpotBannerEl.textContent = `UNMANNED GAP: ${tgt.blindSpotReason ?? 'Covering turret is unmanned.'}`;
       setData(blindSpotBannerEl, 'blindSpot', 'false');
     } else if (tgt) {
-      blindSpotBannerEl.textContent = `Target Covered by: ${tgt.mannedCoveringStations.join(', ')}`;
+      const covering = Array.isArray(tgt.mannedCoveringStations) ? tgt.mannedCoveringStations : [];
+      blindSpotBannerEl.textContent = `Target Covered by: ${covering.join(', ')}`;
       setData(blindSpotBannerEl, 'blindSpot', 'false');
     }
 

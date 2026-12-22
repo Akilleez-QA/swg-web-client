@@ -5,7 +5,7 @@ import {worldSky} from './world-sky.js';
 // terrain and to resolve the camera boom, radar, and contact shadows.
 const requireGrid=ok=>{if(!ok)throw Error('Incomplete terrain data');};
 const key=(x,z)=>x*65536+z;
-const index=(x,w)=>x>=0 ? Math.floor(Math.fround(x/w)) : Math.ceil(Math.fround(x/w))-1;
+const index=(x,w)=>Math.floor(Math.fround(x/w))||0;
 
 export function landscapeGrid(input) {
   requireGrid(input&&typeof input==='object');

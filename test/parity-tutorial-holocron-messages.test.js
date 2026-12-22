@@ -127,7 +127,7 @@ test('NewbieTutorialEnableHudElement exact wire layout, strict bool, and truncat
   };
   assert.deepEqual(parseTutorialHolocronMessage(raw), expected);
   assert.deepEqual(parseNewbieTutorialEnableHudElement(raw), expected);
-  assert.deepEqual(encodeNewbieTutorialEnableHudElement(expected), raw);
+  assert.deepEqual(Buffer.from(encodeNewbieTutorialEnableHudElement(expected)), raw);
 
   const badBool = msg('NewbieTutorialEnableHudElement', 4, ascii('all'), u8(2), f32(0));
   assertProtocolError(() => parseNewbieTutorialEnableHudElement(badBool), 'bool=2');
@@ -149,7 +149,7 @@ test('NewbieTutorialHighlightUIElement exact wire order (time before widgetPath)
   };
   assert.deepEqual(parseTutorialHolocronMessage(raw), expected);
   assert.deepEqual(parseNewbieTutorialHighlightUIElement(raw), expected);
-  assert.deepEqual(encodeNewbieTutorialHighlightUIElement(expected), raw);
+  assert.deepEqual(Buffer.from(encodeNewbieTutorialHighlightUIElement(expected)), raw);
 
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseNewbieTutorialHighlightUIElement(raw.subarray(0, len)), `trunc ${len}`);
@@ -162,7 +162,7 @@ test('NewbieTutorialRequest and NewbieTutorialSetToolbarElement round-trip and b
   const req = { type: 'NewbieTutorialRequest', request: 'openInventory' };
   assert.deepEqual(parseTutorialHolocronMessage(reqRaw), req);
   assert.deepEqual(parseNewbieTutorialRequest(reqRaw), req);
-  assert.deepEqual(encodeNewbieTutorialRequest(req), reqRaw);
+  assert.deepEqual(Buffer.from(encodeNewbieTutorialRequest(req)), reqRaw);
   assertProtocolError(() => parseNewbieTutorialRequest(cat(reqRaw, u8(0))), 'req trailing');
 
   const tbCmdRaw = msg('NewbieTutorialSetToolbarElement', 4, i32(3), ascii('attack'), i64(-1));
@@ -174,7 +174,7 @@ test('NewbieTutorialRequest and NewbieTutorialSetToolbarElement round-trip and b
   };
   assert.deepEqual(parseTutorialHolocronMessage(tbCmdRaw), tbCmd);
   assert.deepEqual(parseNewbieTutorialSetToolbarElement(tbCmdRaw), tbCmd);
-  assert.deepEqual(encodeNewbieTutorialSetToolbarElement({ slot: 3, commandName: 'attack' }), tbCmdRaw);
+  assert.deepEqual(Buffer.from(encodeNewbieTutorialSetToolbarElement({ slot: 3, commandName: 'attack' })), tbCmdRaw);
 
   const tbObjRaw = msg('NewbieTutorialSetToolbarElement', 4, i32(5), ascii(''), i64('9007199254740993'));
   assert.deepEqual(parseNewbieTutorialSetToolbarElement(tbObjRaw), {
@@ -195,13 +195,13 @@ test('OpenHolocronToPageMessage and CloseHolocronMessage round-trip', () => {
   const open = { type: 'OpenHolocronToPageMessage', page: 'Combat.Basics' };
   assert.deepEqual(parseTutorialHolocronMessage(openRaw), open);
   assert.deepEqual(parseOpenHolocronToPageMessage(openRaw), open);
-  assert.deepEqual(encodeOpenHolocronToPageMessage(open), openRaw);
+  assert.deepEqual(Buffer.from(encodeOpenHolocronToPageMessage(open)), openRaw);
   assertProtocolError(() => parseOpenHolocronToPageMessage(openRaw.subarray(0, openRaw.length - 1)), 'open trunc');
 
   const closeRaw = msg('CloseHolocronMessage', 1);
   assert.deepEqual(parseTutorialHolocronMessage(closeRaw), { type: 'CloseHolocronMessage' });
   assert.deepEqual(parseCloseHolocronMessage(closeRaw), { type: 'CloseHolocronMessage' });
-  assert.deepEqual(encodeCloseHolocronMessage(), closeRaw);
+  assert.deepEqual(Buffer.from(encodeCloseHolocronMessage()), closeRaw);
   assertProtocolError(() => parseCloseHolocronMessage(msg('CloseHolocronMessage', 2)), 'close memberCount');
   assertProtocolError(() => parseCloseHolocronMessage(cat(closeRaw, u8(0))), 'close trailing');
 });
@@ -232,7 +232,7 @@ test('AINodeInfo::MESSAGE_TYPE exact 10-member wire layout and round-trip', () =
   };
   assert.deepEqual(parseTutorialHolocronMessage(raw), expected);
   assert.deepEqual(parseAINodeInfo(raw), expected);
-  assert.deepEqual(encodeAINodeInfo(expected), raw);
+  assert.deepEqual(Buffer.from(encodeAINodeInfo(expected)), raw);
 
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseAINodeInfo(raw.subarray(0, len)), `trunc ${len}`);
@@ -262,7 +262,7 @@ test('AIPathInfo::MESSAGE_TYPE exact node struct (int32 node, uint8 state)', () 
   };
   assert.deepEqual(parseTutorialHolocronMessage(raw), expected);
   assert.deepEqual(parseAIPathInfo(raw), expected);
-  assert.deepEqual(encodeAIPathInfo(expected), raw);
+  assert.deepEqual(Buffer.from(encodeAIPathInfo(expected)), raw);
 
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseAIPathInfo(raw.subarray(0, len)), `trunc ${len}`);
@@ -287,7 +287,7 @@ test('CreateClientPathMessage and DestroyClientPathMessage round-trip', () => {
   };
   assert.deepEqual(parseTutorialHolocronMessage(raw), expected);
   assert.deepEqual(parseCreateClientPathMessage(raw), expected);
-  assert.deepEqual(encodeCreateClientPathMessage(expected), raw);
+  assert.deepEqual(Buffer.from(encodeCreateClientPathMessage(expected)), raw);
 
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseCreateClientPathMessage(raw.subarray(0, len)), `trunc ${len}`);
@@ -297,7 +297,7 @@ test('CreateClientPathMessage and DestroyClientPathMessage round-trip', () => {
   const destroyRaw = msg('DestroyClientPathMessage', 1);
   assert.deepEqual(parseTutorialHolocronMessage(destroyRaw), { type: 'DestroyClientPathMessage' });
   assert.deepEqual(parseDestroyClientPathMessage(destroyRaw), { type: 'DestroyClientPathMessage' });
-  assert.deepEqual(encodeDestroyClientPathMessage(), destroyRaw);
+  assert.deepEqual(Buffer.from(encodeDestroyClientPathMessage()), destroyRaw);
   assertProtocolError(() => parseDestroyClientPathMessage(cat(destroyRaw, u8(0))), 'destroy trailing');
 });
 
@@ -319,7 +319,7 @@ test('DebugTransformMessage exact Transform (Quaternion xyzw, Vector xyz) and ce
   };
   assert.deepEqual(parseTutorialHolocronMessage(raw), expected);
   assert.deepEqual(parseDebugTransformMessage(raw), expected);
-  assert.deepEqual(encodeDebugTransformMessage(expected), raw);
+  assert.deepEqual(Buffer.from(encodeDebugTransformMessage(expected)), raw);
 
   const badQuat = msg(
     'DebugTransformMessage',
@@ -386,7 +386,7 @@ test('GodClientSaveBuildoutArea exact Server/ClientBuildoutAreaRow layouts and r
 
   assert.deepEqual(parseTutorialHolocronMessage(raw), sample);
   assert.deepEqual(parseGodClientSaveBuildoutArea(raw), sample);
-  assert.deepEqual(encodeGodClientSaveBuildoutArea(sample), raw);
+  assert.deepEqual(Buffer.from(encodeGodClientSaveBuildoutArea(sample)), raw);
 
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseGodClientSaveBuildoutArea(raw.subarray(0, len)), `trunc ${len}`);

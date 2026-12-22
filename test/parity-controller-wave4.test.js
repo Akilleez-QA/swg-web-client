@@ -239,7 +239,8 @@ test('boundary & adversarial validation across Wave 4 codecs', () => {
   assertError(() => parseLightningHitShip(badLightning), 'protocol', 'lightning +Infinity');
 
   const badSlow = encodeSlowDownEffect(FIXTURES.find(f => f[0] === 'CM_slowDownEffect')[4]);
-  badSlow.writeFloatLE(Number.NEGATIVE_INFINITY, 8);
+  new DataView(badSlow.buffer, badSlow.byteOffset, badSlow.byteLength)
+    .setFloat32(8, Number.NEGATIVE_INFINITY, true);
   assertError(() => parseSlowDownEffect(badSlow), 'protocol', 'slowDown -Infinity');
 
   // Encoder validation.

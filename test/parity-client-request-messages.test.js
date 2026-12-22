@@ -242,8 +242,9 @@ test('CLIENT_REQUEST_MESSAGE_NAMES and opcodes cover all 15 present messages (ex
 test('all 15 messages encode/parse round-trip identically via direct and dispatch parsers', () => {
   for (const c of makeCases()) {
     const packet = c.encode(c.value);
-    assert.equal(packet.readUInt16LE(0), c.memberCount, `${c.name} memberCount`);
-    assert.equal(packet.readUInt32LE(2), opcode(c.name), `${c.name} opcode`);
+    const pktBuf = Buffer.from(packet);
+    assert.equal(pktBuf.readUInt16LE(0), c.memberCount, `${c.name} memberCount`);
+    assert.equal(pktBuf.readUInt32LE(2), opcode(c.name), `${c.name} opcode`);
 
     const direct = c.parse(packet);
     const dispatched = parseClientRequestMessage(packet);
@@ -292,7 +293,7 @@ test('wire order matches C++ addVariable for tricky reordered messages', () => {
     myVendorsOnly: true,
     queryOffset: 50,
   });
-  assert.deepEqual(encodedAuh, expectedAuh);
+  assert.deepEqual(Buffer.from(encodedAuh), expectedAuh);
 
   // PlanetTravelPointListRequest: memberCount=3 (m_sequenceId commented out in C++).
   const expectedTravel = Buffer.concat([
@@ -300,7 +301,7 @@ test('wire order matches C++ addVariable for tricky reordered messages', () => {
     i64('42'), text('endor'),
   ]);
   assert.deepEqual(
-    encodePlanetTravelPointListRequest({ networkId: '42', planetName: 'endor' }),
+    Buffer.from(encodePlanetTravelPointListRequest({ networkId: '42', planetName: 'endor' })),
     expectedTravel,
   );
 
@@ -312,7 +313,7 @@ test('wire order matches C++ addVariable for tricky reordered messages', () => {
     f32(1.25), wide('bio'), Buffer.of(0), text('st'), text('ws'),
   ]);
   assert.deepEqual(
-    encodeClientCreateCharacter({
+    Buffer.from(encodeClientCreateCharacter({
       appearanceData: 'ap',
       characterName: 'nm',
       templateName: 'tpl',
@@ -326,7 +327,7 @@ test('wire order matches C++ addVariable for tricky reordered messages', () => {
       useNewbieTutorial: false,
       skillTemplate: 'st',
       workingSkill: 'ws',
-    }),
+    })),
     expectedCreate,
   );
 });
@@ -345,7 +346,7 @@ test('strict validation rejects truncation, trailing bytes, bad memberCount, inv
   }
 
   // PlanetTravelPointListRequest with memberCount 4 must be rejected.
-  const badTravel = encodePlanetTravelPointListRequest({ networkId: '1', planetName: 'tatooine' });
+  const badTravel = Buffer.from(encodePlanetTravelPointListRequest({ networkId: '1', planetName: 'tatooine' }));
   badTravel.writeUInt16LE(4, 0);
   assertProtocolError(() => parsePlanetTravelPointListRequest(badTravel), 'travel memberCount 4');
 
@@ -378,12 +379,12 @@ test('strict validation rejects truncation, trailing bytes, bad memberCount, inv
   );
 
   // Mutating floatMin to Infinity on wire must be rejected.
-  const infAuh = encodeAuctionQueryHeadersMessage({
+  const infAuh = Buffer.from(encodeAuctionQueryHeadersMessage({
     ...baseAuh,
     textFilterAll: '',
     textFilterAny: '',
     advancedSearch: [{ attributeNameCrc: 1, requiredAttribute: false, comparison: 1, floatMin: 0, floatMax: 1 }],
-  });
+  }));
   // Header(6) + 4*i32(16) + bool(1) + i32(4) + 2*emptyWide(8) + 2*i32(8) + bool(1) + listLen(4) + crc(4) + req(1) + cmp(1) = 54
   infAuh.writeDoubleLE(Infinity, 54);
   assertProtocolError(() => parseAuctionQueryHeadersMessage(infAuh), 'Infinity double on wire');
@@ -427,8 +428,9 @@ test('long ASCII string (>= 65535 bytes) round-trips using Archive 0xffff + u32 
     startingLocation: 'mos_eisley',
     profession: 'combat_brawler',
   });
-  assert.equal(pkt.readUInt16LE(6), 0xffff);
-  assert.equal(pkt.readUInt32LE(8), 65540);
+  const pktBuf = Buffer.from(pkt);
+  assert.equal(pktBuf.readUInt16LE(6), 0xffff);
+  assert.equal(pktBuf.readUInt32LE(8), 65540);
   const parsed = parseClientCreateCharacter(pkt);
   assert.equal(parsed.appearanceData.length, 65540);
 });

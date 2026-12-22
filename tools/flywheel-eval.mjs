@@ -2,7 +2,7 @@
 // Rapid local CPU-only flywheel evaluator for the 64-bit HD Remaster web client fork.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -102,9 +102,9 @@ function countFilesRecursive(dir) {
 function readRegularFileUtf8(path, label) {
   let fd;
   try {
-    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (err) {
-    if (err?.code === 'ENOENT') throw Error(`Missing ${label} file`);
+    if (err?.code === 'ENOENT' || err?.code === 'ELOOP') throw Error(`Missing ${label} file`);
     throw err;
   }
   try {
@@ -160,7 +160,7 @@ const MAX_TEST_OUTPUT_BYTES = 16 * 1024 * 1024;
 function runTestSuite(repoRoot, files, env) {
   const concurrency = Math.min(TEST_CONCURRENCY, Math.max(1, files.length));
   return new Promise((resolveRun) => {
-    const child = spawn(process.execPath, ['--test', `--test-concurrency=${concurrency}`, ...files], {
+    const child = spawn(process.execPath, ['--test', '--test-isolation=process', `--test-concurrency=${concurrency}`, ...files], {
       cwd: repoRoot,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -262,13 +262,16 @@ async function runGateTests(repoRoot) {
   const tests = pick('tests');
   const pass = pick('pass');
   const fail = pick('fail');
+  const cancelled = pick('cancelled');
   const skipped = pick('skipped');
+  const todo = pick('todo');
   const allSeen = tests !== null && pass !== null && fail !== null && skipped !== null &&
-    pass + fail + skipped <= tests;
+    cancelled !== null && todo !== null &&
+    pass + fail + cancelled + skipped + todo === tests;
   const signal = run.signal || null;
   const exitCode = signal ? null : (run.status ?? 1);
   const error = run.error || null;
-  const ok = allSeen && exitCode === 0 && !error && !signal && fail === 0 && pass > 0;
+  const ok = allSeen && exitCode === 0 && !error && !signal && fail === 0 && cancelled === 0 && pass > 0;
   if (!ok) {
     const failLines = [];
     for (const line of `${run.stdout}\n${run.stderr}`.split(/\r?\n/)) {
@@ -281,7 +284,17 @@ async function runGateTests(repoRoot) {
       console.error(`flywheel-eval: test failure excerpt:\n${redactSecrets(failLines.join('\n'))}`);
     }
   }
-  const result = { ok, durationMs: Date.now() - t0, exitCode, tests: allSeen ? tests : null, pass: allSeen ? pass : null, fail: allSeen ? fail : null, skipped: allSeen ? skipped : null };
+  const result = {
+    ok,
+    durationMs: Date.now() - t0,
+    exitCode,
+    tests: allSeen ? tests : null,
+    pass: allSeen ? pass : null,
+    fail: allSeen ? fail : null,
+    cancelled: allSeen ? cancelled : null,
+    skipped: allSeen ? skipped : null,
+    todo: allSeen ? todo : null,
+  };
   if (signal) result.signal = signal;
   if (run.parentSignal) result.parentSignal = run.parentSignal;
   if (error) result.error = error.code || redactSecrets(error.message);
@@ -465,8 +478,10 @@ async function main() {
   const historyPath = join(dirname(reportPath), 'history.jsonl');
 
   // Reject a bad request before running the suite or touching the last report.
-  if (existsSync(reportPath) && statSync(reportPath).isDirectory()) {
-    throw Error('--report path is a directory');
+  const reportStat = lstatSync(reportPath, { throwIfNoEntry: false });
+  if (reportStat) {
+    if (reportStat.isDirectory()) throw Error('--report path is a directory');
+    if (!reportStat.isFile()) throw Error('--report path is not a regular file');
   }
   try {
     if (!lstatSync(historyPath).isFile()) {
@@ -515,7 +530,9 @@ async function main() {
     tests: gates.tests.tests,
     pass: gates.tests.pass,
     fail: gates.tests.fail,
+    cancelled: gates.tests.cancelled,
     skipped: gates.tests.skipped,
+    todo: gates.tests.todo,
     durationMs: gates.tests.durationMs,
     nativeProbeOk: gates.nativeProbe.ok,
     remotesOk: gates.remotes.ok,
@@ -525,7 +542,11 @@ async function main() {
     wave4Patches: waves.wave4?.patches ?? 0,
   }) + '\n');
 
-  console.log(`flywheel: ${ok ? 'PASS' : 'FAIL'} head=${scorecard.head} branch=${scorecard.branch} tests=${gates.tests.pass}/${gates.tests.tests} fail=${gates.tests.fail} skip=${gates.tests.skipped} nativeProbe=${gates.nativeProbe.ok} remotes=${gates.remotes.ok} pins=${gates.pins.indices?.count ?? 0} loose=${gates.pins.loose?.count ?? 0} report=${reportPath}`);
+  const extraCounts = [
+    gates.tests.cancelled ? `cancel=${gates.tests.cancelled}` : '',
+    gates.tests.todo ? `todo=${gates.tests.todo}` : '',
+  ].filter(Boolean).join(' ');
+  console.log(`flywheel: ${ok ? 'PASS' : 'FAIL'} head=${scorecard.head} branch=${scorecard.branch} tests=${gates.tests.pass}/${gates.tests.tests} fail=${gates.tests.fail} skip=${gates.tests.skipped}${extraCounts ? ' ' + extraCounts : ''} nativeProbe=${gates.nativeProbe.ok} remotes=${gates.remotes.ok} pins=${gates.pins.indices?.count ?? 0} loose=${gates.pins.loose?.count ?? 0} report=${reportPath}`);
   process.exit(ok ? 0 : 1);
 }
 

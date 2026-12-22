@@ -189,14 +189,14 @@ function decodeLevel(info, width, height, start, pitch) {
       const transparent = block === 8 && a<=b;
       for (let k=0;k<3;k++) {
         const u=palette[k], v=palette[k+4];
-        palette[k+8] = transparent ? (u+v)/2 : (2*u+v)/3;
-        palette[k+12] = transparent ? 0 : (u+2*v)/3;
+        palette[k+8] = transparent ? Math.round((u+v)/2) : Math.round((2*u+v)/3);
+        palette[k+12] = transparent ? 0 : Math.round((u+2*v)/3);
       }
       if (format === 'DXT5') {
         const u = alpha[0] = data.getUint8(offset);
         const v = alpha[1] = data.getUint8(offset+1);
         const n = u>v ? 7 : 5;
-        for (let i=1; i<n; i++) alpha[i+1] = ((n-i)*u+i*v)/n;
+        for (let i=1; i<n; i++) alpha[i+1] = Math.round(((n-i)*u+i*v)/n);
         if (u<=v) { alpha[6]=0; alpha[7]=255; }
       }
       let indices = data.getUint32(colors+4,true);

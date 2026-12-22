@@ -248,8 +248,9 @@ test('CLIENT_MISC_MESSAGE_NAMES and opcodes cover all 18 messages', () => {
 
 test('all 18 messages decode identically via direct and dispatch parsers (including Uint8Array)', () => {
   for (const c of makeAllCases()) {
-    assert.equal(c.packet.readUInt16LE(0), c.memberCount, `${c.name} memberCount`);
-    assert.equal(c.packet.readUInt32LE(2), opcode(c.name), `${c.name} opcode`);
+    const pktBuf = Buffer.from(c.packet);
+    assert.equal(pktBuf.readUInt16LE(0), c.memberCount, `${c.name} memberCount`);
+    assert.equal(pktBuf.readUInt32LE(2), opcode(c.name), `${c.name} opcode`);
     const direct = c.parse(c.packet);
     const dispatched = parseClientMiscMessage(c.packet);
     assert.deepEqual(direct, c.expected, `${c.name} direct`);

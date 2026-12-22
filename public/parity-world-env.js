@@ -187,6 +187,13 @@ export function mountWorldEnvPanel(container, runtime, opts = {}) {
   moveSection.appendChild(form);
   el.appendChild(moveSection);
 
+  const moveInputs = [xField.input, yField.input, zField.input, yawField.input, speedField.input];
+  const dirtyInputs = new Set();
+  for (const input of moveInputs) {
+    listen(input, 'input', () => { dirtyInputs.add(input); });
+    listen(input, 'change', () => { dirtyInputs.add(input); });
+  }
+
   function submitTransform(ev) {
     if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
     if (destroyed || typeof runtime.buildTransformPacket !== 'function') return;
@@ -207,6 +214,7 @@ export function mountWorldEnvPanel(container, runtime, opts = {}) {
       useLookAtYaw: true,
     };
 
+    dirtyInputs.clear();
     const packet = runtime.buildTransformPacket(payload);
     if (onPacket) onPacket(packet, payload);
   }
@@ -278,11 +286,16 @@ export function mountWorldEnvPanel(container, runtime, opts = {}) {
     const pos = mv.position ?? { x: 0, y: 0, z: 0 };
     posRow.value.textContent = `(${fmtNum(pos.x, 2)}, ${fmtNum(pos.y, 2)}, ${fmtNum(pos.z, 2)}) yaw ${fmtNum(mv.yaw, 2)}`;
     seqRow.value.textContent = `seq ${mv.sequenceNumber ?? 0} | sync ${mv.syncStamp ?? 0} | spd ${fmtNum(mv.speed, 1)}`;
-    xField.input.value = String(pos.x ?? 0);
-    yField.input.value = String(pos.y ?? 0);
-    zField.input.value = String(pos.z ?? 0);
-    yawField.input.value = String(mv.yaw ?? 0);
-    speedField.input.value = String(mv.speed ?? 0);
+    const syncInput = (input, nextValue) => {
+      if (dirtyInputs.has(input)) return;
+      if (doc && doc.activeElement === input) return;
+      input.value = String(nextValue);
+    };
+    syncInput(xField.input, pos.x ?? 0);
+    syncInput(yField.input, pos.y ?? 0);
+    syncInput(zField.input, pos.z ?? 0);
+    syncInput(yawField.input, mv.yaw ?? 0);
+    syncInput(speedField.input, mv.speed ?? 0);
   }
 
   container.appendChild(el);

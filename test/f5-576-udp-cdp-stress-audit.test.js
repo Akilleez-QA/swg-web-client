@@ -472,7 +472,7 @@ test('F5-576: 50 rapid concurrent sessions (clean close, FIN half-open, RST, bad
 // ---------------------------------------------------------------------------
 // 6. lib/udp.js — ReliableSender atomicity + cumulative ACK + fragment/wraparound
 // ---------------------------------------------------------------------------
-test('F5-576: ReliableSender.write() rolls back #pending and #next when send() throws mid-fragmentation', () => {
+test('F5-576: ReliableSender.write() preserves #pending and #next after fragment 0 hits the wire, and rolls back when send() throws before any send', () => {
   const session = confirmSession({ mtu: 100, crcBytes: 2, compressed: false });
   let attempts = 0;
   const sent = [];
@@ -482,22 +482,40 @@ test('F5-576: ReliableSender.write() rolls back #pending and #next when send() t
     sent.push(pkt);
   });
 
-  // 250B message at mtu=100 splits into 3 fragments; throw on fragment 2.
+  // 250B message at mtu=100 splits into 3 fragments; throw on fragment 2 after fragment 0 hit the wire.
   const payload = Buffer.alloc(250, 0xaa);
   assert.throws(() => sender.write(payload, 100), /EAGAIN/);
+  assert.equal(sent.length, 1);
 
-  // No orphaned fragments may remain pending or retransmit on tick().
+  // Because fragment 0 already left the sender, #pending and #next must be preserved so sequences are not reused.
   const retx = [];
   sender.send = pkt => retx.push(pkt);
   sender.tick(5000);
-  assert.equal(retx.length, 0, 'expected zero orphaned fragments after mid-write throw');
+  assert.deepEqual(
+    retx.map(p => p.readUInt16BE(2)),
+    [0, 1, 2],
+    'expected all 3 fragments to remain pending and retransmit after partial send',
+  );
 
-  // Retry succeeds cleanly starting at the original sequence (0).
+  // Next write must advance to sequence 3 rather than reusing sequence 0.
   const ok = [];
   sender.send = pkt => ok.push(pkt);
-  sender.write(Buffer.from('retry0'), 200);
+  sender.write(Buffer.from('next3'), 200);
   assert.equal(ok.length, 1);
-  assert.equal(ok[0].readUInt16BE(2), 0, 'expected #next to be restored to 0 after rollback');
+  assert.equal(ok[0].readUInt16BE(2), 3, 'expected #next to be preserved past partial send batch');
+
+  // If send() throws on the very first fragment before anything hits the wire, roll back cleanly.
+  const rollbackSender = new ReliableSender(session, () => { throw Error('EAGAIN'); });
+  assert.throws(() => rollbackSender.write(payload, 100), /EAGAIN/);
+  const rbRetx = [];
+  rollbackSender.send = pkt => rbRetx.push(pkt);
+  rollbackSender.tick(5000);
+  assert.equal(rbRetx.length, 0, 'expected zero pending fragments when fragment 0 never sent');
+  const rbOk = [];
+  rollbackSender.send = pkt => rbOk.push(pkt);
+  rollbackSender.write(Buffer.from('retry0'), 200);
+  assert.equal(rbOk.length, 1);
+  assert.equal(rbOk[0].readUInt16BE(2), 0, 'expected #next to roll back to 0 when fragment 0 failed');
 });
 
 test('F5-576: LoginChannel handles OP.ackAll(1..0x7fff) vs OP.ack(1)/OP.ackAll(0xffff), fragment edge cases, and 0xffff->0x0000 wraparound', () => {

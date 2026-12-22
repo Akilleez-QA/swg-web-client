@@ -64,7 +64,115 @@ function directory(path, allowMissing = false) {
   return realpathSync.native(dir);
 }
 
-function read(path, limit) {
+const STALE_LOCK_AGE_MS = 10 * 60 * 1000;
+
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    // EPERM means the process exists but belongs to another user.
+    return e?.code === 'EPERM';
+  }
+}
+
+function writeLockOwner(lock) {
+  const ownerPath = join(lock, 'owner.json');
+  const fd = openSync(ownerPath, 'wx', 0o600);
+  try {
+    writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+    fsyncSync(fd);
+  } finally { closeSync(fd); }
+}
+
+function tryRecoverStaleLock(parent, lock, lockName, staleAgeMs = STALE_LOCK_AGE_MS) {
+  const info = stat(lock);
+  if (!info || !info.isDirectory() || info.isSymbolicLink()) return false;
+  const entries = [];
+  const stream = opendirSync(lock);
+  try {
+    for (let e; (e = stream.readSync());) {
+      entries.push(e.name);
+      if (entries.length > 1) return false;
+    }
+  } finally { stream.closeSync(); }
+  if (entries.length === 1 && entries[0] !== 'owner.json') return false;
+  let stale = false;
+  let reason = '';
+  const ageMs = Date.now() - Number(info.mtimeNs / 1_000_000n);
+  if (entries.length === 1) {
+    const ownerPath = join(lock, 'owner.json');
+    const ownerInfo = stat(ownerPath);
+    if (!ownerInfo?.isFile() || ownerInfo.nlink !== 1n || ownerInfo.size > 4096n) return false;
+    if (ownerInfo.size === 0n) {
+      if (ageMs >= staleAgeMs) { stale = true; reason = 'expired empty owner record'; }
+    } else {
+      try {
+        const owner = JSON.parse(read(ownerPath, 4096).toString('utf8'));
+        if (owner && typeof owner === 'object' && !Array.isArray(owner) &&
+            Number.isInteger(owner.pid) && owner.pid > 0 &&
+            typeof owner.startedAt === 'number' && Number.isFinite(owner.startedAt) &&
+            !isProcessAlive(owner.pid)) {
+          stale = true;
+          reason = `dead pid ${owner.pid}`;
+        }
+      } catch {
+        return false;
+      }
+    }
+  } else if (ageMs >= staleAgeMs) {
+    stale = true;
+    reason = `expired empty lock (${Math.round(ageMs / 1000)}s)`;
+  }
+  if (!stale || !same(info, stat(lock))) return false;
+  const tombstone = join(parent, lockName + '.stale-' + randomUUID());
+  try { renameSync(lock, tombstone); }
+  catch (e) { if (e?.code === 'ENOENT') return true; return false; }
+  try {
+    if (entries.length === 1) {
+      const ownerPath = join(tombstone, 'owner.json');
+      const ownerInfo = stat(ownerPath);
+      if (ownerInfo?.isFile() && ownerInfo.nlink === 1n) unlinkSync(ownerPath);
+    }
+    rmdirSync(tombstone);
+  } catch (e) {
+    console.warn(`[export-artwork] stale ${lockName} cleanup incomplete (${e?.code || 'error'})`);
+  }
+  console.warn(`[export-artwork] recovered stale ${lockName} (${reason})`);
+  return true;
+}
+
+function acquireLock(parent, lockName, message) {
+  const lock = join(parent, lockName);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+      try { writeLockOwner(lock); }
+      catch (e) {
+        try { unlinkSync(join(lock, 'owner.json')); } catch {}
+        try { rmdirSync(lock); } catch {}
+        throw e;
+      }
+      return lock;
+    } catch (e) {
+      if (e?.code !== 'EEXIST') throw e;
+      if (attempt === 0 && tryRecoverStaleLock(parent, lock, lockName)) continue;
+      throw Error(message);
+    }
+  }
+  throw Error(message);
+}
+
+function releaseLock(lock) {
+  const info = stat(lock);
+  if (!info?.isDirectory() || info.isSymbolicLink()) return;
+  try { unlinkSync(join(lock, 'owner.json')); }
+  catch (e) { if (e?.code !== 'ENOENT') throw e; }
+  rmdirSync(lock);
+}
+
+function readWithStat(path, limit) {
   const before = stat(path);
   check(before?.isFile() && before.nlink === 1n && before.size > 0 && before.size <= limit,
     'Invalid artwork file');
@@ -80,8 +188,12 @@ function read(path, limit) {
       offset += n;
     }
     stable();
-    return data;
+    return { data, info: before };
   } finally { closeSync(fd); }
+}
+
+function read(path, limit) {
+  return readWithStat(path, limit).data;
 }
 
 function manifest(path) {
@@ -89,10 +201,14 @@ function manifest(path) {
   return parseArtwork(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data));
 }
 
+function blobWithStat(dir, hash) {
+  const result = readWithStat(join(dir, hash), 4194304);
+  check(result.data.length >= 36 && digest(result.data) === hash, 'Invalid artwork digest');
+  return result;
+}
+
 function blob(dir, hash) {
-  const data = read(join(dir, hash), 4194304);
-  check(data.length >= 36 && digest(data) === hash, 'Invalid artwork digest');
-  return data;
+  return blobWithStat(dir, hash).data;
 }
 
 function eachName(path, visit) {
@@ -112,19 +228,22 @@ function verifyTarget(target, store, lockName) {
     if (!needed.has(row.sha256)) needed.set(row.sha256, []);
     needed.get(row.sha256).push(row);
   }
+  const verified = new Map();
   if (stat(store)) {
     directory(store);
     eachName(store, hash => {
       check(/^[a-f0-9]{64}$/.test(hash), 'Unexpected file in blobs');
-      const data = blob(store, hash);
+      const { data, info } = blobWithStat(store, hash);
       for (const row of needed.get(hash) ?? []) {
         check(data.length === row.bytes, 'Incorrect artwork size');
         checkArtwork(row.name, data);
       }
+      verified.set(hash, info);
       needed.delete(hash);
     });
   }
   check(!needed.size, 'Current export is incomplete');
+  return verified;
 }
 
 function write(path, data, replace) {
@@ -156,16 +275,12 @@ export function exportArtwork(options) {
   check(isDeepStrictEqual(index, manifest(current)), 'Source selection changed');
   if (!stat(target)) mkdirSync(target, { mode: 0o755 });
   directory(target);
-  const lockName = '.export.lock', lock = join(target, lockName);
-  try { mkdirSync(lock, { mode: 0o700 }); }
-  catch (e) {
-    if (e?.code === 'EEXIST') throw Error('Artwork export locked');
-    throw e;
-  }
+  const lockName = '.export.lock';
+  const lock = acquireLock(target, lockName, 'Artwork export locked');
   try {
     const active = join(target, 'active.json'), store = join(target, 'blobs');
     const previous = stat(active);
-    verifyTarget(target, store, lockName);
+    const verified = verifyTarget(target, store, lockName);
     if (!stat(store)) mkdirSync(store, { mode: 0o755 });
     directory(store);
     const inputBlobs = join(input, 'blobs');
@@ -177,8 +292,15 @@ export function exportArtwork(options) {
       check(data.length === bytes, 'Incorrect artwork size');
       checkArtwork(name, data);
       const path = join(store, sha256);
-      if (stat(path)) check(blob(store, sha256).equals(data), 'Existing artwork blob differs');
-      else write(path, data, false);
+      const currentTarget = stat(path);
+      if (currentTarget) {
+        const checked = verified.get(sha256);
+        if (!checked || !same(checked, currentTarget) || Number(checked.size) !== data.length) {
+          check(blob(store, sha256).equals(data), 'Existing artwork blob differs');
+        }
+      } else {
+        write(path, data, false);
+      }
       seen.add(sha256);
     }
     directory(input);
@@ -186,7 +308,7 @@ export function exportArtwork(options) {
     check(previous ? same(previous, stat(active)) : !stat(active), 'Target selection changed');
     write(active, JSON.stringify(index), true);
     return index;
-  } finally { rmdirSync(lock); }
+  } finally { releaseLock(lock); }
 }
 
 function main(args) {

@@ -61,12 +61,12 @@ function updateGauge(gauge, current, maximum, ratio, suffix = '') {
 }
 
 export function mountSpacePanel(container, runtime, opts = {}) {
-  const doc = container?.ownerDocument ?? globalThis.document;
+  const options = opts && typeof opts === 'object' ? opts : {};
+  const doc = options.document ?? container?.ownerDocument ?? globalThis.document;
   if (!container || !doc || typeof doc.createElement !== 'function') {
     throw new TypeError('mountSpacePanel requires a DOM container element.');
   }
 
-  const options = opts && typeof opts === 'object' ? opts : {};
   const listeners = [];
 
   function on(target, eventName, handler) {
@@ -341,7 +341,9 @@ export function mountSpacePanel(container, runtime, opts = {}) {
       renderedSlotsKey = slotsKey;
     }
 
-    const groups = Array.isArray(weapons.groups) ? weapons.groups : [];
+    const groups = Array.isArray(weapons.groups)
+      ? weapons.groups.filter((g) => g && typeof g === 'object')
+      : [];
     const groupIdsKey = groups.map((g) => g.groupId).join(',');
     if (groupIdsKey !== weaponButtons.map((b) => b.groupId).join(',')) {
       clearWeaponButtons();
@@ -370,6 +372,7 @@ export function mountSpacePanel(container, runtime, opts = {}) {
     }
     for (let i = 0; i < groups.length; i += 1) {
       const grp = groups[i];
+      if (!grp || !weaponButtons[i]?.btn) continue;
       const members = Array.isArray(grp.weapons) && grp.weapons.length > 0
         ? grp.weapons.join(', ')
         : 'empty';

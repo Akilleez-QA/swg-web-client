@@ -127,7 +127,7 @@ test('UpdatePostureMessage exact wire order (posture before target) and round-tr
   };
   assert.deepEqual(parseHudMessage(raw), expected);
   assert.deepEqual(parseUpdatePostureMessage(raw), expected);
-  assert.deepEqual(encodeUpdatePostureMessage({ posture: 2, target: '1000000000001' }), raw);
+  assert.deepEqual(Buffer.from(encodeUpdatePostureMessage({ posture: 2, target: '1000000000001' })), raw);
 
   // Uint8Array subarray view (non-zero byteOffset) must parse accurately.
   const padded = cat(Buffer.from([0xaa, 0xbb]), raw, Buffer.from([0xcc]));
@@ -172,7 +172,7 @@ test('UpdatePvpStatusMessage exact wire order (flags, factionId, target) and rou
   };
   assert.deepEqual(parseHudMessage(raw), expected);
   assert.deepEqual(parseUpdatePvpStatusMessage(raw), expected);
-  assert.deepEqual(encodeUpdatePvpStatusMessage(expected), raw);
+  assert.deepEqual(Buffer.from(encodeUpdatePvpStatusMessage(expected)), raw);
 
   for (let len = 0; len < raw.length; len++) {
     assertProtocolError(() => parseUpdatePvpStatusMessage(raw.subarray(0, len)), `trunc ${len}`);
@@ -200,7 +200,7 @@ test('ClientMfdStatusUpdateMessage exact wire order (sceneName, sourceId, Vector
   };
   assert.deepEqual(parseHudMessage(raw), expected);
   assert.deepEqual(parseClientMfdStatusUpdateMessage(raw), expected);
-  assert.deepEqual(encodeClientMfdStatusUpdateMessage(expected), raw);
+  assert.deepEqual(Buffer.from(encodeClientMfdStatusUpdateMessage(expected)), raw);
 
   // Non-finite floats must be rejected on both decode and encode.
   for (const bad of [NaN, Infinity, -Infinity]) {
@@ -244,7 +244,7 @@ test('ParametersMessage supports both memberCount=2 (default 40) and memberCount
     entertainerCaptchaPercent: 25,
   });
   assert.deepEqual(
-    encodeParametersMessage({ weatherUpdateInterval: 900, entertainerCaptchaPercent: 25 }),
+    Buffer.from(encodeParametersMessage({ weatherUpdateInterval: 900, entertainerCaptchaPercent: 25 })),
     full,
   );
 
@@ -256,7 +256,7 @@ test('ParametersMessage supports both memberCount=2 (default 40) and memberCount
     entertainerCaptchaPercent: 40,
   });
   assert.deepEqual(
-    encodeParametersMessage({ weatherUpdateInterval: 600 }),
+    Buffer.from(encodeParametersMessage({ weatherUpdateInterval: 600 })),
     msg('ParametersMessage', 3, i32(600), i32(40)),
   );
 
@@ -304,7 +304,7 @@ test('ClientNotificationBoxMessage exact 8-field wire layout, strict bool, and r
   );
   assert.deepEqual(parseHudMessage(raw), { type: 'ClientNotificationBoxMessage', ...sample });
   assert.deepEqual(parseClientNotificationBoxMessage(raw), { type: 'ClientNotificationBoxMessage', ...sample });
-  assert.deepEqual(encodeClientNotificationBoxMessage(sample), raw);
+  assert.deepEqual(Buffer.from(encodeClientNotificationBoxMessage(sample)), raw);
 
   // Strict bool: values > 1 must be rejected.
   const badBool = Buffer.from(raw);
@@ -364,8 +364,8 @@ test('ConGenericMessage exact wire order (msg, msgId) and round-trip', () => {
   const raw = msg('ConGenericMessage', 3, ascii('server ok'), u32(77));
   assert.deepEqual(parseHudMessage(raw), { type: 'ConGenericMessage', msg: 'server ok', msgId: 77 });
   assert.deepEqual(parseConGenericMessage(raw), { type: 'ConGenericMessage', msg: 'server ok', msgId: 77 });
-  assert.deepEqual(encodeConGenericMessage({ msg: 'server ok', msgId: 77 }), raw);
-  assert.deepEqual(encodeConGenericMessage({ msg: '' }), msg('ConGenericMessage', 3, ascii(''), u32(0)));
+  assert.deepEqual(Buffer.from(encodeConGenericMessage({ msg: 'server ok', msgId: 77 })), raw);
+  assert.deepEqual(Buffer.from(encodeConGenericMessage({ msg: '' })), msg('ConGenericMessage', 3, ascii(''), u32(0)));
 
   // Extended length (>= 65535 bytes) round-trip.
   const huge = 'x'.repeat(70000);
@@ -391,7 +391,7 @@ test('ExecuteConsoleCommand exact wire layout and round-trip', () => {
   const raw = msg('ExecuteConsoleCommand', 2, ascii('/dumpScene'));
   assert.deepEqual(parseHudMessage(raw), { type: 'ExecuteConsoleCommand', command: '/dumpScene' });
   assert.deepEqual(parseExecuteConsoleCommand(raw), { type: 'ExecuteConsoleCommand', command: '/dumpScene' });
-  assert.deepEqual(encodeExecuteConsoleCommand({ command: '/dumpScene' }), raw);
+  assert.deepEqual(Buffer.from(encodeExecuteConsoleCommand({ command: '/dumpScene' })), raw);
   assert.deepEqual(
     parseExecuteConsoleCommand(encodeExecuteConsoleCommand({ command: '' })),
     { type: 'ExecuteConsoleCommand', command: '' },
@@ -414,7 +414,7 @@ test('CM_commPlayer (1015) ObjControllerMessage payload round-trip and truncatio
   };
   assert.deepEqual(parseHudControllerMessage(1015, payload), expected);
   assert.deepEqual(parseCommPlayerPayload(payload), expected);
-  assert.deepEqual(encodeCommPlayerPayload({ senderId: '123456789012', text: 'Incoming transmission!' }), payload);
+  assert.deepEqual(Buffer.from(encodeCommPlayerPayload({ senderId: '123456789012', text: 'Incoming transmission!' })), payload);
   assert.equal(parseHudControllerMessage(9999, payload), undefined);
 
   for (let len = 0; len < payload.length; len++) {
@@ -442,7 +442,7 @@ test('CM_commandTimer (1096) ObjControllerMessage payload covers flags, groups, 
     },
   };
   assert.deepEqual(parseHudControllerMessage(1096, rawCooldown), parsedCooldown);
-  assert.deepEqual(encodeCommandTimerPayload(parsedCooldown), rawCooldown);
+  assert.deepEqual(Buffer.from(encodeCommandTimerPayload(parsedCooldown)), rawCooldown);
 
   // All 6 bits set (F_warmup..F_cooldown2) verify exact order from SetupSwgSharedNetworkMessages.cpp:507-529.
   const allFlags = 0x3f;
@@ -476,7 +476,7 @@ test('CM_commandTimer (1096) ObjControllerMessage payload covers flags, groups, 
       cooldown2: { current: 11, max: 12 },
     },
   });
-  assert.deepEqual(encodeCommandTimerPayload(parsedAll), rawAll);
+  assert.deepEqual(Buffer.from(encodeCommandTimerPayload(parsedAll)), rawAll);
 
   // Zero flags omits cooldown groups and all timers.
   const rawEmpty = cat(u8(0), u32(1), u32(2));

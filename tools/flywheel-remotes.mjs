@@ -22,6 +22,72 @@ function cleanGitEnv() {
   return env;
 }
 
+const PROTECTED_ORIGIN_RE = /github\.com[/:]cekis(?:\/|$)/i;
+const SPECIFIC_URL_PREFIX_RE = /^[a-z][a-z0-9+.-]*:\/\/[^/]+\/[^/]+|^[^@:/]+@[^:]+:[^/]+/i;
+
+function isProtectedUrlRewrite(base, value, originUrls) {
+  const b = String(base ?? '').trim();
+  const v = String(value ?? '').trim();
+  if (PROTECTED_ORIGIN_RE.test(b) || PROTECTED_ORIGIN_RE.test(v)) return true;
+  const normBase = b.replace(/\/+$/, '').toLowerCase();
+  const normVal = v.replace(/\/+$/, '').toLowerCase();
+  for (const originUrl of originUrls) {
+    const normOrigin = String(originUrl ?? '').trim().replace(/\/+$/, '').toLowerCase();
+    if (!normOrigin || normOrigin === 'no_push') continue;
+    if (normBase && (normOrigin.startsWith(normBase) || normBase.startsWith(normOrigin))) {
+      if (SPECIFIC_URL_PREFIX_RE.test(normBase) || normBase === normOrigin) return true;
+    }
+    if (normVal && (normOrigin.startsWith(normVal) || normVal.startsWith(normOrigin))) {
+      if (SPECIFIC_URL_PREFIX_RE.test(normVal) || normVal === normOrigin) return true;
+    }
+  }
+  return false;
+}
+
+function checkOriginUrlRewrites(repoRoot, env = cleanGitEnv()) {
+  const originUrls = [];
+  for (const key of ['remote.origin.url', 'remote.origin.pushurl']) {
+    const res = spawnSync('git', ['-C', repoRoot, 'config', '--get-all', '-z', '--', key], {
+      encoding: 'utf8',
+      env,
+      maxBuffer: MAX_GIT_BUFFER,
+    });
+    if (res.status === 1 && !res.error && !res.signal) continue;
+    if (res.status !== 0 || res.error || res.signal) {
+      return { ok: false, state: 'invalid', reason: 'unable to verify origin URL config' };
+    }
+    for (const val of res.stdout.replace(/\0$/, '').split('\0')) {
+      if (val && val !== 'no_push') originUrls.push(val);
+    }
+  }
+  const rewrites = spawnSync('git', ['-C', repoRoot, 'config', '--get-regexp', '-z', '^url\\..*\\.(push)?insteadof$'], {
+    encoding: 'utf8',
+    env,
+    maxBuffer: MAX_GIT_BUFFER,
+  });
+  if (rewrites.status === 1 && !rewrites.error && !rewrites.signal) {
+    return { ok: true, state: 'ok', reason: null };
+  }
+  if (rewrites.status !== 0 || rewrites.error || rewrites.signal) {
+    return { ok: false, state: 'invalid', reason: 'unable to verify git url rewrite rules' };
+  }
+  const raw = rewrites.stdout ? rewrites.stdout.replace(/\0$/, '').split('\0') : [];
+  for (const entry of raw) {
+    if (!entry) continue;
+    const nl = entry.indexOf('\n');
+    const key = nl >= 0 ? entry.slice(0, nl) : entry;
+    const value = nl >= 0 ? entry.slice(nl + 1) : '';
+    const match = /^url\.(.+)\.(?:push)?insteadof$/i.exec(key);
+    if (!match) {
+      return { ok: false, state: 'invalid', reason: 'unable to parse git url rewrite rule' };
+    }
+    if (isProtectedUrlRewrite(match[1], value, originUrls)) {
+      return { ok: false, state: 'other', reason: 'git url rewrite targets protected origin URL' };
+    }
+  }
+  return { ok: true, state: 'ok', reason: null };
+}
+
 export function runGateRemotes(repoRoot) {
   if (typeof repoRoot !== 'string' || !repoRoot || repoRoot.includes('\0')) {
     return { ok: false, targets: ['invalid'], head: null, branch: null };
@@ -69,6 +135,11 @@ export function runGateRemotes(repoRoot) {
     if (branch) {
       checkConfiguredRef(`branch.${branch}.pushRemote`);
       checkConfiguredRef(`branch.${branch}.remote`);
+    }
+
+    const rewriteCheck = checkOriginUrlRewrites(repoRoot, env);
+    if (!rewriteCheck.ok && !targets.some(t => t === 'other' || t === 'invalid')) {
+      targets.push(rewriteCheck.state === 'other' ? 'other' : 'invalid');
     }
 
     // Reject legacy .git/remotes/* and .git/branches/* files and any symlink/non-directory replacement.

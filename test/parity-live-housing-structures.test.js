@@ -349,13 +349,17 @@ test('maintenance runway and lot usage math handle edge cases deterministically'
   assert.equal(depleted.low, true);
 
   const free = computeMaintenanceRunway(100, 0);
-  assert.equal(free.hours, Infinity);
+  assert.equal(free.hours, null);
+  assert.equal(free.days, null);
+  assert.equal(free.infinite, true);
   assert.equal(free.depleted, false);
 
   const bad = computeMaintenanceRunway(-10, Number.NaN);
   assert.equal(bad.credits, 0);
   assert.equal(bad.ratePerHour, 0);
-  assert.equal(bad.hours, Infinity);
+  assert.equal(bad.hours, null);
+  assert.equal(bad.days, null);
+  assert.equal(bad.infinite, true);
 
   const runtime = createHousingRuntime({ maxLots: 5 });
   runtime.upsertStructure({ id: 's1', kind: 'building', name: 'Guild Hall', lots: 4 });

@@ -254,7 +254,7 @@ export function mountMuseumCuratorDisplaysPanel(container, runtime, opts = {}) {
     crafterInput.placeholder = 'Crafter';
     setData(crafterInput, 'field', 'exhibitCrafter');
 
-    const eraSelect = buildSelect(doc, ERA_OPTIONS, 'Pre-CU', 'exhibitEra');
+    const eraSelect = buildSelect(doc, ERA_OPTIONS, 'NGE', 'exhibitEra');
     const originInput = makeEl(doc, 'input', 'parity-mcd-input');
     originInput.type = 'text';
     originInput.placeholder = 'Origin planet';
@@ -335,7 +335,7 @@ export function mountMuseumCuratorDisplaysPanel(container, runtime, opts = {}) {
           doc,
           'div',
           'parity-mcd-exhibit-meta',
-          `Crafter: ${prov.crafter ?? 'Unknown'} | Era: ${prov.serverEra ?? 'Pre-CU'} | Hash: ${prov.serialHash ?? ''} | Value: ${formatInt(prov.appraisedValue)} cr | Views: ${formatInt(item.visitorViews)}`,
+          `Crafter: ${prov.crafter ?? 'Unknown'} | Era: ${prov.serverEra ?? 'NGE'} | Hash: ${prov.serialHash ?? ''} | Value: ${formatInt(prov.appraisedValue)} cr | Views: ${formatInt(item.visitorViews)}`,
         );
         row.appendChild(heading);
         row.appendChild(meta);

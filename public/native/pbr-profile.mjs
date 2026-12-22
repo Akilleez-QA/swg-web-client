@@ -466,6 +466,14 @@ export function validateSidecar(sidecar) {
     if (!resolveFamilyKey(ruleFamily, families, aliases)) {
       errors.push(`pattern_rules[${i}] references unknown family "${safeStr(ruleFamily)}"`);
     }
+    if (ruleRegex.length > MAX_PATTERN_REGEX_LENGTH) {
+      errors.push(`pattern_rules[${i}] regex exceeds maximum length (${MAX_PATTERN_REGEX_LENGTH})`);
+      continue;
+    }
+    if (hasNestedQuantifier(ruleRegex)) {
+      errors.push(`pattern_rules[${i}] regex rejected: nested or alternating quantifier`);
+      continue;
+    }
     try {
       // eslint-disable-next-line no-new
       new RegExp(ruleRegex, 'i');
@@ -485,6 +493,76 @@ export function validateSidecar(sidecar) {
       patternRules: rules.length,
     },
   };
+}
+
+const MAX_PATTERN_REGEX_LENGTH = 512;
+
+function readRepeatableQuantifier(pattern, idx) {
+  if (idx >= pattern.length) return -1;
+  const ch = pattern[idx];
+  if (ch === '+' || ch === '*') {
+    return pattern[idx + 1] === '?' ? idx + 2 : idx + 1;
+  }
+  if (ch === '{') {
+    const close = pattern.indexOf('}', idx + 1);
+    if (close < 0) return -1;
+    const body = pattern.slice(idx + 1, close);
+    const match = /^(\d+)(?:,(\d*))?$/.exec(body);
+    if (!match) return -1;
+    const min = Number(match[1]);
+    const hasComma = match[2] !== undefined;
+    const max = !hasComma ? min : (match[2] === '' ? Infinity : Number(match[2]));
+    if (max > 1) {
+      return pattern[close + 1] === '?' ? close + 2 : close + 1;
+    }
+  }
+  return -1;
+}
+
+function hasNestedQuantifier(pattern) {
+  const stack = [];
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (inClass) {
+      if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      continue;
+    }
+    if (ch === '(') {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      continue;
+    }
+    if (ch === '|') {
+      if (stack.length > 0) stack[stack.length - 1].hasAlternation = true;
+      continue;
+    }
+    if (ch === ')') {
+      const frame = stack.length > 0 ? stack.pop() : null;
+      const qEnd = readRepeatableQuantifier(pattern, i + 1);
+      if (qEnd > 0) {
+        if (frame && (frame.hasQuantifier || frame.hasAlternation)) return true;
+        if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+        i = qEnd - 1;
+      } else if (frame && frame.hasQuantifier && stack.length > 0) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      continue;
+    }
+    const qEnd = readRepeatableQuantifier(pattern, i);
+    if (qEnd > 0) {
+      if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+      i = qEnd - 1;
+    }
+  }
+  return false;
 }
 
 /**
@@ -560,6 +638,14 @@ export function createPbrProfileResolver(sidecar) {
       const famKey = resolveFamilyKey(rule.family, families, aliases);
       if (!famKey) {
         compileErrors.push(`Unknown family "${rule.family}" in pattern rule`);
+        continue;
+      }
+      if (rule.regex.length > MAX_PATTERN_REGEX_LENGTH) {
+        compileErrors.push(`Pattern regex exceeds maximum length (${MAX_PATTERN_REGEX_LENGTH})`);
+        continue;
+      }
+      if (hasNestedQuantifier(rule.regex)) {
+        compileErrors.push(`Rejected unsafe pattern regex "${rule.regex}": nested or alternating quantifier`);
         continue;
       }
       try {
@@ -739,13 +825,20 @@ export function createPbrProfileResolver(sidecar) {
         const rCoatBias = ownProp(rule, 'coat_bias');
         const rRoughDelta = ownProp(rule, 'roughness_delta');
         const rAnisoBias = ownProp(rule, 'anisotropy_bias');
+        let roughDeltaUsed = false;
         if (!envApplied && (needle.includes('envmask') || isFiniteNum(rCoatBias))) {
-          if (isFiniteNum(rRoughDelta)) profile.roughness += rRoughDelta;
+          if (isFiniteNum(rRoughDelta)) {
+            profile.roughness += rRoughDelta;
+            roughDeltaUsed = true;
+          }
           if (isFiniteNum(rCoatBias)) profile.coat += rCoatBias;
           envApplied = true;
-        } else if (!anisoApplied && isFiniteNum(rAnisoBias)) {
+        }
+        if (!anisoApplied && isFiniteNum(rAnisoBias)) {
           profile.anisotropy += rAnisoBias;
-          if (isFiniteNum(rRoughDelta)) profile.roughness += rRoughDelta;
+          if (!roughDeltaUsed && isFiniteNum(rRoughDelta)) {
+            profile.roughness += rRoughDelta;
+          }
           anisoApplied = true;
         }
         if (ownProp(rule, 'use_spec_map_roughness') === true) {

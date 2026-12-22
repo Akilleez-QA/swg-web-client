@@ -182,10 +182,10 @@ total) and audited by `npm run native:modules`.
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 11,315 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
 | `public/native/boot.mjs` | `/native/native-boot.mjs` | 42,653 B | 10 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount that skips removed HD startup files, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
-| `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 37,279 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
+| `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 37,330 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 8,857 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 14,556 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
-| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 14,769 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
+| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 15,337 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 28,557 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 23,837 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 83,963 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
@@ -228,19 +228,19 @@ its overlay layers and replacement subsystems (see [../native/README.md](../nati
 for the SDK replacement table and burn-down list, and [../native/HELD.md](../native/HELD.md) for
 excluded proprietary SDKs and held files).
 
-- **`native/source/` (`11,922` files):** published open-source wasm64 port tree (`1b79a2d..9a0a48f`):
-  `engine/` (`8,587`: `engine/shared` 3,998, `engine/client/library` 2,775, `engine/client/application` 1,814),
+- **`native/source/` (`11,923` files):** published open-source wasm64 port tree (`1b79a2d..9a0a48f`):
+  `engine/` (`8,588`: `engine/shared` 3,999, `engine/client/library` 2,775, `engine/client/application` 1,814),
   `game/` (`1,548`), `nextgen/` (`264`, HD Remaster source), and `external/` (`1,523`: `external/ours`
   and open-source `external/3rd` libraries).
-- **`native/platform/` (`383` files):** Win32 emulation (`wasm/win32`: 35), WebSocket-backed
-  Winsock (`wasm/winsock`: 13), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
+- **`native/platform/` (`388` files):** Win32 emulation (`wasm/win32`: 35), WebSocket-backed
+  Winsock (`wasm/winsock`: 17), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
   (`wasm/wchar`: 2), IndexedDB-backed user filesystem (`wasm/userfs`: 1), plus engine/external/game/SDK
-  platform counterparts (`engine/client`: 132, `engine/shared`: 78, `external/3rd`: 98,
+  platform counterparts (`engine/client`: 132, `engine/shared`: 79, `external/3rd`: 97,
   `external/ours`: 2, `sdk-replacements`: 10, `game/client`: 1, `tools`: 1).
-- **`native/patches/` (`150` files):** whole-file compile-fix replacements laid over the upstream
+- **`native/patches/` (`159` files):** whole-file compile-fix replacements laid over the upstream
   tree with original notices preserved.
-- **`native/replacement/` (`67` files):** replacement subsystems for `clientAudio`
-  (miniaudio/WebAudio in place of Miles: 48 files including `src/` 10, `heron-tools/` 3, `tests/` 32,
+- **`native/replacement/` (`69` files):** replacement subsystems for `clientAudio`
+  (miniaudio/WebAudio in place of Miles: 50 files including `src/` 10, `heron-tools/` 3, `tests/` 34,
   and build/diff files 3), `clientGraphics` Bink movie path (FFmpeg: 11 files), top-level movie
   `tests/` (4), `overlay.sh` (1), and diff files (3).
 - **Held & excluded (`native/HELD.md`):** `41` proprietary third-party SDK directories omitted and
@@ -302,10 +302,14 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
 | `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only | Report counts across `public/native/*.mjs`, `test/*.test.js`, `docs/*.md`, `tools/*.mjs`, mirror pairs, and `OWN` routes. |
 
-Additional standalone utilities in `tools/`:
+Additional standalone and library utilities in `tools/` (14 non-aliased scripts; see
+[TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) for all 25 `tools/*.mjs` scripts, flags, and exit codes):
 
-- `tools/check-native-viewport.mjs` — optional headless Chromium 4K layout verification across `100%`/`125%`/`150%`/`200%` scaling.
+- `tools/activity-graphic.mjs`, `tools/flywheel-activity.mjs` — commit-activity report and SVG infographic helpers.
+- `tools/check-native-presentation.mjs`, `tools/check-native-refresh.mjs`, `tools/check-native-viewport.mjs` — headless Chromium checks for presentation, refresh, and 4K layout scaling.
+- `tools/check-release-artwork.mjs`, `tools/export-native-artwork.mjs`, `tools/index-release-artwork.mjs`, `tools/native-artwork.mjs`, `tools/stage-release-artwork.mjs` — release artwork indexing, verification, export, and staging helpers.
 - `tools/flywheel-remotes.mjs` — shared remote push-URL safety gate imported by the evaluator and doctor.
+- `tools/native-browser.mjs`, `tools/native-environment-fixture.mjs` — browser harness and synthetic environment fixture helpers.
 - `tools/seal-rock-trees.mjs` — asset-sealing helper script for rock/tree preview assets.
 
 ---

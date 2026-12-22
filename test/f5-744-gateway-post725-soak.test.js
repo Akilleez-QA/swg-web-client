@@ -459,18 +459,17 @@ test('F5-744: F5-725 ERROR_STATUS Map, server.js address.port bounds, and Sec-Fe
 });
 
 test('F5-744: udp-relay preserves F5-478 continuation contract and processes pipelined upgrade head frames', async (t) => {
-  // Single unstarted continuation frame (opcode=0, fin=1) remains promoted to binary opcode 2.
+  // Single unstarted continuation frame (opcode=0, fin=1) is rejected with 1002 per RFC 6455 §5.4 (RT-09-10).
   const rSingle = new FrameReader();
-  const out = rSingle.push(makeClientFrame(Buffer.from('ok'), { opcode: 0, fin: true }));
-  assert.equal(out.length, 1);
-  assert.equal(out[0].opcode, 2);
-  assert.deepEqual(out[0].data, Buffer.from('ok'));
+  assert.throws(
+    () => rSingle.push(makeClientFrame(Buffer.from('ok'), { opcode: 0, fin: true })),
+    (e) => e?.closeCode === 1002,
+  );
 
-  // Unstarted continuation (fin=0) followed by binary/text frame throws 1002.
-  for (const badOp of [1, 2]) {
+  // Unstarted continuation (fin=0) is rejected immediately with 1002 per RFC 6455 §5.4 (RT-09-10).
+  for (const _badOp of [1, 2]) {
     const r = new FrameReader();
-    assert.deepEqual(r.push(makeClientFrame(Buffer.from('hdr'), { opcode: 0, fin: false })), []);
-    assert.throws(() => r.push(makeClientFrame(Buffer.from('bad'), { opcode: badOp, fin: true })), (e) => e?.closeCode === 1002);
+    assert.throws(() => r.push(makeClientFrame(Buffer.from('hdr'), { opcode: 0, fin: false })), (e) => e?.closeCode === 1002);
   }
 
   // Pipelined valid Ping frame in upgrade head receives Pong instead of being silently dropped.

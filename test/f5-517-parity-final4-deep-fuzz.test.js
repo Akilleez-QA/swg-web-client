@@ -126,8 +126,9 @@ function createMulberry32(seed) {
 }
 
 function makeOffsetView(buf, padBefore = 7, padAfter = 5) {
-  const backing = Buffer.alloc(padBefore + buf.length + padAfter, 0xa5);
-  buf.copy(backing, padBefore);
+  const backing = new Uint8Array(padBefore + buf.length + padAfter);
+  backing.fill(0xa5);
+  backing.set(buf, padBefore);
   return new Uint8Array(backing.buffer, backing.byteOffset + padBefore, buf.length);
 }
 

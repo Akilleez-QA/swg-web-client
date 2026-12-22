@@ -198,6 +198,7 @@ test('numeric encoder range and type checks', () => {
   assert.throws(() => encI64LE('9223372036854775808'), RangeError);
   assert.throws(() => encI64LE('-9223372036854775809'), RangeError);
   assert.throws(() => encI64LE('12abc'), RangeError);
+  assert.deepEqual([...encI64LE('0'.repeat(65))], [0, 0, 0, 0, 0, 0, 0, 0]);
   assert.deepEqual([...encI64LE(0)], [0, 0, 0, 0, 0, 0, 0, 0]);
   assert.deepEqual([...encI64LE('-0')], [0, 0, 0, 0, 0, 0, 0, 0]);
 });
@@ -206,9 +207,9 @@ test('ASCII and UTF-8 helpers match Node Buffer semantics including pooled views
   const asciiBytes = writeAscii('Hello\x80\xff!');
   assert.deepEqual([...asciiBytes], [...Buffer.from('Hello\x80\xff!', 'ascii')]);
   const pooledAscii = makePooledView(asciiBytes, 5, 9);
-  assert.equal(readAscii(pooledAscii), Buffer.from(asciiBytes).toString('ascii'));
+  assert.equal(readAscii(pooledAscii), 'Hello\x80\xff!');
   assert.equal(readAscii(pooledAscii, 1, 4), 'ello');
-  assert.equal(readAscii(makePooledView(new Uint8Array([0x41, 0xc2]), 2, 2)), 'AB');
+  assert.equal(readAscii(makePooledView(new Uint8Array([0x41, 0xc2]), 2, 2)), 'A\xc2');
 
   const longAscii = 'A'.repeat(10000);
   assert.equal(readAscii(writeAscii(longAscii)), longAscii);
@@ -256,10 +257,10 @@ test('UTF-16LE helpers preserve lone surrogates identically to Node Buffer and h
     }
   }
 
-  // Trailing odd byte is ignored, matching Node Buffer.toString('utf16le').
+  // Trailing odd byte is rejected to prevent silent truncation (RT-15-04).
   const odd = makePooledView(new Uint8Array([0x41, 0x00, 0x42]), 4, 4);
-  assert.equal(readUtf16LE(odd), Buffer.from([0x41, 0x00, 0x42]).toString('utf16le'));
-  assert.equal(readUtf16LE(odd, 0, 1), '');
+  assert.throws(() => readUtf16LE(odd), RangeError);
+  assert.throws(() => readUtf16LE(odd, 0, 1), RangeError);
 
   // Slice read with non-zero offset inside pooled view.
   const pair = makePooledView(writeUtf16LE('abcd'), 6, 3);

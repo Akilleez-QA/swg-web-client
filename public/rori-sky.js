@@ -153,7 +153,7 @@ function strip(pixels,n){
 
 function phase(raw,read,gradient) {
   const n=raw<.7 ? .5*raw/.7 : .5+.5*(raw-.7)/.3;
-  const x=Math.floor(n*256),row=y=>read(y,x);
+  const x=Math.min(255,Math.floor(n*256)),row=y=>read(y,x);
   const keyDirection=direction(n);
   const main=radiance(row(1).light);
   // Approximate the stock 65/35 tangent fallback with a hemisphere aligned

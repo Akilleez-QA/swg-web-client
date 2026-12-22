@@ -141,6 +141,9 @@ export function mountLiveParityOverlay(container, opts) {
         if (typeof options.onPacket === 'function') panelOpts.onPacket = options.onPacket;
         if (typeof options.onSendPacket === 'function') panelOpts.onSendPacket = options.onSendPacket;
         if (typeof options.onBid === 'function') panelOpts.onBid = options.onBid;
+        if (typeof options.onChatSend === 'function') panelOpts.onChatSend = options.onChatSend;
+        if (typeof options.onRoomJoin === 'function') panelOpts.onRoomJoin = options.onRoomJoin;
+        if (typeof options.onWhoQuery === 'function') panelOpts.onWhoQuery = options.onWhoQuery;
         return rawMount(panelEl, tierRuntime, panelOpts);
       },
     };

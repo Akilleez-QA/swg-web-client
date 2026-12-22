@@ -82,7 +82,7 @@ function makeMem64WasmWithEnv() {
     Buffer.from([2]), encodeUleb128(importPayload.length), importPayload,
   ]);
   const envBlob = Buffer.concat([
-    Buffer.from(ENV_TERRAIN_MARKERS.join('\0') + '\0'),
+    Buffer.from('\0' + ENV_TERRAIN_MARKERS.join('\0') + '\0'),
     Buffer.from('vec2 tileOffset(a){return vec4 terrainValue();}\0'),
     Buffer.from(ENV_MATERIAL_KEYS.join('\0') + '\0'),
     Buffer.from('float surfaceRoughness( vec3 surfaceSpecular( AK_MASONRY_IRRADIANCE AK_SCENE_RADIANCE AK_MIP_ROUGHNESS defined(AK_LEAF_CONTINUITY)\0'),

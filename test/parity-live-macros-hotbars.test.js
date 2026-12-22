@@ -270,7 +270,7 @@ test('buildCommandPacket and macro execution produce valid round-tripping CM_com
   const rt = createMacrosHotbarsRuntime({ playerId: '1001', initialNowMs: 10_000 });
 
   const pkt = rt.buildCommandPacket('attack', '777888', 'headshot');
-  assert.ok(Buffer.isBuffer(pkt));
+  assert.ok(pkt instanceof Uint8Array);
   const parsed = parseObjControllerMessage(pkt);
   assert.equal(parsed.code, CM_CODES.CM_commandQueueEnqueue);
   assert.equal(parsed.name, 'CM_commandQueueEnqueue');

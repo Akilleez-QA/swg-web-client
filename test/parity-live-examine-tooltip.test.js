@@ -291,7 +291,7 @@ test('real wire codec integration: OpenExamineWindow, AttributeListMessage, GetA
     .wide('\\#00ff00Exceptional armor\\#.')
     .u32(2)
     .text('armor_eff_kinetic').wide('65%')
-    .text('armor_health_encumbrance').wide('40')
+    .text('armor_health_encumbrance').wide('0')
     .text('object/tangible/wearables/armor/composite/armor_composite_chest_plate.iff')
     .text('appearance/armor_composite_chest.sat')
     .build();
@@ -304,6 +304,7 @@ test('real wire codec integration: OpenExamineWindow, AttributeListMessage, GetA
   assert.equal(w2.category, 'armor');
   assert.equal(w2.description, 'Exceptional armor');
   assert.equal(w2.rows.find((r) => r.key === 'armor_eff_kinetic')?.value, '65%');
+  assert.equal(w2.rows.find((r) => r.key === 'armor_health_encumbrance'), undefined);
 
   // 7. Unknown opcode ignored gracefully
   const unknownPkt = makeWireMessage('NonExistentFakeMessage_999', 1);

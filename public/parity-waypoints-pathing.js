@@ -57,6 +57,7 @@ export function mountWaypointsPathingPanel(container, runtime, opts = {}) {
   }
 
   const listeners = [];
+  const dynamicListeners = [];
   let destroyed = false;
   let activeTab = TAB_DEFS.some((t) => t.id === options.initialTab) ? options.initialTab : 'waypoints';
   let activeColorFilter = 'all';
@@ -66,6 +67,21 @@ export function mountWaypointsPathingPanel(container, runtime, opts = {}) {
     if (!target || typeof target.addEventListener !== 'function') return;
     target.addEventListener(event, handler);
     listeners.push({ target, event, handler });
+  }
+
+  function listenDynamic(target, event, handler) {
+    if (!target || typeof target.addEventListener !== 'function') return;
+    target.addEventListener(event, handler);
+    dynamicListeners.push({ target, event, handler });
+  }
+
+  function clearDynamicListeners() {
+    for (const entry of dynamicListeners) {
+      if (entry.target && typeof entry.target.removeEventListener === 'function') {
+        entry.target.removeEventListener(entry.event, entry.handler);
+      }
+    }
+    dynamicListeners.length = 0;
   }
 
   const el = doc.createElement('div');
@@ -309,6 +325,7 @@ export function mountWaypointsPathingPanel(container, runtime, opts = {}) {
       : baseList.filter((wp) => wp && wp.color === activeColorFilter);
     const selectedId = snapshot.selectedWaypointId ?? null;
 
+    clearDynamicListeners();
     clearChildren(wpList);
     if (items.length === 0) {
       wpEmpty.hidden = false;
@@ -339,7 +356,7 @@ export function mountWaypointsPathingPanel(container, runtime, opts = {}) {
       setDataAttr(selectBtn, 'role', 'data-role', 'select-waypoint');
       setDataAttr(selectBtn, 'waypointId', 'data-waypoint-id', String(wp.id ?? ''));
       selectBtn.textContent = wp.id === selectedId ? 'Selected' : 'Select';
-      selectBtn.addEventListener('click', () => {
+      listenDynamic(selectBtn, 'click', () => {
         if (destroyed || typeof runtime.selectWaypoint !== 'function') return;
         runtime.selectWaypoint(wp.id);
       });
@@ -354,7 +371,7 @@ export function mountWaypointsPathingPanel(container, runtime, opts = {}) {
         activeBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       }
       activeBtn.textContent = isActive ? 'Active' : 'Inactive';
-      activeBtn.addEventListener('click', () => {
+      listenDynamic(activeBtn, 'click', () => {
         if (destroyed || typeof runtime.setWaypointActive !== 'function') return;
         runtime.setWaypointActive(wp.id, !isActive);
       });
@@ -365,7 +382,7 @@ export function mountWaypointsPathingPanel(container, runtime, opts = {}) {
       setDataAttr(deleteBtn, 'role', 'data-role', 'delete-waypoint');
       setDataAttr(deleteBtn, 'waypointId', 'data-waypoint-id', String(wp.id ?? ''));
       deleteBtn.textContent = 'Delete';
-      deleteBtn.addEventListener('click', () => {
+      listenDynamic(deleteBtn, 'click', () => {
         if (destroyed || typeof runtime.removeWaypoint !== 'function') return;
         runtime.removeWaypoint(wp.id);
       });
@@ -458,12 +475,14 @@ export function mountWaypointsPathingPanel(container, runtime, opts = {}) {
     if (destroyed) return;
     destroyed = true;
     unsubscribe();
+    clearDynamicListeners();
     for (const entry of listeners) {
       if (entry.target && typeof entry.target.removeEventListener === 'function') {
         entry.target.removeEventListener(entry.event, entry.handler);
       }
     }
     listeners.length = 0;
+    clearDynamicListeners();
     clearChildren(wpList);
     clearChildren(pathList);
     clearChildren(aiPathsList);

@@ -192,7 +192,7 @@ test('client-sent encoders round-trip byte-for-byte with decoders', () => {
     [encodeClientOpenContainerMessage('12345', 'bank'), msg('ClientOpenContainerMessage', i64(12345), text('bank')), { type: 'ClientOpenContainerMessage', containerId: '12345', slot: 'bank' }],
   ];
   for (const [encoded, expectedBytes, expectedDecoded] of cases) {
-    assert.deepEqual(encoded, expectedBytes);
+    assert.deepEqual([...encoded], [...expectedBytes]);
     assert.deepEqual(parseTradeMessage(encoded), expectedDecoded);
   }
 });
@@ -200,8 +200,9 @@ test('client-sent encoders round-trip byte-for-byte with decoders', () => {
 test('extended std::string (>= 65535 bytes) round-trips in ClientOpenContainerMessage', () => {
   const longSlot = 's'.repeat(65540);
   const pkt = encodeClientOpenContainerMessage('42', longSlot);
-  assert.equal(pkt.readUInt16LE(14), 65535);
-  assert.equal(pkt.readUInt32LE(16), 65540);
+  const view = new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength);
+  assert.equal(view.getUint16(14, true), 65535);
+  assert.equal(view.getUint32(16, true), 65540);
   const decoded = parseClientOpenContainerMessage(pkt);
   assert.deepEqual(decoded, { type: 'ClientOpenContainerMessage', containerId: '42', slot: longSlot });
 });
@@ -534,7 +535,7 @@ test('TradeSession idempotency, abort, illegal transitions, and snapshot immutab
   assertProtocolError(() => s.applyServerMessage(msg('BeginTradeMessage', i64('999'))), 'bogus peer BeginTrade');
 
   // Duplicate add / missing remove are no-ops.
-  assert.ok(s.addSelfItem('10') instanceof Buffer);
+  assert.ok(s.addSelfItem('10') instanceof Uint8Array);
   assert.equal(s.addSelfItem('10'), null);
   assert.equal(s.removeSelfItem('999'), null);
   assert.equal(s.applyServerMessage(msg('AddItemMessage', i64('20'))).changed, true);

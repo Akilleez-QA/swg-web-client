@@ -154,6 +154,55 @@ function checkDestinations() {
     checkConfiguredRef(`branch.${branch}.pushRemote`);
     checkConfiguredRef(`branch.${branch}.remote`);
   }
+  // Inline self-contained check (flywheel-ship.mjs may be copied standalone in tests).
+  const protectedOriginRe = /github\.com[/:]cekis(?:\/|$)/i;
+  const specificPrefixRe = /^[a-z][a-z0-9+.-]*:\/\/[^/]+\/[^/]+|^[^@:/]+@[^:]+:[^/]+/i;
+  const originUrls = [];
+  for (const key of ['remote.origin.url', 'remote.origin.pushurl']) {
+    const oRes = run('git', ['config', '--get-all', '-z', '--', key], { allowFail: true });
+    if (oRes.status === 1 && !oRes.error && !oRes.signal) continue;
+    if (oRes.status !== 0 || oRes.error || oRes.signal)
+      throw Error('ABORT: unable to verify origin URL config');
+    for (const val of oRes.stdout.replace(/\0$/, '').split('\0')) {
+      if (val && val !== 'no_push') originUrls.push(val);
+    }
+  }
+  const rewriteRes = run('git', ['config', '--get-regexp', '-z', '^url\\..*\\.(push)?insteadof$'], { allowFail: true });
+  if (rewriteRes.status !== 1 && (rewriteRes.status !== 0 || rewriteRes.error || rewriteRes.signal)) {
+    throw Error('ABORT: unable to verify git url rewrite rules');
+  }
+  if (rewriteRes.status === 0) {
+    for (const entry of rewriteRes.stdout.replace(/\0$/, '').split('\0')) {
+      if (!entry) continue;
+      const nl = entry.indexOf('\n');
+      const key = nl >= 0 ? entry.slice(0, nl) : entry;
+      const value = nl >= 0 ? entry.slice(nl + 1) : '';
+      const match = /^url\.(.+)\.(?:push)?insteadof$/i.exec(key);
+      if (!match) throw Error('ABORT: unable to parse git url rewrite rule');
+      const b = match[1].trim();
+      const v = value.trim();
+      let blocked = protectedOriginRe.test(b) || protectedOriginRe.test(v);
+      if (!blocked) {
+        const normBase = b.replace(/\/+$/, '').toLowerCase();
+        const normVal = v.replace(/\/+$/, '').toLowerCase();
+        for (const originUrl of originUrls) {
+          const normOrigin = String(originUrl ?? '').trim().replace(/\/+$/, '').toLowerCase();
+          if (!normOrigin || normOrigin === 'no_push') continue;
+          if (normBase && (normOrigin.startsWith(normBase) || normBase.startsWith(normOrigin)) &&
+              (specificPrefixRe.test(normBase) || normBase === normOrigin)) {
+            blocked = true;
+            break;
+          }
+          if (normVal && (normOrigin.startsWith(normVal) || normVal.startsWith(normOrigin)) &&
+              (specificPrefixRe.test(normVal) || normVal === normOrigin)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) throw Error('ABORT: git url rewrite targets protected origin URL');
+    }
+  }
   const commonOut = run('git', ['rev-parse', '--git-common-dir']).stdout.trim();
   if (!commonOut) throw Error('ABORT: unable to resolve git common dir');
   const commonDir = resolve(repoRoot, commonOut);

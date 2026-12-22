@@ -98,12 +98,9 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
   setData(socketsBadge, 'role', 'sockets-summary');
   const durabilityBadge = makeEl(doc, 'span', 'ptwd-badge', 'Durability: 0%');
   setData(durabilityBadge, 'role', 'durability-summary');
-  const encBadge = makeEl(doc, 'span', 'ptwd-badge', 'Encumbrance: H 0 / A 0 / M 0');
-  setData(encBadge, 'role', 'encumbrance-summary');
   header.appendChild(titleEl);
   header.appendChild(socketsBadge);
   header.appendChild(durabilityBadge);
-  header.appendChild(encBadge);
   el.appendChild(header);
 
   const feedbackEl = makeEl(doc, 'p', 'ptwd-feedback', '');
@@ -223,7 +220,7 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
         doc,
         'div',
         'ptwd-garment-meta',
-        `Sockets: ${garment.tapes.filter(Boolean).length}/${garment.sockets} | Condition: ${garment.condition}/${garment.maxCondition} (${garment.durabilityPct}%) | Enc: H ${garment.encumbrance.health} / A ${garment.encumbrance.action} / M ${garment.encumbrance.mind}`,
+        `Sockets: ${garment.tapes.filter(Boolean).length}/${garment.sockets} | Condition: ${garment.condition}/${garment.maxCondition} (${garment.durabilityPct}%)`,
       );
       card.appendChild(meta);
 
@@ -383,7 +380,7 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
     const form = makeEl(doc, 'div', 'ptwd-outfit-form');
     const idInput = makeEl(doc, 'input', 'ptwd-input');
     idInput.type = 'text';
-    idInput.placeholder = 'Outfit ID (e.g. artisan_suit)';
+    idInput.placeholder = 'Outfit ID (e.g. trader_suit)';
     setData(idInput, 'role', 'input-outfit-id');
 
     const nameInput = makeEl(doc, 'input', 'ptwd-input');
@@ -462,10 +459,8 @@ export function mountTailorWearablesDyesPanel(container, runtime, opts = {}) {
 
     const sea = snapshot.sea ?? { usedSockets: 0, totalSockets: 0 };
     const dur = snapshot.durability ?? { averagePct: 0 };
-    const enc = snapshot.encumbrance ?? { health: 0, action: 0, mind: 0 };
     socketsBadge.textContent = `Sockets: ${sea.usedSockets}/${sea.totalSockets}`;
     durabilityBadge.textContent = `Durability: ${dur.averagePct}%`;
-    encBadge.textContent = `Encumbrance: H ${enc.health} / A ${enc.action} / M ${enc.mind}`;
 
     clearDynamicBindings();
     clearChildren(panelBody);

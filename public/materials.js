@@ -283,6 +283,17 @@ export function textureCache(THREE, resource, remastered, anisotropy, selected, 
     resident.add(map);
     return map;
   }
+  function cached(id,load){
+    let promise=entries.get(id);
+    if(!promise){
+      promise=load().catch(()=>{
+        if(entries.get(id)===promise)entries.delete(id);
+        return null;
+      });
+      entries.set(id,promise);
+    }
+    return promise;
+  }
   function texture(key,rank,normal=false,role=false) {
     if(closed || !key)return null;
     // Original pixel programs take raw gamma-encoded colors. Their packed
@@ -309,8 +320,7 @@ export function textureCache(THREE, resource, remastered, anisotropy, selected, 
     if(reduced && (!indoorPreview || !profile.lines || profile.textureLimit!==512 ||
         (normal!=='cellNormal' && normal!=='cellORM')))return null;
     const id=(reduced?'reduced:':'')+(sheet?'cloud:':'')+(address?address+':':'')+(scope && normal==='hdEncoded'?'hd:'+scope+':':stock||normal==='hdCard'||normal==='hdEncoded'||normal==='cellORM'||normal==='cellNormal'?normal+':':normal==='terrain'?'terrain:':normal?'normal:':'color:')+key;
-    if(!entries.has(id))entries.set(id,read(key,rank,normal,scope,address,sheet,reduced).catch(()=>null));
-    return entries.get(id);
+    return cached(id,()=>read(key,rank,normal,scope,address,sheet,reduced));
   }
   async function readCube(key,rank){
     const bytes=await resource(key,'texture',rank);
@@ -336,8 +346,7 @@ export function textureCache(THREE, resource, remastered, anisotropy, selected, 
   function cubeMap(key,rank){
     if(closed || !key)return null;
     const id='cube:'+key;
-    if(!entries.has(id))entries.set(id,readCube(key,rank).catch(()=>null));
-    return entries.get(id);
+    return cached(id,()=>readCube(key,rank));
   }
   // A survey can cross dozens of doors in one viewport. Share the
   // additional samplers across visible cells, not the entire session.
@@ -363,8 +372,12 @@ export function textureCache(THREE, resource, remastered, anisotropy, selected, 
     const id=(address?address+':':'')+role+':'+key;
     let entry=props.get(id);
     if(!entry){
-      const map=read(key,rank,role,scope,address,false,finish).catch(()=>null);
-      props.set(id,entry={map,owners:new Set()});
+      entry={map:null,owners:new Set()};
+      entry.map=read(key,rank,role,scope,address,false,finish).catch(()=>{
+        if(props.get(id)===entry)props.delete(id);
+        return null;
+      });
+      props.set(id,entry);
     }
     entry.owners.add(owner);
     return entry.map;
@@ -392,8 +405,7 @@ export function textureCache(THREE, resource, remastered, anisotropy, selected, 
     if(tag==='waterDay'||tag==='waterNight')return cubeMap(key,rank);
     if(tag!=='waterDetail')return null;
     const id='stock-water:'+key;
-    if(!entries.has(id))entries.set(id,read(key,rank,true).catch(()=>null));
-    return entries.get(id);
+    return cached(id,()=>read(key,rank,true));
   }
   function environment(key,rank){
     return remastered ? cubeMap(key,rank) : null;

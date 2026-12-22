@@ -273,7 +273,7 @@ function countListeners(root) {
 test('CommunitySocialModel integration and friend/ignore mutual exclusion', () => {
   // Confirm upstream CommunitySocialModel behavior directly
   const model = new CommunitySocialModel({ maxListSize: 10 });
-  assert.equal(model.addFriend('Mara', { online: true, planet: 'naboo', note: 'scout' }).ok, true);
+  assert.equal(model.addFriend('Mara', { online: true, planet: 'naboo', note: 'spy' }).ok, true);
   assert.equal(model.addIgnore('Mara').ok, true);
   assert.equal(model.getFriends().length, 0);
   assert.equal(model.isIgnored('mara'), true);

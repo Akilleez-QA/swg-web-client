@@ -46,7 +46,7 @@ function makePill(doc, label, value, modifier) {
 function makeAttributeBar(doc, attr) {
   const row = makeEl(doc, 'div', 'parity-cvs-attr-row');
   row.dataset.attribute = attr.name;
-  row.dataset.hamPool = attr.isHamPool ? 'true' : 'false';
+  row.dataset.vitalPool = attr.isVitalPool || attr.isHamPool ? 'true' : 'false';
   if (attr.incapacitated && attr.max > 0) {
     row.dataset.incapacitated = 'true';
   }
@@ -57,7 +57,7 @@ function makeAttributeBar(doc, attr) {
     doc,
     'span',
     'parity-cvs-attr-values',
-    `${attr.clampedCurrent}/${attr.effectiveMax} (max ${attr.max}, wounds ${attr.wounds}, enc ${attr.encumbrance})`,
+    `${attr.clampedCurrent}/${attr.max}`,
   );
   labelLine.appendChild(nameEl);
   labelLine.appendChild(numbersEl);
@@ -67,17 +67,7 @@ function makeAttributeBar(doc, attr) {
   currentFill.dataset.bar = 'current';
   setBarWidth(currentFill, attr.ratio);
 
-  const encFill = makeEl(doc, 'div', 'parity-cvs-bar-encumbrance');
-  encFill.dataset.bar = 'encumbrance';
-  setBarWidth(encFill, attr.encumbranceRatio);
-
-  const woundFill = makeEl(doc, 'div', 'parity-cvs-bar-wounds');
-  woundFill.dataset.bar = 'wounds';
-  setBarWidth(woundFill, attr.woundRatio);
-
   track.appendChild(currentFill);
-  track.appendChild(encFill);
-  track.appendChild(woundFill);
 
   row.appendChild(labelLine);
   row.appendChild(track);
@@ -172,15 +162,15 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
   vitalsSection.dataset.section = 'vitals';
   const selectedHeaderEl = makeEl(doc, 'div', 'parity-cvs-selected-header');
   const barsEl = makeEl(doc, 'div', 'parity-cvs-bars');
-  barsEl.dataset.section = 'ham-bars';
-  const shockEl = makeEl(doc, 'div', 'parity-cvs-shock');
+  barsEl.dataset.section = 'vital-bars';
+  const statusEl = makeEl(doc, 'div', 'parity-cvs-status');
   const pillsEl = makeEl(doc, 'div', 'parity-cvs-pills');
   pillsEl.dataset.section = 'pills';
   const mentalEl = makeEl(doc, 'div', 'parity-cvs-mental');
   mentalEl.dataset.section = 'mental-states';
   vitalsSection.appendChild(selectedHeaderEl);
   vitalsSection.appendChild(barsEl);
-  vitalsSection.appendChild(shockEl);
+  vitalsSection.appendChild(statusEl);
   vitalsSection.appendChild(pillsEl);
   vitalsSection.appendChild(mentalEl);
   root.appendChild(vitalsSection);
@@ -252,7 +242,7 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
 
     if (!selected) {
       selectedHeaderEl.textContent = 'No creature selected';
-      shockEl.textContent = '';
+      statusEl.textContent = '';
       menuDirtyEl.textContent = 'menu: clean (0)';
       menuDirtyEl.dataset.dirty = 'false';
       attrDirtyEl.textContent = 'attributes: clean (0)';
@@ -282,13 +272,15 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
     attrDirtyEl.textContent = `attributes: ${d.attributes ? 'DIRTY' : 'clean'} (${d.attributesCount ?? 0})`;
     attrDirtyEl.dataset.dirty = d.attributes ? 'true' : 'false';
 
-    // HAM + secondary attribute bars
-    const attrs = Array.isArray(selected.attributes) ? selected.attributes : [];
+    // NGE Health & Action vital bars only
+    const attrs = Array.isArray(selected.attributes)
+      ? selected.attributes.filter((a) => a.name === 'health' || a.name === 'action')
+      : [];
     for (const attr of attrs) {
       barsEl.appendChild(makeAttributeBar(doc, attr));
     }
 
-    shockEl.textContent = `Shock wounds: ${selected.shockWounds ?? 0}${selected.dead ? ' | DEAD' : (selected.incapacitated ? ' | INCAPACITATED' : '')}`;
+    statusEl.textContent = selected.dead ? 'DEAD' : (selected.incapacitated ? 'INCAPACITATED' : 'ACTIVE');
 
     // Posture / locomotion / mood / combat / state pills
     pillsEl.appendChild(makePill(doc, 'posture', selected.posture?.name ?? 'unknown', 'posture'));
@@ -312,7 +304,7 @@ export function mountCreatureVitalsStatePanel(container, runtime, opts = {}) {
       pillsEl.appendChild(makePill(doc, 'faction', selected.pvp.factionName ?? 'neutral', selected.pvp.alignedFaction ? 'aligned' : 'neutral'));
       if (selected.pvp.overt) pillsEl.appendChild(makePill(doc, 'pvp', 'overt', 'pvp'));
       if (selected.pvp.attackable) pillsEl.appendChild(makePill(doc, 'pvp', 'attackable', 'pvp'));
-      if (selected.pvp.tef) pillsEl.appendChild(makePill(doc, 'pvp', 'tef', 'pvp'));
+      if (selected.pvp.hasEnemies || selected.pvp.tef) pillsEl.appendChild(makePill(doc, 'pvp', 'combatant', 'pvp'));
     }
 
     const stateNames = Array.isArray(selected.states?.names) ? selected.states.names : [];

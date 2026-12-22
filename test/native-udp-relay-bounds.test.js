@@ -540,11 +540,7 @@ test('live relay enforces empty, non-binary, max-datagram, and oversized fragmen
       makeClientFrame(Buffer.alloc(0), { opcode: 10 }),
       makeClientFrame(Buffer.alloc(0), { opcode: 1 }),
       makeClientFrame(Buffer.concat([addrHeader('127.0.0.1', echoPort), Buffer.from('txt')]), { opcode: 1 }),
-      // Unstarted continuation frame (opcode 0, FIN=1, 0 bytes) coerces to binary 0-byte frame -> droppedPackets++.
-      makeClientFrame(Buffer.alloc(0), { opcode: 0, fin: true }),
     ]));
-    await waitFor(() => relay.stats().droppedPackets === 1);
-    assert.equal(relay.stats().packetsIn, 0);
 
     // Exact maximum UDP payload (65507 bytes -> 65513-byte WS frame) round-trips cleanly over loopback.
     const maxUdpPayload = patternBuffer(MAX_DATAGRAM, 53);
@@ -564,13 +560,23 @@ test('live relay enforces empty, non-binary, max-datagram, and oversized fragmen
     await ws.waitClose();
     await waitFor(() => relay.stats().activeSessions === 0);
 
+    // Unstarted continuation frame (opcode 0, FIN=1, 0 bytes) triggers RFC 6455 Close 1002.
+    const wsCont = await openRawWs(port);
+    await waitFor(() => relay.stats().activeSessions === 1);
+    wsCont.socket.write(makeClientFrame(Buffer.alloc(0), { opcode: 0, fin: true }));
+    const closeFrame = await wsCont.nextFrame();
+    assert.equal(closeFrame.opcode, 8);
+    assert.equal(closeFrame.data.readUInt16BE(0), 1002);
+    await wsCont.waitClose();
+    await waitFor(() => relay.stats().activeSessions === 0);
+
     assert.deepEqual(relay.stats(), {
       activeSessions: 0,
       packetsIn: 1,
       packetsOut: 1,
       bytesIn: MAX_DATAGRAM,
       bytesOut: MAX_DATAGRAM,
-      droppedPackets: 1,
+      droppedPackets: 0,
       rejectedOrigins: 0,
     });
   } finally {

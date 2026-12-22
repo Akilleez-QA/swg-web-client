@@ -172,12 +172,22 @@ export function mountProtocolHarnessPanel(container, runtime, opts = {}) {
     });
     bind(btn, 'keydown', (ev) => {
       if (destroyed) return;
+      let targetDef = null;
       if (ev.key === 'ArrowRight') {
-        const next = TAB_DEFS[(i + 1) % TAB_DEFS.length];
-        selectTab(next.id);
+        targetDef = TAB_DEFS[(i + 1) % TAB_DEFS.length];
       } else if (ev.key === 'ArrowLeft') {
-        const prev = TAB_DEFS[(i - 1 + TAB_DEFS.length) % TAB_DEFS.length];
-        selectTab(prev.id);
+        targetDef = TAB_DEFS[(i - 1 + TAB_DEFS.length) % TAB_DEFS.length];
+      } else if (ev.key === 'Home') {
+        targetDef = TAB_DEFS[0];
+      } else if (ev.key === 'End') {
+        targetDef = TAB_DEFS[TAB_DEFS.length - 1];
+      }
+      if (!targetDef) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      selectTab(targetDef.id);
+      const targetBtn = tabButtons.get(targetDef.id);
+      if (targetBtn && typeof targetBtn.focus === 'function') {
+        targetBtn.focus();
       }
     });
   }
