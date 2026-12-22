@@ -549,6 +549,7 @@ const TERRAIN_CFG = 'hd_environment.cfg';
 const DISPLAY_CFG = 'display_fit.cfg';
 const RENDER_MIN = [640, 480], RENDER_MAX = [7680, 4320];
 export function renderSize(config, stage, { devicePixelRatio = globalThis.devicePixelRatio, search = globalThis.location?.search } = {}) {
+  if (config?.edition !== 'hd') return null;
   const clamp = (v, i) => Math.min(RENDER_MAX[i], Math.max(RENDER_MIN[i], v));
   let choice = null;
   try { choice = new URLSearchParams(typeof search === 'string' ? search : '').get('render'); } catch {}
@@ -559,7 +560,7 @@ export function renderSize(config, stage, { devicePixelRatio = globalThis.device
   const explicit = typeof choice === 'string' ? /^([1-9]\d{2,4})x([1-9]\d{2,4})$/.exec(choice) : null;
   if (explicit) return { width: clamp(Number(explicit[1]), 0), height: clamp(Number(explicit[2]), 1), source: 'choice' };
   if (choice !== 'window') return null;
-  if (config?.edition !== 'hd' || typeof stage?.getBoundingClientRect !== 'function') return null;
+  if (typeof stage?.getBoundingClientRect !== 'function') return null;
   const rect = stage.getBoundingClientRect();
   const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
   const w = Math.round(Number(rect?.width) * dpr), h = Math.round(Number(rect?.height) * dpr);
@@ -912,8 +913,6 @@ export async function boot(doc = document) {
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
   if (catalog && catalog.edition !== config.edition) throw Error('The game edition changed. Reload the page.');
   const terrain = await chooseEnvironment(doc, config, catalog, notice, bootSignal);
-  // PERF-02: measured once the selection dialog has closed and the stage has its real size.
-  const fit = renderSize(config, doc.getElementById('stage'));
   assertCurrent();
   if (terrain) await confirmSelection();
   const input = doc.getElementById('canvas'), draw = doc.getElementById('draw');
@@ -926,6 +925,8 @@ export async function boot(doc = document) {
   const { default: SwgClient } = await telemetry.measure('wasmImportMs', () => import(BASE + config.entry));
   assertCurrent();
   status.hidden = true;
+  // PERF-02: measured once the status bar is hidden and the stage has its full 100vh.
+  const fit = renderSize(config, doc.getElementById('stage'));
   input.focus({ preventScroll: true });
   let userProfile, haptics, frameDetach;
   const detachFrame = () => {

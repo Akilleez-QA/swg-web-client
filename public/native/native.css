@@ -3,7 +3,7 @@ body { display: flex; flex-direction: column; }
 /* #stage sets the DOM box of #canvas, the HWND: the only visible, focusable element,
    receiving input and display. Nothing is layered over it. #draw is never shown. */
 #stage { container-type: size; position: relative; width: 100%; height: 100vh; min-height: 0; }
-#canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 #canvas:focus-visible { outline: 2px solid #f6c678; outline-offset: -2px; }
 /* The game and OS pointer share the same visible rectangle. Keep the
    normal full-stage layout until the draw bridge reports its dimensions. */
@@ -25,11 +25,12 @@ body { display: flex; flex-direction: column; }
   }
 }
 #draw, #draw[hidden] { display: none; }
-#status { margin: 0; flex: none; max-height: 100%; line-height: 2em; padding: 0 .5em; overflow: auto; overflow-wrap: anywhere; }
-#status.error { color: #f88; }
+#status { margin: 0; flex: none; max-height: 100%; line-height: 2em; padding: 0 max(.5em, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(.5em, env(safe-area-inset-left, 0px)); overflow: auto; overflow-wrap: anywhere; }
+#status.error { color: #f88; border-inline-start: 4px solid #f88; }
 
 #graphics {
-  box-sizing: border-box; width: min(33rem, 94vw); padding: clamp(1rem, 4vw, 2rem);
+  box-sizing: border-box; width: min(33rem, 94vw);
+  padding: max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-top, 0px)) max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-right, 0px)) max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-bottom, 0px)) max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-left, 0px));
   max-height: 94vh; max-height: 94dvh; overflow: auto; overscroll-behavior: contain;
   color: #f5f5ef; background: #101c27; border: 1px solid #5d7387;
   border-radius: 1rem; box-shadow: 0 1rem 4rem #0008; color-scheme: dark;
@@ -42,19 +43,26 @@ body { display: flex; flex-direction: column; }
   display: block; width: 100%; text-align: left; margin-top: .8rem; padding: 1rem;
   border: 1px solid #5d7387; border-radius: .6rem; font: inherit;
   background: #182836; color: inherit; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 #graphics button strong { display: block; margin-bottom: .35rem; font-size: 1.06rem; }
-#graphics button:enabled:hover { background: #253643; border-color: #f6c678; }
+@media (hover: hover) {
+  #graphics button:enabled:hover { background: #253643; border-color: #f6c678; }
+}
+#graphics button:enabled:active { background: #2c4050; border-color: #f6c678; }
 #graphics button:focus-visible { outline: 2px solid #f6c678; outline-offset: 2px; }
 #graphics button:disabled { opacity: .65; cursor: default; }
 @media (max-height: 580px) {
-  #graphics { padding: 1rem; }
+  #graphics { padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px)); }
   #graphics .eyebrow { margin-bottom: .5rem; }
   #graphics h1 { font-size: 1.35rem; }
   #graphics button { padding: .7rem; margin-top: .6rem; }
 }
 @media (forced-colors: active) {
   #canvas:focus-visible, #graphics button:focus-visible { outline-color: Highlight; }
-  #graphics button:enabled:hover { border-color: Highlight; }
+  #status.error { border-inline-start: 4px double CanvasText; }
   #graphics button:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+}
+@media (forced-colors: active) and (hover: hover) {
+  #graphics button:enabled:hover { border-color: Highlight; }
 }

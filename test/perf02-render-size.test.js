@@ -36,6 +36,7 @@ test('PERF-02 respects explicit choices and native historical sizing', () => {
     { width: 1920, height: 1080, source: 'choice' });
   // Historical keeps the player's options.cfg size, as native does.
   assert.equal(renderSize({ edition: 'historical' }, stage(1500, 813), { devicePixelRatio: 1, search: '?render=window' }), null);
+  assert.equal(renderSize({ edition: 'historical' }, stage(1500, 813), { devicePixelRatio: 1, search: '?render=1920x1080' }), null);
   assert.equal(renderSize({ edition: 'historical' }, stage(1500, 813), { devicePixelRatio: 1, search: '' }), null);
   for (const bad of ['?render=0x0', '?render=1920', '?render=1920x1080x2', '?render=-1x5', '?render=abc'])
     assert.equal(renderSize(hd, stage(800, 600), { devicePixelRatio: 1, search: bad }), null, bad);

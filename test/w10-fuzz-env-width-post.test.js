@@ -347,11 +347,10 @@ test('native-environment: tail-boundary marker prefix false-positive check (4 Mi
   const expectedTerrain = environmentPreset(both());
   const expectedProfiles = environmentProfiles(both());
 
-  // KNOWN ISSUE (lib/native-environment.js:24-26 + lib/native-app.js:587-588):
-  // hasMarker() matches a marker at offset 0 of `tail` without a leading NUL.
+  // Tail-boundary check (lib/native-environment.js):
   // When a >4 MiB file is sliced to its trailing ENVIRONMENT_TAIL bytes and a
   // non-NUL prefix byte falls immediately before the slice boundary, e.g.
-  // `xClientTerrain\0`, the slice starts with `ClientTerrain\0` and matches.
+  // `xClientTerrain\0`, offset 0 has no preceding NUL and must be rejected.
   for (const marker of terrainNames) {
     const rest = terrainNames.filter(k => k !== marker);
     const body = Buffer.from([...rest, terrainShaderStr, ''].join('\0'));
@@ -364,11 +363,11 @@ test('native-environment: tail-boundary marker prefix false-positive check (4 Mi
     assert.equal(tailSlice.length, ENVIRONMENT_TAIL);
     assert.ok(tailSlice.subarray(0, marker.length + 1).equals(Buffer.from(marker + '\0')));
 
-    // Document current false-positive behavior at offset 0 of an ENVIRONMENT_TAIL slice.
+    // Truncated ENVIRONMENT_TAIL slice without leading NUL must be rejected.
     assert.equal(
       environmentPreset(tailSlice),
-      expectedTerrain,
-      `terrain marker ${marker} triggers offset-0 tail-boundary match`,
+      null,
+      `terrain marker ${marker} at offset 0 of ENVIRONMENT_TAIL slice must be rejected`,
     );
 
     // Control: when the prefix byte IS visible inside the tail window, it is rejected.
@@ -391,8 +390,8 @@ test('native-environment: tail-boundary marker prefix false-positive check (4 Mi
     const tailSlice = fullFile.subarray(fullFile.length - ENVIRONMENT_TAIL);
     assert.equal(
       environmentProfiles(tailSlice).materials,
-      expectedProfiles.materials,
-      `material marker ${marker} triggers offset-0 tail-boundary match`,
+      null,
+      `material marker ${marker} at offset 0 of ENVIRONMENT_TAIL slice must be rejected`,
     );
 
     // Control: visible prefix byte breaks NUL framing and degrades to terrain-only.
@@ -400,14 +399,14 @@ test('native-environment: tail-boundary marker prefix false-positive check (4 Mi
     assert.deepEqual(environmentProfiles(visiblePrefix), { terrain: expectedTerrain, materials: null });
   }
 
-  // Same offset-0 slice phenomenon applies to terrainShader[0] and materialShader[0].
+  // Same offset-0 slice guard applies to terrainShader[0] and materialShader[0].
   {
     const markersOnly = Buffer.from([...terrainNames, ''].join('\0'));
     const s = Buffer.from(terrainShaderStr + '\0');
     const padLen = ENVIRONMENT_TAIL - (s.length + markersOnly.length);
     const full = Buffer.concat([Buffer.from('NO_NUL_'), s, markersOnly, Buffer.alloc(padLen, 0)]);
     const tailSlice = full.subarray(full.length - ENVIRONMENT_TAIL);
-    assert.equal(environmentPreset(tailSlice), expectedTerrain);
+    assert.equal(environmentPreset(tailSlice), null);
   }
   {
     const markersOnly = Buffer.concat([terrainBytes, Buffer.from([...materialKeys, ''].join('\0'))]);
@@ -415,8 +414,15 @@ test('native-environment: tail-boundary marker prefix false-positive check (4 Mi
     const padLen = ENVIRONMENT_TAIL - (s.length + markersOnly.length);
     const full = Buffer.concat([Buffer.from('NO_NUL_'), s, markersOnly, Buffer.alloc(padLen, 0)]);
     const tailSlice = full.subarray(full.length - ENVIRONMENT_TAIL);
-    assert.equal(environmentProfiles(tailSlice).materials, expectedProfiles.materials);
+    assert.deepEqual(environmentProfiles(tailSlice), { terrain: expectedTerrain, materials: null });
   }
+
+  // Explicit { truncated: true } option also rejects offset-0 markers/shaders on shorter buffers.
+  assert.equal(environmentPreset(both(), { truncated: true }), null);
+  assert.equal(environmentPreset(Buffer.concat([Buffer.from([0]), both()]), { truncated: true }), expectedTerrain);
+  assert.deepEqual(environmentProfiles(Buffer.concat([Buffer.from([0]), terrainBytes, Buffer.from(shaderParts.join(' ') + '\0'), Buffer.from([...materialKeys, ''].join('\0'))]), { truncated: true }), { terrain: expectedTerrain, materials: expectedProfiles.materials });
+  assert.equal(environmentPreset(Buffer.concat([Buffer.from(terrainShaderStr + '\0'), Buffer.from([...terrainNames, ''].join('\0'))]), { truncated: true }), null);
+  assert.deepEqual(environmentProfiles(Buffer.concat([Buffer.from(shaderParts.join(' ') + '\0'), Buffer.from([...materialKeys, ''].join('\0')), Buffer.from([0]), terrainBytes]), { truncated: true }), { terrain: expectedTerrain, materials: null });
 
   // Crucial security property: even a 1-byte non-NUL prefix BEFORE the slice
   // on a buffer < ENVIRONMENT_TAIL is unaffected by outer bytes if shifted by 1.
@@ -581,17 +587,19 @@ test('native-width: Tag section (id === 13) ordering, prefix boundary, and paylo
     assert.equal(importsSharedMemory64(truncated, base.length + bigTagHeader.length + WIDTH_PREFIX + 10), false);
   }
 
-  // KNOWN GAP (lib/native-width.js:63-74): Tag section (id === 13) body is skipped without parsing.
-  // Malformed/truncated Tag payloads diverge from WebAssembly.validate (true vs false).
+  // Tag section (id === 13) body validation: malformed/truncated Tag payloads fail closed.
   const malformedTagBodies = [
     ['invalid tag attr 0x63', buildWasm(TYPE_EMPTY_FUNC, importSection(MEM64_IMPORT), wasmSection(13, [1, 99, 0]))],
     ['truncated count=5, 0 entries', buildWasm(TYPE_EMPTY_FUNC, importSection(MEM64_IMPORT), wasmSection(13, [5]))],
     ['empty 0-byte tag section', buildWasm(TYPE_EMPTY_FUNC, importSection(MEM64_IMPORT), wasmSection(13, []))],
     ['truncated tag then global', buildWasm(TYPE_EMPTY_FUNC, importSection(MEM64_IMPORT), wasmSection(13, [9]), GLOBAL_SEC)],
+    ['trailing garbage byte after empty tag', buildWasm(TYPE_EMPTY_FUNC, importSection(MEM64_IMPORT), wasmSection(13, [0, 0xaa]))],
+    ['truncated tag typeidx LEB128', buildWasm(TYPE_EMPTY_FUNC, importSection(MEM64_IMPORT), wasmSection(13, [1, 0, 0x80]))],
+    ['overlong 6-byte tag typeidx LEB128', buildWasm(TYPE_EMPTY_FUNC, importSection(MEM64_IMPORT), wasmSection(13, [1, 0, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00]))],
   ];
   for (const [label, bytes] of malformedTagBodies) {
     assert.equal(WebAssembly.validate(bytes), false, `V8 rejects ${label}`);
-    assert.equal(importsSharedMemory64(bytes), true, `parser currently skips Tag body on ${label}`);
+    assert.equal(importsSharedMemory64(bytes), false, `parser rejects malformed Tag body on ${label}`);
   }
 });
 
@@ -911,7 +919,7 @@ test('native-coverage: invalid UTF-8, BOM asymmetry, oversized reports, duplicat
     assert.equal(cap.report(), INDEX_ERR, `manifest invalid UTF-8: ${label}`);
   }
 
-  // BOM asymmetry: coverageCLI accepts UTF-8 BOM, Uint8Array manifest rejects it (ignoreBOM: true).
+  // BOM rejected in both coverageCLI and Uint8Array manifest (ignoreBOM: true, Wave 10c-1k).
   {
     const bomPath = join(dir, 'bom.json');
     writeFileSync(bomPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('["texture/surface.dds"]')]));
@@ -920,9 +928,8 @@ test('native-coverage: invalid UTF-8, BOM asymmetry, oversized reports, duplicat
       ['--input-type=module', '-e', `import { coverageCLI } from ${JSON.stringify(COVERAGE_URL)}; coverageCLI(${JSON.stringify(bomPath)}); process.emit('SIGINT');`],
       { encoding: 'utf8', timeout: 5000 },
     );
-    assert.equal(res.status, 0, res.stderr);
-    assert.equal(res.stderr.trim(), 'Coverage unavailable: no manifest');
-    assert.equal(res.stdout, '');
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /--native-coverage requires a local JSON watch list/);
 
     const sub = mkdtempSync(join(dir, 'bom-man-'));
     const bomManifest = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"files":[],"loose":[]}')]);
