@@ -865,6 +865,43 @@ test('F5-590 REGRESSION-3: retired module late onAbort/onExit saves profile & st
   assert.equal(env.rejections.length, 0);
 });
 
+test('R2-NET-06: a crash ends the pthreads (closing the relay sockets) once; a clean exit does not', async t => {
+  const env = installRuntimeEnv(t);
+  t.mock.method(console, 'warn', () => {});
+  const stateKey = '__r2_net_06_state';
+  const state = {
+    seq: 0, memory64: false, events: [], attachArgs: [], userFsList: [],
+    restoredResults: [], callMains: [], modules: [],
+  };
+  globalThis[stateKey] = state;
+  t.after(() => { delete globalThis[stateKey]; });
+  const cfg = makeConfig({ edition: 'historical', archives: false });
+  registerClientHook(t, cfg.entry, makeClientSource(stateKey));
+  const dom = makeSyntheticDom();
+  const fetchMock = t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/native/config.json') return Response.json(cfg);
+    if (url.startsWith('/native/cfg/')) return new Response('[Client]\n', { status: 200 });
+    throw new Error('Unexpected fetch: ' + url);
+  });
+  const clean = await boot(dom.doc);
+  const crashed = await boot(dom.doc);
+  const ended = [];
+  clean.PThread = { terminateAllThreads: () => ended.push('clean') };
+  crashed.PThread = { terminateAllThreads: () => ended.push('crashed') };
+  clean.options.onExit(0);
+  assert.deepEqual(ended, []);
+  crashed.options.onAbort('RuntimeError: unreachable');
+  crashed.options.onAbort('again');
+  assert.deepEqual(ended, ['crashed']);
+  // A runtime without PThread (or one that throws) still shows the error and saves.
+  const bare = await boot(dom.doc);
+  bare.PThread = { terminateAllThreads() { throw Error('gone'); } };
+  assert.doesNotThrow(() => bare.options.onAbort('fatal'));
+  assert.match(dom.els.get('status').textContent, /stopped: fatal/);
+  fetchMock.mock.restore();
+  assert.equal(env.rejections.length, 0);
+});
+
 test('F5-590 invariants: stock.mjs has no stateful regexes and loose HD sizes match contract', () => {
   assert.doesNotMatch(STOCK_SRC, /\/(?:\\.|[^/\\\r\n])+\/[a-z]*[gy][a-z]*/);
   assert.equal(typeof attachUserProfile, 'function');

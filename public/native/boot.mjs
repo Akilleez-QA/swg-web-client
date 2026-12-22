@@ -964,6 +964,17 @@ export async function boot(doc = document) {
   const save = () => { try { userProfile?.flush(); } catch (error) { console.warn('native client: profile flush failed:', safeErrorText(error)); } };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch (error) { console.warn('native client: haptics stop failed:', safeErrorText(error)); } };
   const safeText = safeErrorText;
+  // R2-NET-06: a crashed client must let go of its relay sockets, as a native process's
+  // ports close when it dies. They live in the network pthread (NET-07/08); ending the
+  // threads closes them, so the server sees the port go away instead of waiting out its
+  // 46 s silence timeout with the character still in the world.
+  let threadsEnded = false;
+  const endThreads = mod => {
+    if (threadsEnded) return;
+    threadsEnded = true;
+    try { mod?.PThread?.terminateAllThreads?.(); } catch (error) { console.warn('native client: thread stop failed:', safeErrorText(error)); }
+  };
+  let crashedModule;
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
     SWG_KEYBOARD_LAYOUT: '00000409',
@@ -984,9 +995,11 @@ export async function boot(doc = document) {
     onAbort: what => {
       stopHaptics();
       save();
+      endThreads(crashedModule);
       say('The native client stopped: ' + safeText(what), 'error');
     },
   }));
+  crashedModule = Module;
   assertCurrent();
   // With signature conversions the JS allocator may return a Number even
   // though the guest uses 64-bit addresses. Keep evidence from the binary.
