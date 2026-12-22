@@ -935,6 +935,36 @@ function watchRuntimeErrors(config, onFault) {
 const hasJspi = (W = globalThis.WebAssembly) =>
   typeof W?.Suspending === 'function' && typeof W?.promising === 'function' && W.swgNoJspi !== true;
 
+// PERF-REC: the frame recorder loads only with ?perf=1 (public/native/perf.mjs). It writes to
+// this gateway's private runtime/perf folder, or offers a download when not on loopback.
+async function startPerfRecorder(Module, doc, { config, fit, terrain, jspi }) {
+  let search = '';
+  try { search = String(globalThis.location?.search ?? ''); } catch {}
+  if (new URLSearchParams(search).get('perf') !== '1') return null;
+  try {
+    const m = await import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-perf.mjs' : './perf.mjs');
+    const scr = globalThis.screen;
+    const id = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+    const session = {
+      browser: m.browserVersion(),
+      renderer: m.rendererString(),
+      canvas: fit ? [fit.width, fit.height] : 'installed',
+      screen: [scr?.width | 0, scr?.height | 0],
+      dpr: Number(globalThis.devicePixelRatio) || 1,
+      jspi: Boolean(jspi),
+      options: m.pictureOptions(search, { edition: config.edition, present: config.present, terrain: terrain ? 'chosen' : 'installed' }),
+    };
+    const out = m.localSink({ id });
+    const recorder = m.createFrameRecorder({ module: Module, doc, sink: out.sink, session }).start();
+    m.mountSummary(doc, recorder, { session, kept: out.kept });
+    console.info('native client: frame recorder on (' + out.mode + ')');
+    return recorder;
+  } catch (error) {
+    console.warn('native client: frame recorder unavailable:', safeErrorText(error));
+    return null;
+  }
+}
+
 let activeFrameDetach;
 let activePagehide;
 let activeProfileDetach;
@@ -1041,7 +1071,8 @@ export async function boot(doc = document) {
   draw.hidden = true;
   // Direct present needs JSPI. The same build runs without it (its pre-js stubs the API and the
   // renderer keeps the readback copy); say why once, before the stubs make the test pass.
-  if (!hasJspi()) console.info('native client: JSPI not available in this browser; the client uses the copy present path');
+  const jspi = hasJspi();
+  if (!jspi) console.info('native client: JSPI not available in this browser; the client uses the copy present path');
   say('Starting the native client…');
   const { default: SwgClient } = await telemetry.measure('wasmImportMs', () => import(BASE + config.entry));
   assertCurrent();
@@ -1070,10 +1101,11 @@ export async function boot(doc = document) {
   let crashedModule;
   // R2-BH-01: one crash path for onAbort, a rejected callMain promise and errors that escape
   // the runtime (a trap in a pthread arrives as a window error from the Worker, not as onAbort).
-  let crashed = false, unwatchCrash = () => {};
+  let crashed = false, unwatchCrash = () => {}, perf = null;
   // The status always shows the latest report (onAbort may fire more than once); the
   // side effects run on the first.
   const crash = (mod, what) => {
+    perf?.stop();
     if (!crashed) {
       crashed = true;
       unwatchCrash();
@@ -1099,6 +1131,7 @@ export async function boot(doc = document) {
     print: t => console.log(t),
     printErr: t => console.error(t),
     onExit: code => {
+      perf?.stop();
       unwatchCrash();
       stopHaptics();
       save();
@@ -1239,7 +1272,7 @@ export async function boot(doc = document) {
       }
     }
     await confirmSelection();
-    onPagehide = () => { detachFrame(); stopHaptics(); save(); };
+    onPagehide = () => { perf?.stop(); detachFrame(); stopHaptics(); save(); };
     if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
     activePagehide = onPagehide;
     globalThis.addEventListener?.('pagehide', onPagehide);
@@ -1261,7 +1294,10 @@ export async function boot(doc = document) {
     // With -sJSPI callMain returns a promise. Not awaited: under PROXY_TO_PTHREAD the game runs
     // on its own thread, and boot must not wait for main to finish. A rejection is reported
     // like an abort instead of becoming an unhandled rejection.
+    perf = await startPerfRecorder(Module, doc, { config, fit, terrain, jspi });
+    assertCurrent();
     const ran = Module.callMain(launchArgs);
+    perf?.mark('running');
     if (ran && typeof ran.then === 'function') {
       ran.then(undefined, error => crash(Module, error));
     }

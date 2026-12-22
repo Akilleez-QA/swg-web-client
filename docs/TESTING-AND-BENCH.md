@@ -3,7 +3,7 @@
 This guide indexes the automated test suites, read-only health and diagnostic CLIs, and loopback
 benchmark figures for the `Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For `/native/`
 route architecture see [NATIVE.md](NATIVE.md); for the overall 64-bit topology see
-[ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the 13-module `public/native/` reference see
+[ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the 14-module `public/native/` reference see
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for shipping and pin generation see
 [WASM64-FLYWHEEL.md](WASM64-FLYWHEEL.md); for security and isolation guarantees see
 [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md); for a subsystem index of test suites see
@@ -70,6 +70,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 - `test/native-screenshots.test.js` — `public/native/screenshots.mjs` bounded capture ring and download hook.
 - `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` — `public/native/audio-zones.mjs` and its `/native/` route.
 - `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` — `public/native/pbr-profile.mjs` and its `/native/` route.
+- `test/perf-rec-frame-recorder.test.js` — `public/native/perf.mjs` frame recorder (stats, engine block, delivery, cost) and the gateway's record allow-list.
 - `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` — `public/native/render-graph-slots.mjs` and its `/native/` route.
 - `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` — `public/native/render-graph-v3.mjs` schema `3.0.0` validator and `/native/native-render-graph-v3.mjs` route isolation/parity tests.
 - `test/native-render-graph-v4.test.js`, `test/native-render-graph-v4-route.test.js` — `public/native/render-graph-v4.mjs` schema `4.0.0` validator (`0` warnings) and `/native/native-render-graph-v4.mjs` route isolation/parity tests.
@@ -197,8 +198,8 @@ MIME types fail the audit (`validateGraphV3()` warnings remain non-fatal when `o
 `errors` is empty). Exit codes: `0` (all checks pass, or `-h` / `--help`), `1` (audit failure or
 runtime error), `2` (invalid CLI arguments).
 
-On the current 13-module set documented in [NATIVE-MODULES.md](NATIVE-MODULES.md), `npm run
-native:modules` passes `13/13` modules with `1` non-fatal `validateGraphV3` `resource-alias` warning
+On the current 14-module set documented in [NATIVE-MODULES.md](NATIVE-MODULES.md), `npm run
+native:modules` passes `14/14` modules with `1` non-fatal `validateGraphV3` `resource-alias` warning
 on `P06_Clouds_NightSky` unit `0`.
 
 ## Render Graph v4 Summary (`npm run native:graph`)

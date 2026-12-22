@@ -23,6 +23,7 @@ const OWN_NATIVE_ROUTES = [
   'native-haptics.mjs',
   'native-opfs-import.mjs',
   'native-pbr-profile.mjs',
+  'native-perf.mjs',
   'native-profile-import.mjs',
   'native-render-graph-slots.mjs',
   'native-render-graph-v3.mjs',

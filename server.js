@@ -727,6 +727,8 @@ if (isMain) {
     // R2-FILES-08: archive ids stay valid across gateway restarts while their files are unchanged.
     archiveIdSecret: loadArchiveIdSecret(process.env.SWG_NATIVE_ID_KEY ||
       fileURLToPath(new URL('./runtime/native-archive-id.key', import.meta.url))),
+    // PERF-REC: ?perf=1 frame records stay on this machine, in a folder git never tracks.
+    perfDir: process.env.SWG_NATIVE_PERF_DIR || fileURLToPath(new URL('./runtime/perf/', import.meta.url)),
   } : undefined;
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
@@ -148,6 +148,55 @@ test('MOD-PORT-163: app files are cached by content tag and revalidated each sta
   // The entry module gets the same treatment; API and page responses stay no-store.
   assert.equal((await get('/native/SwgClient.mjs')).headers.get('cache-control'), 'private, no-cache');
   assert.equal((await get('/native/config.json')).headers.get('cache-control'), 'private, no-store');
+});
+
+test('PERF-REC: POST /native/perf appends cleaned records to the private folder only', async t => {
+  const f = fixture(t);
+  const perfDir = join(f.root, 'perf');
+  const { get, origin } = await start(t, { native: { appDir: f.app, perfDir }, folder: f.game });
+  await (await get('/native/SwgClient.wasm')).arrayBuffer();
+  const post = (body, headers = {}) => fetch(origin + '/native/perf', {
+    method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', Origin: origin, ...headers },
+  });
+  const id = '0123456789abcdef';
+  const ok = await post({ id, lines: [
+    { type: 'session', v: 1, browser: 'Chrome 159', renderer: 'ANGLE (NVIDIA, test)', canvas: [3840, 2160], screen: [3840, 2160], dpr: 2.4, jspi: true,
+      options: { edition: 'hd', render: '3840x2160', note: 'free text is dropped' }, character: 'Somebody', server: 'example.invalid' },
+    { type: 's', t: 1, src: 'engine', frames: 60, med: 16.6, p99: 20, max: 25, over33: 0, over100: 0, vis: 'visible',
+      act: 'walking', area: 'town', planet: 'tatooine', chat: 'hello', game: { med: 9, p99: 12, max: 14 }, selfUs: 0.4 },
+    { type: 's', planet: 'Mos Eisley!', act: 'dancing' },
+    { type: 'chat', text: 'never stored' },
+  ] });
+  assert.equal(ok.status, 204);
+  const files = readdirSync(perfDir);
+  assert.equal(files.length, 1);
+  assert.match(files[0], /^perf-\d{8}T\d{6}-0123456789abcdef\.jsonl$/);
+  const lines = readFileSync(join(perfDir, files[0]), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].type, 'session');
+  assert.equal(lines[0].character, undefined);
+  assert.equal(lines[0].server, undefined);
+  assert.equal(lines[0].options.note, undefined);
+  assert.equal(lines[0].options.render, '3840x2160');
+  assert.match(lines[0].build, /^[A-Za-z0-9_-]{12}$/);
+  assert.equal(lines[1].chat, undefined);
+  assert.equal(lines[1].planet, 'tatooine');
+  assert.deepEqual(lines[2], { type: 's' });
+  assert.ok(!readFileSync(join(perfDir, files[0]), 'utf8').includes('Somebody'));
+  // Wrong type, method, size and origin are refused.
+  assert.equal((await post({ id, lines: [] }, { 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await get('/native/perf')).status, 405);
+  assert.equal((await post('{"id":"' + id + '","lines":["' + 'x'.repeat(300 * 1024) + '"]}')).status, 400);
+  assert.equal((await post({ id: 'nothex', lines: [] })).status, 400);
+  assert.equal((await post({ id, lines: [] }, { Origin: 'http://evil.invalid' })).status, 403);
+});
+
+test('PERF-REC: without a perf folder the endpoint is absent', async t => {
+  const f = fixture(t);
+  const { origin } = await start(t, { native: { appDir: f.app }, folder: f.game });
+  const r = await fetch(origin + '/native/perf', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Origin: origin } });
+  assert.equal(r.status, 404);
 });
 
 test('config names the allowed cfgs, the launcher arguments and the same-origin relay', async t => {

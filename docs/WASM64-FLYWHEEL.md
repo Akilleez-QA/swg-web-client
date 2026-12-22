@@ -106,7 +106,7 @@ Both tools are strictly read-only:
 - `npm run native:bench` (`tools/native-bench.mjs`) runs a temporary synthetic `gateway()`
   micro-benchmark over loopback keep-alive (reference 512 KiB range read: `246.120 MB/s`,
   `1.353 ms` p50).
-- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 13
+- `npm run native:modules` (`tools/native-modules-check.mjs --strict`) audits all 14
   `public/native/*.mjs` modules for `OWN` registration, browser-safe ESM compliance, dynamic
   import health, and `validateGraphV3()` / `validateGraphV4()` verification. See
   [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) for all flags and exit codes.
@@ -166,7 +166,7 @@ same-origin WebSocket relay connections.
 
 Also served under `/native/`: `/native/native-boot.mjs` (`public/native/boot.mjs`),
 `/native/native.css` (`public/native/native.css`), the remaining `OWN`-registered standalone
-helpers (`native-audio-zones.mjs`, `native-stock.mjs`, `native-pbr-profile.mjs`, `native-profile-import.mjs`, `native-render-graph-slots.mjs`,
+helpers (`native-audio-zones.mjs`, `native-stock.mjs`, `native-pbr-profile.mjs`, `native-perf.mjs`, `native-profile-import.mjs`, `native-render-graph-slots.mjs`,
 `native-frustum-hiz-cull.mjs`, `native-user-files.mjs`; see [NATIVE-MODULES.md](NATIVE-MODULES.md)), `/native/cfg/<name>`
 (allow-listed loose cfgs up to 1 MiB, optional `Range` and `X-Swg-Boot`), and allow-listed
 `*.mjs`/`*.js`/`*.wasm` files from `SWG_NATIVE_APP`.

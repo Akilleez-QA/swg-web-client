@@ -17,6 +17,7 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) | Imported by `lib/native-historical.js` and `public/native/boot.mjs` (when `mapRestoredFile` exists) | `test/native-profile-reserved.test.js`, `test/native-stock-mjs-contract.test.js` |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | `pbr_materials.json` validator and material profile resolver | Standalone helper | `test/native-pbr-profile.test.js`, `test/native-pbr-profile-route.test.js` |
+| `public/native/perf.mjs` | `/native/native-perf.mjs` | Frame recorder for normal play (`?perf=1`) | Dynamically imported by `boot.mjs` only with `?perf=1` | `test/perf-rec-frame-recorder.test.js`, `test/native-app.test.js` |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | WebGL2 render-graph texture-unit, UBO, and pass-DAG registry/validator (schema `2.0.0`) | Standalone helper | `test/native-render-graph-slots.test.js`, `test/native-render-graph-slots-route.test.js` |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | WebGL2 render-graph v3 registry, VRAM budget tables, and DAG validator (schema `3.0.0`) | Standalone helper | `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | WebGL2 render-graph v4 registry, VRAM budget tables, and DAG validator (schema `4.0.0`) | Standalone helper | `test/native-render-graph-v4.test.js`, `test/native-render-graph-v4-route.test.js` |
@@ -102,6 +103,14 @@ Historical applies the same configuration filter to its initial files and saved 
   - Functions: `filterStockConfig`, `mapStockRestore`, `stockLines`
 - **Notes:** Strips repeated leading UTF-16/UTF-8 BOM sequences, rejects unsafe absolute/`..` path tokens across multi-value and quoted assignments (including BOM bytes on `//` slash lines), and normalizes backslashes and leading `./` or `/` prefixes in `mapStockRestore()`.
 - **Tests:** `test/f5-528-native-stock-and-visual-tools.test.js`, `test/native-stock-mjs-contract.test.js` *(indirectly via `lib/native-historical.js` and `boot.mjs`: `test/native-profile-reserved.test.js`, `test/native-historical-edge.test.js`)*
+
+### `public/native/perf.mjs` — `/native/native-perf.mjs`
+
+PERF-REC frame recorder for normal play. Off by default; `boot.mjs` imports it only when the page URL has `?perf=1`. Once a second it records frames shown, median / 99th percentile / longest frame, game-thread time (when the engine exports `swg_perf_block`), frames over 33 and 100 ms, tab visibility, memory and a coarse activity mark (loading/standing/walking, town or open country, planet). Once per session it records the browser and major version, the renderer string (from a throwaway 1x1 context), canvas and screen size, device pixel ratio, picture options and JSPI. Records go only to `POST /native/perf` on the gateway that served the page, which writes them to `runtime/perf/`. A page not on a loopback host keeps them for download instead.
+
+- **Exports (10):** `PERF_BLOCK`, `browserVersion`, `createFrameRecorder`, `frameStats`, `localSink`, `mountSummary`, `perfBlock`, `pictureOptions`, `rendererString`, `summaryText`.
+- **Engine block (`swg_perf_block`, version 1):** u32 magic `SWPF`, u32 version, u32 cap (power of two, 64..65536), u32 frame count (atomic), u32 flags (1 loading, 2 moving, 4 town, 8 direct present), 24 bytes planet name at offset 24, then `cap` f32 frame ms and `cap` f32 game-thread ms from offset 48.
+- **Tests:** `test/perf-rec-frame-recorder.test.js`, `test/native-app.test.js`.
 
 ### `public/native/pbr-profile.mjs` — `/native/native-pbr-profile.mjs`
 

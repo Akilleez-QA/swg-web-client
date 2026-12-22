@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const NATIVE_DIR = fileURLToPath(new URL('../public/native/', import.meta.url));
 const BOOT_PATH = join(NATIVE_DIR, 'boot.mjs');
 
-// Locked public-API snapshot for all 12 helper modules in public/native/*.mjs.
+// Locked public-API snapshot for all 13 helper modules in public/native/*.mjs.
 // Keys are strictly sorted (Object.keys(mod).sort()); values record exact JS
 // typeof ('function' vs constant 'number' | 'object' | 'string').
 const EXPECTED_HELPER_APIS = Object.freeze({
@@ -213,12 +213,26 @@ const EXPECTED_HELPER_APIS = Object.freeze({
     toAbsoluteUserFilePath: 'function',
     toSafeBytes: 'function',
   }),
+  // PERF-REC: frame recorder, imported only with ?perf=1.
+  'perf': Object.freeze({
+    PERF_BLOCK: 'object',
+    browserVersion: 'function',
+    createFrameRecorder: 'function',
+    frameStats: 'function',
+    localSink: 'function',
+    mountSummary: 'function',
+    perfBlock: 'function',
+    pictureOptions: 'function',
+    rendererString: 'function',
+    summaryText: 'function',
+  }),
 });
 
 const EXPECTED_HELPER_NAMES = Object.freeze(Object.keys(EXPECTED_HELPER_APIS).sort());
 
 const ALLOWED_BOOT_DYNAMIC_IMPORTS = Object.freeze([
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs'",
+  "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-perf.mjs' : './perf.mjs'",
   'BASE + config.entry',
   "BASE + 'native-screenshots.mjs'",
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'",
@@ -297,7 +311,7 @@ function snapshotExports(mod) {
   return out;
 }
 
-test('public/native helper module set matches the 12 locked modules plus boot.mjs', () => {
+test('public/native helper module set matches the 13 locked modules plus boot.mjs', () => {
   const files = readdirSync(NATIVE_DIR, { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith('.mjs'))
     .map(entry => entry.name)

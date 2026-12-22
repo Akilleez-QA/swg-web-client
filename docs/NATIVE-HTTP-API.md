@@ -79,6 +79,7 @@ Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }`
 | `/native/native-haptics.mjs` | [haptics.mjs](../public/native/haptics.mjs) | `text/javascript` |
 | `/native/native-opfs-import.mjs` | [opfs-import.mjs](../public/native/opfs-import.mjs) | `text/javascript` |
 | `/native/native-pbr-profile.mjs` | [pbr-profile.mjs](../public/native/pbr-profile.mjs) | `text/javascript` |
+| `/native/native-perf.mjs` | [perf.mjs](../public/native/perf.mjs) | `text/javascript` |
 | `/native/native-profile-import.mjs` | [profile-import.mjs](../public/native/profile-import.mjs) | `text/javascript` |
 | `/native/native-render-graph-slots.mjs` | [render-graph-slots.mjs](../public/native/render-graph-slots.mjs) | `text/javascript` |
 | `/native/native-render-graph-v3.mjs` | [render-graph-v3.mjs](../public/native/render-graph-v3.mjs) | `text/javascript` |
@@ -308,7 +309,7 @@ Reads one explicit byte slice from a cataloged archive or HD loose resource.
   - `404`: `id` is not 32 lowercase hex chars or is absent from both the current and retired catalogs (`RETIRED_MAX = 16384`; with `R2-FILES-08` stable HMAC IDs, both editions are warmed once after restart, so a changed file or evicted/unknown ID returns `404`, while random-ID fallback also invalidates IDs across restart/switch).
   - `416`: missing/invalid/oversized/out-of-bounds `Range`; includes `Content-Range: bytes */<entry.length>`.
 
-> **Staged helpers:** `FILES-07` (`public/native/profile-import.mjs`) and `FILES-19` (`public/native/user-files.mjs`) are promoted and registered in `OWN` (14 entries). Four standalone Node modules remain staged for gateway wiring: `[SharedFile]` archive resolution (`FILES-04`, `lib/native-archives.js`), loose override indexing (`FILES-05`, `lib/native-loose.js`), recursive `.include` discovery (`FILES-06`, `lib/native-cfg-includes.js`), and pinned archive fd pooling (`FILES-28`, `lib/native-archive-handles.js`). Current HTTP route behavior and bounds (`1024` `loose` rows / `32 MiB` total) documented above remain unchanged.
+> **Staged helpers:** `FILES-07` (`public/native/profile-import.mjs`) and `FILES-19` (`public/native/user-files.mjs`) are promoted and registered in `OWN` (15 entries). Four standalone Node modules remain staged for gateway wiring: `[SharedFile]` archive resolution (`FILES-04`, `lib/native-archives.js`), loose override indexing (`FILES-05`, `lib/native-loose.js`), recursive `.include` discovery (`FILES-06`, `lib/native-cfg-includes.js`), and pinned archive fd pooling (`FILES-28`, `lib/native-archive-handles.js`). Current HTTP route behavior and bounds (`1024` `loose` rows / `32 MiB` total) documented above remain unchanged.
 
 ## WebSocket UDP Relay (`/udp`)
 
