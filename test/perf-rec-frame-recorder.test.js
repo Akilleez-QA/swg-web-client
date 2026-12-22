@@ -164,5 +164,5 @@ test('PERF-REC session fields: browser and renderer strings, picture options fro
 test('PERF-REC gateway schema: free text and unknown record types are never stored', () => {
   assert.equal(cleanRecord({ type: 'chat', text: 'x' }), null);
   assert.deepEqual(cleanRecord({ type: 'end', t: 3, who: 'x' }), { type: 'end', t: 3 });
-  assert.deepEqual(cleanRecord({ type: 'session', browser: 'Chrome 159', renderer: 'line\nbreak', canvas: 'C:\\x' }), { type: 'session', browser: 'Chrome 159' });
+  assert.deepEqual(cleanRecord({ type: 'session', browser: 'Chrome 159', renderer: 'line\nbreak', canvas: 'a/b/x' }), { type: 'session', browser: 'Chrome 159' });
 });
