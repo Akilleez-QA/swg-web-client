@@ -1,5 +1,5 @@
 import manifest from './package.json' with { type: 'json' };
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -1077,6 +1077,8 @@ const isMain = import.meta.main ?? (() => {
 })();
 
 if (isMain) {
+  let game;
+  try {
   const previewOnly = process.argv.includes('--preview-only');
   const target = previewOnly ? { host: '', port: '' } : await clientTarget();
   const survey = previewOnly ? await loadEditionSurveys({
@@ -1087,13 +1089,25 @@ if (isMain) {
   }) : undefined;
   const webPort = Number(process.env.SWG_WEB_PORT || manifest.config.webPort);
   if (!validPort(webPort)) throw new Error('Invalid SWG_WEB_PORT.');
-  const game = previewOnly ? new GameFiles({file:process.env.SWG_PREVIEW_SETTINGS}) : new GameFiles();
+  game = previewOnly ? new GameFiles({file:process.env.SWG_PREVIEW_SETTINGS}) : new GameFiles();
   // Native WebAssembly client: --native-app <dir> or SWG_NATIVE_APP. Unset leaves /native off.
   const flag = process.argv.indexOf('--native-app');
   if (flag > 0 && flag !== process.argv.lastIndexOf('--native-app')) {
     throw Error('Duplicate --native-app flag.');
   }
   const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP;
+  if (nativeApp && !previewOnly) {
+    let resolvedApp;
+    try {
+      resolvedApp = realpathSync.native(nativeApp);
+      if (!statSync(resolvedApp).isDirectory()) {
+        throw Object.assign(new Error('ENOTDIR: --native-app path is not a directory.'), { code: 'ENOTDIR' });
+      }
+    } catch (error) {
+      const code = typeof error?.code === 'string' ? error.code : 'ERROR';
+      throw Object.assign(new Error(`Invalid --native-app directory (${code}).`), { code });
+    }
+  }
   const native = nativeApp ? {
     appDir: nativeApp, present: process.env.SWG_NATIVE_PRESENT || DEFAULT_NATIVE_PRESENT,
     artworkUrl: process.env.SWG_NATIVE_ARTWORK_URL,
@@ -1157,4 +1171,9 @@ if (isMain) {
     if (target.gamePort) console.log('ConnectionServer %s:%d   (UDP)', target.host, target.gamePort);
     console.log('Press Ctrl+C to stop.');
   });
+  } catch (error) {
+    try { game?.close?.(); } catch {}
+    console.error(error?.message || String(error));
+    process.exitCode = 1;
+  }
 }

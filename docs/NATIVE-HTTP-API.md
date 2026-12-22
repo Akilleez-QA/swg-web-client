@@ -141,7 +141,7 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 | `args` | `string[]` (≥ 1) | `["--"]` (+ `"@historical.cfg"` if present) for historical; `["--", "@custom.cfg", "@remaster_gfx.cfg"]` for HD (never `"@nextgen.cfg"`, as the native launchers) |
 | `profileNamespace` | `string` | Matches `^swg-v1-(historical\|hd)-[0-9a-f]{12}$` (hash prefix of resolved folder path; never exposes the path) |
 | `udp` | `string` | Exact `"ws://127.0.0.1:<port>/udp"` |
-| `archives` | `boolean` | `true` if `indices.json` (or `pins` option) is loaded |
+| `archives` | `boolean` | `true` if `indices.json` (or `pins` option) is loaded (when `false`, `boot.mjs` refuses to start with a plain-language message unless `globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES === true` is set by stub tests) |
 | `bootId` | `string` | 32 lowercase hex chars (`randomBytes(16)`) |
 | `udpAllow` | optional `string[]` | When `selectedServer` is active, narrowed to `["<ip>/32"]` (plus `"<connectionIp>/32"` when approved via `/api/allow-server`); otherwise normalized `SWG_UDP_ALLOW` entries (`"a.b.c.d/n"`, `NET-01`). Emitted on ready `config.json` responses (including `X-SWG-Boot` probes) when non-empty |
 | `selectedServer` | optional `{ host, port }` | Pinned login target (`host` is the resolved IPv4 string, `port` is `1..65535`) from `POST /api/select-server`; emitted on committed ready responses and on matching `X-SWG-Boot` probes |
@@ -288,6 +288,8 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
   is the number of selected update paths (0 to 1024). Zero means installed files
   only and is emitted only when a feed is configured. Neither header appears on
   Historical launches or on local-only launches with zero staged updates.
+- `X-SWG-HD-Models` reports the all-or-none HD model pack set (`akilleez_hd_wave2_geom_01..04.tre`)
+  on HD launches: either `complete` or `missing=<list>;changed=<list>`.
 - **Schema & bounds:**
 
 | Field / Sidecar | Constraints |
