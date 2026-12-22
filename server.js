@@ -1096,6 +1096,10 @@ if (isMain) {
   }) : undefined;
   const webPort = Number(process.env.SWG_WEB_PORT || manifest.config.webPort);
   if (!validPort(webPort)) throw new Error('Invalid SWG_WEB_PORT.');
+  // Without Three.js the start page loads, but its script cannot run and no button works.
+  if (!['three.module.js', 'three.core.js'].every(name => existsSync(join(THREE_DIR, name))))
+    throw new Error('Three.js is missing. Run this command in the client folder, then start again: npm ci --ignore-scripts\n' +
+      'If you use the Windows package, extract the whole archive again.');
   game = previewOnly ? new GameFiles({file:process.env.SWG_PREVIEW_SETTINGS}) : new GameFiles();
   // Native WebAssembly client: --native-app <dir> or SWG_NATIVE_APP. Unset leaves /native off.
   const flag = process.argv.indexOf('--native-app');
