@@ -51,11 +51,18 @@ test('Start Web Client Direct.cmd launches Node directly without PowerShell or p
 
 test('THIRD-PARTY-NOTICES.txt covers required components and stays hygiene-clean', () => {
   const notices = readFileSync('THIRD-PARTY-NOTICES.txt', 'utf8');
-  for (const name of ['FFmpeg', 'libxml2', 'PCRE', 'STLport', 'Emscripten', 'zlib', 'Three.js']) {
-    assert.match(notices, new RegExp(name, 'i'), `missing notice for ${name}`);
+  for (const name of [
+    'FFmpeg', 'libxml2', 'PCRE', 'STLport', 'Emscripten', 'musl', 'libc++',
+    'compiler-rt', 'zlib', 'Three.js', 'miniaudio', 'dr_wav', 'dr_mp3',
+    'Boost', 'config.hpp', 'smart_ptr.hpp', 'static_assert.hpp', 'utility.hpp',
+    'Crypto++', 'Wei Dai', 'Colin Plumb', 'Blat', 'gensock', 'Heron',
+    'SWG-Source/client-tools', 'https://github.com/Akilleez-QA/swg-web-client',
+  ]) {
+    assert.ok(notices.includes(name), `missing notice for ${name}`);
   }
   assert.match(notices, /COPYING\.LGPLv2\.1/);
   assert.doesNotMatch(notices, /\/home\/|\/mnt\/|\/Users\/|\/tmp\//);
   assert.doesNotMatch(notices, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   assert.doesNotMatch(notices, /ghp_|github_pat_|sk-|AKIA/);
+  assert.doesNotMatch(notices, /cekis/i);
 });

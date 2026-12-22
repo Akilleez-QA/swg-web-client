@@ -168,8 +168,8 @@ The profile is synced out on exit and on `pagehide`.
 - No path comes from the client. App files are looked up in the startup allow-list. Cfgs come from a fixed name list
   joined to the folder `GameFiles` has selected. Archives are reached only through opaque ids from the current catalog.
   Anything else returns 404. Symlinked cfgs and archives are refused (`lstat`, `O_NOFOLLOW`, realpath equality).
-- Catalog admission mirrors the archive adapter. Only rows for the chosen edition are included: `historical` = stock;
-  `hd` adds the HD rows; the GameFiles `historical`/`hd` choice maps directly. Each file must exist with the pinned size,
+- Catalog admission mirrors the archive adapter. Only rows for the chosen edition are included: `historical` = stock only (excluding `source` and `hd` rows);
+  `hd` adds `source` (when present in the install and pinned) and `hd` rows; the GameFiles `historical`/`hd` choice maps directly. Server and seasonal `source` archives are not part of the clean HD packs: without `swgsource_3.0.tre`, SWG Source servers are missing server-specific strings, objects, and datatables (which come from that server's own files); without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar). Each file must exist with the pinned size,
   and its pinned head (whole TOCs, TRE headers) and optional index block must match SHA-256. Each Range read checks
   the file's dev/ino/size/mtime/ctime before and after, and a changed file returns 409, never partial bytes.
 - With `R2-FILES-08` stable HMAC-SHA256 archive IDs (`runtime/native-archive-id.key` / `SWG_NATIVE_ID_KEY`), unchanged files keep the same opaque ID across gateway restarts, edition switches, and catalog rebuilds (retired catalogs retain up to `16,384` entries and both editions are warmed once after restart), while modified files receive new IDs so stale IDs never serve changed bytes. When no key is configured, IDs fall back to per-catalog random tokens and old IDs return 404 on restart or switch.

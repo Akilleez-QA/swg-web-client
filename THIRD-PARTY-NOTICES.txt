@@ -21,10 +21,15 @@ Usage:     Unmodified upstream source fetched and verified by
            libswscale, libswresample, libavutil) linked into SwgClient.wasm.
 License:   GNU Lesser General Public License (LGPL), version 2.1 or (at your
            option) any later version (LGPL-2.1-or-later).
-Source:    Pinned upstream source archives and SHA-256 checksums are recorded
-           in native/third_party/fetch-third-party.sh; build and link scripts
-           live under native/ so users can inspect, rebuild, or relink modified
-           versions of FFmpeg as permitted under LGPL 2.1+.
+Source:    Upstream FFmpeg source archives (ffmpeg-8.1.4.tar.xz and
+           ffmpeg-6.1.2.tar.xz from https://ffmpeg.org/releases/) and their
+           SHA-256 checksums are pinned in native/third_party/fetch-third-party.sh.
+           The native/ source tree, fetch script, and build/link scripts live
+           in the git repository (not inside the portable Windows ZIP or the
+           served native-app/ folder) and are available alongside published
+           releases under LGPL v2.1 Section 6d at:
+             https://github.com/Akilleez-QA/swg-web-client
+             https://github.com/Akilleez-QA/swg-web-client/releases
 
   FFmpeg is free software; you can redistribute it and/or
   modify it under the terms of the GNU Lesser General Public
@@ -146,8 +151,9 @@ License:   STLport License (native/stlport/README, "LEGALESE").
 ------------------------------------------------------------------------------
 5. Emscripten Runtime (MIT / University of Illinois/NCSA License)
 ------------------------------------------------------------------------------
-Component: Emscripten (emsdk 7.0.5 runtime, musl sysroot, and JS/WebAssembly
-           support libraries linked into SwgClient.mjs and SwgClient.wasm)
+Component: Emscripten (emsdk 7.0.5 runtime, musl sysroot, LLVM libc++ /
+           compiler-rt, and JS/WebAssembly support libraries linked into
+           SwgClient.mjs and SwgClient.wasm)
 License:   Dual-licensed under the MIT License and the University of
            Illinois/NCSA Open Source License.
 
@@ -205,6 +211,53 @@ License:   Dual-licensed under the MIT License and the University of
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH
   THE SOFTWARE.
 
+5a. musl C Library (MIT License)
+Component: musl (bundled in the Emscripten 7.0.5 sysroot and statically linked
+           into SwgClient.wasm)
+License:   MIT License.
+
+  Copyright (C) 2005-2020 Rich Felker, et al.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+
+5b. LLVM libc++ and compiler-rt (Apache License 2.0 with LLVM Exception)
+Component: LLVM libc++ headers/runtime and compiler-rt builtins (bundled with
+           Emscripten 7.0.5 and linked into SwgClient.wasm)
+License:   Apache License v2.0 with LLVM Exceptions
+           (SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception;
+           see https://llvm.org/LICENSE.txt).
+
+  Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+  See https://llvm.org/LICENSE.txt for license information.
+
+  ---- LLVM Exceptions to the Apache 2.0 License ----
+
+  As an exception, if, as a result of your compiling your source code, portions
+  of this Software are embedded into an Object form of such source code, you
+  may redistribute such embedded portions in such Object form without complying
+  with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+  In addition, if you combine or link compiled versions of this Software with
+  a modified version of GPLv2 that requires the combined version to be released
+  under the terms of GPLv2, the combined version is exempt from Sections 4(a),
+  4(b) and 4(d) of the License.
+
 ------------------------------------------------------------------------------
 6. zlib (zlib 1.2.3 - zlib License)
 ------------------------------------------------------------------------------
@@ -261,3 +314,117 @@ License:   MIT License (node_modules/three/LICENSE).
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
   THE SOFTWARE.
+
+------------------------------------------------------------------------------
+8. miniaudio (0.11.23, including dr_wav and dr_mp3 - Public Domain / MIT-0)
+------------------------------------------------------------------------------
+Component: miniaudio 0.11.23 (miniaudio.h, including embedded dr_wav and
+           dr_mp3 decoders) by David Reid (mackron)
+Usage:     Unmodified single-header release fetched and SHA-256 verified by
+           native/third_party/fetch-third-party.sh
+           (https://raw.githubusercontent.com/mackron/miniaudio/0.11.23/miniaudio.h)
+           and compiled into clientAudio for WebAudio playback in
+           SwgClient.wasm.
+License:   Dual-licensed under the Public Domain (Unlicense) and MIT No
+           Attribution (MIT-0).
+
+  MIT No Attribution
+
+  Copyright 2024 David Reid
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+
+  Unlicense
+
+  This is free and unencumbered software released into the public domain.
+  Anyone is free to copy, modify, publish, use, compile, sell, or distribute
+  this software, either in source code form or as a compiled binary, for any
+  purpose, commercial or non-commercial, and by any means.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+
+------------------------------------------------------------------------------
+9. Boost C++ Headers (1998-2000)
+------------------------------------------------------------------------------
+Component: Boost headers (native/source/external/3rd/library/boost/boost/:
+           config.hpp, smart_ptr.hpp, static_assert.hpp, utility.hpp)
+Usage:     Header-only utilities included during SwgClient compilation.
+License:   Pre-1.0 Boost permissive copyright and permission notices (verbatim
+           from each header):
+
+  config.hpp:
+  (C) Copyright Boost.org 1999. Permission to copy, use, modify, sell and
+  distribute this software is granted provided this copyright notice appears
+  in all copies. This software is provided "as is" without express or implied
+  warranty, and with no claim as to its suitability for any purpose.
+
+  smart_ptr.hpp:
+  (C) Copyright Greg Colvin and Beman Dawes 1998, 1999. Permission to copy,
+  use, modify, sell and distribute this software is granted provided this
+  copyright notice appears in all copies. This software is provided "as is"
+  without express or implied warranty, and with no claim as to its
+  suitability for any purpose.
+
+  static_assert.hpp:
+  (C) Copyright John Maddock 2000.
+  Permission to copy, use, modify, sell and
+  distribute this software is granted provided this copyright notice appears
+  in all copies. This software is provided "as is" without express or implied
+  warranty, and with no claim as to its suitability for any purpose.
+
+  utility.hpp:
+  (C) Copyright boost.org 1999. Permission to copy, use, modify, sell
+  and distribute this software is granted provided this copyright
+  notice appears in all copies. This software is provided "as is" without
+  express or implied warranty, and with no claim as to its suitability for
+  any purpose.
+
+------------------------------------------------------------------------------
+10. Crypto++ Subset (Public Domain)
+------------------------------------------------------------------------------
+Component: Crypto++ subset (native/source/external/ours/library/crypto/src/
+           shared/original/: cryptlib, filters, iterhash, md5, misc, mqueue,
+           queue, twofish, config.h, smartptr.h, words.h)
+Notice:    Written and placed in the public domain by Wei Dai. md5.cpp was
+           modified by Wei Dai from Colin Plumb's public domain md5.c (all
+           modifications placed in the public domain); twofish.cpp was modified
+           by Wei Dai from Matthew Skala's twofish.c (original code and all
+           modifications in the public domain).
+
+------------------------------------------------------------------------------
+11. Blat 1.9.4 and gensock (Public Domain)
+------------------------------------------------------------------------------
+Component: Blat 1.9.4 and embedded gensock
+           (native/source/external/3rd/library/blat194/)
+Notice:    Blat 1.9.4 (http://www.blat.net) and gensock (generic socket
+           library by Sam Rushing) are in the public domain.
+
+------------------------------------------------------------------------------
+12. Heron (SWG-Source/client-tools) Attribution
+------------------------------------------------------------------------------
+Component: Replacement clientAudio (miniaudio/WebAudio replacement for Miles,
+           including GameAudio.cpp, GameAudio.h, and heron-tools/) and FFmpeg
+           Bink movie path under native/replacement/
+Notice:    Builds on Heron's work in SWG-Source/client-tools
+           (feature/win32-audio). Original headers and attribution are
+           preserved in the corresponding source files under
+           native/replacement/.

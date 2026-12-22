@@ -54,6 +54,8 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/` | `200`, `403`, `404`, `405` | `text/html; charset=utf-8` | Serves [index.html](../public/native/index.html) (`#canvas`, hidden `#draw`, `#status`) |
 | `GET /native/native-*.mjs` | `200`, `403`, `404`, `405` | `text/javascript` | Built-in ES modules from `OWN` allow-list |
 | `GET /native/native.css` | `200`, `403`, `404`, `405` | `text/css` | Page stylesheet [native.css](../public/native/native.css) |
+| `GET /native/THIRD-PARTY-NOTICES.txt` | `200`, `403`, `404`, `405` | `text/plain; charset=utf-8` | Third-party notices ([THIRD-PARTY-NOTICES.txt](../THIRD-PARTY-NOTICES.txt); read from `SWG_NATIVE_APP` if present, else repo root; outside `OWN` and `scanApp()`) |
+| `GET /native/COPYING.LGPLv2.1` | `200`, `403`, `404`, `405` | `text/plain; charset=utf-8` | Full LGPL v2.1 text ([COPYING.LGPLv2.1](../COPYING.LGPLv2.1); read from `SWG_NATIVE_APP` if present, else repo root; outside `OWN` and `scanApp()`) |
 | `GET /native/config.json` | `200`, `403`, `405`, `409` | `application/json` | Committing launch config (mints/rotates `bootId`) |
 | `GET /native/status.json` | `200`, `403`, `405`, `409` | `application/json` | Read-only launch metadata (never rotates `bootId`) |
 | `GET /native/udp-stats.json` | `200`, `403`, `405` | `application/json` | Sanitized live UDP relay counters |
@@ -94,7 +96,7 @@ Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }`
 | `/native/native-user-files.mjs` | [user-files.mjs](../public/native/user-files.mjs) | `text/javascript` |
 | `/native/native.css` | [native.css](../public/native/native.css) | `text/css` |
 
-`/native/` ([index.html](../public/native/index.html)), all `OWN` entries, and legacy static files in [server.js](../server.js) are read via `readConfinedFile(baseDir, relPath)` in [native-app.js](../lib/native-app.js) (`realpath` root + target confinement, `lstat` regular-file check, `O_NOFOLLOW`, and pre-/post-read 5-tuple `stat` identity check); `nativeRoute` returns `404 { "error": "missing" }` if verification fails.
+`/native/` ([index.html](../public/native/index.html)), all `OWN` entries, the fixed license/notice endpoints (`/native/THIRD-PARTY-NOTICES.txt`, `/native/COPYING.LGPLv2.1` from `SWG_NATIVE_APP` with repo-root fallback on `ENOENT`, and `/THIRD-PARTY-NOTICES.txt`, `/COPYING.LGPLv2.1` from repo root in [server.js](../server.js)), and legacy static files in [server.js](../server.js) are read via `readConfinedFile(baseDir, relPath)` in [native-app.js](../lib/native-app.js) (`realpath` root + target confinement, `lstat` regular-file check, `O_NOFOLLOW`, and pre-/post-read 5-tuple `stat` identity check); `nativeRoute` returns `404 { "error": "missing" }` if verification fails.
 
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for exported symbols and module APIs.
 

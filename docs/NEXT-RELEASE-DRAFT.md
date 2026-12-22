@@ -43,7 +43,7 @@ On Windows x64 with Node.js 24+ on `PATH` (or Wine x64 environment matching `aki
   - `node_modules/three/{LICENSE,build/three.core.js,build/three.module.js}`
   - `lib/*.js`, `lib/parity/*.js`, `lib/terrain/*.js`, `public/*`, `public/native/*` (all 14 `.mjs` + `index.html` + `native.css`)
   - `tools/hd-library.mjs`, `tools/seal-rock-trees.mjs`, `tools/generate-native-pins.mjs`, `tools/check-native-presentation.mjs`
-  - If `-NativeAppDir` used: `native-app/SwgClient.{mjs,wasm}`, companions (excluding `native-*.mjs`), `indices.json`, optional `loose.json`
+  - If `-NativeAppDir` used: `native-app/SwgClient.{mjs,wasm}`, companions (excluding `native-*.mjs`), `indices.json`, optional `loose.json`, plus confined copies of `native-app/THIRD-PARTY-NOTICES.txt` and `native-app/COPYING.LGPLv2.1`
   - Confirm **absent**: `server-address.json`, `game-folders.json`, `hd-library.json`, `runtime/native-archive-id.key`, `.tre`/`.toc`, `tools/flywheel-*.mjs`.
 - [ ] Generate `SHA256SUMS.txt`:
 
@@ -59,7 +59,7 @@ $h = (Get-FileHash -Algorithm SHA256 .\SWG-Web-Client-Windows-x64.zip).Hash.ToLo
 - [ ] Run `Preview Offline.cmd` -> verify local loopback link opens, game folder selection works, Historical Preservation and Akilleez HD Remaster (Starter/Core/Full as available) load.
 - [ ] Run `Start Web Client.cmd` -> verify clean start/stop via `Stop Web Client.cmd` and no `node.exe` left running.
 - [ ] Run `Start Web Client Direct.cmd` on real Windows (not yet tried on real Windows) -> verify direct Node launch without PowerShell scripts, open the printed local loopback link in a browser, and confirm clean exit on Ctrl+C.
-- [ ] If `native-app/` is bundled: launch with `--native-app native-app`, verify `http://127.0.0.1:<port>/native/` serves `index.html`, `native-boot.mjs`, `native.css`, `SwgClient.mjs`, `SwgClient.wasm`, and `config.json`.
+- [ ] Verify `http://127.0.0.1:<port>/THIRD-PARTY-NOTICES.txt` and `/COPYING.LGPLv2.1` return `200` (`text/plain; charset=utf-8`). If `native-app/` is bundled: launch with `--native-app native-app`, verify `http://127.0.0.1:<port>/native/` serves `index.html`, `native-boot.mjs`, `native.css`, `SwgClient.mjs`, `SwgClient.wasm`, `config.json`, `THIRD-PARTY-NOTICES.txt`, and `COPYING.LGPLv2.1`.
 - [ ] Record exact test environment in release notes (physical Windows vs. Wine, browser version, live server tested or unverified).
 
 ## 5. Publication Gate (Requires Explicit Owner Approval)

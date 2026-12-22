@@ -14,6 +14,17 @@ SWG Web Client for Windows x64
    Use Leave world and wait for logout before closing the tab.
    Run Stop Web Client.cmd when finished.
 
+Optional server and seasonal archives (what you see without them):
+- Neither swgsource_3.0.tre nor disable_wayfar_dearic_snow.tre is part of the
+  clean Akilleez HD Remaster packs (and Historical Preservation ignores
+  non-stock archives to keep the original retail catalogs unchanged).
+- Without swgsource_3.0.tre, connecting to a server that relies on SWG Source
+  additions will be missing server-specific strings, objects, and datatables
+  (those come from that server's own files, not the HD pack).
+- Without disable_wayfar_dearic_snow.tre, Wayfar and Dearic show the default
+  Life Day / winter snow ground textures rather than their normal non-snow
+  ground (desert sand in Wayfar).
+
 Optional native WASM client:
 Play on /native/:
 - Start Web Client.cmd and Start Web Client Direct.cmd (no PowerShell scripts)
@@ -66,3 +77,9 @@ The web client needs your game installation. No base game files are included.
 The installer checks the archives and saves a local selection. Run it
 again to resume a transfer or D to detach and keep the downloaded files.
 Read README.md for details. Keep this prototype on your own computer.
+
+Third-party licenses and notices:
+- THIRD-PARTY-NOTICES.txt — notices for Three.js and optional /native/ components
+- COPYING.LGPLv2.1        — GNU Lesser General Public License v2.1 (FFmpeg)
+- runtime/LICENSE         — bundled Node.js runtime license
+- node_modules/three/LICENSE — bundled Three.js MIT license

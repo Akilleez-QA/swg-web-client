@@ -19,9 +19,14 @@ import { compileFixtures, fixturesFor, loadFixtures } from './lib/rori-fixtures.
 import { roriScene } from './lib/rori.js';
 import { roriExhibit } from './lib/rori-exhibit.js';
 
+const ROOT_DIR = fileURLToPath(new URL('./', import.meta.url));
 const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
 const THREE_PREFIX = '../node_modules/three/build/';
 const THREE_DIR = fileURLToPath(new URL('./node_modules/three/build/', import.meta.url));
+const ROOT_NOTICES = new Map([
+  ['/THIRD-PARTY-NOTICES.txt', 'THIRD-PARTY-NOTICES.txt'],
+  ['/COPYING.LGPLv2.1', 'COPYING.LGPLv2.1'],
+]);
 const utf8Fatal = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const files = new Map([
@@ -693,6 +698,14 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           data = injectSelectToken(data, mintSelectToken());
         }
         res.writeHead(200, { 'Content-Type': type });
+        return res.end(data);
+      }
+      if (req.method === 'GET' && ROOT_NOTICES.has(req.url)) {
+        let data;
+        try { data = await readConfinedFile(ROOT_DIR, ROOT_NOTICES.get(req.url)); }
+        catch { return json(404, { error: 'missing' }); }
+        if (res.destroyed || res.headersSent || res.writableEnded) return;
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': data.length });
         return res.end(data);
       }
       if (req.method === 'GET' && req.url === '/api/target') return json(200,

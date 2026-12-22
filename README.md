@@ -31,6 +31,11 @@ Use **Change folder** to switch installations. If a drive disconnects or files a
 
 If the picker is unavailable, set `SWG_CLIENT` to the absolute installation folder before starting the gateway. You can also set `client` in the local `game-folders.json` file. For optional extracted data, use `SWG_CLIENT_DATA` or the `clientdata` field. Saved paths take precedence. Restart the gateway after editing the file.
 
+**Optional server and seasonal archives (`swgsource_3.0.tre`, `disable_wayfar_dearic_snow.tre`):** Neither archive is part of the clean Akilleez HD Remaster packs, and **Historical Preservation** intentionally ignores non-stock archives so original retail catalogs remain unchanged. If your installation does not include them:
+
+- Without `swgsource_3.0.tre` (a server-specific archive, not part of the HD pack), connecting to a server that relies on SWG Source additions will be missing server-specific strings, objects, and datatables — those come from that server's own files, not the HD pack.
+- Without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar).
+
 ## Server selection and sign-in
 
 Use a trusted test server. The prototype relies on the server to restrict access and cannot verify a player's identity. Ask the operator to confirm compatibility before signing in. Keep sensitive information out of the form.
@@ -266,3 +271,10 @@ The entity index retains signed network IDs and assigns each creation a unique l
 NPC controller messages 221–224 supply the speaker, closing line, dialogue and choices. A response belongs to a single revision of the current conversation. For a server-notified menu selection the gateway returns only the approved item type and target. Standard scripted pages use the server’s ordered event subscriptions. The gateway validates the current page, distance, text bounds and row, then assembles the requested properties itself. The client never evaluates a script or automatically retries a choice.
 
 The roster reader supports two galaxy status layouts. One ends with player limits and the other includes two extra flags. Unknown species keep their numeric identifiers.
+
+## Third-party licenses and notices
+
+- [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) lists third-party copyrights, licenses, and modification notices for components used by this repository and the optional native WebAssembly client (FFmpeg, libxml2, PCRE, modified STLport, Emscripten runtime, zlib, and Three.js).
+- [COPYING.LGPLv2.1](COPYING.LGPLv2.1) contains the full verbatim GNU Lesser General Public License v2.1 text applicable to FFmpeg.
+- `node_modules/three/LICENSE` contains the Three.js MIT license (installed by `npm ci` and included in the Windows portable package).
+- `runtime/LICENSE` contains the bundled Node.js license inside the Windows portable package.

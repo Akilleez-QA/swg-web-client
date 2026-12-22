@@ -155,6 +155,9 @@ if ($PSBoundParameters.ContainsKey('NativeAppDir')) {
             $files["native-app/$opt"] = Assert-ConfinedPath $nativeRoot $optPath "native-app/$opt"
         }
     }
+    foreach ($notice in 'THIRD-PARTY-NOTICES.txt','COPYING.LGPLv2.1') {
+        $files["native-app/$notice"] = Assert-ConfinedPath $root (Join-Path $root $notice) "native-app/$notice"
+    }
 }
 foreach ($key in @($files.Keys)) {
     $file = $files[$key]
