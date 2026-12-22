@@ -104,7 +104,9 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 - **`hd` edition:** adds `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list,
   starts with `NATIVE_ARGS` (`['--', '@custom.cfg', '@remaster_gfx.cfg']`), and
   never passes `'@nextgen.cfg'`: like the native lab and QA launchers it loads only those two
-  @files. `nextgen.cfg` is still staged and writable for the options page.
+  @files. `nextgen.cfg` is still staged and writable for the options page. With `?render=window`
+  (or `?render=WxH`), `boot.mjs` appends a page-written `@display_fit.cfg` (`PERF-02`, opt-in
+  in `2ee3b4e1` so saved window layouts at the installed size survive).
 - **Memory64 companion-prefix detection (`lib/native-width.js`):** exports `WIDTH_PREFIX`
   (`128 KiB`) and `importsSharedMemory64(bytes, length)`. When `entry === 'SwgClient.mjs'` and
   companion `SwgClient.wasm` exists, `hasMemory64()` in `lib/native-app.js` reads at most the
@@ -122,9 +124,9 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
   `IDBFS` at `/profile-<profileNamespace>` symlinked to `/profile` (falling back to `/profile`
   directly when `FS.symlink` or a namespace is absent).
 
-### Staged standalone file-handling helpers (post-`PERF-02`, not yet wired)
+### Staged standalone file-handling helpers (standalone, not yet wired)
 
-Six standalone helper modules exist for post-`PERF-02` integration and are **not** yet imported
+Six standalone helper modules exist and are **not** yet imported
 by `lib/native-app.js` or `public/native/boot.mjs` (nor registered in `OWN`):
 
 | ID | Module | Runtime | Ready-for-integration scope |
@@ -179,7 +181,9 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
 6. **UDP relay confinement (`lib/udp-relay.js`):** Strict dotted-quad IPv4 validation permits
    only loopback (`127.0.0.0/8`) and RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)
    destinations. Client WebSocket frames must be masked and are capped at `65507` payload bytes
-   plus the 6-byte address header.
+   plus the 6-byte address header; graceful opcode `8` Close frames pause reads and drain
+   pending/in-flight UDP sends (bounded by `CLOSE_DRAIN_MS = 1000`, `CLOSE_FLUSH_MS = 25` fallback,
+   `R2-NET-02`) before echoing close and tearing down UDP sockets.
 7. **Upstream push safety (`origin=no_push`):** `tools/flywheel-remotes.mjs` verifies that every
    push destination either targets `Akilleez-QA/swg-web-client` or is locked to `no_push`,
    preventing accidental pushes upstream.
@@ -196,7 +200,7 @@ total) and audited by `npm run native:modules`.
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 12,377 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 47,903 B | 12 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount that skips removed HD startup files, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 47,903 B | 12 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount that skips removed HD startup files (with `stopUserFs()` detach and full IDBFS rollback on mount/sync failure), `role="alert"|"status"` status updates, `confirmSelection()` `X-SWG-Boot` check, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 39,032 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 10,259 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 16,057 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
@@ -374,4 +378,4 @@ through. Presence of shader code alone cannot verify the result on screen.
 
 Historical Preservation never requests either preset. Neither mode restores a
 saved file over the reserved name. The launch leaves `nextgen.cfg`, camera,
-bloom, post-processing and display resolution untouched.
+bloom, post-processing and display resolution untouched (opt-in `?render=window` or `?render=WxH` applies resolution separately via `@display_fit.cfg`).

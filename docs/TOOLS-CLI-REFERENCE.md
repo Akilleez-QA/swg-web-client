@@ -36,7 +36,7 @@ four variables into child processes they spawn.
 | `tools/export-native-artwork.mjs` | *(none)* | `0`, `1` | Writes `--to` | Export local artwork selection for static hosting (no network). |
 | `tools/flywheel-activity.mjs` | *(none)* | `0`, `1` | Read-only | Offline git activity timeline report (aggregate counters only). |
 | `tools/flywheel-doctor.mjs` | `npm run flywheel:doctor` | `0`, `1` | Read-only | 7-check fork health probe (Node, remotes, `OWN`, tokens, tracked files, syntax). |
-| `tools/flywheel-eval.mjs` | `npm run flywheel` | `0`, `1` | Writes report | 4-gate CPU-only evaluator; writes scorecard JSON and appends `history.jsonl`. |
+| `tools/flywheel-eval.mjs` | `npm run flywheel` | `0`, `1`, `130`, `143` | Writes report | 4-gate CPU-only evaluator; writes scorecard JSON and appends `history.jsonl`. |
 | `tools/flywheel-remotes.mjs` | *(none — library)* | N/A | Read-only | Internal ESM helper exporting `runGateRemotes(repoRoot)`. |
 | `tools/flywheel-ship.mjs` | `npm run flywheel:ship` | `0`, `1` | Mutating (git/net/report) | Guarded commit, rebase, eval, and fast-forward push to `fork`. |
 | `tools/flywheel-summary.mjs` | `npm run flywheel:summary` | `0`, `1` | Read-only | Markdown summary table of `history.jsonl` and `origin=no_push` guard status. |
@@ -105,8 +105,8 @@ above.
   - `--counts <file>` — Optional JSON file of parity counts attached verbatim to the scorecard.
   - `--indices <file>` — Optional `indices.json` manifest to validate in the `pins` gate.
   - `--loose <file>` — Optional `loose.json` manifest to validate in the `pins` gate.
-- **Exit codes:** `0` when all 4 gates pass; `1` if any gate fails or on invalid arguments/missing pin files/runtime error.
-- **Mutation guarantee:** **Writes report files only.** Creates parent directories for `--report`, writes the JSON scorecard, and appends one JSON line to `history.jsonl` beside `--report`. Temporary `nativeProbe` fixtures are created under the OS temp dir and deleted in `finally`. Does not modify tracked repository files.
+- **Exit codes:** `0` when all 4 gates pass; `1` if any gate fails or on invalid arguments/missing pin files/runtime error; `130` on `SIGINT`; `143` on `SIGTERM`.
+- **Mutation guarantee:** **Writes report files only.** Rejects symlinked `--report`/`history.jsonl` parent directories before and after running gates, enforces regular-file strict UTF-8 reads `<= 8 MiB` (parsing `--counts` and `--loose` with `parseUniqueJson()`), and strips `NODE_TEST_CONTEXT`, `NODE_OPTIONS`, `NODE_PATH`, `LD_PRELOAD`, and `LD_LIBRARY_PATH` when spawning tests. Creates parent directories for `--report`, writes the JSON scorecard, and appends one JSON line to `history.jsonl` beside `--report`. Temporary `nativeProbe` fixtures are created under the OS temp dir and deleted in `finally`. Does not modify tracked repository files.
 
 ### `tools/flywheel-remotes.mjs`
 

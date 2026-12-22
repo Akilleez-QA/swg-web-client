@@ -135,7 +135,9 @@ manifest. Then it instantiates the module with the display options above and
 into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed archive catalog (`_swg_archive_add` /
 `_seal`), changes directory to `/swg` and calls `callMain` with the validated arguments for the same boot.
 HD starts with `-- @custom.cfg @remaster_gfx.cfg`, as the native launchers do. `nextgen.cfg` is staged and
-writable for the options page but is not passed as `@nextgen.cfg`.
+writable for the options page but is not passed as `@nextgen.cfg`. Add `?render=window` (or `?render=WxH`)
+to opt in to a page-written `@display_fit.cfg` (`PERF-02`); by default HD keeps the installed resolution
+so saved window layouts survive.
 For anisotropic filtering, the last loaded `[NextGen/Renderer]` setting wins across loaded `@files` (for example, `remaster_gfx.cfg` overrides `custom.cfg`; `nextgen.cfg` is not passed as `@nextgen.cfg` at launch).
 Open `/native/#graphics` for [one-launch graphics profiles](ARCHITECTURE-64BIT.md#optional-native-terrain-profile).
 **Remastered terrain** requests 16× filtering, ground blending and outdoor lighting.
@@ -170,7 +172,7 @@ The profile is synced out on exit and on `pagehide`.
   the file's dev/ino/size/mtime/ctime before and after, and a changed file returns 409, never partial bytes.
 - A new game folder or edition builds a new catalog with new ids. Old ids return 404, so the page must be reloaded
   (a fresh module per install, as the adapter requires).
-- The UDP relay is unchanged: same-origin WebSocket, loopback and RFC 1918 destinations only.
+- The UDP relay is unchanged: same-origin WebSocket, loopback and RFC 1918 destinations only, with [graceful Close drain](NATIVE-HTTP-API.md#bounds-opcodes-error-semantics) on opcode `8`.
 
 ## Checks
 

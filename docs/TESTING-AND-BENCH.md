@@ -109,7 +109,7 @@ Runs `tools/flywheel-doctor.mjs` (read-only) across 7 checks:
 - `ownFiles` — every entry in the `OWN` map of `lib/native-app.js` exists as a regular non-symlink file in `public/`.
 - `forbiddenTokens` — verifies forbidden DOM/CSS patterns are absent from `public/native/boot.mjs` and `public/native/native.css`.
 - `trackedFiles` — scans `git ls-files` for tracked archives (`.tre`/`.toc`), keys/certs, `.env`, SSH private keys, and local secret/config files.
-- `syntax` — runs `node --check` on `tools/*.mjs`, `lib/*.js`, `public/native/*.mjs`, and `public/*.js` (recursively, skipping symlinks; `server.js` and `check.js` are not currently included in `SYNTAX_TARGETS`).
+- `syntax` — runs `node --check` on `tools/*.mjs`, `lib/*.js`, `public/native/*.mjs`, and `public/*.js` (recursively, rejecting symlinked target files and symlinked directories), plus `server.js` and `check.js` (`SYNTAX_FILES`).
 
 Flags: `--json`, `--root <dir>`. Exit codes: `0` (all checks pass), `1` (any failure or usage error), `130` on `SIGINT`, or `143` on `SIGTERM`.
 
