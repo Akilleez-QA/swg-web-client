@@ -73,6 +73,13 @@ var LibrarySwgWinsock = {
     i32: function() { return typeof wasmMemory !== 'undefined' ? new Int32Array(wasmMemory.buffer) : HEAP32; },
     u32: function() { return typeof wasmMemory !== 'undefined' ? new Uint32Array(wasmMemory.buffer) : HEAPU32; },
     u8: function() { return typeof wasmMemory !== 'undefined' ? new Uint8Array(wasmMemory.buffer) : HEAPU8; },
+    readUTF8: function(ptr, maxBytes) {
+      if (typeof wasmMemory === 'undefined') return UTF8ToString(ptr);
+      var u8 = new Uint8Array(wasmMemory.buffer, ptr, maxBytes);
+      var end = 0;
+      while (end < maxBytes && u8[end] !== 0) end++;
+      return new TextDecoder('utf-8').decode(u8.slice(0, end));
+    },
     writeUTF8: function(str, ptr, maxBytes) {
       if (typeof wasmMemory === 'undefined') { stringToUTF8(str, ptr, maxBytes); return; }
       if (!(maxBytes > 0)) return;
@@ -118,7 +125,7 @@ var LibrarySwgWinsock = {
       if (SWGWS.cfg) return SWGWS.cfg;
       var p = {{{ from64Expr('_swg_winsock_web_config()') }}};
       var i32 = SWGWS.i32();
-      SWGWS.cfg = { mode: i32[p / 4], resume: i32[p / 4 + 1] !== 0, url: UTF8ToString(p + 8) };
+      SWGWS.cfg = { mode: i32[p / 4], resume: i32[p / 4 + 1] !== 0, url: SWGWS.readUTF8(p + 8, 2048) };
       return SWGWS.cfg;
     },
 
@@ -138,31 +145,39 @@ var LibrarySwgWinsock = {
     // record belongs to a socket whose open has not run here yet (the open drains again).
     drain: function() {
       var b = SWGWS.out;
-      SWGWS.stalled = false;
-      if (!b) return;
-      var u32 = SWGWS.u32(), i32 = SWGWS.i32(), h = b / 4;
-      var cap = u32[h + 3], ring = b + 16;
-      var head = Atomics.load(u32, h), tail = Atomics.load(u32, h + 1), from = tail;
-      while (tail !== head) {
-        u32 = SWGWS.u32(); i32 = SWGWS.i32();
-        var pos = tail & (cap - 1), r = (ring + pos) / 4;
-        var len = u32[r];
-        if (len === 0xffffffff) { tail = (tail + (cap - pos)) >>> 0; Atomics.store(u32, h + 1, tail); continue; }
-        var slot = i32[r + 1], gen = i32[r + 2];
-        var s = SWGWS.socks[slot];
-        if (!(SWGWS.opened[slot] >= gen)) break; // its open (and any earlier close) is still queued
-        var start = ring + pos + 16;
-        var live = s && s.gen === gen && !s.dead;
-        if (live && !SWGWS.room(s, len)) { SWGWS.stalled = true; break; } // NET-09: the ring holds it
-        if (live) {
-          SWGWS.send(s, SWGWS.u8().slice(start, start + len)); // copy out of shared memory
+      if (!b) { SWGWS.stalled = false; return; }
+      var stalled = true;
+      try {
+        var u32 = SWGWS.u32(), i32 = SWGWS.i32(), h = b / 4;
+        var cap = u32[h + 3], ring = b + 16;
+        var head = Atomics.load(u32, h), tail = Atomics.load(u32, h + 1), from = tail;
+        stalled = false;
+        while (tail !== head) {
           u32 = SWGWS.u32(); i32 = SWGWS.i32();
+          var pos = tail & (cap - 1), r = (ring + pos) / 4;
+          var len = u32[r];
+          if (len === 0xffffffff) { tail = (tail + (cap - pos)) >>> 0; Atomics.store(u32, h + 1, tail); continue; }
+          var slot = i32[r + 1], gen = i32[r + 2];
+          var s = SWGWS.socks[slot];
+          if (!(SWGWS.opened[slot] >= gen)) break; // its open (and any earlier close) is still queued
+          var start = ring + pos + 16;
+          var live = s && s.gen === gen && !s.dead;
+          if (live && !SWGWS.room(s, len)) { stalled = true; break; } // NET-09: the ring holds it
+          if (live) {
+            SWGWS.send(s, SWGWS.u8().slice(start, start + len)); // copy out of shared memory
+            u32 = SWGWS.u32(); i32 = SWGWS.i32();
+          }
+          tail = (tail + ((16 + len + 15) & ~15)) >>> 0;
+          Atomics.store(u32, h + 1, tail);
+          if (tail !== from && Atomics.load(u32, h) === tail) head = Atomics.load(u32, h); // pick up new frames
         }
-        tail = (tail + ((16 + len + 15) & ~15)) >>> 0;
-        Atomics.store(u32, h + 1, tail);
-        if (tail !== from && Atomics.load(u32, h) === tail) head = Atomics.load(u32, h); // pick up new frames
+        if (tail !== from) Atomics.notify(SWGWS.i32(), h + 1); // a blocking sendto may wait for room
+      } catch (e) {
+        stalled = true;
+        throw e;
+      } finally {
+        SWGWS.stalled = stalled;
       }
-      if (tail !== from) Atomics.notify(SWGWS.i32(), h + 1); // a blocking sendto may wait for room
     },
 
     pump: function() {
@@ -171,11 +186,8 @@ var LibrarySwgWinsock = {
       var step = function() {
         var idx = SWGWS.out / 4 + 2;
         var seen = Atomics.load(SWGWS.i32(), idx);   // read before draining: a later push changes it
-        try {
-          SWGWS.drain();
-        } catch (e) {
-          // keep the pump loop alive if draining throws
-        }
+        try { SWGWS.drain(); }
+        catch (e) { SWGWS.stalled = true; console.error('swg winsock: outgoing queue', e); }   // RT-09-01: the next step still runs
         try {
           if (typeof Atomics.waitAsync == 'function') {
             var w = Atomics.waitAsync(SWGWS.i32(), idx, seen, SWGWS.stalled ? 5 : Infinity);
@@ -197,15 +209,15 @@ var LibrarySwgWinsock = {
       return s.pendingBytes + len <= SWGWS.maxBuffered || s.pendingBytes === 0;
     },
 
+    // RT-09-01: a WebSocket send that throws loses that datagram only (UDP: a failed send is a lost
+    // datagram); the frame still leaves the ring and the queue keeps draining.
+    trySend: function(ws, frame) {
+      try { ws.send(frame); return true; }
+      catch (e) { SWGWS.sendErrors = (SWGWS.sendErrors | 0) + 1; return false; }
+    },
+
     send: function(s, frame) {
-      if (s.open && s.ws) {
-        try { s.ws.send(frame); }
-        catch (e) {
-          if (!s.dead) { s.pending.push(frame); s.pendingBytes += frame.length; }
-          if (s.onLost) s.onLost(s.ws);
-          else s.open = false;
-        }
-      }
+      if (s.open) SWGWS.trySend(s.ws, frame);
       else { s.pending.push(frame); s.pendingBytes += frame.length; }
     },
 
@@ -238,7 +250,7 @@ var LibrarySwgWinsock = {
     if (w === false || typeof SharedArrayBuffer == 'undefined') mode = 1;
     else if (w !== true && typeof SWGWS.config('SWG_UDP_WEBSOCKET', null) == 'function') mode = 1;
     var url = SWGWS.config('SWG_UDP_RELAY_URL', null);
-    if (!url && mode === 2 && globalThis.location) url = SWGWS.url();
+    if (!url && mode === 2) url = SWGWS.url();
     var i32 = SWGWS.i32();
     i32[p / 4] = mode;
     i32[p / 4 + 1] = SWGWS.config('SWG_UDP_RESUME', false) ? 1 : 0;
@@ -250,7 +262,7 @@ var LibrarySwgWinsock = {
   swg_winsock_js_open__deps: ['$SWGWS', '$UTF8ToString', 'swg_winsock_web_config', 'swg_winsock_web_reserve', 'swg_winsock_web_commit', 'swg_winsock_web_state', 'swg_winsock_web_unreachable',
                                'swg_winsock_web_outq'],
   swg_winsock_js_open: function(slot, gen) {
-    var s = { gen: gen, ws: null, lastWs: null, open: false, dead: false, pending: [], pendingBytes: 0, backoff: 100, everOpen: false, sid: null, reconnectTimer: 0, onLost: null };
+    var s = { gen: gen, ws: null, lastWs: null, open: false, dead: false, pending: [], pendingBytes: 0, backoff: 100, everOpen: false, sid: null, reconnectTimer: 0 };
     SWGWS.socks[slot] = s;
     SWGWS.opened[slot] = gen;
     if (!SWGWS.out) SWGWS.out = {{{ from64Expr('_swg_winsock_web_outq()') }}};
@@ -290,7 +302,6 @@ var LibrarySwgWinsock = {
         if (mine() && !s.dead && !s.ws) connect();
       }, delay);
     };
-    s.onLost = lost;
     var connect = function() {
       var ws;
       try { ws = SWGWS.create(SWGWS.url()); }
@@ -301,24 +312,14 @@ var LibrarySwgWinsock = {
         if (!mine() || s.ws !== ws) return;
         s.open = true; s.everOpen = true; s.backoff = 100;
         var hello = resumeFrame();
-        if (hello) {
-          try { ws.send(hello); }
-          catch (e) { lost(ws); return; }
-        }
-        for (var i = 0; i < s.pending.length; i++) {
-          try { ws.send(s.pending[i]); }
-          catch (e) {
-            s.pending = s.pending.slice(i);
-            var bytes = 0;
-            for (var j = 0; j < s.pending.length; j++) bytes += s.pending[j].length;
-            s.pendingBytes = bytes;
-            lost(ws);
-            return;
-          }
-        }
+        if (hello) SWGWS.trySend(ws, hello);
+        for (var i = 0; i < s.pending.length; i++) SWGWS.trySend(ws, s.pending[i]);
         s.pending = []; s.pendingBytes = 0;
         _swg_winsock_web_state(slot, gen, 1);
-        if (typeof SWGWS.drain === 'function') { try { SWGWS.drain(); } catch (e) {} }
+        if (typeof SWGWS.drain === 'function') {
+          try { SWGWS.drain(); }
+          catch (e) { console.error('swg winsock: outgoing queue', e); }
+        }
       };
       ws.onmessage = function(e) { receive(ws, e); };
       ws.onclose = function(e) {
@@ -364,9 +365,9 @@ var LibrarySwgWinsock = {
   swg_winsock_js_resolve__deps: ['$SWGWS', '$UTF8ToString'],
   swg_winsock_js_resolve: function(req) {
     var idx = req / 4;   // ResolveRequest: int state, unsigned addr, char name[256]
-    var name = UTF8ToString(req + 8);
+    var name = SWGWS.readUTF8(req + 8, 256);
     var done = function(ip) {
-      var m = typeof ip == 'string' ? /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip.trim()) : null;
+      var m = typeof ip == 'string' ? /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.exec(ip) : null;
       var ok = !!m && +m[1] < 256 && +m[2] < 256 && +m[3] < 256 && +m[4] < 256;
       if (ok) SWGWS.u32()[idx + 1] = (+m[1] | (+m[2] << 8) | (+m[3] << 16) | (+m[4] << 24)) >>> 0;
       var i32 = SWGWS.i32();
