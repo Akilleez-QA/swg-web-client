@@ -6,6 +6,9 @@
 #include <float.h>
 #include <cstddef>
 #include <algorithm>
+#if defined(__EMSCRIPTEN__) && defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#endif
 
 // Single-frame, single-cascade CPU depth producer. No GPU state or scene pointers retained.
 namespace AkShadow {
@@ -51,7 +54,11 @@ public:
     enum { Size = 512, Width = 48, Length = 80, MaxTriangles = 65536,
            MaxSamples = 4*1024*1024 };
     enum State { Off, Unsafe, Building, Ready, Empty, OverBudget };
-    Tile():state(Off),span(1),triangles(0),samples(0),writes(0),side(0),depth(0){}
+    Tile():state(Off),span(1),triangles(0),samples(0),writes(0),side(0),depth(0)
+#if defined(__EMSCRIPTEN__) && defined(__wasm_simd128__)
+        ,scalar(false)
+#endif
+        {}
     ~Tile() { std::free(depth); }
     static unsigned sizeForIndex(int index) {
         return index>=0 && index<=4 ? (256u<<index) : unsigned(Size);
@@ -256,6 +263,9 @@ private:
         return true;
     }
     void raster(V a,V e,V f,float d,int x0,int y0,int x1,int y1) {
+#if defined(__EMSCRIPTEN__) && defined(__wasm_simd128__)
+        if(!scalar) {raster4(a,e,f,d,x0,y0,x1,y1);return;}
+#endif
         // Two-sided opaque geometry. Both triangles may own a shared edge, nearest Z wins.
         for(int y=y0;y<=y1;++y) for(int x=x0;x<=x1;++x) {
             float dx=(float(x)+.5f)-a.x, dy=(float(y)+.5f)-a.y;
@@ -266,6 +276,74 @@ private:
             if(z>=0 && z<previous) {previous=z; ++writes;}
         }
     }
+#if defined(__EMSCRIPTEN__) && defined(__wasm_simd128__)
+    // Browser build: the same texel arithmetic, four at a time, in the same
+    // operation order. Depth words and the write count match the scalar loop.
+    // Spans only skip texels that stay outside after every rounding error.
+    static void edge(double slope,double value,double slack,double &from,double &to) {
+        // Keep dx where slope*dx+value >= -slack.
+        if(slope>0) from=(std::max)(from,(-slack-value)/slope);
+        else if(slope<0) to=(std::min)(to,(-slack-value)/slope);
+        else if(value< -slack) to=from-1.;
+    }
+    void raster4(V a,V e,V f,float d,int x0,int y0,int x1,int y1) {
+        v128_t const zero=wasm_f32x4_const_splat(0.f), one=wasm_f32x4_const_splat(1.f), half=wasm_f32x4_const_splat(.5f);
+        v128_t const step=wasm_i32x4_const(0,1,2,3);
+        v128_t const ax=wasm_f32x4_splat(a.x), az=wasm_f32x4_splat(a.z), vd=wasm_f32x4_splat(d);
+        v128_t const ex=wasm_f32x4_splat(e.x), ey=wasm_f32x4_splat(e.y), ez=wasm_f32x4_splat(e.z);
+        v128_t const fx=wasm_f32x4_splat(f.x), fy=wasm_f32x4_splat(f.y), fz=wasm_f32x4_splat(f.z);
+        bool const clip=x1-x0>=8;
+        double const sign=d<0?-1.:1.;
+        double reach=0;
+        if(clip) reach=(std::max)(std::fabs(double(x0)+.5-a.x),std::fabs(double(x1)+.5-a.x))*
+            (std::fabs(double(e.y))+std::fabs(double(f.y)))+std::fabs(double(d));
+        for(int y=y0;y<=y1;++y) {
+            float const dy=(float(y)+.5f)-a.y;
+            int from=x0,to=x1;
+            if(clip) {
+                // 2^-20 is eight times the largest accumulated float error.
+                double const slack=(reach+std::fabs(double(dy))*(std::fabs(double(e.x))+std::fabs(double(f.x))))*(1./1048576.);
+                double l=double(x0)-a.x-1.,r=double(x1)-a.x+2.;
+                double const s1=sign*f.y,s0=-sign*dy*f.x,t1=-sign*e.y,t0=sign*dy*e.x;
+                edge(s1,s0,slack,l,r);
+                edge(t1,t0,slack,l,r);
+                edge(-s1-t1,sign*d-s0-t0,slack,l,r);
+                if(!(l<=r)) continue;
+                from=(std::max)(x0,int(std::floor(l+a.x-.5))-1);
+                to=(std::min)(x1,int(std::ceil(r+a.x-.5))+1);
+                if(from>to) continue;
+            }
+            float *const row=depth+std::size_t(y)*side;
+            v128_t const vy=wasm_f32x4_splat(dy);
+            v128_t const yfx=wasm_f32x4_mul(vy,fx), yex=wasm_f32x4_mul(vy,ex);
+            v128_t const low=wasm_i32x4_splat(from), high=wasm_i32x4_splat(to);
+            for(int x=from;x<=to;x+=4) {
+                // side is at least 256, so four texels always fit in the row.
+                int const base=(std::min)(x,int(side)-4);
+                v128_t const ix=wasm_i32x4_add(wasm_i32x4_splat(base),step);
+                v128_t const dx=wasm_f32x4_sub(wasm_f32x4_add(wasm_f32x4_convert_i32x4(ix),half),ax);
+                v128_t const s=wasm_f32x4_div(wasm_f32x4_sub(wasm_f32x4_mul(dx,fy),yfx),vd);
+                v128_t const t=wasm_f32x4_div(wasm_f32x4_sub(yex,wasm_f32x4_mul(dx,ey)),vd);
+                v128_t const outside=wasm_v128_or(wasm_v128_or(wasm_f32x4_lt(s,zero),wasm_f32x4_lt(t,zero)),
+                    wasm_f32x4_gt(wasm_f32x4_add(s,t),one));
+                v128_t const z=wasm_f32x4_add(wasm_f32x4_add(az,wasm_f32x4_mul(s,ez)),wasm_f32x4_mul(t,fz));
+                v128_t const old=wasm_v128_load(row+base);
+                v128_t const keep=wasm_v128_andnot(wasm_v128_and(
+                    wasm_v128_and(wasm_i32x4_ge(ix,low),wasm_i32x4_le(ix,high)),
+                    wasm_v128_and(wasm_f32x4_ge(z,zero),wasm_f32x4_lt(z,old))),outside);
+                unsigned const hits=wasm_i32x4_bitmask(keep);
+                if(!hits) continue;
+                wasm_v128_store(row+base,wasm_v128_bitselect(z,old,keep));
+                writes+=unsigned(__builtin_popcount(hits));
+            }
+        }
+    }
+public:
+    // One build only: the original loop stays selectable for comparison.
+    void scalarFill(bool on) {scalar=on;}
+private:
+    bool scalar;
+#endif
 public:
     // Reference nearest-texel receiver. Outside light volume, stale frame or invalid -> lit.
     bool occluded(V p,float biasMetres=.04f) const {
