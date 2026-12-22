@@ -398,3 +398,36 @@ test('W10 sameRealPath: POSIX exact match and win32 NTFS case-safe non-symlink v
     Object.defineProperty(process, 'platform', origPlatform);
   }
 });
+
+test('deployment: rejects runtime.cfg preamble spoofing [LoginServer] and sanitizes invalid UTF-8 errors', async t => {
+  const canary = 'SYN_DEPLOY_PREAMBLE_CANARY';
+  const root = makeTemp(t, `dep-preamble-${canary}-`);
+  const depDir = join(root, 'dep');
+  mkdirSync(depDir);
+  writeValidDeployment(depDir);
+
+  // Preamble without leading '[' must not spoof [LoginServer].
+  for (const spoof of [
+    'LoginServer]\nvalidateStationKey=false\ndoSessionLogin=false\n',
+    '  LoginServer]\r\nvalidateStationKey=false\r\ndoSessionLogin=false\r\n',
+    '\uFEFFLoginServer]\nvalidateStationKey=false\ndoSessionLogin=false\n',
+  ]) {
+    writeFileSync(join(depDir, 'runtime.cfg'), spoof);
+    await assert.rejects(() => dockerTarget(depDir), /password-free LoginServer/);
+  }
+
+  // Spoofed preamble before a real [LoginServer] section does not count as a duplicate section.
+  writeFileSync(
+    join(depDir, 'runtime.cfg'),
+    'LoginServer]\nvalidateStationKey=true\n[LoginServer]\nvalidateStationKey=false\ndoSessionLogin=false\n',
+  );
+  assert.deepEqual(await dockerTarget(depDir), { host: '127.0.0.1', port: 49153, gamePort: 49154 });
+
+  // Invalid UTF-8 throws sanitized Error('Invalid local deployment file.'), not raw TypeError.
+  writeFileSync(join(depDir, 'ports.json'), Buffer.from([0x7b, 0xff, 0x7d]));
+  await assert.rejects(
+    () => dockerTarget(depDir),
+    err => err.constructor === Error && err.message === 'Invalid local deployment file.' &&
+      err.code === undefined && !err.message.includes(canary),
+  );
+});

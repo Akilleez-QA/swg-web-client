@@ -352,8 +352,8 @@ function parseSummaryBlockAt(lines, endExclusive) {
 
 function stripAnsi(text) {
   return safeText(text)
-    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
-    .replace(/(?:\x1b[P_]|\x90)[^\x1b\x9c]*(?:\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x90\x98\x9c\x9e\x9f]*(?:\x1b\\|\x9c)/g, '')
     .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b[@-Z\\-_]/g, '');
 }
@@ -595,7 +595,23 @@ async function runGateNativeProbe() {
 
     const css = await httpGet(port, '/native/native.css');
     checks.css200 = css.status === 200;
-    checks.css100vh = /#stage\s*\{[^}]*height:\s*100vh;/.test(css.body.toString('utf8'));
+    checks.css100vh = (text => {
+      let idx = 0;
+      while ((idx = text.indexOf('#stage', idx)) !== -1) {
+        let p = idx + 6;
+        while (p < text.length && /\s/.test(text[p])) p++;
+        if (text[p] === '{') {
+          const end = text.indexOf('}', p + 1);
+          const block = end === -1 ? text.slice(p + 1) : text.slice(p + 1, end);
+          if (/height:\s*100vh;/.test(block)) return true;
+          if (end === -1) return false;
+          idx = end + 1;
+          continue;
+        }
+        idx = p;
+      }
+      return false;
+    })(css.body.toString('utf8'));
 
     const cfgRes = await httpGet(port, '/native/config.json');
     const cfg = parseJson200(cfgRes);
@@ -776,6 +792,6 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error('flywheel error:', redactSecrets(err?.message || String(err)));
+  console.error('flywheel error:', redactSecrets(err?.message || err));
   process.exitCode = 1;
 });

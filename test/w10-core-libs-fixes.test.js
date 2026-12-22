@@ -271,3 +271,46 @@ test('W10 GameFiles: listFolders rejects backslash on POSIX, #open rejects contr
   writeFileSync(file, '{"__proto__":{"client":"' + root.replaceAll('\\', '\\\\') + '"}}');
   assert.equal((await game.reload()).issue, 'missing');
 });
+
+test('W10 Assets: fromArchive rejects trailing zlib bytes and indexToc avoids re-wrapping Buffer inputs', t => {
+  const root = makeTemp(t, 'w10-assets-zlib-');
+  const dds = makeDds(77);
+  const cleanDeflated = deflateSync(dds);
+  const trailedDeflated = Buffer.concat([cleanDeflated, Buffer.from([0xde, 0xad])]);
+  const doubledDeflated = Buffer.concat([cleanDeflated, cleanDeflated]);
+
+  const tre = cat(cleanDeflated, trailedDeflated, doubledDeflated);
+  const toc = makeToc({
+    archives: ['demo.tre'],
+    entries: [
+      { name: 'texture/clean.dds', method: 2, offset: 0, length: dds.length, packed: cleanDeflated.length },
+      { name: 'texture/trailed.dds', method: 2, offset: cleanDeflated.length, length: dds.length, packed: trailedDeflated.length },
+      { name: 'texture/doubled.dds', method: 2, offset: cleanDeflated.length + trailedDeflated.length, length: dds.length, packed: doubledDeflated.length },
+    ],
+  });
+  writeFileSync(join(root, 'sku0_client.toc'), toc);
+  writeFileSync(join(root, 'demo.tre'), tre);
+
+  const assets = new Assets(undefined, root, 'historical');
+  assert.deepEqual(assets.file('texture/clean.dds'), dds);
+  assert.equal(assets.file('texture/trailed.dds'), undefined);
+  assert.equal(assets.file('texture/doubled.dds'), undefined);
+
+  // indexToc skips Buffer.from re-wrap when toc is already a Buffer, while still supporting plain Uint8Array.
+  const origFrom = Buffer.from;
+  let fromCalls = 0;
+  Buffer.from = function (...args) { fromCalls++; return origFrom.apply(this, args); };
+  try {
+    const bufEntries = new Map();
+    assert.equal(indexToc(toc, bufEntries, 0, false), true);
+    assert.equal(fromCalls, 0);
+    assert.equal(bufEntries.size, 3);
+
+    const u8Entries = new Map();
+    assert.equal(indexToc(new Uint8Array(toc.buffer, toc.byteOffset, toc.byteLength), u8Entries, 0, false), true);
+    assert.equal(fromCalls, 1);
+    assert.equal(u8Entries.size, 3);
+  } finally {
+    Buffer.from = origFrom;
+  }
+});

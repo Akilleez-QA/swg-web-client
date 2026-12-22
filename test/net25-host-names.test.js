@@ -52,3 +52,46 @@ test('NET-25: the gateway resolves a typed host name before the login exchange',
   assert.deepEqual(await r.json(), { error: 'invalidServer' });
   assert.deepEqual(names, ['login.example.org']);
 });
+
+test('NET-25: resolveDestination enforces own host, timeoutMs bounds, IPv4 pre-check, and catches throwing accept', async () => {
+  const okLookup = async () => [{ address: '203.0.113.10', family: 4 }];
+
+  // Own-property target.host check blocks null, arrays, and prototype-inherited host.
+  for (const badTarget of [
+    null,
+    undefined,
+    [],
+    Object.create({ host: '203.0.113.10', port: 44453 }),
+    Object.create({ host: 'login.example.org', port: 44453 }),
+  ]) {
+    await assert.rejects(resolveDestination(badTarget, okLookup), { code: 'invalidServer' });
+  }
+
+  // Invalid timeoutMs values rejected.
+  for (const badTimeout of [0, -1, NaN, Infinity, -Infinity, '3000', null, 60_001]) {
+    await assert.rejects(resolveDestination({ host: 'login.example.org', port: 44453 }, okLookup, badTimeout), { code: 'invalidServer' });
+  }
+
+  // Throwing accept converts to LoginError('invalidServer') on both direct IPv4 and DNS paths.
+  const boom = () => { throw new Error('accept failed'); };
+  await assert.rejects(resolveDestination({ host: '203.0.113.10', port: 44453 }, okLookup, 3000, boom), { code: 'invalidServer' });
+  await assert.rejects(resolveDestination({ host: 'login.example.org', port: 44453 }, okLookup, 3000, boom), { code: 'invalidServer' });
+
+  // Malformed / non-IPv4 / inherited-address DNS candidates fail before invoking accept.
+  for (const badRow of ['not-an-ip', { family: 4 }, Object.create({ address: '203.0.113.10', family: 4 })]) {
+    let called = false;
+    await assert.rejects(
+      resolveDestination({ host: 'login.example.org', port: 44453 }, async () => [badRow], 3000, () => { called = true; return true; }),
+      { code: 'invalidServer' },
+    );
+    assert.equal(called, false);
+  }
+
+  // Valid IPv4 syntax blocked by validHost still invokes accept (for 403 classification) and still fails even if accept returns true.
+  const seen = [];
+  await assert.rejects(
+    resolveDestination({ host: 'login.example.org', port: 44453 }, async () => [{ address: '169.254.1.1', family: 4 }], 3000, ip => { seen.push(ip); return true; }),
+    { code: 'invalidServer' },
+  );
+  assert.deepEqual(seen, ['169.254.1.1']);
+});

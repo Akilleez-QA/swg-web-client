@@ -70,16 +70,22 @@ function matchesProtectedOrigin(raw) {
   return Boolean(text) && (PROTECTED_ORIGIN_RE.test(text) || PROTECTED_ORIGIN_RE.test(decodeSafe(text)));
 }
 
+function stripTrailingSlashes(s) {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return end === s.length ? s : s.slice(0, end);
+}
+
 function isProtectedUrlRewrite(base, value, protectedUrls) {
   const b = String(base ?? '').trim();
   const v = String(value ?? '').trim();
   if (matchesProtectedOrigin(b) || matchesProtectedOrigin(v)) return true;
   const rawBase = decodeSafe(b).trim().toLowerCase();
   const rawVal = decodeSafe(v).trim().toLowerCase();
-  const normBase = rawBase.replace(/\/+$/, '');
-  const normVal = rawVal.replace(/\/+$/, '');
+  const normBase = stripTrailingSlashes(rawBase);
+  const normVal = stripTrailingSlashes(rawVal);
   for (const targetUrl of protectedUrls) {
-    const normTarget = decodeSafe(String(targetUrl ?? '').trim()).trim().replace(/\/+$/, '').toLowerCase();
+    const normTarget = stripTrailingSlashes(decodeSafe(String(targetUrl ?? '').trim()).trim()).toLowerCase();
     if (!normTarget || normTarget === 'no_push') continue;
     if (normBase && (normTarget.startsWith(normBase) || normBase.startsWith(normTarget))) {
       if (BROAD_OR_SPECIFIC_URL_PREFIX_RE.test(rawBase) || normBase === normTarget) return true;
@@ -98,7 +104,7 @@ function isAkilleezBase(base) {
 
 function hasUnsafeForkRewrite(rules, forkTargets) {
   for (const { url: rawTarget, checkPushInsteadOf } of forkTargets) {
-    const normTarget = decodeSafe(String(rawTarget ?? '').trim()).trim().replace(/\/+$/, '').toLowerCase();
+    const normTarget = stripTrailingSlashes(decodeSafe(String(rawTarget ?? '').trim()).trim()).toLowerCase();
     if (!normTarget || normTarget === 'no_push') continue;
     const kinds = checkPushInsteadOf ? ['insteadof', 'pushinsteadof'] : ['insteadof'];
     for (const kind of kinds) {
@@ -107,7 +113,7 @@ function hasUnsafeForkRewrite(rules, forkTargets) {
       for (const rule of rules) {
         if (rule.kind !== kind) continue;
         const rawVal = decodeSafe(rule.value).trim().toLowerCase();
-        const normVal = rawVal.replace(/\/+$/, '');
+        const normVal = stripTrailingSlashes(rawVal);
         if (!normVal) continue;
         if (!normTarget.startsWith(normVal) && !normVal.startsWith(normTarget)) continue;
         if (!BROAD_OR_SPECIFIC_URL_PREFIX_RE.test(rawVal) && normVal !== normTarget) continue;
@@ -123,7 +129,7 @@ function hasUnsafeForkRewrite(rules, forkTargets) {
   return false;
 }
 
-function checkOriginUrlRewrites(repoRoot, remoteNames, env = cleanGitEnv()) {
+function checkOriginUrlRewrites(repoRoot, remoteNames, targetsByName, env = cleanGitEnv()) {
   const protectedUrls = [];
   const forkTargets = [];
   for (const name of remoteNames) {
@@ -147,7 +153,7 @@ function checkOriginUrlRewrites(repoRoot, remoteNames, env = cleanGitEnv()) {
         }
       }
     }
-    if (name === 'fork') {
+    if (targetsByName.get(name) === 'fork') {
       const hasExplicitPushUrl = pushFetched.length > 0;
       for (const url of fetched) forkTargets.push({ url, checkPushInsteadOf: !hasExplicitPushUrl });
       for (const url of pushFetched) forkTargets.push({ url, checkPushInsteadOf: false });
@@ -246,7 +252,7 @@ export function runGateRemotes(repoRoot) {
       checkConfiguredRef(`branch.${branch}.remote`);
     }
 
-    const rewriteCheck = checkOriginUrlRewrites(repoRoot, names, env);
+    const rewriteCheck = checkOriginUrlRewrites(repoRoot, names, targetsByName, env);
     if (!rewriteCheck.ok && !targets.some(t => t === 'other' || t === 'invalid')) {
       targets.push(rewriteCheck.state === 'other' ? 'other' : 'invalid');
     }

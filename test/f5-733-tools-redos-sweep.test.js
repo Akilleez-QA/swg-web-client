@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { checkConfiguredFeed } from '../tools/check-release-artwork.mjs';
+import * as flywheelRemotes from '../tools/flywheel-remotes.mjs';
+import { formatMarkdownSummary } from '../tools/flywheel-summary.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const TOOLS_DIR = join(REPO_ROOT, 'tools');
@@ -231,4 +236,235 @@ test('F5-733 CLI smoke checks stay fast on 50k adversarial inputs and check-rele
 
   // Confirm check-release-artwork.mjs has no redactSecrets and rejects NUL sources cleanly.
   await assert.rejects(() => checkConfiguredFeed('https://example.test/a\0b/'), /Missing artwork directory/);
+});
+
+const VALID_FORK_HTTPS = 'https://github.com/Akilleez-QA/swg-web-client.git';
+
+function extractFunctions(relPath, fnNames, globals = {}) {
+  const src = readFileSync(join(REPO_ROOT, relPath), 'utf8');
+  const lines = src.split('\n');
+  const chunks = [];
+  for (const fnName of fnNames) {
+    const start = lines.findIndex(
+      l => l.startsWith(`function ${fnName}(`) || l.startsWith(`async function ${fnName}(`),
+    );
+    assert.ok(start >= 0, `${relPath} missing ${fnName}`);
+    let depth = 0;
+    for (let i = start; i < lines.length; i++) {
+      for (const ch of lines[i]) {
+        if (ch === '{') depth++;
+        if (ch === '}') depth--;
+      }
+      chunks.push(lines[i]);
+      if (depth === 0 && i >= start) break;
+    }
+  }
+  chunks.push(fnNames[fnNames.length - 1]);
+  return vm.runInNewContext(chunks.join('\n'), Object.assign(Object.create(null), globals), { filename: relPath });
+}
+
+function makeGitRepo(t) {
+  const base = mkdtempSync(join(tmpdir(), 'opt125-rem-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'repo');
+  const emptyCfg = join(base, 'empty.gitconfig');
+  writeFileSync(emptyCfg, '', 'utf8');
+  const env = {
+    ...process.env,
+    CUDA_VISIBLE_DEVICES: '',
+    HIP_VISIBLE_DEVICES: '',
+    LIBGL_ALWAYS_SOFTWARE: '1',
+    __GLX_VENDOR_LIBRARY_NAME: 'mesa',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: emptyCfg,
+    GIT_TERMINAL_PROMPT: '0',
+  };
+  execFileSync('git', ['init', '-q', '-b', 'main', root], { env, stdio: 'pipe' });
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { env, stdio: 'pipe' });
+  git('-c', 'user.name=T', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=disabled', 'commit', '-q', '--allow-empty', '-m', 'seed');
+  const check = () => {
+    const prev = {
+      GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+      GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+      GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT,
+    };
+    process.env.GIT_CONFIG_NOSYSTEM = '1';
+    process.env.GIT_CONFIG_GLOBAL = emptyCfg;
+    process.env.GIT_TERMINAL_PROMPT = '0';
+    try {
+      return flywheelRemotes.runGateRemotes(root);
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  };
+  return { root, git, check };
+}
+
+test('OPT-125 flywheel-eval: stripAnsi C1 OSC/DCS/SOS/PM/APC linear time, css100vh linear check, and safe catch', async () => {
+  const stripAnsi = extractFunctions('tools/flywheel-eval.mjs', ['safeText', 'stripAnsi']);
+  assert.equal(
+    stripAnsi('a\x1b]0;t\x07b\x9d2;t\x9cc\x1bPd\x1b\\d\x90d\x9ce\x1bXs\x1b\\f\x98s\x9cg\x1b^p\x1b\\h\x9ep\x9ci\x1b_a\x1b\\j\x9fa\x9ck\x9b31ml'),
+    'abcdefghijkl',
+  );
+  for (const [label, input] of [
+    ['50k-c1-osc', '\x9d'.repeat(50000)],
+    ['50k-c1-dcs', '\x90'.repeat(50000)],
+    ['50k-c1-sos', '\x98'.repeat(50000)],
+    ['50k-c1-pm', '\x9e'.repeat(50000)],
+    ['50k-c1-apc', '\x9f'.repeat(50000)],
+  ]) {
+    stripAnsi('warmup');
+    const t0 = performance.now();
+    stripAnsi(input);
+    const dt = performance.now() - t0;
+    assert.ok(dt < 15, `stripAnsi took ${dt.toFixed(2)}ms on ${label}`);
+  }
+
+  // Linear css100vh inside runGateNativeProbe (also verifies brace-counted VM extraction).
+  const tmpDirs = [];
+  const makeProbe = (cssBody) => extractFunctions('tools/flywheel-eval.mjs', ['runGateNativeProbe'], {
+    mkdtempSync: (p) => { const d = mkdtempSync(p); tmpDirs.push(d); return d; },
+    tmpdir, join, rmSync, mkdirSync, writeFileSync, Buffer,
+    process: Object.assign(new EventEmitter(), { exit: () => {} }),
+    sha256: (b) => createHash('sha256').update(b).digest('hex'),
+    looseRootSizes: new Map([['a.cfg', 1], ['b.cfg', 1], ['c.cfg', 1], ['d.cfg', 1]]),
+    validateLoose: () => {},
+    gateway: () => {
+      const s = new EventEmitter();
+      s.listen = (_p, _h, cb) => cb();
+      s.address = () => ({ port: 12345 });
+      s.close = (cb) => cb();
+      s.closeAllConnections = () => {};
+      return s;
+    },
+    httpGet: async (_p, path) => path === '/native/native.css'
+      ? { status: 200, headers: {}, body: Buffer.from(cssBody) }
+      : { status: 500, headers: {}, body: Buffer.alloc(0) },
+  });
+  try {
+    const t0 = performance.now();
+    const advRes = await makeProbe('#stage{'.repeat(8000))();
+    const dt = performance.now() - t0;
+    assert.equal(advRes.checks.css100vh, false);
+    assert.ok(dt < 100, `adversarial css100vh probe took ${dt.toFixed(2)}ms`);
+
+    const okRes = await makeProbe('/* #stage comment */ #stage { color: #fff; height: 100vh; }')();
+    assert.equal(okRes.checks.css100vh, true);
+
+    const outsideRes = await makeProbe('#stage { color: #fff; } height: 100vh;')();
+    assert.equal(outsideRes.checks.css100vh, false);
+  } finally {
+    tmpDirs.forEach(d => rmSync(d, { recursive: true, force: true }));
+  }
+
+  // Catch handler delegates to redactSecrets(err?.message || err) without raw String(err).
+  const evalSrc = readFileSync(join(REPO_ROOT, 'tools', 'flywheel-eval.mjs'), 'utf8');
+  assert.match(evalSrc, /redactSecrets\(err\?\.message \|\| err\)/);
+  assert.doesNotMatch(evalSrc, /redactSecrets\(err\?\.message \|\| String\(err\)\)/);
+  const evalRedact = extractFunctions('tools/flywheel-eval.mjs', ['safeText', 'redactSecrets']);
+  assert.equal(evalRedact(Object.create(null)), '[unserializable]');
+  assert.equal(evalRedact(Symbol('e')), 'Symbol(e)');
+});
+
+test('OPT-125 flywheel-remotes: linear trailing-slash stripping and targetsByName fork classification', t => {
+  assert.deepEqual(Object.keys(flywheelRemotes), ['runGateRemotes']);
+  assert.equal(flywheelRemotes.runGateRemotes.length, 1);
+
+  // 1. Fresh fork clone named `origin` is classified as fork in rewrite check.
+  {
+    const { git, check } = makeGitRepo(t);
+    git('remote', 'add', 'origin', VALID_FORK_HTTPS);
+    git('config', 'url.git@github.com:Akilleez-QA/.insteadOf', 'https://github.com/Akilleez-QA/');
+    assert.equal(check().ok, true);
+
+    git('config', '--remove-section', 'url.git@github.com:Akilleez-QA/');
+    git('config', 'url.https://evil.example/.insteadOf', 'https://github.com/Akilleez-QA/');
+    const bad = check();
+    assert.equal(bad.ok, false);
+    assert.ok(bad.targets.includes('other'));
+  }
+
+  // 2. Remote named `fork` with pushurl=no_push is treated as protected, not as a fork target.
+  {
+    const { git, check } = makeGitRepo(t);
+    git('remote', 'add', 'fork', 'https://example.invalid/upstream.git');
+    git('remote', 'set-url', '--push', 'fork', 'no_push');
+    git('remote', 'add', 'myfork', VALID_FORK_HTTPS);
+    assert.equal(check().ok, true);
+
+    git('config', 'url.https://github.com/Akilleez-QA/.insteadOf', 'https://example.invalid/');
+    const res = check();
+    assert.equal(res.ok, false);
+    assert.ok(res.targets.includes('other'));
+  }
+
+  // 3. 50k-slash adversarial rewrite value does not hit quadratic /\/+$/ ReDoS.
+  {
+    const { git, check } = makeGitRepo(t);
+    git('remote', 'add', 'origin', 'https://example.invalid/upstream.git');
+    git('remote', 'set-url', '--push', 'origin', 'no_push');
+    git('remote', 'add', 'fork', VALID_FORK_HTTPS);
+    git('config', 'url.https://unrelated.example/.insteadOf', 'https://other.example/' + '/'.repeat(40000) + 'x');
+    const t0 = performance.now();
+    const res = check();
+    const dt = performance.now() - t0;
+    assert.equal(res.ok, true);
+    assert.ok(dt < 500, `runGateRemotes took ${dt.toFixed(1)}ms on 40k-slash rewrite rule`);
+  }
+});
+
+test('OPT-125 flywheel-summary: escapeCell C0/C1/ANSI linear stripping, null-proto/Symbol safety, and hardened redactSecrets', () => {
+  // 1. escapeCell strips C1 OSC/DCS/SOS/PM/APC/CSI and C1 controls, handles null-proto & Symbol.
+  const md = formatMarkdownSummary(
+    [{
+      head: 'a\x9d0;evil\x07b\x90dcs\x9cc\x98sos\x9cd\x9epm\x9ce\x9fapc\x9cf\x1bP7\x1b\\g\x1b_8\x1b\\h\x9b?25li\x1bMj\x85k',
+      ok: true, tests: 1, pass: 1, fail: 0, skipped: 0,
+    }],
+    { limit: 10, guard: { status: 'no_push', ok: true, remotesOk: true, branch: Object.create(null) } },
+  );
+  assert.match(md, /\| `abcdefghijk` \|/);
+  assert.match(md, /branch `\[unserializable\]`/);
+  assert.equal(/evil|dcs|sos|pm|apc|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(md), false);
+
+  const mdSym = formatMarkdownSummary(
+    [{ head: 'abc', ok: true, tests: 1, pass: 1, fail: 0, skipped: 0 }],
+    { limit: 10, guard: { status: 'no_push', ok: true, remotesOk: true, branch: Symbol('feat|1') } },
+  );
+  assert.match(mdSym, /branch `Symbol\(feat\\\|1\)`/);
+
+  // Linear time on 50k adversarial C1 strings.
+  for (const ch of ['\x9d', '\x90', '\x98', '\x9e', '\x9f', '\x9b']) {
+    const t0 = performance.now();
+    const out = formatMarkdownSummary(
+      [{ head: ch.repeat(50000), ok: true, tests: 1, pass: 1, fail: 0, skipped: 0 }],
+      { limit: 10, guard: { status: 'no_push', ok: true, remotesOk: true, branch: 'main' } },
+    );
+    const dt = performance.now() - t0;
+    assert.match(out, /\| `—` \|/);
+    assert.ok(dt < 25, `escapeCell took ${dt.toFixed(2)}ms on 50k 0x${ch.charCodeAt(0).toString(16)}`);
+  }
+
+  // 2. Hardened redactSecrets with safeText, session/security_token, apostrophe/->/Windows paths.
+  const redact = extractFunctions('tools/flywheel-summary.mjs', ['safeText', 'redactSecrets']);
+  assert.equal(redact(Object.create(null)), '[unserializable]');
+  assert.equal(redact(Symbol('tok')), 'Symbol(tok)');
+  assert.equal(redact('session=s999 --security_token=st999'), 'session=[REDACTED] --security_token=[REDACTED]');
+  assert.equal(
+    redact("ENOENT: no such file, open '/var/o'connor/secret.json'"),
+    "ENOENT: no such file, open '[PATH]'",
+  );
+  assert.equal(
+    redact("EACCES: denied, symlink 'C:/o'b/x' -> 'C:\\c'd\\y'"),
+    "EACCES: denied, symlink '[PATH]' -> '[PATH]'",
+  );
+  const t0 = performance.now();
+  redact(", read '/" + "a'".repeat(25000));
+  assert.ok(performance.now() - t0 < 15, 'summary redactSecrets apostrophe input exceeded 15ms');
+
+  // Strictly read-only lock preserved.
+  const sumSrc = readFileSync(join(REPO_ROOT, 'tools', 'flywheel-summary.mjs'), 'utf8');
+  assert.doesNotMatch(sumSrc, /\b(writeFileSync|appendFileSync|mkdirSync|rmSync|unlinkSync|renameSync|copyFileSync)\b/);
 });
