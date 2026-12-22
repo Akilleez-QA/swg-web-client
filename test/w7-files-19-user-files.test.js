@@ -1,0 +1,586 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  USER_FILES_MOUNT,
+  USER_FILE_CATEGORIES,
+  USER_FILE_CATEGORY_LABELS,
+  normalizeUserFilePath,
+  toAbsoluteUserFilePath,
+  isSafeUserFilePath,
+  categorizeUserFile,
+  mimeTypeForUserFile,
+  sanitizeDownloadName,
+  toSafeBytes,
+  listUserFiles,
+  groupUserFiles,
+  previewUserFile,
+  readUserFilePreview,
+  downloadUserFileBytes,
+  downloadUserFile,
+  createUserFilesView,
+} from '../lib/native-user-files.js';
+
+const MODULE_PATH = fileURLToPath(new URL('../lib/native-user-files.js', import.meta.url));
+
+function makeFakeElement(tag) {
+  const attrs = new Map();
+  const listeners = new Map();
+  const el = {
+    tagName: tag.toUpperCase(),
+    className: '',
+    type: '',
+    textContent: '',
+    href: '',
+    download: '',
+    rel: '',
+    hidden: false,
+    disabled: false,
+    style: {},
+    children: [],
+    parentNode: null,
+    setAttribute(name, value) { attrs.set(String(name), String(value)); },
+    getAttribute(name) { return attrs.has(String(name)) ? attrs.get(String(name)) : null; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    listenerCount(type) {
+      return type ? (listeners.get(type)?.size ?? 0) : [...listeners.values()].reduce((s, set) => s + set.size, 0);
+    },
+    dispatchEvent(type) {
+      for (const fn of [...(listeners.get(type) ?? [])]) fn({ type, target: el });
+    },
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = el;
+      el.children.push(child);
+      return child;
+    },
+    removeChild(child) {
+      const idx = el.children.indexOf(child);
+      if (idx >= 0) {
+        el.children.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    },
+    replaceChildren(...next) {
+      for (const old of el.children) old.parentNode = null;
+      el.children = [];
+      for (const node of next) el.appendChild(node);
+    },
+    remove() {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    },
+    click() {
+      el.clicked = (el.clicked ?? 0) + 1;
+      el.dispatchEvent('click');
+    },
+    get firstChild() {
+      return el.children[0] ?? null;
+    },
+    queryAll(predicate, out = []) {
+      if (predicate(el)) out.push(el);
+      for (const child of el.children) child.queryAll(predicate, out);
+      return out;
+    },
+  };
+  return el;
+}
+
+function makeFakeDom() {
+  const created = [];
+  const revoked = [];
+  const clicks = [];
+  const blobs = [];
+  const doc = {
+    body: {
+      children: [],
+      appendChild() {
+        throw new Error('must not append overlay elements to document.body');
+      },
+    },
+    createElement(tag) {
+      const el = makeFakeElement(tag);
+      const origClick = el.click.bind(el);
+      el.click = () => {
+        if (el.tagName === 'A') {
+          clicks.push({
+            href: el.href,
+            download: el.download,
+            rel: el.rel,
+            hidden: el.hidden,
+            display: el.style?.display ?? '',
+            parentNode: el.parentNode,
+          });
+        }
+        origClick();
+      };
+      created.push(el);
+      return el;
+    },
+  };
+  const url = {
+    createObjectURL(blob) {
+      const id = `blob:userfiles/${blobs.length}`;
+      blobs.push({ id, blob });
+      return id;
+    },
+    revokeObjectURL(id) {
+      revoked.push(id);
+    },
+  };
+  class FakeBlob {
+    constructor(parts, options) {
+      this.parts = parts;
+      this.type = options?.type ?? '';
+      this.size = parts.reduce((sum, p) => sum + p.byteLength, 0);
+    }
+  }
+  return { doc, url, Blob: FakeBlob, created, revoked, clicks, blobs };
+}
+
+function makeFakeUserFs(files) {
+  const calls = { list: [], readFile: [] };
+  const map = new Map();
+  for (const [path, data, mtime = 1700000000000] of files) {
+    const bytes = data instanceof Uint8Array || ArrayBuffer.isView(data)
+      ? data
+      : new TextEncoder().encode(String(data));
+    map.set(path.toLowerCase(), { path, bytes, size: bytes.byteLength, mtime });
+  }
+  const userFs = {
+    list(prefix = '', state) {
+      calls.list.push({ prefix, state });
+      const lower = String(prefix).toLowerCase();
+      const out = [];
+      for (const entry of map.values()) {
+        if (entry.path.toLowerCase().startsWith(lower)) {
+          out.push({ path: entry.path, size: entry.size, mtime: entry.mtime });
+        }
+      }
+      return out;
+    },
+    readFile(path, state) {
+      calls.readFile.push({ path, state });
+      const entry = map.get(String(path).toLowerCase());
+      if (!entry) throw new Error(`ENOENT: ${path}`);
+      return entry.bytes;
+    },
+  };
+  return { userFs, calls, map };
+}
+
+function makeDetachedBuffer() {
+  const buf = new ArrayBuffer(8);
+  const view = new Uint8Array(buf);
+  view.set([1, 2, 3, 4, 5, 6, 7, 8]);
+  buf.transfer();
+  return { buf, view };
+}
+
+test('browser-purity static guard: zero node imports, Buffer, or unsafe DOM sinks', () => {
+  const src = readFileSync(MODULE_PATH, 'utf8');
+  assert.doesNotMatch(src, /from\s+['"]node:/);
+  assert.doesNotMatch(src, /require\s*\(/);
+  assert.doesNotMatch(src, /\bBuffer\s*[.(]/);
+  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|new\s+Function\b/);
+});
+
+test('normalizeUserFilePath enforces strict /swg containment', () => {
+  assert.equal(USER_FILES_MOUNT, '/swg');
+  assert.equal(normalizeUserFilePath('screenshots/shot_01.jpg'), 'screenshots/shot_01.jpg');
+  assert.equal(normalizeUserFilePath('./profiles/acct/galaxy/123_chatlog.txt'), 'profiles/acct/galaxy/123_chatlog.txt');
+  assert.equal(normalizeUserFilePath('/swg/profiles/acct/galaxy/123_chatlog.txt'), 'profiles/acct/galaxy/123_chatlog.txt');
+  assert.equal(normalizeUserFilePath('/SWG/export//report.html'), 'export/report.html');
+  assert.equal(toAbsoluteUserFilePath('notes.txt'), '/swg/notes.txt');
+  assert.equal(isSafeUserFilePath('/swg/options.cfg'), true);
+
+  for (const bad of [
+    '',
+    null,
+    undefined,
+    123,
+    '/',
+    '/swg',
+    '/swg/',
+    '/swg2/secret.txt',
+    '/etc/passwd',
+    '//swg/options.cfg',
+    '../options.cfg',
+    'profiles/../../etc/passwd',
+    '/swg/screenshots/../options.cfg',
+    'screenshots/a..b.jpg',
+    'profiles\\acct\\chat.txt',
+    'C:\\Windows\\system32\\cmd.exe',
+    'options.cfg\0.txt',
+    'options.cfg\n',
+    '   ',
+    '.',
+    './',
+  ]) {
+    assert.equal(normalizeUserFilePath(bad), null, String(bad));
+    assert.equal(isSafeUserFilePath(bad), false, String(bad));
+    assert.equal(toAbsoluteUserFilePath(bad), null, String(bad));
+  }
+});
+
+test('categorizeUserFile classifies every category accurately', () => {
+  assert.deepEqual(USER_FILE_CATEGORIES, [
+    'chat_logs',
+    'crash_logs',
+    'mail',
+    'notepad',
+    'exports',
+    'screenshots',
+    'other',
+  ]);
+  for (const cat of USER_FILE_CATEGORIES) {
+    assert.ok(USER_FILE_CATEGORY_LABELS[cat]);
+  }
+
+  assert.equal(categorizeUserFile('/swg/profiles/acct/galaxy/10001_chatlog.txt'), 'chat_logs');
+  assert.equal(categorizeUserFile('Profiles/User/Test/999_CHATLOG.TXT'), 'chat_logs');
+  assert.equal(categorizeUserFile('crash_2026.txt'), 'crash_logs');
+  assert.equal(categorizeUserFile('client.log'), 'crash_logs');
+  assert.equal(categorizeUserFile('dumps/app.dmp'), 'crash_logs');
+  assert.equal(categorizeUserFile('mail_alice/0001.txt'), 'mail');
+  assert.equal(categorizeUserFile('profiles/acct/galaxy/mail_bob/welcome.txt'), 'mail');
+  assert.equal(categorizeUserFile('notepad.txt'), 'notepad');
+  assert.equal(categorizeUserFile('profiles/acct/galaxy/my_notepad.dat'), 'notepad');
+  assert.equal(categorizeUserFile('export/inventory.html'), 'exports');
+  assert.equal(categorizeUserFile('export/sheet.htm'), 'exports');
+  assert.equal(categorizeUserFile('macros.txt'), 'exports');
+  assert.equal(categorizeUserFile('vendors/sales.csv'), 'exports');
+  assert.equal(categorizeUserFile('screenshots/screenShot0001.jpg'), 'screenshots');
+  assert.equal(categorizeUserFile('local_machine_options.iff'), 'other');
+  assert.equal(categorizeUserFile('standalone.html'), 'other');
+  assert.equal(categorizeUserFile('../escape.txt'), null);
+});
+
+test('mimeTypeForUserFile keeps active markup inert as octet-stream', () => {
+  assert.equal(mimeTypeForUserFile('chat.txt'), 'text/plain; charset=utf-8');
+  assert.equal(mimeTypeForUserFile('sales.csv'), 'text/csv; charset=utf-8');
+  assert.equal(mimeTypeForUserFile('export/page.html'), 'application/octet-stream');
+  assert.equal(mimeTypeForUserFile('export/page.htm'), 'application/octet-stream');
+  assert.equal(mimeTypeForUserFile('icon.svg'), 'application/octet-stream');
+  assert.equal(mimeTypeForUserFile('screenshots/a.tga'), 'image/x-tga');
+  assert.equal(mimeTypeForUserFile('screenshots/a.jpg'), 'image/jpeg');
+  assert.equal(mimeTypeForUserFile('app.dmp'), 'application/octet-stream');
+  assert.equal(mimeTypeForUserFile('../bad.txt'), 'application/octet-stream');
+});
+
+test('sanitizeDownloadName strips directories, traversal, and unsafe chars', () => {
+  assert.equal(sanitizeDownloadName('profiles/acct/galaxy/123_chatlog.txt'), '123_chatlog.txt');
+  assert.equal(sanitizeDownloadName('/swg/export/my report (1).html'), 'my_report__1.html');
+  assert.equal(sanitizeDownloadName('C:\\fake\\a..b.csv'), 'a_b.csv');
+  assert.equal(sanitizeDownloadName('___notes.txt'), 'notes.txt');
+  assert.equal(sanitizeDownloadName('noext'), 'noext');
+  assert.equal(sanitizeDownloadName('..'), null);
+  assert.equal(sanitizeDownloadName('a.txt\0.exe'), null);
+  assert.equal(sanitizeDownloadName(''), null);
+  assert.equal(sanitizeDownloadName(null), null);
+});
+
+test('listUserFiles and groupUserFiles pass state, filter, sort, and drop unsafe entries', () => {
+  const stateToken = { mountpoint: '/swg' };
+  const { userFs, calls } = makeFakeUserFs([
+    ['profiles/u/g/42_chatlog.txt', 'hello', 300],
+    ['crash.log', 'boom', 500],
+    ['profiles/u/g/mail_bob/m1.txt', 'hi bob', 200],
+    ['profiles/u/g/notepad.txt', 'todo', 400],
+    ['export/stats.html', '<h1>ok</h1>', 100],
+    ['screenshots/s1.bmp', new Uint8Array([0x42, 0x4d]), 600],
+    ['options.cfg', 'k=v', 50],
+    ['../secret.txt', 'nope', 999],
+    ['/etc/passwd', 'nope', 999],
+  ]);
+
+  const all = listUserFiles(userFs, { state: stateToken, sortBy: 'path' });
+  assert.equal(calls.list[0].prefix, '');
+  assert.equal(calls.list[0].state, stateToken);
+  assert.equal(all.length, 7);
+  assert.ok(all.every((e) => Object.isFrozen(e)));
+  assert.ok(all.every((e) => e.absolutePath === `/swg/${e.path}`));
+
+  const byMtime = listUserFiles(userFs, { sortBy: 'mtime' });
+  assert.equal(byMtime[0].path, 'screenshots/s1.bmp');
+  assert.equal(byMtime[byMtime.length - 1].path, 'options.cfg');
+
+  const onlyChat = listUserFiles(userFs, { category: 'chat_logs' });
+  assert.deepEqual(onlyChat.map((e) => e.path), ['profiles/u/g/42_chatlog.txt']);
+
+  const withMountPrefix = listUserFiles(userFs, { prefix: '/swg/' });
+  assert.equal(withMountPrefix.length, 7);
+  assert.equal(calls.list[calls.list.length - 1].prefix, '');
+
+  const subPrefix = listUserFiles(userFs, { prefix: 'screenshots/' });
+  assert.deepEqual(subPrefix.map((e) => e.path), ['screenshots/s1.bmp']);
+
+  assert.deepEqual(listUserFiles(userFs, { prefix: '../etc/' }), []);
+  assert.deepEqual(listUserFiles(userFs, { prefix: '/etc/' }), []);
+  assert.deepEqual(listUserFiles(userFs, { category: 'bogus' }), []);
+  assert.deepEqual(listUserFiles(null), []);
+
+  const grouped = groupUserFiles(all);
+  for (const cat of USER_FILE_CATEGORIES) {
+    assert.equal(grouped[cat].length, 1, cat);
+  }
+});
+
+test('previewUserFile handles UTF-8, BOM, truncation, surrogate pairs, binary, and detached buffers', () => {
+  // Plain UTF-8
+  const plain = previewUserFile(new TextEncoder().encode('Hello, world!'), { path: 'notes.txt' });
+  assert.equal(plain.kind, 'text');
+  assert.equal(plain.text, 'Hello, world!');
+  assert.equal(plain.bom, null);
+  assert.equal(plain.encoding, 'utf-8');
+  assert.equal(plain.truncated, false);
+
+  // UTF-8 BOM stripped cleanly
+  const utf8Bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('BOM ok')]);
+  const bomPrev = previewUserFile(utf8Bom, { path: 'macros.txt' });
+  assert.equal(bomPrev.kind, 'text');
+  assert.equal(bomPrev.bom, 'utf-8');
+  assert.equal(bomPrev.text, 'BOM ok');
+
+  // UTF-16LE BOM
+  const utf16le = new Uint8Array([0xff, 0xfe, 0x48, 0x00, 0x69, 0x00]);
+  const lePrev = previewUserFile(utf16le, { path: 'wide.txt' });
+  assert.equal(lePrev.kind, 'text');
+  assert.equal(lePrev.bom, 'utf-16le');
+  assert.equal(lePrev.encoding, 'utf-16le');
+  assert.equal(lePrev.text, 'Hi');
+
+  // UTF-16BE BOM
+  const utf16be = new Uint8Array([0xfe, 0xff, 0x00, 0x4f, 0x00, 0x4b]);
+  const bePrev = previewUserFile(utf16be, { path: 'wide_be.txt' });
+  assert.equal(bePrev.kind, 'text');
+  assert.equal(bePrev.bom, 'utf-16be');
+  assert.equal(bePrev.text, 'OK');
+
+  // Byte cap truncates without leaving an incomplete trailing UTF-8 sequence.
+  const multi = new TextEncoder().encode('ab😀cd'); // 'ab' (2) + emoji (4) + 'cd' (2)
+  const byteCap = previewUserFile(multi, { path: 'chat.txt', maxBytes: 5 });
+  assert.equal(byteCap.kind, 'text');
+  assert.equal(byteCap.truncated, true);
+  assert.equal(byteCap.text, 'ab');
+  assert.equal(byteCap.inspectedBytes, 5);
+  assert.equal(byteCap.totalBytes, 8);
+
+  // Char cap avoids splitting surrogate pairs.
+  const charCap = previewUserFile(multi, { path: 'chat.txt', maxChars: 3 });
+  assert.equal(charCap.kind, 'text');
+  assert.equal(charCap.truncated, true);
+  assert.equal(charCap.text, 'ab');
+
+  // Binary by extension
+  const imgPrev = previewUserFile(new Uint8Array([0x42, 0x4d, 0x10, 0x00]), { path: 'screenshots/a.bmp' });
+  assert.equal(imgPrev.kind, 'binary');
+  assert.equal(imgPrev.text, '');
+  assert.equal(imgPrev.headerHex, '42 4d 10 00');
+  assert.match(imgPrev.summary, /Binary file/);
+
+  // Binary by NUL byte in unknown extension
+  const binPrev = previewUserFile(new Uint8Array([0x41, 0x00, 0x42]), { path: 'data.custom' });
+  assert.equal(binPrev.kind, 'binary');
+  assert.equal(binPrev.headerHex, '41 00 42');
+
+  // Int8Array (Emscripten MEMFS quirk)
+  const i8 = new Int8Array(new TextEncoder().encode('memfs').buffer);
+  assert.equal(previewUserFile(i8, { path: 'a.txt' }).text, 'memfs');
+
+  // SharedArrayBuffer
+  const sab = new SharedArrayBuffer(2);
+  new Uint8Array(sab).set([0x4f, 0x4b]);
+  assert.equal(previewUserFile(sab, { path: 'a.txt' }).text, 'OK');
+
+  // Detached ArrayBuffer
+  const { buf, view } = makeDetachedBuffer();
+  assert.equal(toSafeBytes(buf), null);
+  assert.equal(toSafeBytes(view), null);
+  assert.equal(previewUserFile(view, { path: 'a.txt' }).kind, 'unavailable');
+
+  // Invalid caps
+  assert.throws(() => previewUserFile(new Uint8Array([1]), { maxBytes: 0 }), RangeError);
+  assert.throws(() => previewUserFile(new Uint8Array([1]), { maxChars: -5 }), RangeError);
+});
+
+test('readUserFilePreview enforces path containment and passes state', () => {
+  const stateToken = { id: 7 };
+  const { userFs, calls } = makeFakeUserFs([
+    ['profiles/u/g/1_chatlog.txt', 'line 1\nline 2'],
+  ]);
+  const prev = readUserFilePreview(userFs, '/swg/profiles/u/g/1_chatlog.txt', { state: stateToken });
+  assert.equal(prev.kind, 'text');
+  assert.equal(prev.text, 'line 1\nline 2');
+  assert.equal(calls.readFile[0].path, 'profiles/u/g/1_chatlog.txt');
+  assert.equal(calls.readFile[0].state, stateToken);
+
+  assert.equal(readUserFilePreview(userFs, '../secret.txt'), null);
+  assert.equal(readUserFilePreview(userFs, 'missing.txt'), null);
+  assert.equal(readUserFilePreview(null, 'a.txt'), null);
+});
+
+test('downloadUserFileBytes and downloadUserFile use detached anchor and reject detached buffers', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const dom = makeFakeDom();
+  const sab = new SharedArrayBuffer(5);
+  new Uint8Array(sab).set(new TextEncoder().encode('hello'));
+
+  const res = downloadUserFileBytes(new Uint8Array(sab), '/swg/export/hello world.html', {
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+    revokeDelayMs: 500,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.filename, 'hello_world.html');
+  assert.equal(res.mimeType, 'application/octet-stream');
+  assert.equal(res.bytes, 5);
+  assert.equal(dom.clicks.length, 1);
+  assert.deepEqual(dom.clicks[0], {
+    href: 'blob:userfiles/0',
+    download: 'hello_world.html',
+    rel: 'noopener noreferrer',
+    hidden: true,
+    display: 'none',
+    parentNode: null,
+  });
+  assert.ok(dom.blobs[0].blob.parts[0].buffer instanceof ArrayBuffer);
+  assert.equal(dom.revoked.length, 0);
+  t.mock.timers.tick(500);
+  assert.deepEqual(dom.revoked, ['blob:userfiles/0']);
+
+  // Detached buffer rejected without clicking
+  const { view } = makeDetachedBuffer();
+  const detRes = downloadUserFileBytes(view, 'notes.txt', {
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+  });
+  assert.equal(detRes.ok, false);
+  assert.equal(detRes.reason, 'invalid_data');
+  assert.equal(dom.clicks.length, 1);
+
+  // Oversize rejected
+  const bigRes = downloadUserFileBytes(new Uint8Array(10), 'notes.txt', {
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+    maxBytes: 4,
+  });
+  assert.equal(bigRes.ok, false);
+  assert.equal(bigRes.reason, 'too_large');
+
+  // Invalid path rejected
+  const badPath = downloadUserFileBytes(new Uint8Array([1]), '../evil.txt', {
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+  });
+  assert.equal(badPath.ok, false);
+  assert.equal(badPath.reason, 'invalid_path');
+
+  // downloadUserFile reads with state and triggers download
+  const stateToken = { s: 1 };
+  const { userFs, calls } = makeFakeUserFs([
+    ['profiles/u/g/1_chatlog.txt', 'chat content'],
+  ]);
+  const dl = downloadUserFile(userFs, '/swg/profiles/u/g/1_chatlog.txt', {
+    state: stateToken,
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+    revokeDelayMs: 0,
+  });
+  assert.equal(dl.ok, true);
+  assert.equal(calls.readFile[0].path, 'profiles/u/g/1_chatlog.txt');
+  assert.equal(calls.readFile[0].state, stateToken);
+  assert.equal(dl.filename, '1_chatlog.txt');
+  assert.equal(dl.mimeType, 'text/plain; charset=utf-8');
+  t.mock.timers.tick(0);
+  assert.equal(dom.revoked.length, 2);
+
+  // Missing file returns read_failed
+  const miss = downloadUserFile(userFs, 'missing.txt', {
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+  });
+  assert.equal(miss.ok, false);
+  assert.equal(miss.reason, 'read_failed');
+});
+
+test('createUserFilesView renders safely with ARIA labels, filters, previews, downloads, and destroys cleanly', () => {
+  const dom = makeFakeDom();
+  const container = makeFakeElement('div');
+  const { userFs } = makeFakeUserFs([
+    ['profiles/u/g/10_chatlog.txt', '<script>alert(1)</script>'],
+    ['screenshots/shot.bmp', new Uint8Array([0x42, 0x4d, 0x01, 0x02])],
+    ['crash.log', 'segfault info'],
+  ]);
+
+  const selected = [];
+  const downloaded = [];
+  const view = createUserFilesView({
+    userFs,
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+    container,
+    revokeDelayMs: 0,
+    onSelect: (p) => selected.push(p),
+    onDownload: (d) => downloaded.push(d),
+  });
+
+  assert.equal(container.children.length, 1);
+  assert.equal(view.element.getAttribute('role'), 'region');
+  assert.equal(view.element.getAttribute('aria-label'), 'Client user files');
+
+  const nav = view.element.queryAll((el) => el.tagName === 'NAV')[0];
+  assert.equal(nav.getAttribute('aria-label'), 'User file categories');
+  const list = view.element.queryAll((el) => el.tagName === 'UL')[0];
+  assert.equal(list.getAttribute('role'), 'list');
+  assert.equal(list.children.length, 3);
+
+  // Filter by category
+  view.setCategory('chat_logs');
+  assert.equal(list.children.length, 1);
+  assert.equal(view.getState().category, 'chat_logs');
+
+  // Select file with HTML-like content: must be rendered strictly as textContent
+  const chatPrev = view.selectFile('profiles/u/g/10_chatlog.txt');
+  assert.equal(chatPrev.kind, 'text');
+  assert.equal(selected.length, 1);
+  const pre = view.element.queryAll((el) => el.tagName === 'PRE')[0];
+  assert.equal(pre.textContent, '<script>alert(1)</script>');
+
+  // Download selected
+  const dl = view.downloadSelected();
+  assert.equal(dl.ok, true);
+  assert.equal(downloaded.length, 1);
+  assert.equal(dom.clicks.length, 1);
+
+  // Select binary file
+  const binPrev = view.selectFile('screenshots/shot.bmp');
+  assert.equal(binPrev.kind, 'binary');
+  assert.match(pre.textContent, /42 4d 01 02/);
+
+  // Destroy removes element and listeners, subsequent calls are no-ops
+  view.destroy();
+  assert.equal(container.children.length, 0);
+  assert.equal(view.getState().destroyed, true);
+  assert.equal(list.children.length, 0);
+  assert.equal(view.refresh().length, 0);
+  assert.equal(view.selectFile('crash.log'), null);
+  assert.equal(view.downloadSelected(), null);
+
+  const allButtons = view.element.queryAll((el) => el.tagName === 'BUTTON');
+  assert.ok(allButtons.every((b) => b.listenerCount('click') === 0));
+});

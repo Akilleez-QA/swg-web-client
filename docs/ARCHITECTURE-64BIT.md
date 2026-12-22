@@ -121,6 +121,20 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
   `IDBFS` at `/profile-<profileNamespace>` symlinked to `/profile` (falling back to `/profile`
   directly when `FS.symlink` or a namespace is absent).
 
+### Staged standalone file-handling helpers (post-`PERF-02`, not yet wired)
+
+Six standalone helper modules exist for post-`PERF-02` integration and are **not** yet imported
+by `lib/native-app.js` or `public/native/boot.mjs` (nor registered in `OWN`):
+
+| ID | Module | Runtime | Ready-for-integration scope |
+| --- | --- | --- | --- |
+| `FILES-04` | `lib/native-archives.js` | Node | Confined `[SharedFile]` `searchTree_*` / `searchTOC_*` resolver (`MAGIC_TRE5` / `MAGIC_TOC1`, `O_NOFOLLOW`, `DEFAULT_MAX_ARCHIVES = 512`). |
+| `FILES-05` | `lib/native-loose.js` | Node | Confined `[SharedFile]` loose override discovery (`historical`/`source`/`hd`; `DEFAULT_LOOSE_POLICY` `16 MiB` file / `256 MiB` total / `4096` files; reconcile against current `loose.json` caps of `1024` rows / `32 MiB` when wiring). |
+| `FILES-06` | `lib/native-cfg-includes.js` | Node | Recursive confined `.include` discovery (`DEFAULT_MAX_DEPTH = 8`, `DEFAULT_MAX_FILES = 64`, `1 MiB` per file / `8 MiB` total) for `readLaunch` / `/native/cfg/<name>`. |
+| `FILES-07` | `lib/native-profile-import.js` | Browser-pure | Zero-import read-only `/swg` profile importer (`planProfileImport`, `applyProfileImport`; ready to move to `public/native/` later with matching `OWN` + module-doc updates). |
+| `FILES-19` | `lib/native-user-files.js` | Browser-pure | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`listUserFiles`, `readUserFilePreview`, `downloadUserFile`, `createUserFilesView`; ready to move to `public/native/` later with matching `OWN` + module-doc updates). |
+| `FILES-28` | `lib/native-archive-handles.js` | Node | Read-only pinned fd pool keyed by `(canonicalPath, stamp)` (`DEFAULT_MAX_HANDLES = 64`, `nlink === 1n`, `handle.stat({ bigint: true })`) for `readAt()` and retired-catalog cleanup (`R2-FILES-08`). |
+
 ---
 
 ## Security isolation contract

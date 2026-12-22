@@ -302,6 +302,8 @@ Reads one explicit byte slice from a cataloged archive or HD loose resource.
   - `404`: `id` is not 32 lowercase hex chars or not in the current catalog (e.g., stale ID after folder/edition change).
   - `416`: missing/invalid/oversized/out-of-bounds `Range`; includes `Content-Range: bytes */<entry.length>`.
 
+> **Staged helpers (not yet wired):** Standalone modules for `[SharedFile]` archive resolution (`FILES-04`, `lib/native-archives.js`), loose override indexing (`FILES-05`, `lib/native-loose.js`), recursive `.include` discovery (`FILES-06`, `lib/native-cfg-includes.js`), read-only `/swg` profile import (`FILES-07`, `lib/native-profile-import.js`), `SWGUSERFS` user-file browsing/preview/download (`FILES-19`, `lib/native-user-files.js`), and pinned archive fd pooling (`FILES-28`, `lib/native-archive-handles.js`) are prepared for post-`PERF-02` integration and are **not** yet wired into `lib/native-app.js` or `public/native/boot.mjs`. Current HTTP route behavior, bounds (`1024` `loose` rows / `32 MiB` total), and `OWN` entries documented above remain unchanged.
+
 ## WebSocket UDP Relay (`/udp`)
 
 Bridges the native client's SOE UDPv4 socket seam (`sendto`/`recvfrom`) over one RFC 6455 WebSocket per UDP4 socket (`bind(0, '0.0.0.0')`, `TCP_NODELAY` enabled).
