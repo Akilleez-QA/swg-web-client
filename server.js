@@ -821,6 +821,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           lastBlocked = null;
           relay?.clearLastBlocked?.();
           nativeRoute?.invalidateSelection?.();
+          relay?.policyChanged?.();
           return json(200, {
             selected: {
               host: selectedServer.host,
@@ -842,6 +843,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           lastBlocked = null;
           relay?.clearLastBlocked?.();
           nativeRoute?.invalidateSelection?.();
+          relay?.policyChanged?.();
           return json(200, { selected: null, blocked: null, nextToken: nextToken() });
         }
         if (keys.length !== 2 || !Object.hasOwn(data, 'target')) {
@@ -890,6 +892,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         lastBlocked = null;
         relay?.clearLastBlocked?.();
         nativeRoute?.invalidateSelection?.();
+        relay?.policyChanged?.();
         return json(200, {
           selected: { host: selectedServer.host, ip: selectedServer.ip, port: selectedServer.port },
           allowedHosts: [selectedServer.ip],
