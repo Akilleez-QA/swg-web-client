@@ -296,7 +296,8 @@ addToLibrary({
     bump(state, op, path) {
       // A fresh view each time: the shared memory may have grown since the last bump.
       var g = Number(_swg_userfs_generation()) / 4;
-      var i32 = new Int32Array(wasmMemory.buffer);
+      var hasMem = typeof wasmMemory !== 'undefined';
+      var i32 = hasMem ? new Int32Array(wasmMemory.buffer) : HEAP32;
       var next = (Atomics.load(i32, g) + 1) | 0;
       // An OsFile without the journal export (older sharedFile) just sees the generation and rescans.
       var journal = wasmExports['swg_userfs_journal'];
@@ -308,11 +309,11 @@ addToLibrary({
       }
       var size = 8 + SWGUSERFS.JOURNAL_PATH;
       var entry = Number(journal()) + (((next % SWGUSERFS.JOURNAL) + SWGUSERFS.JOURNAL) % SWGUSERFS.JOURNAL) * size;
-      i32 = new Int32Array(wasmMemory.buffer);
+      i32 = hasMem ? new Int32Array(wasmMemory.buffer) : HEAP32;
       Atomics.store(i32, entry / 4, -1);   // torn while rewritten
       i32[entry / 4 + 1] = code;
       if (code === 1 || code === 2) {
-        if (typeof wasmMemory !== 'undefined') {
+        if (hasMem) {
           var u8 = new Uint8Array(wasmMemory.buffer, entry + 8, SWGUSERFS.JOURNAL_PATH);
           var out = 0, end = SWGUSERFS.JOURNAL_PATH - 1;
           for (var i = 0; i < path.length && out < end; i++) {

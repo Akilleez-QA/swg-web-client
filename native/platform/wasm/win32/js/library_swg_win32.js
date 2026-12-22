@@ -268,8 +268,9 @@ var LibrarySwgWin32 = {
       var labels = (typeof buttons == 'number' && buttons >= 0 && buttons < table.length && (buttons | 0) === buttons) ? table[buttons] : table[0];
       var done = function(i) {
         i = (typeof i == 'number' && i >= 0 && i < labels.length) ? (i | 0) : labels.length - 1;
-        Atomics.store(HEAP32, idx, i + 1);
-        Atomics.notify(HEAP32, idx);
+        var i32 = typeof wasmMemory !== 'undefined' ? new Int32Array(wasmMemory.buffer) : HEAP32;
+        Atomics.store(i32, idx, i + 1);
+        Atomics.notify(i32, idx);
       };
       var cfg = function(n) {
         if (typeof Module != 'undefined' && Module[n] !== undefined) return Module[n];
@@ -338,7 +339,12 @@ var LibrarySwgWin32 = {
       var n = s.length, p = _malloc(Math.max(2, n * 2));
       if (!p) return;
       try {
-        for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
+        if (typeof wasmMemory !== 'undefined') {
+          var u16 = new Uint16Array(wasmMemory.buffer, Number(p), n);
+          for (var i = 0; i < n; ++i) u16[i] = s.charCodeAt(i);
+        } else {
+          for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
+        }
         _swg_win32_input_ime_candidates({{{ to64('p') }}}, n, count, selection | 0,
           pageStart === undefined ? -1 : pageStart | 0, pageSize | 0);
       } finally {
@@ -361,7 +367,7 @@ var LibrarySwgWin32 = {
 
   swg_win32_js_attach__proxy: 'sync',
   swg_win32_js_attach__sig: 'v',
-  swg_win32_js_attach__deps: ['$SWGWIN32', '$addOnExit', '$stringToUTF8OnStack', '$withStackSave', 'malloc', 'free',
+  swg_win32_js_attach__deps: ['$SWGWIN32', '$addOnExit', 'malloc', 'free',
     'swg_win32_input_key', 'swg_win32_input_mouse_move', 'swg_win32_input_mouse_relative',
     'swg_win32_input_mouse_button', 'swg_win32_input_wheel', 'swg_win32_input_focus',
     'swg_win32_main_window', 'swg_win32_input_close', 'swg_win32_input_geometry', 'swg_win32_input_ime',
@@ -600,9 +606,44 @@ var LibrarySwgWin32 = {
     // ---------------------------------------------------------------- clipboard
     function fromPage(text) {
       if (typeof text != 'string') return;
-      if (text.length > 256 * 1024) text = text.slice(0, 256 * 1024);
       SWGWIN32.clipboardText = text;
-      withStackSave(function() { var p = stringToUTF8OnStack(text); _swg_win32_clipboard_from_page({{{ to64('p') }}}); });
+      var bytes;
+      if (typeof TextEncoder !== 'undefined') {
+        bytes = new TextEncoder().encode(text);
+      } else {
+        var out = [];
+        for (var i = 0; i < text.length; ++i) {
+          var c = text.charCodeAt(i);
+          if (c < 0x80) out.push(c);
+          else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+          else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+            var c2 = text.charCodeAt(i + 1);
+            if (c2 >= 0xdc00 && c2 <= 0xdfff) {
+              var cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+              out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+              ++i;
+            } else {
+              out.push(0xef, 0xbf, 0xbd);
+            }
+          } else if (c >= 0xd800 && c <= 0xdfff) {
+            out.push(0xef, 0xbf, 0xbd);
+          } else {
+            out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+          }
+        }
+        bytes = new Uint8Array(out);
+      }
+      var len = bytes.length + 1;
+      var p = _malloc(len);
+      if (!p) return;
+      try {
+        var u8 = typeof wasmMemory !== 'undefined' ? new Uint8Array(wasmMemory.buffer, Number(p), len) : HEAPU8.subarray(Number(p), Number(p) + len);
+        u8.set(bytes, 0);
+        u8[bytes.length] = 0;
+        _swg_win32_clipboard_from_page({{{ to64('p') }}});
+      } finally {
+        _free(p);
+      }
     }
     listen(document, 'paste', function(e) {
       if (e.clipboardData) fromPage(e.clipboardData.getData('text/plain'));
@@ -627,7 +668,12 @@ var LibrarySwgWin32 = {
         var n = Math.min(s.length, 2048 /* INP-29: Win32User cs_imeTextMax */), p = _malloc(Math.max(2, n * 2));
         if (!p) return;
         try {
-          for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
+          if (typeof wasmMemory !== 'undefined') {
+            var u16 = new Uint16Array(wasmMemory.buffer, Number(p), n);
+            for (var i = 0; i < n; ++i) u16[i] = s.charCodeAt(i);
+          } else {
+            for (var i = 0; i < n; ++i) HEAPU16[{{{ getHeapOffset('p', 'i16') }}} + i] = s.charCodeAt(i);
+          }
           _swg_win32_input_ime(kind, {{{ to64('p') }}}, n, caret);
         } finally {
           _free(p);
