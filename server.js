@@ -201,6 +201,16 @@ const files = new Map([
   ['/parity-space-chassis-paint.js', ['parity-space-chassis-paint.js', 'text/javascript']],
   ['/parity-space-nebula-hazards.js', ['parity-space-nebula-hazards.js', 'text/javascript']],
   ['/parity-weapon-experimentation-calc.js', ['parity-weapon-experimentation-calc.js', 'text/javascript']],
+  ['/parity-armor-decay-repair.js', ['parity-armor-decay-repair.js', 'text/javascript']],
+  ['/parity-bio-engineer-tissues.js', ['parity-bio-engineer-tissues.js', 'text/javascript']],
+  ['/parity-chef-spice-recipes.js', ['parity-chef-spice-recipes.js', 'text/javascript']],
+  ['/parity-combat-armor-mitigation.js', ['parity-combat-armor-mitigation.js', 'text/javascript']],
+  ['/parity-planet-map-markers.js', ['parity-planet-map-markers.js', 'text/javascript']],
+  ['/parity-player-event-tickets.js', ['parity-player-event-tickets.js', 'text/javascript']],
+  ['/parity-smuggler-contraband-routes.js', ['parity-smuggler-contraband-routes.js', 'text/javascript']],
+  ['/parity-space-pilot-training.js', ['parity-space-pilot-training.js', 'text/javascript']],
+  ['/parity-survey-sample-heatmap.js', ['parity-survey-sample-heatmap.js', 'text/javascript']],
+  ['/parity-vendor-tax-economics.js', ['parity-vendor-tax-economics.js', 'text/javascript']],
 ]);
 
 const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
