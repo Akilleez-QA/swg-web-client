@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
+  closeSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -12,10 +16,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { Assets, indexToc } from '../lib/assets.js';
+import { Assets, crcNames, indexToc } from '../lib/assets.js';
 import { GameFiles, listFolders } from '../lib/game-files.js';
 import { VisualAssets } from '../lib/visual-assets.js';
-import { VisualMounts } from '../lib/visual-mounts.js';
+import { readTree, VisualMounts } from '../lib/visual-mounts.js';
 
 const cat = (...parts) => Buffer.concat(parts.map(p => (typeof p === 'string' ? Buffer.from(p) : p)));
 const word = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
@@ -468,4 +472,263 @@ test('W10 Assets: resource() refreshes LRU order on cache hit without inflating 
   assert.equal(assets.resource(hotKey), hotRes, 'hot texture must remain cached after LRU refresh');
   assert.equal(assets.resource(tinyKey), tinyRes, 'tiny texture must remain cached alongside hot');
   assert.equal(assets.resource(coldKey), undefined, 'cold texture must be evicted before refreshed hot texture');
+});
+
+test('W10 Assets dbab116e: indexToc sku/prefilter, crcNames bounded NUL scan, allocUnsafe, and checkFiles(true) symlink/TOCTOU guard', t => {
+  const src = readFileSync(new URL('../lib/assets.js', import.meta.url), 'utf8');
+  assert.equal(src.includes('STNG.subarray('), false, 'crcNames must use bounded NUL scan without subarray');
+  assert.equal(src.includes('...(sku == null'), false, 'indexToc must avoid per-entry spread');
+  assert.match(src, /Buffer\.allocUnsafe\(size\)/);
+  assert.match(src, /Buffer\.allocUnsafe\(packed\)/);
+
+  // 1. indexToc preserves exact sku property presence/omission and pre-filters invalid/historical archives and bad metadata.
+  const toc = makeToc({
+    archives: ['demo.tre', 'con.tre', 'akilleez_hd_core_tex_01.tre'],
+    entries: [
+      { name: 'texture/good.dds', archiveIndex: 0, method: 0, offset: 0, length: 16, packed: 16 },
+      { name: 'texture/reserved.dds', archiveIndex: 1, method: 0, offset: 0, length: 16, packed: 16 },
+      { name: 'texture/hd_pack.dds', archiveIndex: 2, method: 0, offset: 0, length: 16, packed: 16 },
+      { name: 'texture/bad_method.dds', archiveIndex: 0, method: 1, offset: 0, length: 16, packed: 16 },
+      { name: 'texture/zero_len.dds', archiveIndex: 0, method: 0, offset: 0, length: 0, packed: 0 },
+    ],
+  });
+  const withSku = new Map();
+  assert.equal(indexToc(toc, withSku, 0, true), true);
+  assert.deepEqual([...withSku.keys()], ['texture/good.dds']);
+  assert.equal(Object.hasOwn(withSku.get('texture/good.dds'), 'sku'), true);
+  assert.equal(withSku.get('texture/good.dds').sku, 0);
+
+  const withoutSku = new Map();
+  assert.equal(indexToc(toc, withoutSku, undefined, false), true);
+  assert.equal(Object.hasOwn(withoutSku.get('texture/good.dds'), 'sku'), false);
+  assert.equal(withoutSku.has('texture/hd_pack.dds'), true);
+  assert.equal(withoutSku.has('texture/reserved.dds'), false);
+
+  // Truncated name table on a skipped entry still rejects the entire TOC.
+  const truncated = toc.subarray(0, toc.length - 1);
+  const truncEntries = new Map();
+  assert.equal(indexToc(truncated, truncEntries, 0, false), undefined);
+  assert.equal(truncEntries.size, 0);
+
+  // 2. crcNames bounded NUL scan exact 512/513 boundary (with NUL and at EOF).
+  const s512 = 'a'.repeat(512);
+  const s513 = 'b'.repeat(513);
+  const stng1 = Buffer.from(s512 + '\0' + s513 + '\0' + s512, 'latin1');
+  const crct1 = cat(word(1), word(2), word(3));
+  const strt1 = cat(word(0), word(513), word(513 + 514));
+  const parsed1 = crcNames(cat(chunk('CRCT', crct1), chunk('STRT', strt1), chunk('STNG', stng1)));
+  assert.equal(parsed1.get(1), s512);
+  assert.equal(parsed1.has(2), false);
+  assert.equal(parsed1.get(3), s512);
+
+  const parsedEof513 = crcNames(cat(chunk('CRCT', word(4)), chunk('STRT', word(0)), chunk('STNG', Buffer.from(s513, 'latin1'))));
+  assert.equal(parsedEof513.has(4), false);
+
+  // 3. checkFiles(true) runs lstatSync first and verifies fileStamp(fstatSync), blocking Windows symlinks & TOCTOU swaps.
+  const root = makeTemp(t, 'w10-checkfiles-');
+  const client = makeInstall(join(root, 'client'));
+  const outsideTre = join(root, 'outside.tre');
+  const altTre = join(root, 'alt.tre');
+  copyFileSync(join(client, 'demo.tre'), outsideTre);
+  copyFileSync(join(client, 'demo.tre'), altTre);
+
+  const assetsUrl = new URL('../lib/assets.js', import.meta.url).href;
+  const childScript = `
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+
+const client = process.argv[1];
+const outsideTre = process.argv[2];
+const altTre = process.argv[3];
+const trePath = join(client, 'demo.tre');
+const origOpenSync = fs.openSync;
+let treOpens = 0;
+let swapOnOpen = false;
+
+fs.openSync = function(p, flags, ...rest) {
+  if (p === trePath) {
+    treOpens++;
+    if (swapOnOpen) {
+      swapOnOpen = false;
+      fs.renameSync(altTre, trePath);
+    }
+  }
+  const stripped = typeof flags === 'number' ? (flags & ~(fs.constants.O_NOFOLLOW || 0)) : flags;
+  return origOpenSync.call(this, p, stripped, ...rest);
+};
+syncBuiltinESMExports();
+
+const { Assets } = await import(${JSON.stringify(assetsUrl)});
+const assets = new Assets(undefined, client, 'historical');
+assert.equal(assets.verifyInstallation().count, 5);
+
+fs.rmSync(trePath);
+fs.symlinkSync(outsideTre, trePath);
+treOpens = 0;
+assert.deepEqual(assets.checkFiles(true), { issue: 'archive', detail: 'demo.tre' });
+assert.equal(treOpens, 0, 'lstatSync must reject symlinked archive before openSync');
+assert.deepEqual(assets.verifyInstallation(), { issue: 'archive', detail: 'demo.tre' });
+assert.equal(treOpens, 0);
+
+fs.rmSync(trePath);
+fs.copyFileSync(outsideTre, trePath);
+swapOnOpen = true;
+assert.deepEqual(assets.checkFiles(true), { issue: 'archive', detail: 'demo.tre' });
+`;
+  const res = spawnSync(process.execPath, ['--input-type=module', '-e', childScript, client, outsideTre, altTre], {
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+});
+
+test('W10 VisualMounts dbab116e: readTree length/sku, auto-discovery localFile dedup, and hasLooseArt post-opendir check when fd is undefined', t => {
+  const src = readFileSync(new URL('../lib/visual-mounts.js', import.meta.url), 'utf8');
+  assert.equal(src.includes('{ ...entry, sku }'), false, 'VisualMounts must not spread-clone every tree entry');
+  assert.match(src, /if\s*\(\s*fd\s*===\s*undefined\s*\|\|\s*process\.platform\s*!==\s*'linux'\s*\)/);
+
+  function makeTree(entries) {
+    const payload = Buffer.alloc(16, 0x41);
+    const start = 36 + payload.length;
+    const rows = [];
+    const nameParts = [];
+    let nameOff = 0;
+    for (const e of entries) {
+      const row = Buffer.alloc(24);
+      row.writeUInt32LE(e.length ?? 16, 4);
+      row.writeUInt32LE(e.offset ?? 36, 8);
+      row.writeUInt32LE(e.method ?? 0, 12);
+      row.writeUInt32LE(e.packed ?? (e.length ?? 16), 16);
+      row.writeUInt32LE(nameOff, 20);
+      rows.push(row);
+      const nb = Buffer.from(e.name + (e.noNul ? '' : '\0'), 'latin1');
+      nameParts.push(nb);
+      nameOff += nb.length;
+    }
+    const rowBuf = cat(...rows);
+    const nameBuf = cat(...nameParts);
+    const header = cat('EERT5000', word(entries.length), word(start), word(0), word(rowBuf.length), word(0), word(nameBuf.length), word(nameBuf.length));
+    return cat(header, payload, rowBuf, nameBuf);
+  }
+
+  const root = makeTemp(t, 'w10-vm-dbab-');
+  const name250 = 'texture/' + 'b'.repeat(238) + '.dds';
+  const name251 = 'texture/' + 'a'.repeat(239) + '.dds';
+  const treePath = join(root, 'bounds.tre');
+  const treeBuf = makeTree([{ name: '' }, { name: name251 }, { name: name250 }]);
+  writeFileSync(treePath, treeBuf);
+  const fd = openSync(treePath, 'r');
+  try {
+    const noSku = readTree(fd, 'bounds.tre', treeBuf.length, 5, 1024);
+    assert.deepEqual([...noSku.keys()], [name250]);
+    assert.equal(Object.hasOwn(noSku.get(name250), 'sku'), false);
+
+    const withSku = readTree(fd, 'bounds.tre', treeBuf.length, 5, 1024, 2);
+    assert.equal(withSku.get(name250).sku, 2);
+  } finally { closeSync(fd); }
+
+  // >= 512-byte name still throws Tree name length.
+  const over512Path = join(root, 'over512.tre');
+  const over512Buf = makeTree([{ name: 'texture/' + 'c'.repeat(504) }]);
+  writeFileSync(over512Path, over512Buf);
+  const fd2 = openSync(over512Path, 'r');
+  try {
+    assert.throws(() => readTree(fd2, 'over512.tre', over512Buf.length, 5, 1024), /Tree name length/);
+  } finally { closeSync(fd2); }
+
+  // Auto-discovery localFile dedup (31-file extended set) + hasLooseArt post-opendirSync check when fd === undefined.
+  const autoDir = join(root, 'auto');
+  mkdirSync(autoDir, { recursive: true });
+  for (let i = 1; i <= 26; i++) writeFileSync(join(autoDir, `akilleez_hd_core_tex_${String(i).padStart(2, '0')}.tre`), Buffer.alloc(64));
+  for (let i = 1; i <= 4; i++) writeFileSync(join(autoDir, `akilleez_hd_wave2_geom_${String(i).padStart(2, '0')}.tre`), Buffer.alloc(64));
+  writeFileSync(join(autoDir, 'akilleez_hd_compat_source.tre'), Buffer.alloc(64));
+
+  const looseClient = join(root, 'loose-client');
+  mkdirSync(join(looseClient, 'pack', 'texture'), { recursive: true });
+  writeFileSync(join(looseClient, 'pack', 'texture', 'art.dds'), makeDds(55));
+  writeFileSync(join(looseClient, 'custom.cfg'), '[SharedFile]\nmaxSearchPriority=20\nsearchPath_00_5=pack\n');
+  const altTexDir = join(root, 'alt-texture');
+  mkdirSync(altTexDir, { recursive: true });
+  writeFileSync(join(altTexDir, 'art.dds'), makeDds(55));
+
+  const vmUrl = new URL('../lib/visual-mounts.js', import.meta.url).href;
+  const childScript = `
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join, sep } from 'node:path';
+
+const autoDir = process.argv[1];
+const looseClient = process.argv[2];
+const altTexDir = process.argv[3];
+const textureDir = join(looseClient, 'pack', 'texture');
+
+const origLstat = fs.lstatSync;
+const origOpen = fs.openSync;
+const origFstat = fs.fstatSync;
+const origOpendir = fs.opendirSync;
+
+const autoLstats = new Map();
+let simulateNoDirFd = false;
+let pendingDirStat = null;
+let opendirDone = false;
+let postOpendirLstats = 0;
+
+fs.lstatSync = function(p, ...rest) {
+  if (typeof p === 'string' && p.startsWith(autoDir + sep)) {
+    const name = basename(p);
+    if (name.endsWith('.tre')) autoLstats.set(name, (autoLstats.get(name) || 0) + 1);
+  }
+  if (simulateNoDirFd && opendirDone && p === textureDir) postOpendirLstats++;
+  return origLstat.call(this, p, ...rest);
+};
+fs.openSync = function(p, flags, ...rest) {
+  if (simulateNoDirFd && p === textureDir) {
+    pendingDirStat = origLstat.call(fs, p, { bigint: true });
+    return undefined;
+  }
+  return origOpen.call(this, p, flags, ...rest);
+};
+fs.fstatSync = function(fd, ...rest) {
+  if (simulateNoDirFd && fd === undefined && pendingDirStat) {
+    const st = pendingDirStat;
+    pendingDirStat = null;
+    return st;
+  }
+  return origFstat.call(this, fd, ...rest);
+};
+fs.opendirSync = function(p, ...rest) {
+  if (simulateNoDirFd && p === textureDir) {
+    const stream = origOpendir.call(this, p, ...rest);
+    fs.rmSync(textureDir, { recursive: true, force: true });
+    fs.renameSync(altTexDir, textureDir);
+    opendirDone = true;
+    return stream;
+  }
+  return origOpendir.call(this, p, ...rest);
+};
+syncBuiltinESMExports();
+
+const { VisualMounts } = await import(${JSON.stringify(vmUrl)});
+
+// Each of the 31 auto-discovered files is statted once in auto-discovery + once in mount loop = 2 (never 3).
+new VisualMounts(autoDir, 32 * 1024 * 1024);
+assert.equal(autoLstats.size, 31);
+for (const [name, count] of autoLstats) {
+  assert.equal(count, 2, 'expected deduplicated localFile count=2 for ' + name + ', got ' + count);
+}
+
+// When fd === undefined (Windows semantics without O_DIRECTORY), hasLooseArt must run post-opendirSync lstatSync.
+simulateNoDirFd = true;
+const vm = new VisualMounts(looseClient, 32 * 1024 * 1024);
+assert.ok(postOpendirLstats >= 1, 'post-opendirSync lstatSync must run when fd is undefined');
+assert.equal(vm.status.loose, 0, 'directory swapped during opendirSync must be rejected');
+`;
+  const res = spawnSync(process.execPath, ['--input-type=module', '-e', childScript, autoDir, looseClient, altTexDir], {
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
 });

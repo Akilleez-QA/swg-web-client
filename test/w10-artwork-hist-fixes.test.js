@@ -391,3 +391,73 @@ test('W10 artwork: artworkReader streams checkArtwork inside readWorker without 
   assert.equal(reads.filter(p => p.startsWith(blobs)).length, 12);
   assert.ok(maxInFlight <= 8, `expected bounded READ_CONCURRENCY <= 8, got ${maxInFlight}`);
 });
+
+test('W10 store dbab116e: tryRecoverStaleLock handles ENOENT on opendirSync/stat by retrying mkdirSync', t => {
+  const app = makeTemp(t, 'w10-store-enoent-');
+  const childScript = `
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+
+const app = process.argv[1];
+const lockDir = join(app, '.swg-artwork', 'publish.lock');
+const origOpendir = fs.opendirSync;
+const origLstat = fs.lstatSync;
+
+let removeOnOpendir = true;
+let opendirEnforced = 0;
+let failOpendirCode = null;
+fs.opendirSync = function(p, ...rest) {
+  if (p === lockDir && removeOnOpendir) {
+    removeOnOpendir = false;
+    opendirEnforced++;
+    fs.rmdirSync(lockDir);
+    return origOpendir.call(this, p, ...rest);
+  }
+  if (p === lockDir && failOpendirCode) {
+    const code = failOpendirCode;
+    failOpendirCode = null;
+    throw Object.assign(new Error(code), { code });
+  }
+  return origOpendir.call(this, p, ...rest);
+};
+
+let removeOnFirstLockStat = false;
+fs.lstatSync = function(p, ...rest) {
+  if (p === lockDir && removeOnFirstLockStat) {
+    removeOnFirstLockStat = false;
+    fs.rmdirSync(lockDir);
+    return origLstat.call(this, p, ...rest);
+  }
+  return origLstat.call(this, p, ...rest);
+};
+syncBuiltinESMExports();
+
+const { clearArtwork } = await import(${JSON.stringify(STORE_URL)});
+
+// 1. Concurrent release between stat(lock) and opendirSync(lock) -> ENOENT -> retries mkdirSync and succeeds.
+fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+assert.deepEqual(clearArtwork({ app }), { version: 1, files: [] });
+assert.equal(opendirEnforced, 1);
+assert.equal(fs.existsSync(lockDir), false);
+
+// 2. Non-ENOENT opendirSync error fails closed with locked error.
+failOpendirCode = 'EACCES';
+fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+assert.throws(() => clearArtwork({ app }), /Artwork publication locked/);
+fs.rmSync(lockDir, { recursive: true, force: true });
+
+// 3. Concurrent release between mkdirSync EEXIST and stat(lock) -> retries mkdirSync and succeeds.
+removeOnFirstLockStat = true;
+fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+assert.deepEqual(clearArtwork({ app }), { version: 1, files: [] });
+assert.equal(fs.existsSync(lockDir), false);
+`;
+  const res = spawnSync(process.execPath, ['--input-type=module', '-e', childScript, app], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+});
