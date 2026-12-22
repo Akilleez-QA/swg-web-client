@@ -290,11 +290,13 @@ test('F5-668 Assets constructor stamps TOC from verified fd and handles corrupt/
     aliases: {
       models: {
         'shader/bad_zlib.sht': { path: 'shader/corrupt.sht', sha256: 'a'.repeat(64) },
-        'shader/bad_shape.sht': { path: 123, sha256: null },
-        'shader/null_alias.sht': null,
       },
     },
   };
+  const badShapeCatalog = { ...catalog, aliases: { models: { 'shader/bad_shape.sht': { path: 123, sha256: null } } } };
+  const nullAliasCatalog = { ...catalog, aliases: { models: { 'shader/null_alias.sht': null } } };
+  assert.throws(() => selection('full', badShapeCatalog), /HD library changed or incomplete/);
+  assert.throws(() => selection('full', nullAliasCatalog), /HD library changed or incomplete/);
   const libSel = selection('full', catalog);
   const receiptFile = join(hdDir, 'hd-library.json');
   const statStamp = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
@@ -345,8 +347,25 @@ test('F5-668 Assets constructor stamps TOC from verified fd and handles corrupt/
   process.env.SWG_HD_LIBRARY = receiptFile;
   const hdAssets = new HookedAssets(undefined, client, 'hd');
   assert.equal(hdAssets.file('shader/bad_zlib.sht'), undefined);
-  assert.equal(hdAssets.file('shader/bad_shape.sht'), undefined);
-  assert.equal(hdAssets.file('shader/null_alias.sht'), undefined);
+  // Keep lib/assets.js:569 defense-in-depth coverage for malformed aliases from a mocked library.
+  const badAliasHook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL?.includes('f5668alias=2') && specifier === './hd-library.js') {
+        return {
+          url: 'data:text/javascript,' + encodeURIComponent(
+            'export function openLibrary() { return { id: "mock", read: () => undefined, alias: name => name === "shader/bad_shape.sht" ? { path: 123, sha256: null } : null }; }',
+          ),
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  t.after(() => badAliasHook.deregister());
+  const { Assets: BadAliasAssets } = await import('../lib/assets.js?f5668alias=2');
+  const badAliasAssets = new BadAliasAssets(undefined, client, 'hd');
+  assert.equal(badAliasAssets.file('shader/bad_shape.sht'), undefined);
+  assert.equal(badAliasAssets.file('shader/null_alias.sht'), undefined);
 });
 
 test('F5-668 native-app hardens parsePins, loadLoosePins duplicate keys, readConfinedFile ceilings, and buildCatalog bounds', async t => {

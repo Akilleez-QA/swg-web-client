@@ -52,6 +52,33 @@ export const PLANE_NAMES = Object.freeze([
 const DEFAULT_PLANE_EPSILON = 1e-5;
 const DEFAULT_HIZ_DEPTH_BIAS = 1e-5;
 const DEFAULT_NEAR_W_EPS = 1e-5;
+const MAX_HIZ_DIMENSION = 16384;
+const MAX_HIZ_PIXELS = 67_108_864;
+const MAX_BATCH_LEN = 1_048_576;
+
+function ownProp(obj, key, fallback) {
+  if (obj === null || typeof obj !== 'object') return fallback;
+  if (!Object.hasOwn(obj, key)) return fallback;
+  const val = obj[key];
+  return val !== undefined ? val : fallback;
+}
+
+function safeStr(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'symbol') return value.toString();
+  if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  try {
+    return String(value);
+  } catch {
+    try {
+      return Object.prototype.toString.call(value);
+    } catch {
+      return '[unprintable]';
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Minimal column-major Float64 matrix utilities (WebGL2 / GLSL ES 3.00)
@@ -282,12 +309,15 @@ export function extractFrustumCorners(invViewProj) {
  * @returns {Float64Array} Packed 6 planes (24 float64s).
  */
 export function extractFrustumPlanes(viewProj, options = {}) {
-  const { ndcDepthMode = 'gl', out = new Float64Array(24) } = options ?? {};
+  const opts = options ?? {};
+  const ndcDepthMode = ownProp(opts, 'ndcDepthMode', 'gl');
+  const rawOut = ownProp(opts, 'out', undefined);
+  const out = rawOut !== undefined ? rawOut : new Float64Array(24);
   if (!viewProj || viewProj.length < 16) {
     throw new TypeError('viewProj must be an array-like of at least 16 numbers');
   }
   if (ndcDepthMode !== 'gl' && ndcDepthMode !== 'd3d') {
-    throw new RangeError(`Unsupported ndcDepthMode: ${ndcDepthMode}`);
+    throw new RangeError(`Unsupported ndcDepthMode: ${safeStr(ndcDepthMode)}`);
   }
 
   // Row vectors of column-major matrix M (row r = [m[r], m[r+4], m[r+8], m[r+12]]).
@@ -359,6 +389,7 @@ export function planeSignedDistance(planes, planeIndex, x, y, z) {
 export function testSphereFrustum(planes, cx, cy, cz, radius, epsilon = DEFAULT_PLANE_EPSILON) {
   const radiusFinite = Number.isFinite(radius);
   if (radius < 0) radius = 0;
+  const eps = typeof epsilon === 'number' && !Number.isNaN(epsilon) && epsilon > 0 ? epsilon : 0;
   let allInside = radiusFinite;
   for (let i = 0; i < 6; i++) {
     const o = i * 4;
@@ -367,7 +398,7 @@ export function testSphereFrustum(planes, cx, cy, cz, radius, epsilon = DEFAULT_
     const nz = planes[o + 2];
     const d = planes[o + 3];
     const dist = nx * cx + ny * cy + nz * cz + d;
-    const tol = epsilon * (1.0 + Math.abs(d));
+    const tol = eps > 0 ? eps * (1.0 + Math.abs(d)) : 0;
     if (!Number.isFinite(dist)) {
       allInside = false;
     }
@@ -392,6 +423,7 @@ export function testAabbFrustum(
   maxX, maxY, maxZ,
   epsilon = DEFAULT_PLANE_EPSILON,
 ) {
+  const eps = typeof epsilon === 'number' && !Number.isNaN(epsilon) && epsilon > 0 ? epsilon : 0;
   let allInside = true;
   for (let i = 0; i < 6; i++) {
     const o = i * 4;
@@ -404,7 +436,7 @@ export function testAabbFrustum(
     const px = nx >= 0 ? maxX : minX;
     const py = ny >= 0 ? maxY : minY;
     const pz = nz >= 0 ? maxZ : minZ;
-    const tol = epsilon * (1.0 + Math.abs(d));
+    const tol = eps > 0 ? eps * (1.0 + Math.abs(d)) : 0;
     const pDist = nx * px + ny * py + nz * pz + d;
     if (!Number.isFinite(pDist)) {
       allInside = false;
@@ -430,9 +462,10 @@ export function testAabbFrustum(
  * Point-in-frustum helper (strictly inside with optional tolerance).
  */
 export function testPointFrustum(planes, x, y, z, epsilon = 0) {
+  const eps = typeof epsilon === 'number' && !Number.isNaN(epsilon) && epsilon > 0 ? epsilon : 0;
   for (let i = 0; i < 6; i++) {
     const o = i * 4;
-    if (planes[o] * x + planes[o + 1] * y + planes[o + 2] * z + planes[o + 3] < -epsilon) {
+    if (planes[o] * x + planes[o + 1] * y + planes[o + 2] * z + planes[o + 3] < -eps) {
       return false;
     }
   }
@@ -462,20 +495,26 @@ export class HiZPyramid {
    * @param {number} [options.maxLevels=16]
    */
   constructor(width, height, baseDepth = null, options = {}) {
-    if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0 || !Number.isSafeInteger(width * height)) {
-      throw new RangeError(`Invalid Hi-Z dimensions: ${width}x${height}`);
+    if (
+      !Number.isInteger(width) || width <= 0 || width > MAX_HIZ_DIMENSION ||
+      !Number.isInteger(height) || height <= 0 || height > MAX_HIZ_DIMENSION ||
+      !Number.isSafeInteger(width * height) || width * height > MAX_HIZ_PIXELS
+    ) {
+      throw new RangeError(`Invalid Hi-Z dimensions: ${safeStr(width)}x${safeStr(height)}`);
     }
     const opts = options ?? {};
-    this.reversedZ = Boolean(opts.reversedZ);
-    const rawMaxLevels = opts.maxLevels;
+    this.reversedZ = Boolean(ownProp(opts, 'reversedZ', false));
+    const rawMaxLevels = ownProp(opts, 'maxLevels', undefined);
     this.maxLevels = Number.isInteger(rawMaxLevels) && rawMaxLevels > 0 ? rawMaxLevels : 16;
     this.mips = [];
 
     const farVal = this.reversedZ ? 0.0 : 1.0;
-    const mip0Data = new Float32Array(width * height);
+    const pixelCount = width * height;
+    const mip0Data = new Float32Array(pixelCount);
     if (baseDepth) {
-      if (baseDepth.length !== width * height) {
-        throw new RangeError(`baseDepth length ${baseDepth.length} != ${width * height}`);
+      const baseDepthLen = baseDepth.length;
+      if (baseDepthLen !== pixelCount) {
+        throw new RangeError(`baseDepth length ${safeStr(baseDepthLen)} != ${pixelCount}`);
       }
       mip0Data.set(baseDepth);
     } else {
@@ -632,9 +671,12 @@ export function projectAabbToScreenRect(
   maxX, maxY, maxZ,
   options = {},
 ) {
-  const { nearWEps = DEFAULT_NEAR_W_EPS, reversedZ = false, ndcDepthMode = 'gl' } = options ?? {};
+  const opts = options ?? {};
+  const nearWEps = ownProp(opts, 'nearWEps', DEFAULT_NEAR_W_EPS);
+  const reversedZ = ownProp(opts, 'reversedZ', false);
+  const ndcDepthMode = ownProp(opts, 'ndcDepthMode', 'gl');
   if (ndcDepthMode !== 'gl' && ndcDepthMode !== 'd3d') {
-    throw new RangeError(`Unsupported ndcDepthMode: ${ndcDepthMode}`);
+    throw new RangeError(`Unsupported ndcDepthMode: ${safeStr(ndcDepthMode)}`);
   }
 
   let minU = Infinity;
@@ -725,11 +767,10 @@ export function testAabbHiZ(
   maxX, maxY, maxZ,
   options = {},
 ) {
-  const {
-    depthBias = DEFAULT_HIZ_DEPTH_BIAS,
-    nearWEps = DEFAULT_NEAR_W_EPS,
-    ndcDepthMode = 'gl',
-  } = options ?? {};
+  const opts = options ?? {};
+  const depthBias = ownProp(opts, 'depthBias', DEFAULT_HIZ_DEPTH_BIAS);
+  const nearWEps = ownProp(opts, 'nearWEps', DEFAULT_NEAR_W_EPS);
+  const ndcDepthMode = ownProp(opts, 'ndcDepthMode', 'gl');
   const bias = Number.isFinite(depthBias) ? Math.max(0.0, depthBias) : DEFAULT_HIZ_DEPTH_BIAS;
   const rev = hizPyramid.reversedZ;
   const rect = projectAabbToScreenRect(
@@ -921,14 +962,13 @@ function toMaskedBigInt(value, mask, clampNegative = false) {
 }
 
 export function makeSortKey(params = {}) {
-  const {
-    renderPass = RENDER_PASS.OPAQUE,
-    blendMode = BLEND_MODE.OPAQUE,
-    shaderId = 0,
-    materialId = 0,
-    lodLevel = 0,
-    depth24 = 0,
-  } = params ?? {};
+  const pObj = params ?? {};
+  const renderPass = ownProp(pObj, 'renderPass', RENDER_PASS.OPAQUE);
+  const blendMode = ownProp(pObj, 'blendMode', BLEND_MODE.OPAQUE);
+  const shaderId = ownProp(pObj, 'shaderId', 0);
+  const materialId = ownProp(pObj, 'materialId', 0);
+  const lodLevel = ownProp(pObj, 'lodLevel', 0);
+  const depth24 = ownProp(pObj, 'depth24', 0);
   const p = toMaskedBigInt(renderPass, MASK_3);
   const b = toMaskedBigInt(blendMode, MASK_2);
   const s = toMaskedBigInt(shaderId, MASK_16);
@@ -990,8 +1030,15 @@ export function packSortKeysBigUint64(batches) {
   if (!Array.isArray(batches)) {
     throw new TypeError('packSortKeysBigUint64 expected an array of batches');
   }
-  const out = new BigUint64Array(batches.length);
-  for (let i = 0; i < batches.length; i++) {
+  const len = batches.length;
+  if (len > MAX_BATCH_LEN) {
+    throw new RangeError(`packSortKeysBigUint64 batch length ${len} exceeds maximum ${MAX_BATCH_LEN}`);
+  }
+  const out = new BigUint64Array(len);
+  for (let i = 0; i < len; i++) {
+    if (!Object.hasOwn(batches, i)) {
+      throw new TypeError(`packSortKeysBigUint64 expected BigInt sortKey at index ${i}, got undefined`);
+    }
     const key = batches[i]?.sortKey;
     if (typeof key !== 'bigint') {
       throw new TypeError(`packSortKeysBigUint64 expected BigInt sortKey at index ${i}, got ${typeof key}`);
@@ -1014,14 +1061,21 @@ export function packSortKeysBigUint64(batches) {
  *     renderPass?, blendMode?, shaderId?, materialId?, lodLevel?, maxDistance? }
  */
 export function cullSceneBatch(objects, camera, hizPyramid = null, options = {}) {
-  const {
-    defaultMaxDistance = Infinity,
-    minPixelSize = 0,
-    planeEpsilon = DEFAULT_PLANE_EPSILON,
-    hizDepthBias = DEFAULT_HIZ_DEPTH_BIAS,
-    nearWEps = DEFAULT_NEAR_W_EPS,
-    ndcDepthMode = 'gl',
-  } = options ?? {};
+  const opts = options ?? {};
+  const defaultMaxDistance = ownProp(opts, 'defaultMaxDistance', Infinity);
+  const minPixelSize = ownProp(opts, 'minPixelSize', 0);
+  const planeEpsilon = ownProp(opts, 'planeEpsilon', DEFAULT_PLANE_EPSILON);
+  const hizDepthBias = ownProp(opts, 'hizDepthBias', DEFAULT_HIZ_DEPTH_BIAS);
+  const nearWEps = ownProp(opts, 'nearWEps', DEFAULT_NEAR_W_EPS);
+  const ndcDepthMode = ownProp(opts, 'ndcDepthMode', 'gl');
+
+  if (!objects || typeof objects !== 'object') {
+    throw new TypeError('cullSceneBatch expected an array-like of objects');
+  }
+  const objLen = objects.length;
+  if (!Number.isInteger(objLen) || objLen < 0 || objLen > MAX_BATCH_LEN) {
+    throw new RangeError(`cullSceneBatch objects length ${safeStr(objLen)} exceeds maximum ${MAX_BATCH_LEN}`);
+  }
 
   const planes = extractFrustumPlanes(camera.viewProj, { ndcDepthMode });
   const visible = [];
@@ -1033,8 +1087,10 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
     total: 0,
   };
 
-  for (let i = 0; i < objects.length; i++) {
+  for (let i = 0; i < objLen; i++) {
+    if (!Object.hasOwn(objects, i)) continue;
     const obj = objects[i];
+    if (!obj || typeof obj !== 'object') continue;
     const maxDist = Object.hasOwn(obj, 'maxDistance') && obj.maxDistance !== undefined ? obj.maxDistance : defaultMaxDistance;
 
     // 1. Distance cull

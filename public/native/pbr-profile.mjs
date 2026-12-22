@@ -296,20 +296,25 @@ function cloneProfileBase(src) {
     const srcId = src.id;
     if (isFiniteNum(srcId)) base.id = srcId;
   }
-  if (Object.hasOwn(src, 'display_name') && typeof src.display_name === 'string') {
-    base.display_name = src.display_name;
+  const displayName = ownProp(src, 'display_name');
+  if (typeof displayName === 'string') {
+    base.display_name = displayName;
   }
-  if (Object.hasOwn(src, 'F0_from_albedo') && typeof src.F0_from_albedo === 'boolean') {
-    base.F0_from_albedo = src.F0_from_albedo;
+  const f0FromAlbedo = ownProp(src, 'F0_from_albedo');
+  if (typeof f0FromAlbedo === 'boolean') {
+    base.F0_from_albedo = f0FromAlbedo;
   }
-  if (Object.hasOwn(src, 'specMapInvertToRoughness') && typeof src.specMapInvertToRoughness === 'boolean') {
-    base.specMapInvertToRoughness = src.specMapInvertToRoughness;
+  const specMapInvert = ownProp(src, 'specMapInvertToRoughness');
+  if (typeof specMapInvert === 'boolean') {
+    base.specMapInvertToRoughness = specMapInvert;
   }
-  if (Object.hasOwn(src, 'alphaCutout') && typeof src.alphaCutout === 'boolean') {
-    base.alphaCutout = src.alphaCutout;
+  const alphaCutout = ownProp(src, 'alphaCutout');
+  if (typeof alphaCutout === 'boolean') {
+    base.alphaCutout = alphaCutout;
   }
-  if (Object.hasOwn(src, 'blendModeHint') && typeof src.blendModeHint === 'string' && VALID_BLEND_MODES.includes(src.blendModeHint)) {
-    base.blendModeHint = src.blendModeHint;
+  const blendModeHint = ownProp(src, 'blendModeHint');
+  if (typeof blendModeHint === 'string' && VALID_BLEND_MODES.includes(blendModeHint)) {
+    base.blendModeHint = blendModeHint;
   }
   const sssRaw = ownProp(src, 'sss_radius_rgb');
   if (Array.isArray(sssRaw) && sssRaw.length >= 3) {
@@ -337,17 +342,20 @@ function mergeOverride(base, overrideObj) {
     }
   }
   for (const key of ['F0_from_albedo', 'specMapInvertToRoughness', 'alphaCutout']) {
-    if (Object.hasOwn(overrideObj, key) && typeof overrideObj[key] === 'boolean') {
-      out[key] = overrideObj[key];
+    const val = ownProp(overrideObj, key);
+    if (typeof val === 'boolean') {
+      out[key] = val;
     }
   }
-  if (Object.hasOwn(overrideObj, 'blendModeHint') && VALID_BLEND_MODES.includes(overrideObj.blendModeHint)) {
-    out.blendModeHint = overrideObj.blendModeHint;
+  const blendModeHint = ownProp(overrideObj, 'blendModeHint');
+  if (typeof blendModeHint === 'string' && VALID_BLEND_MODES.includes(blendModeHint)) {
+    out.blendModeHint = blendModeHint;
   }
-  if (Object.hasOwn(overrideObj, 'sss_radius_rgb') && Array.isArray(overrideObj.sss_radius_rgb) && overrideObj.sss_radius_rgb.length >= 3) {
-    const r0 = Object.hasOwn(overrideObj.sss_radius_rgb, 0) ? overrideObj.sss_radius_rgb[0] : undefined;
-    const r1 = Object.hasOwn(overrideObj.sss_radius_rgb, 1) ? overrideObj.sss_radius_rgb[1] : undefined;
-    const r2 = Object.hasOwn(overrideObj.sss_radius_rgb, 2) ? overrideObj.sss_radius_rgb[2] : undefined;
+  const sssRaw = ownProp(overrideObj, 'sss_radius_rgb');
+  if (Array.isArray(sssRaw) && sssRaw.length >= 3) {
+    const r0 = Object.hasOwn(sssRaw, 0) ? sssRaw[0] : undefined;
+    const r1 = Object.hasOwn(sssRaw, 1) ? sssRaw[1] : undefined;
+    const r2 = Object.hasOwn(sssRaw, 2) ? sssRaw[2] : undefined;
     out.sss_radius_rgb = [
       isFiniteNum(r0) ? r0 : 0.0,
       isFiniteNum(r1) ? r1 : 0.0,
@@ -401,24 +409,21 @@ export function validateSidecar(sidecar) {
   }
   const validateMaterialRangeFields = (label, obj) => {
     for (const field of NUMERIC_PROFILE_FIELDS) {
-      if (Object.hasOwn(obj, field) && !isFiniteNum(obj[field])) {
+      if (!Object.hasOwn(obj, field)) continue;
+      const val = obj[field];
+      if (!isFiniteNum(val)) {
         errors.push(`${label}.${field} is not a finite number`);
+      } else if (field === 'roughness' && (val < PBR_ROUGHNESS_MIN || val > PBR_ROUGHNESS_MAX)) {
+        errors.push(`${label}.roughness=${val} outside [${PBR_ROUGHNESS_MIN}, ${PBR_ROUGHNESS_MAX}]`);
+      } else if (field === 'metallic' && (val < 0.0 || val > 1.0)) {
+        errors.push(`${label}.metallic=${val} outside [0.0, 1.0]`);
       }
     }
-    if (Object.hasOwn(obj, 'roughness')) {
-      const r = obj.roughness;
-      if (isFiniteNum(r) && (r < PBR_ROUGHNESS_MIN || r > PBR_ROUGHNESS_MAX)) {
-        errors.push(`${label}.roughness=${r} outside [${PBR_ROUGHNESS_MIN}, ${PBR_ROUGHNESS_MAX}]`);
+    if (Object.hasOwn(obj, 'blendModeHint')) {
+      const hint = obj.blendModeHint;
+      if (!VALID_BLEND_MODES.includes(hint)) {
+        errors.push(`${label}.blendModeHint="${safeStr(hint)}" is invalid`);
       }
-    }
-    if (Object.hasOwn(obj, 'metallic')) {
-      const m = obj.metallic;
-      if (isFiniteNum(m) && (m < 0.0 || m > 1.0)) {
-        errors.push(`${label}.metallic=${m} outside [0.0, 1.0]`);
-      }
-    }
-    if (Object.hasOwn(obj, 'blendModeHint') && !VALID_BLEND_MODES.includes(obj.blendModeHint)) {
-      errors.push(`${label}.blendModeHint="${safeStr(obj.blendModeHint)}" is invalid`);
     }
   };
 
@@ -455,30 +460,35 @@ export function validateSidecar(sidecar) {
     validateMaterialRangeFields(`override "${ovrKey}"`, ovr);
   }
 
-  for (let i = 0; i < rules.length; i += 1) {
-    const rule = rules[i];
-    const ruleRegex = isPlainObject(rule) ? ownProp(rule, 'regex') : undefined;
-    if (!isPlainObject(rule) || typeof ruleRegex !== 'string') {
-      errors.push(`pattern_rules[${i}] missing regex string`);
-      continue;
-    }
-    const ruleFamily = ownProp(rule, 'family');
-    if (!resolveFamilyKey(ruleFamily, families, aliases)) {
-      errors.push(`pattern_rules[${i}] references unknown family "${safeStr(ruleFamily)}"`);
-    }
-    if (ruleRegex.length > MAX_PATTERN_REGEX_LENGTH) {
-      errors.push(`pattern_rules[${i}] regex exceeds maximum length (${MAX_PATTERN_REGEX_LENGTH})`);
-      continue;
-    }
-    if (hasNestedQuantifier(ruleRegex)) {
-      errors.push(`pattern_rules[${i}] regex rejected: nested or alternating quantifier`);
-      continue;
-    }
-    try {
-      // eslint-disable-next-line no-new
-      new RegExp(ruleRegex, 'i');
-    } catch (err) {
-      errors.push(`pattern_rules[${i}] invalid regex: ${err.message}`);
+  const rulesLen = rules.length;
+  if (rulesLen > MAX_RULE_COUNT) {
+    errors.push(`pattern_rules exceeds maximum count (${MAX_RULE_COUNT})`);
+  } else {
+    for (let i = 0; i < rulesLen; i += 1) {
+      const rule = Object.hasOwn(rules, i) ? rules[i] : undefined;
+      const ruleRegex = isPlainObject(rule) ? ownProp(rule, 'regex') : undefined;
+      if (!isPlainObject(rule) || typeof ruleRegex !== 'string') {
+        errors.push(`pattern_rules[${i}] missing regex string`);
+        continue;
+      }
+      const ruleFamily = ownProp(rule, 'family');
+      if (!resolveFamilyKey(ruleFamily, families, aliases)) {
+        errors.push(`pattern_rules[${i}] references unknown family "${safeStr(ruleFamily)}"`);
+      }
+      if (ruleRegex.length > MAX_PATTERN_REGEX_LENGTH) {
+        errors.push(`pattern_rules[${i}] regex exceeds maximum length (${MAX_PATTERN_REGEX_LENGTH})`);
+        continue;
+      }
+      if (hasNestedQuantifier(ruleRegex)) {
+        errors.push(`pattern_rules[${i}] regex rejected: nested or alternating quantifier`);
+        continue;
+      }
+      try {
+        // eslint-disable-next-line no-new
+        new RegExp(ruleRegex, 'i');
+      } catch (err) {
+        errors.push(`pattern_rules[${i}] invalid regex: ${err.message}`);
+      }
     }
   }
 
@@ -490,12 +500,14 @@ export function validateSidecar(sidecar) {
       families: familyKeys.length,
       aliases: Object.keys(aliases).length,
       curatedOverrides: Object.keys(curated).length,
-      patternRules: rules.length,
+      patternRules: rulesLen,
     },
   };
 }
 
 const MAX_PATTERN_REGEX_LENGTH = 512;
+const MAX_RULE_COUNT = 4096;
+const ARRAY_INDEX_RE = /^(?:0|[1-9]\d*)$/;
 
 function readRepeatableQuantifier(pattern, idx) {
   if (idx >= pattern.length) return -1;
@@ -611,9 +623,13 @@ function hasNestedQuantifier(pattern) {
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];
     if (ch === '\\') {
-      atomStart = i;
       i += 1;
-      commitAtom(i < pattern.length ? pattern.slice(atomStart, i + 1) : ch);
+      if (!inClass) {
+        if (i < pattern.length && pattern[i] >= '1' && pattern[i] <= '9') {
+          return true;
+        }
+        commitAtom(i < pattern.length ? pattern.slice(i - 1, i + 1) : ch);
+      }
       continue;
     }
     if (inClass) {
@@ -669,7 +685,7 @@ function hasNestedQuantifier(pattern) {
       const top = stack[stack.length - 1];
       const qEnd = readRepeatableQuantifier(pattern, i + 1);
       if (qEnd > 0) {
-        if (frame && (frame.hasQuantifier || frame.hasAlternation || frame.optionalQuantifiers >= 2)) {
+        if (frame && (frame.hasQuantifier || frame.hasAlternation || frame.optionalQuantifiers >= 1)) {
           return true;
         }
         top.hasQuantifier = true;
@@ -705,7 +721,11 @@ function hasNestedQuantifier(pattern) {
     if (qEnd > 0) {
       const top = stack[stack.length - 1];
       if (sawAtomSinceRepeatable && top.prevRepeatableAtom !== null) {
-        if (lastAtom === top.prevRepeatableAtom || lastAtom === '.' || top.prevRepeatableAtom === '.') {
+        if (
+          lastAtom === top.prevRepeatableAtom ||
+          isWildcardAtom(lastAtom) ||
+          isWildcardAtom(top.prevRepeatableAtom)
+        ) {
           return true;
         }
       }
@@ -795,21 +815,44 @@ export function createPbrProfileResolver(sidecar) {
   }
   Object.freeze(tagHints);
 
-  const rawPixelRules = ownProp(src, 'pixel_program_rules');
-  const pixelRules = Array.isArray(rawPixelRules)
-    ? rawPixelRules
-      .filter((r) => isPlainObject(r) && typeof ownProp(r, 'contains') === 'string' && r.contains.length > 0)
-      .map((r) => snapshotShallowObject(r))
-    : [];
-
   const compileErrors = [];
+  const rawPixelRules = ownProp(src, 'pixel_program_rules');
+  const pixelRules = [];
+  if (Array.isArray(rawPixelRules)) {
+    const pxLen = rawPixelRules.length;
+    if (pxLen > MAX_RULE_COUNT) {
+      compileErrors.push(`pixel_program_rules exceeds maximum count (${MAX_RULE_COUNT})`);
+    } else {
+      for (let i = 0; i < pxLen; i += 1) {
+        if (!Object.hasOwn(rawPixelRules, i)) continue;
+        const r = rawPixelRules[i];
+        if (!isPlainObject(r)) continue;
+        const snap = snapshotShallowObject(r);
+        if (typeof snap.contains === 'string' && snap.contains.length > 0) {
+          pixelRules.push(snap);
+        }
+      }
+    }
+  }
+
   const compiledPatterns = [];
   const rawPatterns = ownProp(src, 'pattern_rules');
   if (Array.isArray(rawPatterns)) {
-    const sorted = rawPatterns
-      .filter((r) => isPlainObject(r) && typeof ownProp(r, 'regex') === 'string' && typeof ownProp(r, 'family') === 'string')
-      .map((r) => snapshotShallowObject(r))
-      .sort((a, b) => {
+    const patLen = rawPatterns.length;
+    if (patLen > MAX_RULE_COUNT) {
+      compileErrors.push(`pattern_rules exceeds maximum count (${MAX_RULE_COUNT})`);
+    } else {
+      const sorted = [];
+      for (let i = 0; i < patLen; i += 1) {
+        if (!Object.hasOwn(rawPatterns, i)) continue;
+        const r = rawPatterns[i];
+        if (!isPlainObject(r)) continue;
+        const snap = snapshotShallowObject(r);
+        if (typeof snap.regex === 'string' && typeof snap.family === 'string') {
+          sorted.push(snap);
+        }
+      }
+      sorted.sort((a, b) => {
         const pa = ownProp(a, 'priority');
         const pb = ownProp(b, 'priority');
         const aP = isFiniteNum(pa) ? pa : 999;
@@ -817,29 +860,30 @@ export function createPbrProfileResolver(sidecar) {
         return aP < bP ? -1 : aP > bP ? 1 : 0;
       });
 
-    for (const rule of sorted) {
-      const famKey = resolveFamilyKey(rule.family, families, aliases);
-      if (!famKey) {
-        compileErrors.push(`Unknown family "${rule.family}" in pattern rule`);
-        continue;
-      }
-      if (rule.regex.length > MAX_PATTERN_REGEX_LENGTH) {
-        compileErrors.push(`Pattern regex exceeds maximum length (${MAX_PATTERN_REGEX_LENGTH})`);
-        continue;
-      }
-      if (hasNestedQuantifier(rule.regex)) {
-        compileErrors.push(`Rejected unsafe pattern regex "${rule.regex}": nested or alternating quantifier`);
-        continue;
-      }
-      try {
-        const prio = ownProp(rule, 'priority');
-        compiledPatterns.push({
-          priority: isFiniteNum(prio) ? prio : 999,
-          family: famKey,
-          regex: new RegExp(rule.regex, 'i'),
-        });
-      } catch (err) {
-        compileErrors.push(`Invalid pattern regex "${rule.regex}": ${err.message}`);
+      for (const rule of sorted) {
+        const famKey = resolveFamilyKey(rule.family, families, aliases);
+        if (!famKey) {
+          compileErrors.push(`Unknown family "${rule.family}" in pattern rule`);
+          continue;
+        }
+        if (rule.regex.length > MAX_PATTERN_REGEX_LENGTH) {
+          compileErrors.push(`Pattern regex exceeds maximum length (${MAX_PATTERN_REGEX_LENGTH})`);
+          continue;
+        }
+        if (hasNestedQuantifier(rule.regex)) {
+          compileErrors.push(`Rejected unsafe pattern regex "${rule.regex}": nested or alternating quantifier`);
+          continue;
+        }
+        try {
+          const prio = ownProp(rule, 'priority');
+          compiledPatterns.push({
+            priority: isFiniteNum(prio) ? prio : 999,
+            family: famKey,
+            regex: new RegExp(rule.regex, 'i'),
+          });
+        } catch (err) {
+          compileErrors.push(`Invalid pattern regex "${rule.regex}": ${err.message}`);
+        }
       }
     }
   }
@@ -941,9 +985,14 @@ export function createPbrProfileResolver(sidecar) {
     const rawShaderTags = ownProp(opts, 'shaderTags');
     if (Array.isArray(rawShaderTags)) {
       const seenTags = new Set();
-      for (let ti = 0; ti < rawShaderTags.length; ti += 1) {
-        if (!Object.hasOwn(rawShaderTags, ti)) continue;
-        const rawTag = rawShaderTags[ti];
+      const tagKeys = Object.keys(rawShaderTags);
+      const tagLimit = tagKeys.length > MAX_RULE_COUNT ? MAX_RULE_COUNT : tagKeys.length;
+      for (let ki = 0; ki < tagLimit; ki += 1) {
+        const key = tagKeys[ki];
+        if (!ARRAY_INDEX_RE.test(key)) continue;
+        const idx = Number(key);
+        if (!Number.isSafeInteger(idx) || idx >= 0xffffffff) continue;
+        const rawTag = rawShaderTags[key];
         const tag = safeStr(rawTag).toUpperCase().trim();
         if (!tag || seenTags.has(tag) || !Object.hasOwn(tagHints, tag)) continue;
         seenTags.add(tag);

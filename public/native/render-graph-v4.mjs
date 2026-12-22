@@ -398,6 +398,11 @@ export function getVramBudgetV4(preset) {
 }
 
 const UINT_KEY_RE = /^\d+$/;
+const MAX_LIST_LEN = 4096;
+
+function normZero(value) {
+  return value === 0 ? 0 : value;
+}
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -412,7 +417,11 @@ function safeStr(value) {
   try {
     return String(value);
   } catch {
-    return Object.prototype.toString.call(value);
+    try {
+      return Object.prototype.toString.call(value);
+    } catch {
+      return '[unprintable]';
+    }
   }
 }
 
@@ -425,22 +434,29 @@ function ownElem(arr, idx) {
 }
 
 function mapOwn(arr, fn) {
-  const out = new Array(arr.length);
-  for (let i = 0; i < arr.length; i++) {
+  const len = arr.length;
+  if (len > MAX_LIST_LEN) return arr;
+  const out = new Array(len);
+  for (let i = 0; i < len; i++) {
     out[i] = Object.hasOwn(arr, i) ? fn(arr[i]) : undefined;
   }
   return out;
 }
 
 function includesOwn(arr, target) {
-  for (let i = 0; i < arr.length; i++) {
+  const len = arr.length;
+  const limit = len > MAX_LIST_LEN ? MAX_LIST_LEN : len;
+  for (let i = 0; i < limit; i++) {
     if (Object.hasOwn(arr, i) && arr[i] === target) return true;
   }
   return false;
 }
 
 function pickField(obj, primary, fallback) {
-  if (Object.hasOwn(obj, primary) && obj[primary] !== undefined) return obj[primary];
+  if (Object.hasOwn(obj, primary)) {
+    const value = obj[primary];
+    if (value !== undefined) return value;
+  }
   return Object.hasOwn(obj, fallback) ? obj[fallback] : undefined;
 }
 
@@ -572,9 +588,12 @@ export function validateGraphV4(
   options = {},
 ) {
   const opts = isPlainObject(options) ? options : {};
-  const checkOrder = ownProp(opts, 'checkOrder') !== undefined ? opts.checkOrder : true;
-  const strictReservedUbos = ownProp(opts, 'strictReservedUbos') !== undefined ? opts.strictReservedUbos : false;
-  const validateVram = ownProp(opts, 'validateVram') !== undefined ? opts.validateVram : true;
+  const rawCheckOrder = ownProp(opts, 'checkOrder');
+  const checkOrder = rawCheckOrder !== undefined ? rawCheckOrder : true;
+  const rawStrictReservedUbos = ownProp(opts, 'strictReservedUbos');
+  const strictReservedUbos = rawStrictReservedUbos !== undefined ? rawStrictReservedUbos : false;
+  const rawValidateVram = ownProp(opts, 'validateVram');
+  const validateVram = rawValidateVram !== undefined ? rawValidateVram : true;
   const errors = [];
   const warnings = [];
   const normalized = normalizeGraphInput(graph);
@@ -640,68 +659,83 @@ export function validateGraphV4(
   if (!Array.isArray(textureUnits)) {
     errors.push({ code: 'invalid-texture-units', message: 'textureUnits must be an array' });
   } else {
-    textureUnitCount = textureUnits.length;
-    if (textureUnits.length !== maxTexUnits) {
+    const texLen = textureUnits.length;
+    textureUnitCount = texLen;
+    if (texLen !== maxTexUnits) {
       errors.push({
         code: 'texture-unit-count-mismatch',
-        count: textureUnits.length,
+        count: texLen,
         expected: maxTexUnits,
-        message: `Expected ${maxTexUnits} texture units, got ${textureUnits.length}`,
+        message: `Expected ${maxTexUnits} texture units, got ${texLen}`,
       });
     }
-    const seenResources = new Set();
-    for (let i = 0; i < textureUnits.length; i++) {
-      const slot = textureUnits[i];
-      if (!isPlainObject(slot) || !Number.isInteger(slot.unit) || slot.unit < 0 || slot.unit >= maxTexUnits) {
-        errors.push({
-          code: 'texture-unit-out-of-range',
-          index: i,
-          unit: isPlainObject(slot) ? slot.unit : slot,
-          message: `textureUnits[${i}] unit is outside [0, ${maxTexUnits - 1}]`,
-        });
-        continue;
-      }
-      if (texByUnit.has(slot.unit)) {
-        errors.push({
-          code: 'texture-unit-duplicate',
-          unit: slot.unit,
-          message: `Duplicate texture unit entry for unit ${slot.unit}`,
-        });
-        continue;
-      }
-      if (typeof slot.canonicalResource !== 'string' || !slot.canonicalResource) {
-        errors.push({
-          code: 'texture-unit-invalid-resource',
-          unit: slot.unit,
-          message: `Texture unit ${slot.unit} must declare a non-empty canonicalResource`,
-        });
-      } else if (seenResources.has(slot.canonicalResource)) {
-        errors.push({
-          code: 'texture-unit-duplicate-resource',
-          unit: slot.unit,
-          resource: slot.canonicalResource,
-          message: `Duplicate canonicalResource "${slot.canonicalResource}" across texture units`,
-        });
-      } else {
-        seenResources.add(slot.canonicalResource);
-      }
-      let validSamplerTypes = Array.isArray(slot.samplerTypes) && slot.samplerTypes.length > 0;
-      if (validSamplerTypes) {
-        for (let si = 0; si < slot.samplerTypes.length; si++) {
-          if (!Object.hasOwn(slot.samplerTypes, si) || typeof slot.samplerTypes[si] !== 'string' || !slot.samplerTypes[si].trim()) {
-            validSamplerTypes = false;
-            break;
+    if (texLen > MAX_LIST_LEN) {
+      errors.push({
+        code: 'list-length-exceeded',
+        field: 'textureUnits',
+        count: texLen,
+        limit: MAX_LIST_LEN,
+        message: `textureUnits length ${texLen} exceeds maximum ${MAX_LIST_LEN}`,
+      });
+    } else {
+      const seenResources = new Set();
+      for (let i = 0; i < texLen; i++) {
+        const slot = ownElem(textureUnits, i);
+        const unit = isPlainObject(slot) ? normZero(slot.unit) : normZero(slot);
+        if (!isPlainObject(slot) || !Number.isInteger(unit) || unit < 0 || unit >= maxTexUnits) {
+          errors.push({
+            code: 'texture-unit-out-of-range',
+            index: i,
+            unit,
+            message: `textureUnits[${i}] unit is outside [0, ${maxTexUnits - 1}]`,
+          });
+          continue;
+        }
+        if (texByUnit.has(unit)) {
+          errors.push({
+            code: 'texture-unit-duplicate',
+            unit,
+            message: `Duplicate texture unit entry for unit ${unit}`,
+          });
+          continue;
+        }
+        if (typeof slot.canonicalResource !== 'string' || !slot.canonicalResource) {
+          errors.push({
+            code: 'texture-unit-invalid-resource',
+            unit,
+            message: `Texture unit ${unit} must declare a non-empty canonicalResource`,
+          });
+        } else if (seenResources.has(slot.canonicalResource)) {
+          errors.push({
+            code: 'texture-unit-duplicate-resource',
+            unit,
+            resource: slot.canonicalResource,
+            message: `Duplicate canonicalResource "${slot.canonicalResource}" across texture units`,
+          });
+        } else {
+          seenResources.add(slot.canonicalResource);
+        }
+        const samplerTypes = slot.samplerTypes;
+        const stLen = Array.isArray(samplerTypes) ? samplerTypes.length : 0;
+        let validSamplerTypes = Array.isArray(samplerTypes) && stLen > 0 && stLen <= MAX_LIST_LEN;
+        if (validSamplerTypes) {
+          for (let si = 0; si < stLen; si++) {
+            const stVal = ownElem(samplerTypes, si);
+            if (typeof stVal !== 'string' || !stVal.trim()) {
+              validSamplerTypes = false;
+              break;
+            }
           }
         }
+        if (!validSamplerTypes) {
+          errors.push({
+            code: 'texture-unit-invalid-sampler-types',
+            unit,
+            message: `Texture unit ${unit} must declare a non-empty samplerTypes array`,
+          });
+        }
+        texByUnit.set(unit, slot);
       }
-      if (!validSamplerTypes) {
-        errors.push({
-          code: 'texture-unit-invalid-sampler-types',
-          unit: slot.unit,
-          message: `Texture unit ${slot.unit} must declare a non-empty samplerTypes array`,
-        });
-      }
-      texByUnit.set(slot.unit, slot);
     }
   }
 
@@ -714,15 +748,25 @@ export function validateGraphV4(
   if (!Array.isArray(uboBindings)) {
     errors.push({ code: 'invalid-ubo-bindings', message: 'uboBindings must be an array' });
   } else {
-    uboEntryCount = uboBindings.length;
-    for (let i = 0; i < uboBindings.length; i++) {
-      const entry = uboBindings[i];
+    const uboLen = uboBindings.length;
+    uboEntryCount = uboLen;
+    if (uboLen > MAX_LIST_LEN) {
+      errors.push({
+        code: 'list-length-exceeded',
+        field: 'uboBindings',
+        count: uboLen,
+        limit: MAX_LIST_LEN,
+        message: `uboBindings length ${uboLen} exceeds maximum ${MAX_LIST_LEN}`,
+      });
+    } else {
+    for (let i = 0; i < uboLen; i++) {
+      const entry = ownElem(uboBindings, i);
       if (!isPlainObject(entry)) {
         errors.push({ code: 'invalid-ubo-entry', index: i, message: `uboBindings[${i}] must be a plain object` });
         continue;
       }
       const rawEntry = entry;
-      const binding = ownProp(rawEntry, 'binding');
+      const binding = normZero(ownProp(rawEntry, 'binding'));
       const blockName = ownProp(rawEntry, 'blockName');
       const sizeBytes = ownProp(rawEntry, 'sizeBytes');
       const vec4Slots = ownProp(rawEntry, 'vec4Slots');
@@ -796,10 +840,12 @@ export function validateGraphV4(
       }
       if (aliasingMode === 'stage_disjoint') {
         const entryPasses = ownProp(entry, 'passes');
-        let hasValidPasses = Array.isArray(entryPasses) && entryPasses.length > 0;
+        const epLen = Array.isArray(entryPasses) ? entryPasses.length : 0;
+        let hasValidPasses = Array.isArray(entryPasses) && epLen > 0 && epLen <= MAX_LIST_LEN;
         if (hasValidPasses) {
-          for (let pi = 0; pi < entryPasses.length; pi++) {
-            if (!Object.hasOwn(entryPasses, pi) || typeof entryPasses[pi] !== 'string' || entryPasses[pi].length === 0) {
+          for (let pi = 0; pi < epLen; pi++) {
+            const epVal = ownElem(entryPasses, pi);
+            if (typeof epVal !== 'string' || epVal.length === 0) {
               hasValidPasses = false;
               break;
             }
@@ -830,9 +876,11 @@ export function validateGraphV4(
           const passOwners = new Map();
           for (const entry of list) {
             const entryPasses = ownProp(entry, 'passes');
-            if (!Array.isArray(entryPasses) || entryPasses.length === 0) continue;
+            if (!Array.isArray(entryPasses)) continue;
+            const epLen = entryPasses.length;
+            if (epLen === 0 || epLen > MAX_LIST_LEN) continue;
             const seenInEntry = new Set();
-            for (let pi = 0; pi < entryPasses.length; pi++) {
+            for (let pi = 0; pi < epLen; pi++) {
               if (!Object.hasOwn(entryPasses, pi)) continue;
               const passId = entryPasses[pi];
               if (typeof passId !== 'string' || !passId || seenInEntry.has(passId)) continue;
@@ -854,6 +902,7 @@ export function validateGraphV4(
         }
       }
     }
+    }
   }
 
   // 4. DAG passes: uniqueness, dependencies, acyclicity, order, texture/UBO bindings
@@ -863,10 +912,19 @@ export function validateGraphV4(
 
   if (!Array.isArray(passes)) {
     errors.push({ code: 'invalid-passes', message: 'passes must be an array' });
+  } else if (passes.length > MAX_LIST_LEN) {
+    passCount = passes.length;
+    errors.push({
+      code: 'list-length-exceeded',
+      field: 'passes',
+      count: passCount,
+      limit: MAX_LIST_LEN,
+      message: `passes length ${passCount} exceeds maximum ${MAX_LIST_LEN}`,
+    });
   } else {
     passCount = passes.length;
-    for (let i = 0; i < passes.length; i++) {
-      const pass = passes[i];
+    for (let i = 0; i < passCount; i++) {
+      const pass = ownElem(passes, i);
       if (!isPlainObject(pass) || typeof pass.id !== 'string' || !pass.id) {
         errors.push({
           code: 'invalid-pass',
@@ -894,7 +952,7 @@ export function validateGraphV4(
     }
 
     for (const [id, pass] of passById.entries()) {
-      const passOrder = ownProp(pass, 'order');
+      const passOrder = normZero(ownProp(pass, 'order'));
       if (passOrder !== undefined && !Number.isSafeInteger(passOrder)) {
         errors.push({
           code: 'invalid-pass-order',
@@ -910,62 +968,77 @@ export function validateGraphV4(
           passId: id,
           message: `Pass "${id}" dependsOn must be an array`,
         });
-        continue;
-      }
-      const seenDeps = new Set();
-      for (let di = 0; di < deps.length; di++) {
-        const dep = Object.hasOwn(deps, di) ? deps[di] : undefined;
-        if (typeof dep !== 'string' || !passById.has(dep)) {
+      } else {
+        const depsLen = deps.length;
+        if (depsLen > MAX_LIST_LEN) {
           errors.push({
-            code: 'missing-dependency',
+            code: 'list-length-exceeded',
             passId: id,
-            dependency: dep,
-            message: `Pass "${id}" depends on missing pass "${safeStr(dep)}"`,
+            field: 'dependsOn',
+            count: depsLen,
+            limit: MAX_LIST_LEN,
+            message: `Pass "${id}" dependsOn length ${depsLen} exceeds maximum ${MAX_LIST_LEN}`,
           });
-          continue;
-        }
-        if (dep === id) {
-          errors.push({
-            code: 'self-dependency',
-            passId: id,
-            message: `Pass "${id}" cannot depend on itself`,
-          });
-          continue;
-        }
-        if (seenDeps.has(dep)) {
-          warnings.push({
-            code: 'duplicate-dependency',
-            passId: id,
-            dependency: dep,
-            message: `Pass "${id}" lists dependency "${dep}" more than once`,
-          });
-          continue;
-        }
-        seenDeps.add(dep);
-        dependents.get(dep).push(id);
-        indegree.set(id, indegree.get(id) + 1);
+        } else {
+          const seenDeps = new Set();
+          for (let di = 0; di < depsLen; di++) {
+            const dep = ownElem(deps, di);
+            if (typeof dep !== 'string' || !passById.has(dep)) {
+              errors.push({
+                code: 'missing-dependency',
+                passId: id,
+                dependency: dep,
+                message: `Pass "${id}" depends on missing pass "${safeStr(dep)}"`,
+              });
+              continue;
+            }
+            if (dep === id) {
+              errors.push({
+                code: 'self-dependency',
+                passId: id,
+                message: `Pass "${id}" cannot depend on itself`,
+              });
+              continue;
+            }
+            if (seenDeps.has(dep)) {
+              warnings.push({
+                code: 'duplicate-dependency',
+                passId: id,
+                dependency: dep,
+                message: `Pass "${id}" lists dependency "${dep}" more than once`,
+              });
+              continue;
+            }
+            seenDeps.add(dep);
+            dependents.get(dep).push(id);
+            indegree.set(id, indegree.get(id) + 1);
 
-        if (checkOrder) {
-          const depPass = passById.get(dep);
-          if (
-            Number.isInteger(pass.order) &&
-            Number.isInteger(depPass.order) &&
-            depPass.order >= pass.order
-          ) {
-            errors.push({
-              code: 'dependency-order-violation',
-              passId: id,
-              order: pass.order,
-              dependency: dep,
-              dependencyOrder: depPass.order,
-              message: `Pass "${id}" (order ${pass.order}) depends on "${dep}" (order ${depPass.order})`,
-            });
+            if (checkOrder) {
+              const depPass = passById.get(dep);
+              const normOrder = normZero(pass.order);
+              const normDepOrder = normZero(depPass.order);
+              if (
+                Number.isInteger(normOrder) &&
+                Number.isInteger(normDepOrder) &&
+                normDepOrder >= normOrder
+              ) {
+                errors.push({
+                  code: 'dependency-order-violation',
+                  passId: id,
+                  order: normOrder,
+                  dependency: dep,
+                  dependencyOrder: normDepOrder,
+                  message: `Pass "${id}" (order ${normOrder}) depends on "${dep}" (order ${normDepOrder})`,
+                });
+              }
+            }
           }
         }
       }
 
       const seenUnits = new Map();
-      const checkTex = (unit, source, resource, rawSamplerType) => {
+      const checkTex = (rawUnit, source, resource, rawSamplerType) => {
+        const unit = normZero(rawUnit);
         if (!Number.isInteger(unit) || unit < 0 || unit >= maxTexUnits) {
           errors.push({
             code: 'texture-unit-out-of-range',
@@ -1031,7 +1104,8 @@ export function validateGraphV4(
               });
               continue;
             }
-            const unit = Number(key);
+            const parsedUnit = Number(key);
+            const unit = Number.isSafeInteger(parsedUnit) ? normZero(parsedUnit) : key;
             if (isPlainObject(value)) {
               checkTex(unit, 'inputs', ownProp(value, 'resource'), pickField(value, 'samplerType', 'glsl_type'));
             } else {
@@ -1046,10 +1120,22 @@ export function validateGraphV4(
         if (!Array.isArray(passTextures)) {
           errors.push({ code: 'invalid-field', passId: id, field: 'textures', message: `Pass "${id}" textures must be an array` });
         } else {
-          for (let idx = 0; idx < passTextures.length; idx++) {
-            const t = ownElem(passTextures, idx);
-            if (!isPlainObject(t)) checkTex(t, `textures[${idx}]`, null, undefined);
-            else checkTex(ownProp(t, 'unit'), `textures[${idx}]`, ownProp(t, 'resource'), pickField(t, 'samplerType', 'glsl_type'));
+          const ptLen = passTextures.length;
+          if (ptLen > MAX_LIST_LEN) {
+            errors.push({
+              code: 'list-length-exceeded',
+              passId: id,
+              field: 'textures',
+              count: ptLen,
+              limit: MAX_LIST_LEN,
+              message: `Pass "${id}" textures length ${ptLen} exceeds maximum ${MAX_LIST_LEN}`,
+            });
+          } else {
+            for (let idx = 0; idx < ptLen; idx++) {
+              const t = ownElem(passTextures, idx);
+              if (!isPlainObject(t)) checkTex(t, `textures[${idx}]`, null, undefined);
+              else checkTex(ownProp(t, 'unit'), `textures[${idx}]`, ownProp(t, 'resource'), pickField(t, 'samplerType', 'glsl_type'));
+            }
           }
         }
       }
@@ -1059,10 +1145,22 @@ export function validateGraphV4(
         if (!Array.isArray(passSamplers)) {
           errors.push({ code: 'invalid-field', passId: id, field: 'samplers', message: `Pass "${id}" samplers must be an array` });
         } else {
-          for (let idx = 0; idx < passSamplers.length; idx++) {
-            const s = ownElem(passSamplers, idx);
-            if (!isPlainObject(s)) checkTex(s, `samplers[${idx}]`, null, undefined);
-            else checkTex(pickField(s, 'unit', 'composite_unit'), `samplers[${idx}]`, pickField(s, 'resource', 'shared_resource'), pickField(s, 'samplerType', 'glsl_type'));
+          const psLen = passSamplers.length;
+          if (psLen > MAX_LIST_LEN) {
+            errors.push({
+              code: 'list-length-exceeded',
+              passId: id,
+              field: 'samplers',
+              count: psLen,
+              limit: MAX_LIST_LEN,
+              message: `Pass "${id}" samplers length ${psLen} exceeds maximum ${MAX_LIST_LEN}`,
+            });
+          } else {
+            for (let idx = 0; idx < psLen; idx++) {
+              const s = ownElem(passSamplers, idx);
+              if (!isPlainObject(s)) checkTex(s, `samplers[${idx}]`, null, undefined);
+              else checkTex(pickField(s, 'unit', 'composite_unit'), `samplers[${idx}]`, pickField(s, 'resource', 'shared_resource'), pickField(s, 'samplerType', 'glsl_type'));
+            }
           }
         }
       }
@@ -1072,24 +1170,37 @@ export function validateGraphV4(
       if (!Array.isArray(ubos)) {
         errors.push({ code: 'invalid-field', passId: id, field: 'ubos', message: `Pass "${id}" ubos must be an array` });
       } else {
+        const ubosLen = ubos.length;
+        const uboBlocksLen = Array.isArray(uboBlocks) ? uboBlocks.length : null;
         if (uboBlocks !== undefined) {
-          if (!Array.isArray(uboBlocks) || uboBlocks.length !== ubos.length) {
+          if (uboBlocksLen === null || uboBlocksLen !== ubosLen) {
             errors.push({
               code: 'ubo-block-count-mismatch',
               passId: id,
-              ubosCount: ubos.length,
-              uboBlocksCount: Array.isArray(uboBlocks) ? uboBlocks.length : null,
+              ubosCount: ubosLen,
+              uboBlocksCount: uboBlocksLen,
               message: `Pass "${id}" ubos and uboBlocks arrays must have equal length`,
             });
           }
         }
+        if (ubosLen > MAX_LIST_LEN) {
+          errors.push({
+            code: 'list-length-exceeded',
+            passId: id,
+            field: 'ubos',
+            count: ubosLen,
+            limit: MAX_LIST_LEN,
+            message: `Pass "${id}" ubos length ${ubosLen} exceeds maximum ${MAX_LIST_LEN}`,
+          });
+        } else {
         const seenUbos = new Set();
-        for (let idx = 0; idx < ubos.length; idx++) {
+        for (let idx = 0; idx < ubosLen; idx++) {
           const rawEntry = ownElem(ubos, idx);
-          const binding = isPlainObject(rawEntry) ? ownProp(rawEntry, 'binding') : rawEntry;
+          const binding = normZero(isPlainObject(rawEntry) ? ownProp(rawEntry, 'binding') : rawEntry);
+          const rawBlockFromArray = uboBlocksLen !== null && idx < uboBlocksLen ? ownElem(uboBlocks, idx) : undefined;
           const blockName = isPlainObject(rawEntry)
             ? (pickField(rawEntry, 'blockName', 'block_name') ?? null)
-            : (Array.isArray(uboBlocks) && Object.hasOwn(uboBlocks, idx) && typeof uboBlocks[idx] === 'string' ? uboBlocks[idx] : null);
+            : (typeof rawBlockFromArray === 'string' ? rawBlockFromArray : null);
 
           if (!Number.isInteger(binding) || binding < 0 || binding >= maxUboBindings) {
             errors.push({
@@ -1138,7 +1249,8 @@ export function validateGraphV4(
                 message: `Pass "${id}" UBO slot ${binding} does not allow block "${safeStr(blockName)}"`,
               });
             } else if (match.aliasingMode === 'stage_disjoint') {
-              const allowedPasses = Array.isArray(ownProp(match, 'passes')) ? match.passes : [];
+              const rawAllowed = ownProp(match, 'passes');
+              const allowedPasses = Array.isArray(rawAllowed) && rawAllowed.length <= MAX_LIST_LEN ? rawAllowed : [];
               if (allowedPasses.length === 0 || !includesOwn(allowedPasses, id)) {
                 errors.push({
                   code: 'ubo-stage-disjoint-violation',
@@ -1159,10 +1271,14 @@ export function validateGraphV4(
               passId: id,
               binding,
               blockName: null,
-              allowedPasses: slotEntries.flatMap((e) => (Array.isArray(ownProp(e, 'passes')) ? e.passes : [])),
+              allowedPasses: slotEntries.flatMap((e) => {
+                const ep = ownProp(e, 'passes');
+                return Array.isArray(ep) && ep.length <= MAX_LIST_LEN ? ep : [];
+              }),
               message: `Stage-disjoint UBO slot ${binding} is not assigned to pass "${id}"`,
             });
           }
+        }
         }
       }
     }
@@ -1259,8 +1375,21 @@ export function validateGraphV4(
         if (!Number.isSafeInteger(budget.width) || budget.width <= 0 || !Number.isSafeInteger(budget.height) || budget.height <= 0) {
           errors.push({ code: 'invalid-vram-dimensions', preset, message: `VRAM preset "${preset}" has invalid dimensions` });
         }
-        if (!Array.isArray(budget.targets)) {
+        const targets = ownProp(budget, 'targets');
+        if (!Array.isArray(targets)) {
           errors.push({ code: 'invalid-vram-targets', preset, message: `VRAM preset "${preset}" targets must be an array` });
+          continue;
+        }
+        const targetsLen = targets.length;
+        if (targetsLen > MAX_LIST_LEN) {
+          errors.push({
+            code: 'list-length-exceeded',
+            preset,
+            field: 'targets',
+            count: targetsLen,
+            limit: MAX_LIST_LEN,
+            message: `VRAM preset "${preset}" targets length ${targetsLen} exceeds maximum ${MAX_LIST_LEN}`,
+          });
           continue;
         }
         let coreSum = 0;
@@ -1277,8 +1406,8 @@ export function validateGraphV4(
           }
           return next;
         };
-        for (let ti = 0; ti < budget.targets.length; ti++) {
-          const t = Object.hasOwn(budget.targets, ti) ? budget.targets[ti] : undefined;
+        for (let ti = 0; ti < targetsLen; ti++) {
+          const t = ownElem(targets, ti);
           const tBytes = isPlainObject(t) ? ownProp(t, 'bytes') : undefined;
           if (!isPlainObject(t) || !Number.isSafeInteger(tBytes) || tBytes < 0) {
             errors.push({
