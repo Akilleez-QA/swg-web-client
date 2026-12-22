@@ -414,9 +414,10 @@ test('deterministic 160-step sequential edition/folder/cfg fuzz loop (present=ca
       const staleManRes = await gw.archive('manifest', { 'X-SWG-Boot': prevBootId });
       assert.equal(staleManRes.status, 409, `step ${step}: stale bootId manifest must return 409`);
 
+      // R2-FILES-08: retired catalog archive ids stay valid (206) while their files are unchanged.
       for (const oldId of prevArchiveIds.slice(0, 3)) {
-        const deadRes = await gw.archive(oldId, { Range: 'bytes=0-1' });
-        assert.equal(deadRes.status, 404, `step ${step}: stale archive id must return 404`);
+        const retiredRes = await gw.archive(oldId, { Range: 'bytes=0-1' });
+        assert.equal(retiredRes.status, 206, `step ${step}: retired archive id must return 206`);
       }
     }
 

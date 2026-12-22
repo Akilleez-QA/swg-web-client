@@ -58,6 +58,7 @@ function parseArgs(argv) {
     if (!v || v.startsWith('--')) throw Error(`Missing value for --${redactSecrets(k)}`);
     if (!['report', 'reports', 'counts', 'indices', 'loose'].includes(k)) throw Error('Unknown option --' + redactSecrets(k));
     if (Object.hasOwn(out, k)) throw Error('Duplicate option --' + k);
+    if (v.includes('\0')) throw Error(`Invalid value for --${k}`);
     out[k] = v;
     i++;
   }
@@ -349,8 +350,16 @@ function parseSummaryBlockAt(lines, endExclusive) {
   };
 }
 
+function stripAnsi(text) {
+  return safeText(text)
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b[P_]|\x90)[^\x1b\x9c]*(?:\x1b\\|\x9c)/g, '')
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '');
+}
+
 function parseSummaryBlock(text) {
-  const lines = safeText(text).split(/\r?\n/);
+  const lines = stripAnsi(text).split(/\r?\n/);
   const trailing = parseSummaryBlockAt(lines, lines.length);
   if (trailing) return trailing;
 
@@ -369,7 +378,7 @@ function parseSummaryBlock(text) {
 
 async function runGateTests(repoRoot) {
   const t0 = Date.now();
-  const env = { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa' };
+  const env = { ...process.env, CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', LIBGL_ALWAYS_SOFTWARE: '1', __GLX_VENDOR_LIBRARY_NAME: 'mesa', FORCE_COLOR: '0' };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
@@ -423,7 +432,9 @@ async function runGateTests(repoRoot) {
     return { ok: false, durationMs: Date.now() - t0, exitCode: 1, tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
   }
   const run = await runTestSuite(repoRoot, allFiles, env);
-  const summary = parseSummaryBlock(run.stdout) ?? parseSummaryBlock(run.stderr);
+  const cleanStdout = stripAnsi(run.stdout);
+  const cleanStderr = stripAnsi(run.stderr);
+  const summary = parseSummaryBlock(cleanStdout) ?? parseSummaryBlock(cleanStderr);
   const tests = summary?.tests ?? null;
   const pass = summary?.pass ?? null;
   const fail = summary?.fail ?? null;
@@ -437,7 +448,7 @@ async function runGateTests(repoRoot) {
   const ok = allSeen && exitCode === 0 && !error && !signal && tests >= 1 && fail === 0 && cancelled === 0 && pass > 0;
   if (!ok) {
     const failLines = [];
-    for (const line of `${run.stdout}\n${run.stderr}`.split(/\r?\n/)) {
+    for (const line of `${cleanStdout}\n${cleanStderr}`.split(/\r?\n/)) {
       if (/^(?:✖\s|not ok\b)|AssertionError|Error:/.test(line.trim())) {
         failLines.push(line);
         if (failLines.length >= 30) break;
@@ -477,13 +488,18 @@ async function runGateNativeProbe() {
     if (!srv) return Promise.resolve();
     const s = srv;
     srv = null;
-    if (!s.listening) {
+    closePromise = new Promise(ok => {
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        s.off('close', done);
+        ok();
+      };
+      s.once('close', done);
+      try { s.close(() => done()); } catch { done(); }
       try { s.closeAllConnections?.(); } catch {}
-      closePromise = Promise.resolve();
-      return closePromise;
-    }
-    closePromise = new Promise(ok => s.close(() => ok()));
-    try { s.closeAllConnections?.(); } catch {}
+    });
     return closePromise;
   };
   const exitIfInterrupted = () => {
@@ -539,12 +555,17 @@ async function runGateNativeProbe() {
     if (!srv || interruptedSignal) return { ok: false, checks: {} };
     await new Promise((ok, bad) => {
       const s = srv;
-      const onError = err => bad(err);
-      s.once('error', onError);
-      s.listen(0, '127.0.0.1', () => {
+      const cleanupListen = () => {
+        s.off('listening', onListen);
         s.off('error', onError);
-        ok();
-      });
+        s.off('close', onClose);
+      };
+      const onListen = () => { cleanupListen(); ok(); };
+      const onError = err => { cleanupListen(); bad(err); };
+      const onClose = () => { cleanupListen(); ok(); };
+      s.once('error', onError);
+      s.once('close', onClose);
+      s.listen(0, '127.0.0.1', onListen);
     });
     const addr = srv?.address();
     if (!addr || typeof addr !== 'object' || !Number.isInteger(addr.port) || interruptedSignal) {
@@ -670,6 +691,13 @@ async function main() {
   const reportStopRoots = buildParentStopRoots(reportPath, args.report);
 
   // Reject a bad request before running the suite or touching the last report.
+  if (
+    reportPath === historyPath ||
+    ((process.platform === 'win32' || process.platform === 'darwin') &&
+      reportPath.toLowerCase() === historyPath.toLowerCase())
+  ) {
+    throw Error('--report path must not be history.jsonl');
+  }
   assertNoSymlinkParent(reportPath, '--report', reportStopRoots);
   assertNoSymlinkParent(historyPath, 'history.jsonl', reportStopRoots);
   const reportStat = lstatSync(reportPath, { throwIfNoEntry: false });

@@ -227,8 +227,8 @@ test('flywheel-eval runGateNativeProbe cleans up swg-flywheel tmpdir on SIGINT/S
 
     // Inject a brief pause right after gateway listens so the test reliably signals inside runGateNativeProbe().
     const evalSrc = readFileSync(join(repoRoot, 'tools', 'flywheel-eval.mjs'), 'utf8').replace(
-      'const port = srv.address().port;',
-      'const port = srv.address().port;\n    await new Promise(r => setTimeout(r, 1500));',
+      'const port = addr.port;',
+      'const port = addr.port;\n    await new Promise(r => setTimeout(r, 1500));',
     );
     assert.notEqual(evalSrc, src, 'expected probe instrumentation point to exist');
     writeFileSync(join(fakeRepo, 'tools', 'flywheel-eval.mjs'), evalSrc, 'utf8');

@@ -670,27 +670,27 @@ test('native-repo-summary.mjs: --root edges, symlinks, file/dir swaps, and inval
   assert.equal(JSON.parse(symOk.stdout).checkOk, true);
   assert.equal(snapshotTree(validRoot), snapValid);
 
-  // Invalid UTF-8 in lib/native-app.js and EISDIR on lib/native-app.js fail exit 1.
+  // Invalid UTF-8 or a directory at lib/native-app.js fail --check cleanly with ownRoutes.present=false.
   const badUtf8Own = makeValidRepoFixture(t, 'swg-err-repo-utf8own-');
   writeFileSync(join(badUtf8Own, 'lib', 'native-app.js'), Buffer.from([0xff, 0xfe, 0x80]));
-  const resUtf8Own = runCli(TOOLS.repo, ['--root', badUtf8Own, '--json']);
+  const resUtf8Own = runCli(TOOLS.repo, ['--root', badUtf8Own, '--check', '--json']);
   assertCleanNonZero(resUtf8Own, 1, 'native-repo-summary invalid utf8 OWN');
   assert.equal(resUtf8Own.stderr, '');
   const utf8OwnJson = JSON.parse(resUtf8Own.stdout);
-  assert.equal(utf8OwnJson.ok, false);
   assert.equal(utf8OwnJson.checkOk, false);
-  assert.match(utf8OwnJson.error, /utf-8/i);
+  assert.equal(utf8OwnJson.ownRoutes.present, false);
+  assert.equal(utf8OwnJson.ownRoutes.error, 'unreadable-or-invalid-utf8');
 
   const eisdirOwn = makeValidRepoFixture(t, 'swg-err-repo-eisdir-');
   rmSync(join(eisdirOwn, 'lib', 'native-app.js'));
   mkdirSync(join(eisdirOwn, 'lib', 'native-app.js'));
-  const resEisdirOwn = runCli(TOOLS.repo, ['--root', eisdirOwn, '--json']);
+  const resEisdirOwn = runCli(TOOLS.repo, ['--root', eisdirOwn, '--check', '--json']);
   assertCleanNonZero(resEisdirOwn, 1, 'native-repo-summary EISDIR OWN');
   assert.equal(resEisdirOwn.stderr, '');
   const eisdirOwnJson = JSON.parse(resEisdirOwn.stdout);
-  assert.equal(eisdirOwnJson.ok, false);
   assert.equal(eisdirOwnJson.checkOk, false);
-  assert.match(eisdirOwnJson.error, /EISDIR/);
+  assert.equal(eisdirOwnJson.ownRoutes.present, false);
+  assert.equal(eisdirOwnJson.ownRoutes.count, 0);
 
   // Invalid UTF-8 doc & empty markdown link are reported cleanly as broken links.
   const badDocRoot = makeValidRepoFixture(t, 'swg-err-repo-baddoc-');
