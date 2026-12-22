@@ -110,7 +110,7 @@ test('PERF-REC engine source: game frames, game-thread time, activity, area and 
   // Only new frames are counted; a name that is not a planet token is dropped.
   e.flags(PERF_BLOCK.VALID | PERF_BLOCK.LOADING);
   e.speed(-1);
-  e.clock(1.5); // Craig's game-speed bug: the game clock runs 1.5x real time
+  e.clock(1.5); // the player's game-speed bug: the game clock runs 1.5x real time
   e.planet('Somebody Name');
   e.push(20, 5);
   w.second();

@@ -94,7 +94,11 @@ body { display: flex; flex-direction: column; }
   #graphics button:enabled:hover, #files button:enabled:hover { border-color: Highlight; }
 }
 /* PERF-REC (?perf=1): frame stats button and summary. */
-#perf-open { position: fixed; right: .5rem; bottom: .5rem; font: 12px system-ui, sans-serif; opacity: .6; padding: .2rem .5rem; }
+/* A thin tab on the right edge, half way down: the login, character and game screens keep their
+   buttons away from there at every window size. It takes clicks only inside its own small box. */
+#perf-open { position: fixed; right: 0; top: 50%; transform: translateY(-50%); writing-mode: vertical-rl;
+  font: 10px system-ui, sans-serif; line-height: 1; padding: .4rem .15rem; margin: 0; border: 0;
+  border-radius: 4px 0 0 4px; background: rgba(20, 30, 40, .55); color: #ccc; opacity: .45; cursor: pointer; }
 #perf-open:hover, #perf-open:focus-visible { opacity: 1; }
 #perf pre { font: 12px ui-monospace, monospace; white-space: pre-wrap; margin: 0 0 .75rem; }
 #perf button { margin-right: .5rem; }
