@@ -398,6 +398,9 @@ export function groupUserFiles(entries) {
 }
 
 function detectBom(bytes) {
+  if (bytes.byteLength >= 4 && bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0x00 && bytes[3] === 0x00) {
+    return { bom: null, encoding: 'utf-8', offset: 0 };
+  }
   if (bytes.byteLength >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     return { bom: 'utf-8', encoding: 'utf-8', offset: 3 };
   }
@@ -424,6 +427,26 @@ function looksBinaryBytes(bytes) {
   return suspicious / bytes.byteLength > 0.3;
 }
 
+function looksBinaryUtf16(bytes, littleEndian) {
+  const unitCount = bytes.byteLength >>> 1;
+  if (unitCount === 0) return false;
+  let suspicious = 0;
+  for (let i = 0; i < unitCount; i++) {
+    const unit = littleEndian
+      ? (bytes[i * 2] | (bytes[i * 2 + 1] << 8))
+      : ((bytes[i * 2] << 8) | bytes[i * 2 + 1]);
+    if (unit === 0x0000) return true;
+    // Allow tab (9), LF (10), CR (13), FF (12), BS (8); flag C0/DEL/C1 controls.
+    if (
+      (unit < 0x20 && unit !== 0x09 && unit !== 0x0a && unit !== 0x0d && unit !== 0x0c && unit !== 0x08) ||
+      (unit >= 0x7f && unit <= 0x9f)
+    ) {
+      suspicious++;
+    }
+  }
+  return suspicious / unitCount > 0.3;
+}
+
 function trimTrailingIncompleteUtf8(bytes) {
   const len = bytes.byteLength;
   if (len === 0) return bytes;
@@ -446,6 +469,19 @@ function trimTrailingIncompleteUtf8(bytes) {
     return bytes.subarray(0, i);
   }
   return bytes;
+}
+
+function trimTrailingIncompleteUtf16(bytes, littleEndian, byteTruncated) {
+  let end = bytes.byteLength & ~1;
+  if (byteTruncated && end >= 2) {
+    const unit = littleEndian
+      ? (bytes[end - 2] | (bytes[end - 1] << 8))
+      : ((bytes[end - 2] << 8) | bytes[end - 1]);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      end -= 2;
+    }
+  }
+  return end === bytes.byteLength ? bytes : bytes.subarray(0, end);
 }
 
 function toHexHeader(bytes, maxLen = 16) {
@@ -472,7 +508,7 @@ function truncateCharsSafely(text, maxChars) {
 }
 
 function assertPositiveInt(value, name) {
-  if (!Number.isInteger(value) || value <= 0) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
     throw new RangeError(`${name} must be a positive integer`);
   }
 }
@@ -565,7 +601,12 @@ export function previewUserFile(data, options = {}) {
   const work = isShared ? new Uint8Array(slice) : slice;
 
   const { bom, encoding, offset } = detectBom(work);
-  const isBinary = bom !== 'utf-16le' && bom !== 'utf-16be' && looksBinaryBytes(work.subarray(offset));
+  const payloadRaw = work.subarray(offset);
+  const isBinary = bom === 'utf-16le'
+    ? looksBinaryUtf16(payloadRaw, true)
+    : bom === 'utf-16be'
+      ? looksBinaryUtf16(payloadRaw, false)
+      : looksBinaryBytes(payloadRaw);
 
   if (isBinary) {
     return Object.freeze({
@@ -585,11 +626,11 @@ export function previewUserFile(data, options = {}) {
     });
   }
 
-  let payload = work.subarray(offset);
+  let payload = payloadRaw;
   if (encoding === 'utf-8' && byteTruncated) {
     payload = trimTrailingIncompleteUtf8(payload);
-  } else if ((encoding === 'utf-16le' || encoding === 'utf-16be') && (payload.byteLength & 1) === 1) {
-    payload = payload.subarray(0, payload.byteLength - 1);
+  } else if (encoding === 'utf-16le' || encoding === 'utf-16be') {
+    payload = trimTrailingIncompleteUtf16(payload, encoding === 'utf-16le', byteTruncated);
   }
 
   let decoded;
@@ -726,10 +767,18 @@ export function downloadUserFileBytes(data, path, options = {}) {
         try { urlApi.revokeObjectURL(objectUrl); } catch {}
       } else {
         const safeDelay = sanitizeRevokeDelayMs(revokeDelayMs);
-        const timer = setTimeout(() => {
-          try { urlApi.revokeObjectURL(objectUrl); } catch {}
-        }, safeDelay);
-        timer?.unref?.();
+        let scheduled = false;
+        try {
+          const timer = setTimeout(() => {
+            try { urlApi.revokeObjectURL(objectUrl); } catch {}
+          }, safeDelay);
+          scheduled = true;
+          try { timer?.unref?.(); } catch {}
+        } catch {
+          if (!scheduled) {
+            try { urlApi.revokeObjectURL(objectUrl); } catch {}
+          }
+        }
       }
     }
   }
@@ -809,6 +858,9 @@ export function createUserFilesView(options = {}) {
   if (!doc || typeof doc.createElement !== 'function') {
     throw new TypeError('document.createElement is required for createUserFilesView');
   }
+  assertPositiveInt(maxPreviewBytes, 'maxPreviewBytes');
+  assertPositiveInt(maxPreviewChars, 'maxPreviewChars');
+  assertPositiveInt(maxDownloadBytes, 'maxDownloadBytes');
 
   let destroyed = false;
   let activeCategory = 'all';
@@ -973,7 +1025,9 @@ export function createUserFilesView(options = {}) {
     try {
       activeEl = doc.activeElement ?? null;
     } catch {}
-    const focusedPath = activeEl ? (listButtonPaths.get(activeEl) ?? null) : null;
+    const focusedEntry = activeEl ? (listButtonPaths.get(activeEl) ?? null) : null;
+    const focusedPath = focusedEntry ? focusedEntry.path : null;
+    const focusedIndex = focusedEntry ? focusedEntry.index : -1;
 
     clearListListeners();
     const visible = activeCategory === 'all'
@@ -985,6 +1039,7 @@ export function createUserFilesView(options = {}) {
       : `${visible.length} files`;
 
     const nodes = [];
+    const renderedButtons = [];
     let refocusBtn = null;
     for (const entry of visible) {
       const li = doc.createElement('li');
@@ -995,7 +1050,8 @@ export function createUserFilesView(options = {}) {
       const isSelected = selectedButton === null && entry.path === selectedPath;
       setAttr(btn, 'aria-current', isSelected ? 'true' : 'false');
       setAttr(btn, 'aria-label', `${entry.path}, ${USER_FILE_CATEGORY_LABELS[entry.category]}, ${sizeText}`);
-      listButtonPaths.set(btn, entry.path);
+      listButtonPaths.set(btn, { path: entry.path, index: renderedButtons.length });
+      renderedButtons.push(btn);
       if (!pathToButton.has(entry.path)) pathToButton.set(entry.path, btn);
       if (isSelected) selectedButton = btn;
       if (entry.path === focusedPath) refocusBtn = btn;
@@ -1008,11 +1064,22 @@ export function createUserFilesView(options = {}) {
       nodes.push(li);
     }
     replaceChildrenSafe(listEl, nodes);
-    if (refocusBtn && typeof refocusBtn.focus === 'function') {
+    let refocusTarget = refocusBtn;
+    if (!refocusTarget && focusedPath !== null) {
+      if (renderedButtons.length > 0) {
+        const fallbackIndex = focusedIndex >= 0
+          ? Math.min(focusedIndex, renderedButtons.length - 1)
+          : 0;
+        refocusTarget = renderedButtons[fallbackIndex];
+      } else {
+        refocusTarget = categoryButtons.get(activeCategory) ?? refreshBtn;
+      }
+    }
+    if (refocusTarget && typeof refocusTarget.focus === 'function') {
       try {
-        refocusBtn.focus({ preventScroll: true });
+        refocusTarget.focus({ preventScroll: true });
       } catch {
-        try { refocusBtn.focus(); } catch {}
+        try { refocusTarget.focus(); } catch {}
       }
     }
   }

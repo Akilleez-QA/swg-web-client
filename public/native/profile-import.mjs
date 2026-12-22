@@ -231,15 +231,19 @@ function normalizeMountPoint(mountPoint = DEFAULT_MOUNT_POINT) {
   return '/' + parts.join('/');
 }
 
+function readOwnOption(obj, key) {
+  return obj && typeof obj === 'object' && Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
 function normalizeLimits(options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
-  const maxFiles = validatePositiveInt(opts.maxFiles ?? DEFAULT_MAX_FILES, 'maxFiles');
-  const maxFileBytes = validatePositiveInt(opts.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES, 'maxFileBytes');
-  const maxTotalBytes = validatePositiveInt(opts.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES, 'maxTotalBytes');
-  const maxPathLength = validatePositiveInt(opts.maxPathLength ?? DEFAULT_MAX_PATH_LENGTH, 'maxPathLength');
-  const maxDepth = validatePositiveInt(opts.maxDepth ?? DEFAULT_MAX_DEPTH, 'maxDepth');
+  const maxFiles = validatePositiveInt(readOwnOption(opts, 'maxFiles') ?? DEFAULT_MAX_FILES, 'maxFiles');
+  const maxFileBytes = validatePositiveInt(readOwnOption(opts, 'maxFileBytes') ?? DEFAULT_MAX_FILE_BYTES, 'maxFileBytes');
+  const maxTotalBytes = validatePositiveInt(readOwnOption(opts, 'maxTotalBytes') ?? DEFAULT_MAX_TOTAL_BYTES, 'maxTotalBytes');
+  const maxPathLength = validatePositiveInt(readOwnOption(opts, 'maxPathLength') ?? DEFAULT_MAX_PATH_LENGTH, 'maxPathLength');
+  const maxDepth = validatePositiveInt(readOwnOption(opts, 'maxDepth') ?? DEFAULT_MAX_DEPTH, 'maxDepth');
   const defaultMaxScanned = Math.max(maxFiles * 8, 16384);
-  const maxScanned = validatePositiveInt(opts.maxScanned ?? defaultMaxScanned, 'maxScanned');
+  const maxScanned = validatePositiveInt(readOwnOption(opts, 'maxScanned') ?? defaultMaxScanned, 'maxScanned');
   return Object.freeze({ maxFiles, maxFileBytes, maxTotalBytes, maxPathLength, maxDepth, maxScanned });
 }
 
@@ -253,7 +257,7 @@ function normalizeConflictPolicy(policy = DEFAULT_CONFLICT_POLICY) {
 function normalizeMtimeMs(value) {
   if (value instanceof Date) {
     const t = value.getTime();
-    return Number.isFinite(t) ? t : null;
+    return Number.isFinite(t) && t >= 0 ? t : null;
   }
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
     return value;
@@ -546,11 +550,11 @@ function normalizeProfilePathValidated(rawPath, mountPoint, maxPathLength, maxDe
  */
 export function normalizeProfilePath(rawPath, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
-  const mountPoint = normalizeMountPoint(opts.mountPoint ?? DEFAULT_MOUNT_POINT);
-  const maxPathLength = validatePositiveInt(opts.maxPathLength ?? DEFAULT_MAX_PATH_LENGTH, 'maxPathLength');
-  const maxDepth = validatePositiveInt(opts.maxDepth ?? DEFAULT_MAX_DEPTH, 'maxDepth');
-  const stripTopDirectory = opts.stripTopDirectory === true;
-  const sourcePrefixParts = normalizePrefixSegments(opts.sourcePrefix);
+  const mountPoint = normalizeMountPoint(readOwnOption(opts, 'mountPoint') ?? DEFAULT_MOUNT_POINT);
+  const maxPathLength = validatePositiveInt(readOwnOption(opts, 'maxPathLength') ?? DEFAULT_MAX_PATH_LENGTH, 'maxPathLength');
+  const maxDepth = validatePositiveInt(readOwnOption(opts, 'maxDepth') ?? DEFAULT_MAX_DEPTH, 'maxDepth');
+  const stripTopDirectory = readOwnOption(opts, 'stripTopDirectory') === true;
+  const sourcePrefixParts = normalizePrefixSegments(readOwnOption(opts, 'sourcePrefix'));
   return normalizeProfilePathValidated(
     rawPath,
     mountPoint,
@@ -791,16 +795,16 @@ function toIterable(source) {
  */
 export function planProfileImport(source, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
-  const signal = opts.signal;
+  const signal = readOwnOption(opts, 'signal');
   checkAbort(signal);
 
   const limits = normalizeLimits(opts);
-  const mountPoint = normalizeMountPoint(opts.mountPoint ?? DEFAULT_MOUNT_POINT);
-  const conflictPolicy = normalizeConflictPolicy(opts.conflictPolicy ?? DEFAULT_CONFLICT_POLICY);
-  const targetFs = opts.targetFs ?? null;
-  const existingMap = normalizeExistingMap(opts.existing);
-  const stripTopDirectory = opts.stripTopDirectory === true;
-  const sourcePrefixParts = normalizePrefixSegments(opts.sourcePrefix);
+  const mountPoint = normalizeMountPoint(readOwnOption(opts, 'mountPoint') ?? DEFAULT_MOUNT_POINT);
+  const conflictPolicy = normalizeConflictPolicy(readOwnOption(opts, 'conflictPolicy') ?? DEFAULT_CONFLICT_POLICY);
+  const targetFs = readOwnOption(opts, 'targetFs') ?? null;
+  const existingMap = normalizeExistingMap(readOwnOption(opts, 'existing'));
+  const stripTopDirectory = readOwnOption(opts, 'stripTopDirectory') === true;
+  const sourcePrefixParts = normalizePrefixSegments(readOwnOption(opts, 'sourcePrefix'));
 
   const iterable = toIterable(source);
   const toImport = [];
@@ -987,10 +991,10 @@ function isPlanObject(value) {
     value &&
     typeof value === 'object' &&
     !Array.isArray(value) &&
-    Array.isArray(value.toImport) &&
-    Array.isArray(value.skipped) &&
-    Array.isArray(value.rejected) &&
-    typeof value.totalBytes === 'number',
+    Array.isArray(readOwnOption(value, 'toImport')) &&
+    Array.isArray(readOwnOption(value, 'skipped')) &&
+    Array.isArray(readOwnOption(value, 'rejected')) &&
+    typeof readOwnOption(value, 'totalBytes') === 'number',
   );
 }
 
@@ -1174,7 +1178,7 @@ async function readEntryBytes(entry, signal, maxFileBytes, remainingBytes) {
  */
 export async function applyProfileImport(planOrSource, targetFs, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
-  const signal = opts.signal;
+  const signal = readOwnOption(opts, 'signal');
   checkAbort(signal);
 
   if (!targetFs || typeof targetFs !== 'object' || typeof targetFs.writeFile !== 'function') {
@@ -1186,9 +1190,10 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     : planProfileImport(planOrSource, { ...opts, targetFs });
 
   const callerLimits = normalizeLimits(opts);
-  const limits = plan.limits && typeof plan.limits === 'object'
+  const planLimits = readOwnOption(plan, 'limits');
+  const limits = planLimits && typeof planLimits === 'object'
     ? (() => {
-        const p = normalizeLimits({ ...opts, ...plan.limits });
+        const p = normalizeLimits({ ...opts, ...planLimits });
         return Object.freeze({
           maxFiles: Math.min(p.maxFiles, callerLimits.maxFiles),
           maxFileBytes: Math.min(p.maxFileBytes, callerLimits.maxFileBytes),
@@ -1199,10 +1204,12 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
         });
       })()
     : callerLimits;
-  const hasCallerMount = opts.mountPoint !== undefined;
-  const hasPlanMount = plan.mountPoint !== undefined;
-  const callerMount = hasCallerMount ? normalizeMountPoint(opts.mountPoint) : null;
-  const planMount = hasPlanMount ? normalizeMountPoint(plan.mountPoint) : null;
+  const rawCallerMount = readOwnOption(opts, 'mountPoint');
+  const rawPlanMount = readOwnOption(plan, 'mountPoint');
+  const hasCallerMount = rawCallerMount !== undefined;
+  const hasPlanMount = rawPlanMount !== undefined;
+  const callerMount = hasCallerMount ? normalizeMountPoint(rawCallerMount) : null;
+  const planMount = hasPlanMount ? normalizeMountPoint(rawPlanMount) : null;
   if (hasCallerMount && hasPlanMount && planMount !== callerMount) {
     throw new RangeError(
       `Plan mountPoint "${planMount}" does not match caller mountPoint "${callerMount}"`,
@@ -1210,20 +1217,23 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
   }
   const mountPoint = callerMount ?? planMount ?? DEFAULT_MOUNT_POINT;
 
-  const hasCallerPolicy = opts.conflictPolicy !== undefined;
-  const hasPlanPolicy = plan.conflictPolicy !== undefined;
-  const callerPolicy = hasCallerPolicy ? normalizeConflictPolicy(opts.conflictPolicy) : null;
-  const planPolicy = hasPlanPolicy ? normalizeConflictPolicy(plan.conflictPolicy) : null;
+  const rawCallerPolicy = readOwnOption(opts, 'conflictPolicy');
+  const rawPlanPolicy = readOwnOption(plan, 'conflictPolicy');
+  const hasCallerPolicy = rawCallerPolicy !== undefined;
+  const hasPlanPolicy = rawPlanPolicy !== undefined;
+  const callerPolicy = hasCallerPolicy ? normalizeConflictPolicy(rawCallerPolicy) : null;
+  const planPolicy = hasPlanPolicy ? normalizeConflictPolicy(rawPlanPolicy) : null;
   const conflictPolicy = hasCallerPolicy && hasPlanPolicy
     ? (CONFLICT_POLICY_STRICTNESS[planPolicy] > CONFLICT_POLICY_STRICTNESS[callerPolicy] ? planPolicy : callerPolicy)
     : (callerPolicy ?? planPolicy ?? DEFAULT_CONFLICT_POLICY);
-  const onFileWritten = opts.onFileWritten;
+  const onFileWritten = readOwnOption(opts, 'onFileWritten');
   if (onFileWritten !== undefined && typeof onFileWritten !== 'function') {
     throw new TypeError('onFileWritten must be a function');
   }
-  const notifyTargetFs = opts.notifyTargetFs !== false;
-  const preserveMtime = opts.preserveMtime !== false;
-  const shouldFlush = opts.flush !== false;
+  const notifyTargetFs = readOwnOption(opts, 'notifyTargetFs') !== false;
+  const preserveMtime = readOwnOption(opts, 'preserveMtime') !== false;
+  const flushOpt = readOwnOption(opts, 'flush');
+  const shouldFlush = flushOpt !== false;
 
   const imported = [];
   const skipped = [];
@@ -1301,7 +1311,7 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     const entryRelativePath = safeReadProp(entry, 'relativePath');
     const entryTargetPath = safeReadProp(entry, 'targetPath');
     const entrySize = safeReadProp(entry, 'size');
-    const entryMtimeMs = safeReadProp(entry, 'mtimeMs');
+    const entryMtimeMs = normalizeMtimeMs(safeReadProp(entry, 'mtimeMs'));
     const entryConflict = safeReadProp(entry, 'conflict');
     const safeRawPath = truncateRawPath(entryRawPath, limits.maxPathLength);
 
@@ -1521,19 +1531,24 @@ export async function applyProfileImport(planOrSource, targetFs, options = {}) {
     }));
   }
 
+  checkAbort(signal);
+
   let flushed = false;
   let flushError = null;
   if (shouldFlush && imported.length > 0) {
-    const flushFn = typeof opts.flush === 'function'
-      ? opts.flush
+    const flushFn = typeof flushOpt === 'function'
+      ? flushOpt
       : (typeof targetFs.flush === 'function' ? () => targetFs.flush() : null);
     if (flushFn) {
+      checkAbort(signal);
       try {
-        await flushFn();
+        await awaitWithAbort(flushFn(), signal);
         flushed = true;
       } catch (error) {
+        if (signal?.aborted) throw createAbortError(signal);
         flushError = safeErrorMessage(error, 'Flush failed');
       }
+      checkAbort(signal);
     }
   }
 

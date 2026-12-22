@@ -835,3 +835,182 @@ test('perf: previewUserFile uses 16-byte SAB header fast path for known binary a
     globalThis.TextDecoder = OrigTextDecoder;
   }
 });
+
+
+test('b1488b89: previewUserFile rejects UTF-32LE and FF FE / FE FF binary magic and keeps UTF-16 surrogates intact on maxBytes truncation', () => {
+  // UTF-32LE BOM must be classified as binary, not decoded as UTF-16LE.
+  const utf32le = new Uint8Array([0xff, 0xfe, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00]);
+  const p32 = previewUserFile(utf32le, { path: 'notes.txt' });
+  assert.equal(p32.kind, 'binary');
+  assert.equal(p32.bom, null);
+  assert.equal(p32.encoding, null);
+  assert.equal(p32.headerHex, 'ff fe 00 00 41 00 00 00');
+
+  // Binary payloads with FF FE / FE FF headers and NUL or control code units must be classified as binary.
+  for (const [label, bytes] of [
+    ['utf16le-embedded-nul', new Uint8Array([0xff, 0xfe, 0x41, 0x00, 0x00, 0x00, 0x42, 0x00])],
+    ['utf16be-leading-nul', new Uint8Array([0xfe, 0xff, 0x00, 0x00, 0x00, 0x41])],
+    ['utf16le-control-magic', new Uint8Array([0xff, 0xfe, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00])],
+    ['utf16be-control-magic', new Uint8Array([0xfe, 0xff, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03])],
+  ]) {
+    const prev = previewUserFile(bytes, { path: 'custom.txt' });
+    assert.equal(prev.kind, 'binary', label);
+    assert.equal(prev.bom, null, label);
+  }
+
+  // UTF-16LE "A😀B" truncated mid-surrogate at maxBytes=6 or maxBytes=7 must not emit U+FFFD or lone surrogates.
+  const utf16leEmoji = new Uint8Array([0xff, 0xfe, 0x41, 0x00, 0x3d, 0xd8, 0x00, 0xde, 0x42, 0x00]);
+  for (const cap of [6, 7]) {
+    const prev = previewUserFile(utf16leEmoji, { path: 'chat.txt', maxBytes: cap });
+    assert.equal(prev.kind, 'text', `utf16le maxBytes=${cap}`);
+    assert.equal(prev.truncated, true, `utf16le maxBytes=${cap}`);
+    assert.equal(prev.text, 'A', `utf16le maxBytes=${cap}`);
+  }
+  const leFullPair = previewUserFile(utf16leEmoji, { path: 'chat.txt', maxBytes: 8 });
+  assert.equal(leFullPair.text, 'A😀');
+  assert.equal(leFullPair.truncated, true);
+
+  // UTF-16BE "A😀B" truncated mid-surrogate at maxBytes=6 or maxBytes=7.
+  const utf16beEmoji = new Uint8Array([0xfe, 0xff, 0x00, 0x41, 0xd8, 0x3d, 0xde, 0x00, 0x00, 0x42]);
+  for (const cap of [6, 7]) {
+    const prev = previewUserFile(utf16beEmoji, { path: 'chat_be.txt', maxBytes: cap });
+    assert.equal(prev.kind, 'text', `utf16be maxBytes=${cap}`);
+    assert.equal(prev.truncated, true, `utf16be maxBytes=${cap}`);
+    assert.equal(prev.text, 'A', `utf16be maxBytes=${cap}`);
+  }
+  const beFullPair = previewUserFile(utf16beEmoji, { path: 'chat_be.txt', maxBytes: 8 });
+  assert.equal(beFullPair.text, 'A😀');
+  assert.equal(beFullPair.truncated, true);
+});
+
+test('b1488b89: createUserFilesView validates maxPreviewBytes, maxPreviewChars, and maxDownloadBytes at construction', () => {
+  let createdCount = 0;
+  const doc = {
+    createElement(tag) {
+      createdCount++;
+      return makeFakeElement(tag);
+    },
+  };
+  const container = makeFakeElement('div');
+
+  for (const key of ['maxPreviewBytes', 'maxPreviewChars', 'maxDownloadBytes']) {
+    for (const bad of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 2, '10']) {
+      assert.throws(
+        () => createUserFilesView({ document: doc, container, [key]: bad }),
+        RangeError,
+        `expected RangeError for ${key}=${String(bad)}`,
+      );
+    }
+  }
+  assert.equal(createdCount, 0, 'invalid limits must fail before creating any DOM nodes');
+  assert.equal(container.children.length, 0);
+});
+
+test('b1488b89: downloadUserFileBytes revokes objectUrl immediately when setTimeout throws', () => {
+  const dom = makeFakeDom();
+  const origSetTimeout = globalThis.setTimeout;
+  try {
+    globalThis.setTimeout = () => { throw new Error('timers unavailable'); };
+    const res = downloadUserFileBytes(new Uint8Array([65, 66]), 'notes.txt', {
+      document: dom.doc,
+      url: dom.url,
+      Blob: dom.Blob,
+      revokeDelayMs: 500,
+    });
+    assert.equal(res.ok, true);
+    assert.deepEqual(dom.revoked, ['blob:userfiles/0']);
+
+    // If setTimeout succeeds and timer.unref() throws, do not prematurely revoke before timer fires.
+    let scheduledCb = null;
+    globalThis.setTimeout = (cb) => {
+      scheduledCb = cb;
+      return { unref() { throw new Error('unref boom'); } };
+    };
+    const res2 = downloadUserFileBytes(new Uint8Array([67, 68]), 'notes.txt', {
+      document: dom.doc,
+      url: dom.url,
+      Blob: dom.Blob,
+      revokeDelayMs: 500,
+    });
+    assert.equal(res2.ok, true);
+    assert.deepEqual(dom.revoked, ['blob:userfiles/0']);
+    scheduledCb();
+    assert.deepEqual(dom.revoked, ['blob:userfiles/0', 'blob:userfiles/1']);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+  }
+});
+
+test('b1488b89: createUserFilesView preserves focus fallback when focused list item disappears on refresh() or setCategory()', () => {
+  const dom = makeFakeDom();
+  dom.doc.activeElement = null;
+  const origCreate = dom.doc.createElement.bind(dom.doc);
+  dom.doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    el.focus = () => { dom.doc.activeElement = el; };
+    return el;
+  };
+
+  let entries = [
+    ['a.txt', 'one'],
+    ['b.txt', 'two'],
+    ['crash.log', 'three'],
+  ];
+  const userFs = {
+    list() {
+      return entries.map(([path, body]) => ({ path, size: body.length, mtime: 100 }));
+    },
+    readFile(path) {
+      const hit = entries.find(([p]) => p === path);
+      if (!hit) throw new Error('ENOENT');
+      return new TextEncoder().encode(hit[1]);
+    },
+  };
+
+  const view = createUserFilesView({
+    userFs,
+    document: dom.doc,
+    url: dom.url,
+    Blob: dom.Blob,
+    revokeDelayMs: 0,
+  });
+  const ul = view.element.queryAll((el) => el.tagName === 'UL')[0];
+  const listButtons = () => ul.queryAll((el) => el.tagName === 'BUTTON');
+
+  // Focus middle item ('b.txt') -> survives refresh -> stays focused on 'b.txt'.
+  listButtons()[1].focus();
+  view.refresh();
+  assert.match(dom.doc.activeElement.textContent, /^b\.txt/);
+
+  // Remove 'b.txt' -> refresh() moves focus to same-index successor ('crash.log').
+  entries = [['a.txt', 'one'], ['crash.log', 'three']];
+  view.refresh();
+  assert.match(dom.doc.activeElement.textContent, /^crash\.log/);
+
+  // Remove last item ('crash.log') -> refresh() moves focus to new last item ('a.txt').
+  entries = [['a.txt', 'one']];
+  view.refresh();
+  assert.match(dom.doc.activeElement.textContent, /^a\.txt/);
+
+  // setCategory() hides focused item when another category has items -> moves focus to first visible item.
+  entries = [['a.txt', 'one'], ['crash.log', 'three']];
+  view.refresh();
+  listButtons()[0].focus();
+  assert.match(dom.doc.activeElement.textContent, /^a\.txt/);
+  view.setCategory('crash_logs');
+  assert.match(dom.doc.activeElement.textContent, /^crash\.log/);
+
+  // setCategory() leaves 0 visible items -> moves focus to active category button ('Mail').
+  view.setCategory('mail');
+  assert.equal(dom.doc.activeElement.textContent, 'Mail');
+  assert.equal(dom.doc.activeElement.getAttribute('aria-pressed'), 'true');
+
+  // Focus outside list is never stolen by refresh() or setCategory().
+  const outside = dom.doc.createElement('button');
+  outside.focus();
+  view.setCategory('all');
+  view.refresh();
+  assert.equal(dom.doc.activeElement, outside);
+
+  view.destroy();
+});

@@ -980,3 +980,176 @@ test('W10c-2: safeErrorMessage guards throwing message/toString getters and reda
   assert.doesNotMatch(res.imported[0].hookError, /\/home\/ds9|C:\\Users|file:\/\/|\u202e|\n/);
   assert.equal(res.flushError, 'Flush failed');
 });
+
+test('b1488b89: AbortSignal checks before/after flush and races hanging flush/read promises', async () => {
+  // Abort triggered in last entry hook prevents flush() from running.
+  {
+    let flushCalls = 0;
+    const ctrl = new AbortController();
+    const mem = makeMemoryFs({ onFlush: async () => { flushCalls++; } });
+    await assert.rejects(
+      () => applyProfileImport([makeDescriptor('options.cfg', 'a')], mem.fs, {
+        signal: ctrl.signal,
+        onFileWritten: () => ctrl.abort(new Error('last-hook-abort')),
+      }),
+      /last-hook-abort/,
+    );
+    assert.equal(flushCalls, 0);
+  }
+
+  // Hanging flush() aborts promptly via awaitWithAbort instead of hanging forever.
+  {
+    const ctrl = new AbortController();
+    let flushStarted = false;
+    const mem = makeMemoryFs({
+      onFlush: () => {
+        flushStarted = true;
+        return new Promise(() => {});
+      },
+    });
+    const pending = applyProfileImport([makeDescriptor('options.cfg', 'a')], mem.fs, {
+      signal: ctrl.signal,
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(flushStarted, true);
+    ctrl.abort(new Error('hanging-flush-abort'));
+    await assert.rejects(() => pending, /hanging-flush-abort/);
+  }
+
+  // Abort occurring synchronously inside flush() rejects instead of reporting flushed: true.
+  {
+    const ctrl = new AbortController();
+    const mem = makeMemoryFs({
+      onFlush: () => { ctrl.abort(new Error('sync-flush-abort')); },
+    });
+    await assert.rejects(
+      () => applyProfileImport([makeDescriptor('options.cfg', 'a')], mem.fs, {
+        signal: ctrl.signal,
+      }),
+      /sync-flush-abort/,
+    );
+  }
+
+  // Hanging arrayBuffer() and getBytes() abort promptly when signal fires.
+  for (const kind of ['arrayBuffer', 'getBytes']) {
+    const ctrl = new AbortController();
+    const mem = makeMemoryFs();
+    let readStarted = false;
+    const entry = {
+      name: 'options.cfg',
+      webkitRelativePath: 'options.cfg',
+      size: 1,
+      lastModified: 1000,
+      [kind]() {
+        readStarted = true;
+        return new Promise(() => {});
+      },
+    };
+    const pending = applyProfileImport([entry], mem.fs, { signal: ctrl.signal });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(readStarted, true, kind);
+    ctrl.abort(new Error(`hanging-${kind}-abort`));
+    await assert.rejects(() => pending, new RegExp(`hanging-${kind}-abort`));
+    assert.equal(mem.files.size, 0, kind);
+  }
+});
+
+test('b1488b89: applyProfileImport normalizes entry.mtimeMs on custom plans', async () => {
+  const utimeCalls = [];
+  const mem = makeMemoryFs();
+  const origUtime = mem.fs.utime;
+  mem.fs.utime = (path, atime, mtime) => {
+    utimeCalls.push([path, atime, mtime]);
+    origUtime(path, atime, mtime);
+  };
+
+  const customPlan = {
+    toImport: [
+      { source: { bytes: new Uint8Array([1]) }, rawPath: 'options.cfg', relativePath: 'options.cfg', targetPath: '/swg/options.cfg', size: 1, mtimeMs: NaN },
+      { source: { bytes: new Uint8Array([2]) }, rawPath: 'user.cfg', relativePath: 'user.cfg', targetPath: '/swg/user.cfg', size: 1, mtimeMs: -500 },
+      { source: { bytes: new Uint8Array([3]) }, rawPath: 'profiles/alice/bad_str.txt', relativePath: 'profiles/alice/bad_str.txt', targetPath: '/swg/profiles/alice/bad_str.txt', size: 1, mtimeMs: '9999' },
+      { source: { bytes: new Uint8Array([4]) }, rawPath: 'profiles/alice/neg_date.txt', relativePath: 'profiles/alice/neg_date.txt', targetPath: '/swg/profiles/alice/neg_date.txt', size: 1, mtimeMs: new Date(-1000) },
+      { source: { bytes: new Uint8Array([5]) }, rawPath: 'profiles/alice/ok_date.txt', relativePath: 'profiles/alice/ok_date.txt', targetPath: '/swg/profiles/alice/ok_date.txt', size: 1, mtimeMs: new Date(5000) },
+      { source: { bytes: new Uint8Array([6]) }, rawPath: 'profiles/alice/epoch.txt', relativePath: 'profiles/alice/epoch.txt', targetPath: '/swg/profiles/alice/epoch.txt', size: 1, mtimeMs: 0 },
+    ],
+    skipped: [],
+    rejected: [],
+    totalBytes: 6,
+    conflictPolicy: 'skip-newer',
+    mountPoint: '/swg',
+  };
+
+  const res = await applyProfileImport(customPlan, mem.fs);
+  assert.deepEqual(
+    res.imported.map(e => [e.relativePath, e.mtimeMs]),
+    [
+      ['options.cfg', null],
+      ['user.cfg', null],
+      ['profiles/alice/bad_str.txt', null],
+      ['profiles/alice/neg_date.txt', null],
+      ['profiles/alice/ok_date.txt', 5000],
+      ['profiles/alice/epoch.txt', 0],
+    ],
+  );
+  assert.deepEqual(utimeCalls, [
+    ['/swg/profiles/alice/ok_date.txt', 5000, 5000],
+    ['/swg/profiles/alice/epoch.txt', 0, 0],
+  ]);
+});
+
+test('b1488b89: option reads ignore prototype-chain properties via Object.hasOwn', async () => {
+  const poisonedProto = {
+    mountPoint: '/evil',
+    conflictPolicy: 'overwrite',
+    maxFiles: 1,
+    maxFileBytes: 1,
+    maxTotalBytes: 1,
+    maxPathLength: 5,
+    maxDepth: 1,
+    maxScanned: 1,
+    stripTopDirectory: true,
+    sourcePrefix: 'evil',
+    notifyTargetFs: false,
+    preserveMtime: false,
+    flush: false,
+    onFileWritten: 'not-a-function',
+    toImport: [],
+    skipped: [],
+    rejected: [],
+    totalBytes: 0,
+    limits: { maxFiles: 1 },
+  };
+  const inheritedOpts = Object.create(poisonedProto);
+
+  const pathRes = normalizeProfilePath('profiles/alice/macros.txt', inheritedOpts);
+  assert.equal(pathRes.ok, true);
+  assert.equal(pathRes.targetPath, '/swg/profiles/alice/macros.txt');
+
+  let targetHookCount = 0;
+  let flushCount = 0;
+  const mem = makeMemoryFs({
+    onFileWritten: () => { targetHookCount++; },
+    onFlush: async () => { flushCount++; },
+  });
+  mem.seedFile('/swg/options.cfg', 'browser-newer', 9000);
+
+  // FileList inheriting prototype plan fields must not be misclassified as a plan object.
+  const fileList = Object.create(poisonedProto);
+  fileList.length = 2;
+  fileList[0] = makeDescriptor('options.cfg', 'disk-older', { lastModified: 1000 });
+  fileList[1] = makeDescriptor('user.cfg', 'disk-fresh', { lastModified: 2000 });
+
+  const plan = planProfileImport(fileList, inheritedOpts);
+  assert.equal(plan.mountPoint, '/swg');
+  assert.equal(plan.conflictPolicy, 'skip-newer');
+  assert.equal(plan.toImport.length, 2);
+
+  const res = await applyProfileImport(fileList, mem.fs, inheritedOpts);
+  assert.equal(res.skipped.length, 1);
+  assert.equal(res.skipped[0].relativePath, 'options.cfg');
+  assert.equal(res.imported.length, 1);
+  assert.equal(res.imported[0].relativePath, 'user.cfg');
+  assert.equal(mem.files.get('/swg/user.cfg').mtimeMs, 2000);
+  assert.equal(targetHookCount, 1);
+  assert.equal(flushCount, 1);
+});

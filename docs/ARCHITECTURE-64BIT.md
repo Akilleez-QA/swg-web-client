@@ -215,12 +215,12 @@ total) and audited by `npm run native:modules`.
 | `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 24,216 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 49,004 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
 | `public/native/perf.mjs` | `/native/native-perf.mjs` | 22,096 B | 12 | PERF-REC frame recorder for normal play (`?perf=1` only): per-second frame stats, posts to `POST /native/perf` (gateway writes `runtime/perf/`). Imported by `boot.mjs` only when asked. |
-| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | 53,540 B | 16 | Zero-import read-only `/swg` profile importer preserving `.uis`/`.cht` window layouts & chat windows (`FILES-07`; dynamically imported by `boot.mjs` on `#files`). |
+| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | 54,635 B | 16 | Zero-import read-only `/swg` profile importer preserving `.uis`/`.cht` window layouts & chat windows (`FILES-07`; dynamically imported by `boot.mjs` on `#files`). |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 29,008 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 91,754 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 94,503 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 11,347 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
-| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | 35,890 B | 21 | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`FILES-19`; dynamically imported by `boot.mjs` on `#files`). |
+| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | 38,335 B | 21 | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (`FILES-19`; dynamically imported by `boot.mjs` on `#files`). |
 
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for full export lists and test mappings.
 
