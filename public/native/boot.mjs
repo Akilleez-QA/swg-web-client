@@ -1071,7 +1071,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
         });
         if (closed) return;
         view?.refresh();
-        const flushNote = res.flushError ? ` (flush error: ${res.flushError})` : '';
+        const flushNote = res.flushError ? ` (flush error: ${safeErrorText(res.flushError)})` : '';
         note.textContent = `Imported ${res.imported.length} file(s) (${res.writtenBytes} B); ` +
           `${res.skipped.length} skipped, ${res.rejected.length} rejected, ${res.failed.length} failed.` + flushNote;
       } catch (error) {
@@ -1527,9 +1527,6 @@ export async function boot(doc = document) {
       'Safari cannot run this client; Firefox is untested.'
     );
   }
-  const klidPromise = keyboardLayout({
-    search: typeof doc?.location?.search === 'string' ? doc.location.search : globalThis.location?.search,
-  });
   async function confirmSelection() {
     assertCurrent();
     const latest = await getJson(BASE + 'config.json', { 'X-SWG-Boot': config.bootId }, undefined, bootSignal);
@@ -1542,6 +1539,9 @@ export async function boot(doc = document) {
   // archives opt out explicitly with globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true.
   if (!config.archives && globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES !== true)
     throw Error('The native client folder is missing indices.json, the list of game archives, so the client cannot load your game files. Use a package that includes it.');
+  const klidPromise = keyboardLayout({
+    search: typeof doc?.location?.search === 'string' ? doc.location.search : globalThis.location?.search,
+  });
   say('Reading the archive catalog…');
   const catalog = config.archives
     ? await telemetry.measure('manifestMs', () =>
