@@ -183,6 +183,40 @@ int main()
 		CHECK(swg_archive_cache_limit(96.0 * 1024 * 1024) == 96.0 * 1024 * 1024);
 	}
 
+	// R2-FILES-09: one 8,000,000-byte member read as FileStreamerThread does (128 KiB chunks, resubmitted in order) through
+	// a random-access open, on a cold cache. One Range request per chunk was 61 pulls; one per 512 KiB is 16-17.
+	if (g_hasStats) {
+		CHECK(swg_archive_cache_limit(1) == 1);   // empties the cache
+		CHECK(swg_archive_cache_limit(96.0 * 1024 * 1024) == 96.0 * 1024 * 1024);
+		int const at = 5000011, size = 8000000;
+		static unsigned char b[131072];
+		OsFile *const f = OsFile::open(kNames[2], true);
+		int before = __atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST), kib = __atomic_load_n(&s_counter[1], __ATOMIC_SEQ_CST);
+		bool same = true; int reads = 0, most = 0;
+		for (int done = 0; done < size; ++reads) {
+			int const n = size - done > 131072 ? 131072 : size - done, p = __atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST);
+			f->seek(at + done);
+			same = same && f->read(b, n) == n;
+			for (int i = 0; same && i < n; ++i) same = b[i] == expected(3, static_cast<uint32_t>(at + done + i));
+			int const d = __atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST) - p; if (d > most) most = d;
+			done += n;
+		}
+		CHECK(same);
+		int const pulls = __atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST) - before;
+		printf("large member: %d bytes in %d chunks, %d pulls (%d KiB), at most %d in one chunk\n", size, reads, pulls, __atomic_load_n(&s_counter[1], __ATOMIC_SEQ_CST) - kib, most);
+		CHECK(pulls <= 18 && most == 1);
+		// The median HD texture (671 KB).
+		before = __atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST); kib = __atomic_load_n(&s_counter[1], __ATOMIC_SEQ_CST);
+		for (int done = 0, n; done < 687104; done += n) { n = 687104 - done > 131072 ? 131072 : 687104 - done; f->seek(20000003 + done); CHECK(f->read(b, n) == n); }
+		printf("median texture: %d pulls (%d KiB)\n", __atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST) - before, __atomic_load_n(&s_counter[1], __ATOMIC_SEQ_CST) - kib);
+		CHECK(__atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST) - before <= 2);
+		// Random small reads through the same kind of open still fetch only their own block.
+		before = __atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST); kib = __atomic_load_n(&s_counter[1], __ATOMIC_SEQ_CST);
+		for (int i = 0; i < 8; ++i) { f->seek(i * 131072 + 100); CHECK(f->read(b, 1000) == 1000); }
+		CHECK(__atomic_load_n(&s_counter[1], __ATOMIC_SEQ_CST) - kib == (__atomic_load_n(&s_counter[0], __ATOMIC_SEQ_CST) - before) * 64);
+		delete f;
+	}
+
 	// Read past EOF and a member straddling the last block stay exact.
 	{
 		OsFile *const f = OsFile::open(kNames[0]);

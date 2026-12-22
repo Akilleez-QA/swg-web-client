@@ -9,7 +9,7 @@ lib=$1; grp=${2:-shared}
 [ -e $R/.proposed ] && B=$SWG_BLD-proposed || B=$SWG_BLD   # SWG_BLD: build (wasm32) or build64 (SWG_WASM64=1)
 obj=$B/obj/$grp/$lib; log=$B/log/$grp/$lib; rm -rf $obj $log; mkdir -p $obj $log $B/lib
 INC="$(lib_inc $lib $grp) $INC"
-CXXFLAGS="$CXXFLAGS -O2 ${EXTRA:-}"
+CXXFLAGS="$CXXFLAGS -O2 -DNDEBUG ${EXTRA:-}"   # NDEBUG: every native Release project defines it (shipping builds only; tests keep assert)
 export CXXFLAGS INC obj log R
 lib_files $lib $grp | xargs -r -P 8 -I{} sh -c 'f="{}"; n=$(echo "${f#$R/}" | sed "s|/|__|g; s|\.cpp$||"); em++ $CXXFLAGS $INC -c "$f" -o "$obj/$n.o" 2>"$log/$n.err" || echo "$f" >> "$log/FAILED"'
 n=$(ls $obj/*.o 2>/dev/null | wc -l)

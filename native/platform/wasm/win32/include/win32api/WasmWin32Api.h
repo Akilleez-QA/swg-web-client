@@ -1039,16 +1039,19 @@ BOOL  AdjustWindowRect(LPRECT rect, DWORD style, BOOL menu);
 BOOL  AdjustWindowRectEx(LPRECT rect, DWORD style, BOOL menu, DWORD exStyle);
 LONG  GetWindowLongA(HWND window, int index);
 #define GetWindowLong GetWindowLongA
-#define GetWindowLongPtr GetWindowLong
-#define GetWindowLongPtrA GetWindowLong
 LONG  SetWindowLongA(HWND window, int index, LONG newLong);
 #define SetWindowLong SetWindowLongA
-#define SetWindowLongPtr SetWindowLong
-#define SetWindowLongPtrA SetWindowLong
+// RT-06-01: the pointer-sized calls carry the full LONG_PTR / ULONG_PTR (64-bit on wasm64), as on Win64
+LONG_PTR GetWindowLongPtrA(HWND window, int index);
+#define GetWindowLongPtr GetWindowLongPtrA
+LONG_PTR SetWindowLongPtrA(HWND window, int index, LONG_PTR newLong);
+#define SetWindowLongPtr SetWindowLongPtrA
 DWORD GetClassLong(HWND window, int index);
 DWORD SetClassLong(HWND window, int index, LONG newLong);
-#define GetClassLongPtr GetClassLong
-#define SetClassLongPtr SetClassLong
+ULONG_PTR GetClassLongPtrA(HWND window, int index);
+#define GetClassLongPtr GetClassLongPtrA
+ULONG_PTR SetClassLongPtrA(HWND window, int index, LONG_PTR newLong);
+#define SetClassLongPtr SetClassLongPtrA
 BOOL  SetWindowTextA(HWND window, LPCSTR text);
 #define SetWindowText SetWindowTextA
 int   GetWindowTextA(HWND window, LPSTR text, int maxCount);

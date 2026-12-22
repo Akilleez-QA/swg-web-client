@@ -3,6 +3,7 @@
  * For conditions of distribution and use, see copyright notice in zlib.h
  */
 
+#include <string.h>
 #include "zutil.h"
 #include "inftrees.h"
 #include "inflate.h"
@@ -117,6 +118,89 @@ unsigned start;         /* inflate()'s starting value for strm->avail_out */
 
     /* decode literals and length/distances until end-of-block or not enough
        input data or output space */
+#if defined(__wasm64__) || defined(SWG_WIDE_INFLATE)
+    /* Same decoder with an 8-byte refill and 8-byte match copies, while both
+       buffers have room for the overrun. The loop below finishes the rest.
+       Little endian, 64-bit hold. */
+    if (sizeof(hold) == 8) {
+        unsigned char FAR *wlast = strm->next_in + strm->avail_in;
+        unsigned char FAR *wend = strm->next_out + strm->avail_out;
+        unsigned char FAR *wi = in + OFF;
+        unsigned char FAR *wo = out + OFF;
+        unsigned char FAR *wbeg = beg + OFF;
+        while (wlast - wi >= 8 && wend - wo >= 288) {
+            unsigned long w;
+            memcpy(&w, wi, 8);
+            hold |= w << bits;
+            wi += (63 - bits) >> 3;
+            bits |= 56;
+            /* 56 bits: three literals (45), or one whole match (48) */
+            this = lcode[hold & lmask];
+            if (this.op == 0) {
+                hold >>= this.bits; bits -= this.bits; *wo++ = (unsigned char)this.val;
+                this = lcode[hold & lmask];
+                if (this.op == 0) {
+                    hold >>= this.bits; bits -= this.bits; *wo++ = (unsigned char)this.val;
+                    this = lcode[hold & lmask];
+                    if (this.op == 0) {
+                        hold >>= this.bits; bits -= this.bits; *wo++ = (unsigned char)this.val;
+                    }
+                }
+                continue;
+            }
+            {
+                unsigned long h = hold;
+                unsigned b = bits;
+                if ((this.op & (16 | 64)) == 0) {
+                    h >>= this.bits; b -= this.bits;
+                    this = lcode[this.val + (h & ((1U << this.op) - 1))];
+                }
+                h >>= this.bits; b -= this.bits;
+                if (this.op == 0) {
+                    hold = h; bits = b; *wo++ = (unsigned char)this.val;
+                    continue;
+                }
+                if ((this.op & 16) == 0) break;     /* end of block or error: original loop */
+                op = this.op & 15;
+                len = this.val + ((unsigned)h & ((1U << op) - 1));
+                h >>= op; b -= op;
+                this = dcode[h & dmask];
+                if ((this.op & (16 | 64)) == 0) {
+                    h >>= this.bits; b -= this.bits;
+                    this = dcode[this.val + (h & ((1U << this.op) - 1))];
+                }
+                h >>= this.bits; b -= this.bits;
+                if ((this.op & 16) == 0) break;
+                op = this.op & 15;
+                dist = this.val + ((unsigned)h & ((1U << op) - 1));
+                h >>= op; b -= op;
+#ifdef INFLATE_STRICT
+                if (dist > dmax) break;
+#endif
+                if (dist > (unsigned long)(wo - wbeg)) break;   /* window copy: original loop */
+                hold = h; bits = b;
+                from = wo - dist;
+                if (dist >= 8) {
+                    unsigned char FAR *stop = wo + len;
+                    unsigned char FAR *to = wo;
+                    do { memcpy(to, from, 8); to += 8; from += 8; } while (to < stop);
+                    wo = stop;
+                }
+                else do { *wo++ = *from++; } while (--len);
+            }
+        }
+        /* Give back unused whole bytes, but only bytes taken here: hold can start with more than
+           8 bits when the last call ran out of input inside a symbol. */
+        len = bits >> 3;
+        if (len > (unsigned long)(wi - strm->next_in)) len = (unsigned)(wi - strm->next_in);
+        wi -= len;
+        bits -= len << 3;
+        hold &= (1UL << bits) - 1;
+        in = wi - OFF;
+        out = wo - OFF;
+    }
+    if (in < last && out < end)
+#endif
     do {
         if (bits < 15) {
             hold += (unsigned long)(PUP(in)) << bits;

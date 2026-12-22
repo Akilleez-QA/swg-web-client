@@ -1223,7 +1223,8 @@ extern "C" BOOL AdjustWindowRect(LPRECT rect, DWORD style, BOOL menu)
 	return AdjustWindowRectEx(rect, style, menu, 0);
 }
 
-extern "C" LONG GetWindowLongA(HWND hwnd, int index)
+// RT-06-01: one pointer-sized implementation; the 32-bit calls truncate its value, as Win64's do.
+extern "C" LONG_PTR GetWindowLongPtrA(HWND hwnd, int index)
 {
 	Guard g;
 	Window const *const w = checkedWindow(hwnd);
@@ -1231,12 +1232,12 @@ extern "C" LONG GetWindowLongA(HWND hwnd, int index)
 		return 0;
 	switch (index)
 	{
-		case GWL_WNDPROC:    return static_cast<LONG>(reinterpret_cast<intptr_t>(w->proc));
-		case GWL_HINSTANCE:  return static_cast<LONG>(reinterpret_cast<intptr_t>(s_classes[w->cls].data.hInstance));
-		case GWL_HWNDPARENT: return static_cast<LONG>(reinterpret_cast<intptr_t>(w->parent));
+		case GWL_WNDPROC:    return reinterpret_cast<LONG_PTR>(w->proc);
+		case GWL_HINSTANCE:  return reinterpret_cast<LONG_PTR>(s_classes[w->cls].data.hInstance);
+		case GWL_HWNDPARENT: return reinterpret_cast<LONG_PTR>(w->parent);
 		case GWL_STYLE:      return static_cast<LONG>(w->style | (w->visible ? WS_VISIBLE : 0));
 		case GWL_EXSTYLE:    return static_cast<LONG>(w->exStyle);
-		case GWL_USERDATA:   return static_cast<LONG>(w->userData);
+		case GWL_USERDATA:   return w->userData;
 		case GWL_ID:         return w->id;
 		default:
 			setError(ERROR_INVALID_INDEX);
@@ -1244,18 +1245,23 @@ extern "C" LONG GetWindowLongA(HWND hwnd, int index)
 	}
 }
 
-extern "C" LONG SetWindowLongA(HWND hwnd, int index, LONG value)
+extern "C" LONG GetWindowLongA(HWND hwnd, int index)
+{
+	return static_cast<LONG>(GetWindowLongPtrA(hwnd, index));
+}
+
+extern "C" LONG_PTR SetWindowLongPtrA(HWND hwnd, int index, LONG_PTR value)
 {
 	Guard g;
 	Window *const w = checkedWindow(hwnd);
 	if (!w)
 		return 0;
-	LONG previous = 0;
+	LONG_PTR previous = 0;
 	switch (index)
 	{
 		case GWL_WNDPROC:
-			previous = static_cast<LONG>(reinterpret_cast<intptr_t>(w->proc));
-			w->proc = reinterpret_cast<WNDPROC>(static_cast<intptr_t>(value));
+			previous = reinterpret_cast<LONG_PTR>(w->proc);
+			w->proc = reinterpret_cast<WNDPROC>(value);
 			break;
 		case GWL_STYLE:
 			// WM_STYLECHANGING/CHANGED are sent by Windows; the client only changes style
@@ -1268,12 +1274,12 @@ extern "C" LONG SetWindowLongA(HWND hwnd, int index, LONG value)
 			w->exStyle = static_cast<DWORD>(value);
 			break;
 		case GWL_USERDATA:
-			previous = static_cast<LONG>(w->userData);
+			previous = w->userData;
 			w->userData = value;
 			break;
 		case GWL_ID:
 			previous = w->id;
-			w->id = value;
+			w->id = static_cast<LONG>(value);
 			break;
 		default:
 			setError(ERROR_INVALID_INDEX);
@@ -1283,7 +1289,13 @@ extern "C" LONG SetWindowLongA(HWND hwnd, int index, LONG value)
 	return previous;
 }
 
-extern "C" DWORD GetClassLong(HWND hwnd, int index)
+extern "C" LONG SetWindowLongA(HWND hwnd, int index, LONG value)
+{
+	// a 32-bit value sign-extends into the pointer-sized slot (Win64 SetWindowLongA)
+	return static_cast<LONG>(SetWindowLongPtrA(hwnd, index, value));
+}
+
+extern "C" ULONG_PTR GetClassLongPtrA(HWND hwnd, int index)
 {
 	Guard g;
 	Window const *const w = checkedWindow(hwnd);
@@ -1291,8 +1303,36 @@ extern "C" DWORD GetClassLong(HWND hwnd, int index)
 		return 0;
 	switch (index)
 	{
-		case GCL_HICON:   return static_cast<DWORD>(reinterpret_cast<uintptr_t>(s_classes[w->cls].data.hIcon));
-		case GCL_HCURSOR: return static_cast<DWORD>(reinterpret_cast<uintptr_t>(s_classes[w->cls].data.hCursor));
+		case GCL_HICON:   return reinterpret_cast<ULONG_PTR>(s_classes[w->cls].data.hIcon);
+		case GCL_HCURSOR: return reinterpret_cast<ULONG_PTR>(s_classes[w->cls].data.hCursor);
+		default:
+			setError(ERROR_INVALID_INDEX);
+			return 0;
+	}
+}
+
+extern "C" DWORD GetClassLong(HWND hwnd, int index)
+{
+	return static_cast<DWORD>(GetClassLongPtrA(hwnd, index));
+}
+
+extern "C" ULONG_PTR SetClassLongPtrA(HWND hwnd, int index, LONG_PTR value)
+{
+	Guard g;
+	Window const *const w = checkedWindow(hwnd);
+	if (!w)
+		return 0;
+	ULONG_PTR previous = 0;
+	switch (index)
+	{
+		case GCL_HICON:
+			previous = reinterpret_cast<ULONG_PTR>(s_classes[w->cls].data.hIcon);
+			s_classes[w->cls].data.hIcon = reinterpret_cast<HICON>(value);
+			return previous;
+		case GCL_HCURSOR:
+			previous = reinterpret_cast<ULONG_PTR>(s_classes[w->cls].data.hCursor);
+			s_classes[w->cls].data.hCursor = reinterpret_cast<HCURSOR>(value);
+			return previous;
 		default:
 			setError(ERROR_INVALID_INDEX);
 			return 0;
@@ -1301,25 +1341,7 @@ extern "C" DWORD GetClassLong(HWND hwnd, int index)
 
 extern "C" DWORD SetClassLong(HWND hwnd, int index, LONG value)
 {
-	Guard g;
-	Window const *const w = checkedWindow(hwnd);
-	if (!w)
-		return 0;
-	DWORD previous = 0;
-	switch (index)
-	{
-		case GCL_HICON:
-			previous = static_cast<DWORD>(reinterpret_cast<uintptr_t>(s_classes[w->cls].data.hIcon));
-			s_classes[w->cls].data.hIcon = reinterpret_cast<HICON>(static_cast<intptr_t>(value));
-			return previous;
-		case GCL_HCURSOR:
-			previous = static_cast<DWORD>(reinterpret_cast<uintptr_t>(s_classes[w->cls].data.hCursor));
-			s_classes[w->cls].data.hCursor = reinterpret_cast<HCURSOR>(static_cast<intptr_t>(value));
-			return previous;
-		default:
-			setError(ERROR_INVALID_INDEX);
-			return 0;
-	}
+	return static_cast<DWORD>(SetClassLongPtrA(hwnd, index, value));
 }
 
 extern "C" BOOL SetWindowTextA(HWND hwnd, LPCSTR text)
@@ -4656,10 +4678,21 @@ extern "C" int MessageBoxA(HWND, LPCSTR text, LPCSTR caption, UINT type)
 	if (canWait)
 	{
 		MAIN_THREAD_ASYNC_EM_ASM({
-			// library_swg_win32.js SWGWIN32.messageBox: page hook, else the in-page dialog, else alert/confirm
-			if (typeof SWGWIN32 != 'undefined' && SWGWIN32.messageBox)
-				SWGWIN32.messageBox(UTF8ToString($0), UTF8ToString($1), $2, $3, $4, $5 / 4);
-			else {
+			// library_swg_win32.js SWGWIN32.messageBox: page hook, else the in-page dialog, else alert/confirm.
+			// RT-38: if the page side fails, the caller gets the no-answer button instead of waiting forever.
+			var shown = false;
+			try {
+				if (typeof SWGWIN32 != 'undefined' && SWGWIN32.messageBox) {
+					SWGWIN32.messageBox(UTF8ToString($0), UTF8ToString($1), $2, $3, $4, $5 / 4);
+					shown = true;
+				}
+			} catch (e) {
+				console.error('MessageBox:', e);
+				Atomics.store(HEAP32, $5 / 4, 0x7fffffff);   // no answer: the last button, as the page side's failure path
+				Atomics.notify(HEAP32, $5 / 4);
+				shown = true;
+			}
+			if (!shown) {
 				Atomics.store(HEAP32, $5 / 4, 1);
 				Atomics.notify(HEAP32, $5 / 4);
 			}

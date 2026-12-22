@@ -357,6 +357,7 @@ extern "C" int swg_archive_pull(char const*,int,int,int,void*);
 #endif
 namespace archivecache {
 constexpr int kBlock=64*1024, kMaxPull=512*1024, kBuckets=8192;
+constexpr int kStreamChunk=128*1024;     // FileStreamerThread.cpp cms_maxReadSize
 struct Node {uint64_t key;int size;unsigned char *bytes;Node *prev,*next,*chain;};
 pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;
 Node *buckets[kBuckets];
@@ -685,6 +686,12 @@ int OsFile::read(void* destination,int requested){
     const int start=m_position;
     // Sequential: this read continues the last one, or is the first read of a file no larger than one pull.
     const bool sequential=m_block->readAhead&&(m_block->next==start||(m_block->next<0&&start==0&&m_length<=archivecache::kMaxPull));
+    // R2-FILES-09: FileStreamerThread cuts a larger read into 128 KiB chunks, resubmitted one after another, so on a
+    // random-access open (TRE files) a full chunk that starts where the last read ended is the middle of one large
+    // member (most HD textures). Natively each chunk is a local ReadFile; here each would be its own request. The miss
+    // fetches up to kMaxPull, and the chunks after it are then cache hits. The first chunk, and every other random
+    // read, still fetches only its own blocks. Which read is served when is unchanged: only the span of a miss grows.
+    const bool streamed=!m_block->readAhead&&requested==kStreamChunk&&m_block->next==start;
     const int lastBlock=(m_length-1)/kBlock;
     auto *out=static_cast<unsigned char*>(destination);
     int done=0;
@@ -697,7 +704,7 @@ int OsFile::read(void* destination,int requested){
         // Miss: fetch the run of missing blocks this read still needs, plus read-ahead on sequential cursors,
         // in one Range request; stop before a cached block.
         const int needLast=(m_position+(wanted-done)-1)/kBlock;
-        int last=sequential?block+kMaxPull/kBlock-1:needLast;
+        int last=sequential||streamed?block+kMaxPull/kBlock-1:needLast;
         if(last>block+kMaxPull/kBlock-1)last=block+kMaxPull/kBlock-1;
         if(last>lastBlock)last=lastBlock;
         for(int b=block+1;b<=last;++b)if(has(m_handle,b)){last=b-1;break;}

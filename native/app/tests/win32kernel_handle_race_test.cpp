@@ -7,7 +7,7 @@
 // wrapped (-Wl,--wrap) to pause once while a second thread runs CloseHandle on the same handle.
 // Also: CP_UTF8 decoding is well-formed only (E5-624 #6): overlong E0 80 AF is not '/', ED A0 80 (a surrogate)
 // and F4 90 80 80 (> U+10FFFF) are invalid, as Windows' decoder. Exit 0 = pass.
-// R3-LINK: -Wl,--wrap=fflush -Wl,--wrap=fseeko -Wl,--wrap=pread -Wl,--wrap=readdir
+// R3-LINK: -Wl,--wrap=__lockfile -Wl,--wrap=fseeko -Wl,--wrap=pread -Wl,--wrap=readdir
 #include <windows.h>
 #include <dirent.h>
 #include <pthread.h>
@@ -33,8 +33,10 @@ static void pauseIfArmed()
 		for (int i = 0; i < 4000 && __atomic_load_n(&g_arm, __ATOMIC_SEQ_CST) != 3; ++i)
 			usleep(500);   // bounded: a fix that held a lock across the call would show as a timeout, not a hang
 }
-extern "C" int __real_fflush(FILE *);
-extern "C" int __wrap_fflush(FILE *f) { pauseIfArmed(); return __real_fflush(f); }
+// The engine wraps fflush itself (WasmCrtPath.cpp __wrap_fflush, flags.sh --wrap=fflush since 21 Dec 23:20), so the pause
+// sits one level below it: musl's fflush takes the stream lock (__lockfile) before touching the FILE, as before the wrap.
+extern "C" int __real___lockfile(FILE *);
+extern "C" int __wrap___lockfile(FILE *f) { pauseIfArmed(); return __real___lockfile(f); }
 extern "C" int __real_fseeko(FILE *, off_t, int);
 extern "C" int __wrap_fseeko(FILE *f, off_t o, int w) { pauseIfArmed(); return __real_fseeko(f, o, w); }
 extern "C" ssize_t __real_pread(int, void *, size_t, off_t);

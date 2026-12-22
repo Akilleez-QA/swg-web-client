@@ -82,7 +82,10 @@ namespace UILowerStringNamespace
 		{
 			for (int cnt = static_cast<int>(sizeof(hash)) - 1; cnt >= 0 && *str; --cnt, ++str) 
 			{
-				hash |= ((tolower(*str) & 0xFF) << (cnt * 8));
+				// A 32-bit int shifted by up to 56 bits is undefined: MSVC x64 emits shl r32,cl (count taken mod 32) and
+				// sign-extends the result, clang folded the whole function to 0. Spell out the x64 result.
+				unsigned int const shifted = static_cast<unsigned int>(tolower(*str) & 0xFF) << ((cnt * 8) & 31);
+				hash |= static_cast<size_t>(static_cast<int>(shifted));
 			}
 		}
 		return hash;

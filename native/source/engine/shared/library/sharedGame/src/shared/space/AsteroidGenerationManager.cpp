@@ -42,6 +42,16 @@ namespace AsteroidGenerationManagerNamespace
 
 	//this will be reseeded before use
 	RandomGenerator s_randomGenerator(0);
+
+	// The order in which a call's arguments are evaluated is unspecified. The field for a seed must be the same everywhere,
+	// so draw in the order the native x64 build does: z, y, x.
+	void setRandomVector(Vector & v, float const low, float const high)
+	{
+		float const z = s_randomGenerator.randomReal(low, high);
+		float const y = s_randomGenerator.randomReal(low, high);
+		float const x = s_randomGenerator.randomReal(low, high);
+		v.set(x, y, z);
+	}
 }
 
 using namespace AsteroidGenerationManagerNamespace;
@@ -479,10 +489,10 @@ AsteroidGenerationManager::AsteroidData AsteroidGenerationManager::generateAster
 	newAsteroid.position.z = centerPosition.z + (radius * randomNum);
 
 	//orientation
-	newAsteroid.orientation.set(s_randomGenerator.randomReal(0.0f, PI_TIMES_2), s_randomGenerator.randomReal(0.0f, PI_TIMES_2), s_randomGenerator.randomReal(0.0f, PI_TIMES_2));
+	setRandomVector(newAsteroid.orientation, 0.0f, PI_TIMES_2);
 
 	//rotation speed
-	newAsteroid.rotationVector.set(s_randomGenerator.randomReal(rotationMin, rotationMax), s_randomGenerator.randomReal(rotationMin, rotationMax), s_randomGenerator.randomReal(rotationMin, rotationMax));
+	setRandomVector(newAsteroid.rotationVector, rotationMin, rotationMax);
 
 	//scale
 	newAsteroid.scale = s_randomGenerator.randomReal(scaleMin, scaleMax);
@@ -546,10 +556,10 @@ AsteroidGenerationManager::AsteroidData AsteroidGenerationManager::generateAster
 	}
 
 	//orientation
-	newAsteroid.orientation.set(s_randomGenerator.randomReal(0.0f, PI_TIMES_2), s_randomGenerator.randomReal(0.0f, PI_TIMES_2), s_randomGenerator.randomReal(0.0f, PI_TIMES_2));
+	setRandomVector(newAsteroid.orientation, 0.0f, PI_TIMES_2);
 
 	//rotation speed
-	newAsteroid.rotationVector.set(s_randomGenerator.randomReal(rotationMin, rotationMax), s_randomGenerator.randomReal(rotationMin, rotationMax), s_randomGenerator.randomReal(rotationMin, rotationMax));
+	setRandomVector(newAsteroid.rotationVector, rotationMin, rotationMax);
 
 	//scale
 	newAsteroid.scale = s_randomGenerator.randomReal(scaleMin, scaleMax);

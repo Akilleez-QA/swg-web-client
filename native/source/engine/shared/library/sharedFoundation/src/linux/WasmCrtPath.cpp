@@ -32,6 +32,7 @@ extern "C"
 {
 	FILE *__real_fopen(const char *name, const char *mode);
 	FILE *__real_freopen(const char *name, const char *mode, FILE *stream);
+	int   __real_fflush(FILE *stream);
 	int   __real_remove(const char *name);
 	int   __real_rename(const char *from, const char *to);
 	int   __real_open(const char *name, int flags, ...);
@@ -58,13 +59,16 @@ namespace
 // mode has 'b' (_fmode is never changed by the client): writes turn '\n' into "\r\n", reads turn "\r\n" into '\n'
 // and stop at Ctrl-Z (0x1A). musl has no text mode, so chat logs, DataDrivenPage and IndentedFileWriter output were
 // LF-only and "rt" readers kept the '\r'. A text-mode fopen now returns a musl cookie stream over the real (binary)
-// stream: unbuffered itself, so ftell/fseek are the real stream's physical offsets (as MSVC's text-mode ftell);
-// each write is translated and flushed through to the real stream, so fflush/fclose on the cookie stream behave.
+// stream: unbuffered itself, so ftell/fseek are the real stream's physical offsets (as MSVC's text-mode ftell).
+// R2-FILES-02: each write is translated into the real stream's buffer, which is msvcr120's 4096 bytes (_INTERNAL_BUFSIZ);
+// it reaches the file when that fills and at fflush, fseek, fclose and exit, as natively. (Flushing every write made each
+// fprintf a blocking call proxied to the browser's main thread.) The cookie stream itself never holds bytes, so musl's
+// fflush would not reach the real one: __wrap_fflush does.
 // _fileno on a cookie stream (musl returns -1) answers the real stream's descriptor (swg_crt_text_fileno), so
 // _filelength(_fileno(fp)) in ChatLogManager still works. freopen keeps binary semantics (not used in text mode).
 namespace
 {
-	struct TextStream { FILE *real; FILE *self; TextStream *next; };
+	struct TextStream { FILE *real; FILE *self; TextStream *next; char buffer[4096 + 8]; };   // + musl's 8 ungetc bytes
 	pthread_mutex_t s_textLock = PTHREAD_MUTEX_INITIALIZER;
 	TextStream *s_text;
 
@@ -100,7 +104,7 @@ namespace
 			if (fwrite(out, 1, o, f) != o) return done ? static_cast<ssize_t>(done) : -1;
 			done += used;
 		}
-		return fflush(f) == 0 || done ? static_cast<ssize_t>(done) : -1;
+		return static_cast<ssize_t>(done);   // buffered, as MSVC; a write error shows at the flush, fclose or next write
 	}
 	int textSeek(void *c, off_t *offset, int whence)
 	{
@@ -124,9 +128,10 @@ namespace
 		if (!real) return 0;
 		TextStream *const t = new TextStream();
 		t->real = real;
+		setvbuf(real, t->buffer, _IOFBF, sizeof(t->buffer));   // before any I/O on it
 		cookie_io_functions_t const io = { textRead, textWrite, textSeek, textClose };
 		FILE *const self = fopencookie(t, mode, io);
-		if (!self) { delete t; return real; }   // no wrapper: binary semantics, as before
+		if (!self) return real;   // no wrapper: binary semantics, as before (t keeps the buffer the stream now uses)
 		setvbuf(self, 0, _IONBF, 0);
 		t->self = self;
 		pthread_mutex_lock(&s_textLock);
@@ -145,6 +150,19 @@ extern "C" int swg_crt_text_fileno(FILE *stream)
 	for (TextStream *t = s_text; t; t = t->next) if (t->self == stream) { fd = fileno(t->real); break; }
 	pthread_mutex_unlock(&s_textLock);
 	return fd;
+}
+
+// A text-mode stream's bytes wait in its real stream. fflush(NULL) needs nothing: the real streams are on musl's list.
+extern "C" int __wrap_fflush(FILE *stream)
+{
+	FILE *real = 0;
+	if (stream)
+	{
+		pthread_mutex_lock(&s_textLock);
+		for (TextStream *t = s_text; t; t = t->next) if (t->self == stream) { real = t->real; break; }
+		pthread_mutex_unlock(&s_textLock);
+	}
+	return __real_fflush(real ? real : stream);
 }
 
 // msvcr120 _fsopen: an empty name is an invalid parameter (EINVAL), not a missing file.

@@ -93,7 +93,7 @@ case "$S" in build/sets64/*) ;; *) echo "build-all: refused: publish path $S is 
 mkdir -p $S
 if [ -n "$ONLY" ]; then for a in $(awk '{print $2}' $prev/MANIFEST.sha256); do [ "$a" = libstlport.a ] && cp -p $SWG_STLPORT_LIB $S/ || cp -p $SWG_BLD/lib/$a $S/; done
 else cp -p $SWG_BLD/lib/*.a $SWG_STLPORT_LIB $S/; fi
-{ echo "tree=$(basename $tree)"; echo "flags=$SWG_FLAGS_FILE"; echo "flags_sha=$(sha256sum $SWG_FLAGS_FILE|cut -d' ' -f1)"; [ -n "$W" ] && echo "variant=wasm64 (MEMORY64, LP64)"; [ -n "$W" ] && echo "$gate"; [ -n "$W" ] && echo "$parity"; [ -n "$partial" ] && echo "$partial"; [ -n "${prepub:-}" ] && echo "$prepub"; echo "CXXFLAGS=$CXXFLAGS"; } > $S/BUILDINFO
+{ echo "tree=$(basename $tree)"; [ -n "${SWG_BUILDINFO_EXTRA:-}" ] && printf "%s\n" "$SWG_BUILDINFO_EXTRA"; echo "flags=$SWG_FLAGS_FILE"; echo "flags_sha=$(sha256sum $SWG_FLAGS_FILE|cut -d' ' -f1)"; [ -n "$W" ] && echo "variant=wasm64 (MEMORY64, LP64)"; [ -n "$W" ] && echo "$gate"; [ -n "$W" ] && echo "$parity"; [ -n "$partial" ] && echo "$partial"; [ -n "${prepub:-}" ] && echo "$prepub"; echo "CXXFLAGS=$CXXFLAGS"; } > $S/BUILDINFO
 (cd $S && sha256sum *.a > MANIFEST.sha256)
 chmod -R a-w $S
 touch $tree/.pin-published$W-$stamp; [ "$W" = 64 ] && ln -sfn sets$W/$stamp build/current$W; echo "PUBLISHED $S"

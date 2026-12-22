@@ -319,7 +319,9 @@ void ClientNebula::populate()
 		//-- world oriented quads
 		else
 		{
-			Vector const & rotation = Vector::randomUnit() * Random::randomReal(0.0f, PI_TIMES_2);
+			// Seeded per nebula, and the order of operands is unspecified: draw as the native x64 build does, angle first.
+			float const rotationAmount = Random::randomReal(0.0f, PI_TIMES_2);
+			Vector const & rotation = Vector::randomUnit() * rotationAmount;
 
 			VectorArgb const & colorOriented = nebula->getColorOriented();
 			VectorArgb const & colorRamp = nebula->getColorRampOriented();

@@ -21,7 +21,7 @@ process.on('unhandledRejection', e => unhandled.push(String(e)));
 const logged = [];
 function makeLib() {
   const lib = { STORE: 'files', RETRY_MS: 20 };
-  for (const name of ['queue', 'schedule', 'flushState', 'retryDelay']) {
+  for (const name of ['supersede', 'queue', 'schedule', 'flushState', 'retryDelay']) {
     const m = method(name);
     if (!m) continue;
     lib[name] = new Function('SWGUSERFS', 'FS', 'MEMFS', 'err', `return function(${m.args}) {\n${m.body}\n};`)(lib, {}, {}, s => logged.push(s));
@@ -45,7 +45,7 @@ function makeDb(plan) {
   return db;
 }
 const newState = (db) => ({ db, ops: [], timer: 0, flushing: null, keys: new Set(['a.cfg', 'b.cfg', 'c.cfg']), inputs: new Map(),
-  tracking: true, namespace: 'test', mountpoint: '/swg', failures: 0, stats: { flushes: 0, puts: 0, deletes: 0, failed: 0 } });
+  tracking: true, checkpoint: new Map(), kept: new Map(), cpGen: 0, cpStored: 0, namespace: 'test', mountpoint: '/swg', failures: 0, stats: { flushes: 0, puts: 0, deletes: 0, failed: 0 } });
 const settle = (ms = 60) => new Promise(r => setTimeout(r, ms));
 
 // 1. success path: a write during an in-flight flush is chained after it

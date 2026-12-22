@@ -13,7 +13,7 @@ objs=$(sed -n '/^RELEASE_OBJECTS_static=/,/^$/p' $S/src/common_macros.mak | grep
 export S O STLP WASMFLAGS
 printf '%s\n' $objs | xargs -P 8 -I{} sh -c '
   if [ -f "$S/src/{}.cpp" ]; then f="$S/src/{}.cpp"; c="em++ -std=c++14"; else f="$S/src/{}.c"; c="emcc"; fi
-  $c -O2 $WASMFLAGS -Wno-everything $STLP -I$S/src -c "$f" -o "$O/{}.o" 2> "$O/{}.err" || echo "FAIL {}"'
+  $c -O2 -DNDEBUG $WASMFLAGS -Wno-everything $STLP -I$S/src -c "$f" -o "$O/{}.o" 2> "$O/{}.err" || echo "FAIL {}"'
 [ -z "$(ls $O/*.err 2>/dev/null | xargs grep -l "error:")" ] || { echo "not archived: compile errors"; exit 1; }
 emar rcs $LIB $O/*.o
 echo "$LIB: $(ls $O/*.o | wc -l) objects"

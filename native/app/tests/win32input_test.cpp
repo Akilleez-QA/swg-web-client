@@ -170,6 +170,26 @@ static void globalMemory()
 	HGLOBAL const z = GlobalAlloc(GPTR, 64);
 	CHECK(z && GlobalLock(z) == z && static_cast<unsigned char *>(z)[63] == 0);
 	CHECK(GlobalFree(f) == 0 && GlobalFree(m) == 0 && GlobalFree(z) == 0);
+	// a fixed block in a freed moveable block's memory is still a fixed block (its data holds the old header)
+	int wrong = 0, reused = 0;
+	// the header itself planted where a new fixed block's data will start
+	for (int i = 0; i < 64; ++i)
+	{
+		void *const probe = malloc(64);
+		void *const data = static_cast<char *>(probe) + 32;
+		HGLOBAL const like = GlobalAlloc(GMEM_MOVEABLE, 4);
+		memcpy(data, like, 32);
+		*reinterpret_cast<void **>(static_cast<char *>(data) + 16) = data;   // GlobalBlock::self
+		__asm__ volatile("" : : "r"(data) : "memory");   // keep the planted writes: free() follows
+		GlobalFree(like);
+		free(probe);
+		HGLOBAL const fixed = GlobalAlloc(GMEM_FIXED, 12);
+		reused += fixed == data;
+		wrong += GlobalLock(fixed) != fixed || GlobalSize(fixed) != 12;
+		GlobalFree(fixed);
+	}
+	CHECK(reused > 0);
+	CHECK(wrong == 0);
 }
 
 static void clipboard(HWND hwnd)

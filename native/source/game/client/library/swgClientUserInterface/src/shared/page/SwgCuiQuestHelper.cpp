@@ -410,7 +410,7 @@ void SwgCuiQuestHelper::updateHelperWithQuestData(PlayerObject * const playerObj
 
 						Unicode::String timeWide;
 						IGNORE_RETURN(CuiUtils::FormatTimeDuration(timeWide,
-							static_cast<unsigned int>(data.timeLeft), false, false, true, true, true));
+							static_cast<unsigned int>(static_cast<__int64>(data.timeLeft)), false, false, true, true, true));
 
 						questHelperTask->setTaskProgress(timeWide, data.timeLeft <= s_flashProgressTimeRemaining ? Task::PH_flash : Task::PH_none);
 					}

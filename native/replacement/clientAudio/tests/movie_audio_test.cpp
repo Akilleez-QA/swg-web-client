@@ -1,4 +1,12 @@
 // Offline test of the wasm movie-audio hooks in GameAudio (no device; GameAudio::start(true)).
+// Reference (corrected 21 Dec 2026, R2-AV-04): native x64 HD plays Bink through Miles (miles-host.exe:
+// BinkSetSoundSystem(BinkOpenMiles, driver), bink_owner.cpp:65,74; PipeBinkVideo.cpp in the shipped build), so the
+// soundtrack is a 2D sample on the 22050 Hz digital driver: it renders on GameAudio's bus (AV-10) and reaches the
+// device through the bus resampler. The earlier waveOut premise (Heron's player) is not in the shipped exe.
+// Pause and reset therefore stop at the bus: the frames already rendered ahead of the device (bus lookahead plus
+// resampler history, at most busTail output frames) still play, then output is exactly silent. That tail is a
+// GameAudio bus property; Miles' own pause/reset latency has no capture yet and stays open (R2-AV-04 note).
+// Level and mono are checked in steady state (after the resampler has settled).
 // Build on the host with -DSWG_MOVIE_AUDIO_HOOKS; on wasm the hooks are always present.
 #include "GameAudio.h"
 #include <cmath>
@@ -24,6 +32,15 @@ static int writeTone(void *h, int frames, int &t)
         ok += swg_movie_audio_write(h, buf.data(), 4096);
     }
     return ok;
+}
+static const int busTail = 128;   // output frames: bus lookahead + resampler history (measured 103)
+// Frames after the first busTail are exactly silent.
+static bool silentAfterTail(int frames)
+{
+    std::vector<float> pcm(frames*2);
+    GameAudio::mix(pcm.data(), frames);
+    for (int i = busTail*2; i < frames*2; ++i) if (pcm[i] != 0) return false;
+    return true;
 }
 static void rms(int frames, double &l, double &r)
 {
@@ -61,16 +78,14 @@ int main()
 
     // Pause holds the queue (silence, nothing consumed); unpause resumes.
     swg_movie_audio_pause(h, 1);
-    rms(48000, l, r);
-    CHECK(l == 0 && r == 0);
+    CHECK(silentAfterTail(48000));
     swg_movie_audio_pause(h, 0);
     rms(4800, l, r);
     CHECK(l > 0.3);
 
     // Reset discards everything: silence until new data arrives.
     swg_movie_audio_reset(h);
-    rms(4800, l, r);
-    CHECK(l == 0 && r == 0);
+    CHECK(silentAfterTail(4800));
 
     // Drop-on-full: capacity is 128 x 4096 samples; the 129th write is dropped.
     int accepted = 0;
@@ -92,6 +107,7 @@ int main()
     std::vector<short> mono(4096, 8192);
     swg_movie_audio_reset(h);
     CHECK(swg_movie_audio_write(m, mono.data(), 4096) == 1);
+    rms(1024, l, r);                                  // resampler settles from the silence after reset
     rms(1024, l, r);
     CHECK(fabs(l - 0.25) < 1e-4 && fabs(r - 0.25) < 1e-4);
     swg_movie_audio_close(m);

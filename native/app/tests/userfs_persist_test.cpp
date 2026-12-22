@@ -18,6 +18,14 @@ static int fails, checks;
 static double bytesPut() { return MAIN_THREAD_EM_ASM_DOUBLE({ return globalThis.__mockIdb.bytes; }); }
 static int stored(int code) { return MAIN_THREAD_EM_ASM_INT({ return globalThis.__storedSize($0); }, code); }
 static void turns() { usleep(30000); }
+// Until nothing is being stored or queued any more (10 s at most). A fixed wait is not enough: the second of two quick writes is stored
+// after the first one's transaction, and a reload in between rightly gets the file as it was before the second.
+static bool settled()
+{
+	for (int i = 0; i < 1000; ++i, usleep(10000))
+		if (MAIN_THREAD_EM_ASM_INT({ const m = Module.SWGUSERFS.mounts[0]; return !m.flushing && !m.ops.length && !m.timer; })) return true;
+	return false;
+}
 static std::string slurp(char const *path)
 {
 	FILE *const f = fopen(path, "rb"); std::string s; if (!f) return "<none>";
@@ -56,7 +64,7 @@ int main()
 	FILE *const t = fopen("chat.txt", "r+b");
 	CHECK(t && ftruncate(fileno(t), 100000) == 0 && fseek(t, 70000, SEEK_SET) == 0 && fwrite("XYZ", 1, 3, t) == 3 && fclose(t) == 0);
 	expect.resize(100000); expect.replace(70000, 3, "XYZ");
-	turns();
+	CHECK(settled());
 
 	// Reload: a second mount of the namespace restores both byte for byte.
 	MAIN_THREAD_EM_ASM({ globalThis.__reattach(); });

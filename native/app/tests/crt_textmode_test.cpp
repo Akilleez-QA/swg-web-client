@@ -8,6 +8,10 @@
 #include <string>
 extern "C" int _fileno(FILE *);
 extern "C" long _filelength(int);
+#include <emscripten/em_js.h>
+// R2-FILES-02: every FS.write is one blocking call to the browser's main thread in the client.
+EM_JS(void, countWrites, (), { var w = FS.write; globalThis.__fsWrites = 0; FS.write = function() { ++globalThis.__fsWrites; return w.apply(FS, arguments); }; });
+EM_JS(int, fsWrites, (), { return globalThis.__fsWrites; });
 static int fails, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
 static std::string raw(char const *path)
@@ -54,6 +58,40 @@ int main()
 	// A CR split across reads ("\r" as the last byte of one read, "\n" first of the next) still folds.
 	putRaw("s.txt", std::string("ab\r\ncd"));
 	{ FILE *f = fopen("s.txt", "r"); std::string s; int c; while ((c = fgetc(f)) != EOF) s += static_cast<char>(c); fclose(f); CHECK(s == "ab\ncd"); }
+	// R2-FILES-02: buffered as msvcr120 (4096 bytes), and visible in the file when natively it would be.
+	countWrites();
+	{
+		std::string want;
+		FILE *f = fopen("log.txt", "a");
+		for (int i = 0; i < 50; ++i) { char l[100]; snprintf(l, sizeof l, "[12:00:%02d] Somebody says, 'a line of chat text of normal length'", i); fprintf(f, "%s\n", l); want += l; want += "\r\n"; }
+		int const before = fsWrites(); fclose(f);
+		printf("chat log flush, 50 lines (%d bytes): %d file writes\n", static_cast<int>(want.size()), fsWrites());
+		CHECK(fsWrites() <= 8 && before < fsWrites());
+		CHECK(raw("log.txt") == want);
+	}
+	{
+		std::string want; int const at = fsWrites();
+		FILE *f = fopen("table.html", "w");
+		for (int i = 0; i < 2000; ++i) { fprintf(f, "<td>cell %d</td>\n", i); char l[40]; snprintf(l, sizeof l, "<td>cell %d</td>\r\n", i); want += l; }
+		fclose(f);
+		printf("table export, 2000 cells (%d bytes): %d file writes\n", static_cast<int>(want.size()), fsWrites() - at);
+		CHECK(fsWrites() - at <= static_cast<int>(want.size()) / 4096 + 2);
+		CHECK(raw("table.html") == want);
+	}
+	{
+		FILE *f = fopen("fl.txt", "w"); fputs("a\nb\n", f);
+		CHECK(_filelength(_fileno(f)) == 0);           // still in the buffer, as natively
+		CHECK(ftell(f) == 6);                          // physical offset, buffered bytes included
+		fputs("c\n", f); CHECK(fflush(f) == 0); CHECK(raw("fl.txt") == "a\r\nb\r\nc\r\n");
+		fputs("d\n", f); CHECK(fflush(NULL) == 0); CHECK(raw("fl.txt") == "a\r\nb\r\nc\r\nd\r\n");
+		CHECK(fseek(f, 0, SEEK_SET) == 0); fputs("A", f); fclose(f);
+		CHECK(raw("fl.txt") == "A\r\nb\r\nc\r\nd\r\n");
+	}
+	{	// r+: reads and writes on one stream (a seek between them, as the CRT requires)
+		FILE *f = fopen("fl.txt", "r+"); char l[8]; CHECK(fgets(l, sizeof l, f) && !strcmp(l, "A\n"));
+		long const at = ftell(f); CHECK(fseek(f, at, SEEK_SET) == 0); fputs("B", f); fclose(f);
+		CHECK(raw("fl.txt") == "A\r\nB\r\nc\r\nd\r\n");
+	}
 	printf("crt_textmode_test: %d checks, %d failures\n", checks, fails);
 	return fails ? 1 : 0;
 }

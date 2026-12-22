@@ -1,4 +1,4 @@
-// sys2_lane_test.cpp (Claude SYS2 lane, 21 Dec 2026): code-deficiency rows of the Win32 shim, red/green.
+// sys2_lane_test.cpp (Claude SYS2 lane; R2-W32-01 page zoom added, 21 Dec 2026): code-deficiency rows of the Win32 shim, red/green.
 // Built by sys2_lane_test.sh against the tree's own Win32User.cpp, Win32Kernel.cpp, Win32Registry.cpp and
 // library_swg_win32.js, with the fake DOM win32input_dom.js. Exit 0 = pass.
 //  W32-05  a timed wait ends on the first clock interrupt at or after its due time (as Sleep), not mid-period
@@ -34,6 +34,10 @@ extern "C" int __wrap_lstat(const char *path, struct stat *st)
 	__atomic_fetch_add(&s_lstats, 1, __ATOMIC_SEQ_CST);
 	return __real_lstat(path, st);
 }
+
+// flags.sh wraps fflush since 23:20 (FILES lane); a set built before that has no __wrap_fflush: weak pass-through
+extern "C" int __real_fflush(FILE *);
+extern "C" __attribute__((weak)) int __wrap_fflush(FILE *f) { return __real_fflush(f); }
 
 extern "C" FARPROC swg_imm32_get_proc(const char *) { return 0; }
 
@@ -249,6 +253,37 @@ namespace
 	}
 }
 
+// R2-W32-01: the monitor size is the screen in device pixels whatever the page zoom. Chromium reports window.screen
+// and outerWidth in zoom-free DIPs and devicePixelRatio = OS scale x zoom; Firefox reports window.screen in zoomed
+// CSS pixels. A page can also state the scale (SWG_DISPLAY_SCALE).
+static void screenAt(int sw, int sh, double dpr, int outer, int inner)
+{
+	char code[512];
+	snprintf(code, sizeof(code), "window.screen = { width: %d, height: %d }; window.devicePixelRatio = %g; "
+	         "window.outerWidth = %d; window.innerWidth = %d; window.dispatchEvent(new Event('resize')), 1", sw, sh, dpr, outer, inner);
+	js(code);
+	pump();
+}
+
+static void pageZoom()
+{
+	screenAt(1920, 1080, 1.0, 1920, 1920);                 // 100%
+	CHECK(GetSystemMetrics(SM_CXSCREEN) == 1920 && GetSystemMetrics(SM_CYSCREEN) == 1080);
+	screenAt(1920, 1080, 0.9, 1920, 2133);                 // Chromium 90%: was 1728x972
+	CHECK(GetSystemMetrics(SM_CXSCREEN) == 1920 && GetSystemMetrics(SM_CYSCREEN) == 1080);
+	screenAt(1920, 1080, 1.25, 1936, 1536);                // Chromium 125%, 16 px of window frame: was 2400x1350
+	CHECK(GetSystemMetrics(SM_CXSCREEN) == 1920 && GetSystemMetrics(SM_CYSCREEN) == 1080);
+	screenAt(1536, 864, 1.25 * 1.1, 1536, 1396);           // Chromium: a 1920x1080 panel at 125% OS scale, 110% zoom
+	CHECK(GetSystemMetrics(SM_CXSCREEN) == 1920 && GetSystemMetrics(SM_CYSCREEN) == 1080);
+	screenAt(2133, 1200, 0.9, 2133, 2133);                 // Firefox 90%: screen in zoomed CSS px
+	CHECK(GetSystemMetrics(SM_CXSCREEN) == 1920 && GetSystemMetrics(SM_CYSCREEN) == 1080);
+	js("Module.SWG_DISPLAY_SCALE = 1.5, 1");               // the page knows the OS scale
+	screenAt(1280, 720, 1.5 * 0.67, 1280, 1910);
+	CHECK(GetSystemMetrics(SM_CXSCREEN) == 1920 && GetSystemMetrics(SM_CYSCREEN) == 1080);
+	js("delete Module.SWG_DISPLAY_SCALE, 1");
+	screenAt(1920, 1080, 1.0, 1920, 1920);
+}
+
 static void lockSleeps()
 {
 	CHECK(swg_win32_user_lock_hold != 0 && swg_win32_user_lock_sleeps != 0);
@@ -295,6 +330,7 @@ int main()
 	sizeMove();
 	mouseLeave();
 	messageBoxes();
+	pageZoom();
 	lockSleeps();
 
 	printf("sys2_lane_test: %d checks, %d failures\n", checks, fails);

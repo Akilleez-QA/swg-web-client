@@ -54,12 +54,25 @@ SHADER=${SHADER:-$GFX/shader1/libswg_shader.a}
 TERRAIN=${TERRAIN:-$Q/naboo/terrain64/frozen132927}
 GFX_PATHS=${GFX_PATHS:-}; UNITS=${UNITS:-$UNITS_DEFAULT}
 P11S3=${P11S3:-$Q/desktop/freeze44/p11/set3}; CUR64=${CUR64:-$Q/planet/cursor64/132927}
-TEX185=${TEX185:-$Q/desktop/texture185}; TEX185T=${TEX185T:-$M/.src-trees/wasm64-20261221-185855}
+SET5=${SET5:-$M/graphics/gfx-claude-render/sets/set5}; SET6=${SET6:-$M/graphics/gfx-claude-render/sets/set6}; TEX185=${TEX185:-$Q/desktop/texture185}; TEX185T=${TEX185T:-$M/.src-trees/wasm64-20261221-185855}
 case "$GFX" in
   "$(realpath "$L133/set1")") GKIND=set1; GPIN=70a7598d883a88e5f2522eb08aef4c1deb84dd4568347e6e693ab063cae9df5a ;;
   "$(realpath "$P11S3" 2>/dev/null)") GKIND=set3; GPIN=7e4498992678ff34b533d8cdc70760bb403b97cc71273ab2cbbf7ecd1c180167 ;;
   "$(realpath "$TEX185/set4" 2>/dev/null)") GKIND=set4; GPIN=5cf421b72f6187b11f934be053009dcf667fdc047aed5907a6f3eb846e552c51 ;;
-  *) echo "compile census: graphics set $GFX is not a known Codex set (live133/set1, freeze44/p11/set3, texture185/set4); refusing" >&2; exit 3 ;;
+  # set5 (Claude GFX-RENDER, 22 Dec): set4 + screen1 rebuilt from the frozen renderer source sets/set5-src (sha list 11fbb767).
+  "$(realpath "$SET5" 2>/dev/null)") GKIND=set5; GPIN=d04c9611e176084643a9c7ea023206244f9e2ff1eeae65f5a33b2b69516fc019; RENDERER=${RENDERER_SET5:-$SET5-src} ;;
+  # set6 (Claude GFX-RENDER, 22 Dec): set5 + slice 2 renderer (sets/set6-src, sha list e8d90728).
+  "$(realpath "$SET6" 2>/dev/null)") GKIND=set6; GPIN=03f0be8626c17832ed2d6f58fd6b6ca1e920810c5592b25166b9ebaafc107fd8; RENDERER=${RENDERER_SET6:-$SET6-src} ;;
+  # set6pb (integrator, 22 Dec, build C): set6 + GFX-PRESENT patch 05 (perf block) alone; screen1/libswg_webgl.a aaa8e4fb rebuilt
+  # from set6-src + 05 (logs/integrator-staged/buildC/set6pb-src); every other member byte-identical to set6.
+  "$(realpath "${SET6PB:-$M/logs/integrator-staged/buildC/gfxset-set6pb}" 2>/dev/null)") GKIND=set6; GPIN=af67171aa5da617ba37c628e1d2505f43d9f9f4accfb469d33b63098e7df9eb9; RENDERER=${RENDERER_SET6PB:-$M/logs/integrator-staged/buildC/set6pb-src} ;;
+  # set6p3pb (integrator, 22 Dec, build E candidate): set6 + GFX-PRESENT patches 04 (PERF-03) then 05 (perf block); screen1/
+  # libswg_webgl.a fe02dc60 rebuilt from logs/integrator-staged/buildE/set6p3pb-src; every other member byte-identical to set6.
+  "$(realpath "${SET6P3PB:-$M/logs/integrator-staged/buildE/gfxset-set6p3pb}" 2>/dev/null)") GKIND=set6; GPIN=e4a82cbc4ad798291400535ab911bfdec192e8854626d47f48897d77f75e0281; RENDERER=${RENDERER_SET6P3PB:-$M/logs/integrator-staged/buildE/set6p3pb-src} ;;
+  # set6pb2 (integrator, 22 Dec, next build): set6 + GFX-PRESENT 05 (perf block) then 06 (perf-state writer); screen1/
+  # libswg_webgl.a 24acf120 rebuilt from logs/integrator-staged/buildE/set6pb2-src; every other member byte-identical to set6.
+  "$(realpath "${SET6PB2:-$M/logs/integrator-staged/buildE/gfxset-set6pb2}" 2>/dev/null)") GKIND=set6; GPIN=cf1ad113039e942b6ecdce505bc0682ad759664391179362fc752474ed12c95b; RENDERER=${RENDERER_SET6PB2:-$M/logs/integrator-staged/buildE/set6pb2-src} ;;
+  *) echo "compile census: graphics set $GFX is not a known set (live133/set1, freeze44/p11/set3, texture185/set4, gfx-claude-render/sets/set5, set6); refusing" >&2; exit 3 ;;
 esac
 STUBS=${STUBS:-$([ -f "$GFX/required" ] && echo "$GFX/required" || echo "$M/app/graphics-stub64/symbols.txt")}
 echo "compile census: graphics $GKIND $GFX, stubs $STUBS" >&2
@@ -70,10 +83,10 @@ if true; then
   { sed -E 's|^[0-9a-f]{64}  .*/\.src-trees/[^/]+/||' "$L133/base1/sources.sha"
     echo engine/client/library/clientGraphics/src/linux/Graphics.cpp
     cat "$TERRAIN/set/paths"; } > "$W/paths"
-  if [ $GKIND = set3 ] || [ $GKIND = set4 ]; then   # the one member set3 changes: Graphics.o must be cursor64's object, then its source applies
+  if [ $GKIND = set3 ] || [ $GKIND = set4 ] || [ $GKIND = set5 ] || [ $GKIND = set6 ]; then   # the one member set3 changes: Graphics.o must be cursor64's object, then its source applies
     ar=${AR:-$HOME/emsdk/upstream/bin/llvm-ar}; mkdir -p "$W/x"; (cd "$W/x" && "$ar" x "$GFX/clientGraphics.a" Graphics.o)
     cmp -s "$W/x/Graphics.o" "$CUR64/Graphics.o" || { echo "compile census: $GKIND Graphics.o != $CUR64/Graphics.o" >&2; exit 3; }
-    if [ $GKIND = set4 ]; then   # set4 also changes Texture.o/TextureList.o: Codex's rebuild of tree 185855's frozen layer files
+    if [ $GKIND = set4 ] || [ $GKIND = set5 ] || [ $GKIND = set6 ]; then   # set4 also changes Texture.o/TextureList.o: Codex's rebuild of tree 185855's frozen layer files
       (cd "$W/x" && "$ar" x "$GFX/clientGraphics.a" Texture.o TextureList.o)
       for o in Texture TextureList; do
         cmp -s "$W/x/$o.o" "$TEX185/new/$o.o" || { echo "compile census: set4 $o.o != $TEX185/new/$o.o" >&2; exit 3; }

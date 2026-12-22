@@ -31,7 +31,8 @@ extern "C" {
 // is already set) + request Pointer Lock; false = ClipCursor(NULL) + exit
 // Pointer Lock. Pointer Lock is requested only by this layer. Browsers grant it
 // only during a user gesture, so a refused request is retried on the next
-// mousedown on the canvas while confinement is still wanted.
+// mousedown or key press in the game while confinement is still wanted. An
+// Escape the browser kept to end the lock is delivered as a key press.
 void swg_input_confine(bool confine);
 
 // SetCursorPos(x, y).

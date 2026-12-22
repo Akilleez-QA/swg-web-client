@@ -46,7 +46,7 @@ for f in $srcs; do
   esac
   if [ ! -e $o ] || [ $f -nt $o ] || [ "${REBUILD:-0}" = 1 ]; then
     echo "cc ${f#$R/}"
-    em++ $CXXFLAGS -O2 $inc -c $f -o $o
+    em++ $CXXFLAGS -O2 -DNDEBUG $inc -c $f -o $o
   fi
 done
 

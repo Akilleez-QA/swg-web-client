@@ -209,7 +209,8 @@ addToLibrary({
           // client's copy only while the folder's copy is still the one it replaced (row.base). If the
           // folder's file changed since (launcher, user, other edition tools), the folder is newer: as on
           // one native disk, the latest writer wins, so the stored row is dropped.
-          if (ignored.size && ignored.has(rel.split('/', 1)[0].toLowerCase())) continue;
+          // An ignored file keeps its rows for later: its chunk rows are no orphans.
+          if (ignored.size && ignored.has(rel.split('/', 1)[0].toLowerCase())) { if (row.kind === 'file' && row.chunks) used.add(rel.toLowerCase()); continue; }
           var input = state.inputs.get(rel.toLowerCase());
           if (input !== undefined && row.base !== input) { stale.push(row.path); state.stats.skipped++; continue; }
           if (row.kind === 'file' && row.chunks) { used.add(rel.toLowerCase()); state.chunks.set(rel.toLowerCase(), row.chunks); }

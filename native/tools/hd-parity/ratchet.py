@@ -439,11 +439,15 @@ def status_md(c, rows, history, diff, rejected, stray):
         L.append(f"- {r}")
     d = c["delta"]
     fmt = lambda k: f"{t[k]}" + (f" ({d[k]:+d})" if d.get(k) is not None else "")
+    # Prose only, never counted or gated: known gaps whose rows are held until they land with their fix.
+    kf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "known-uncounted.txt")
+    known = [l.strip() for l in open(kf) if l.strip() and not l.startswith("#")] if os.path.isfile(kf) else []
+    known = [f"{t['open_player']} open player-visible rows in the ratchet, plus {len(known)} known and not yet counted: " + "; ".join(known), ""] if known else []
     L += ["", "## Totals", "", "| rows | open | open player-visible | open unowned | open unknown severity | closed (proof) |",
           "|---:|---:|---:|---:|---:|---:|",
           f"| {fmt('rows')} | {fmt('open')} | {fmt('open_player')} | {fmt('open_unowned')} | {fmt('open_unknown_severity')} | {fmt('closed')} |", "",
           f"Since baseline: {len(diff['new_open'])} new open, {len(diff['closed_since'])} closed, "
-          f"{len(diff['reopened'])} reopened (proof no longer passes), {len(diff['vanished_without_proof'])} vanished without proof.", "",
+          f"{len(diff['reopened'])} reopened (proof no longer passes), {len(diff['vanished_without_proof'])} vanished without proof.", "", *known,
           "## Per owner", "", "| owner | open | open player-visible | closed |", "|---|---:|---:|---:|"]
     owners = sorted({r["owner"] or "unowned" for r in rows})
     for o in owners:

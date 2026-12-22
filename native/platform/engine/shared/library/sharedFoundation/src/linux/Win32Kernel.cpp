@@ -573,6 +573,38 @@ Object *WasmWin32::lookup(HANDLE handle, ObjectKind kind)
 	return o;
 }
 
+namespace
+{
+	// A handle's object for the duration of one call (E5-645/E5-624): looked up and referenced under waitLock
+	// (CloseHandle releases under it), released when the call ends. Natively the kernel holds such a reference
+	// while a call runs, so another thread's CloseHandle of the same handle cannot free the object under it.
+	struct Held
+	{
+		Object *o;
+		explicit Held(Object *adopted) : o(adopted) {}
+		Held(HANDLE h, ObjectKind kind) : o(0)
+		{
+			waitLock();
+			o = lookup(h, kind);
+			if (o)
+				++o->references;
+			waitUnlock();
+		}
+		~Held()
+		{
+			if (!o)
+				return;
+			waitLock();
+			releaseObject(o);
+			waitUnlock();
+		}
+	private:
+		Held(Held const &);
+		Held &operator=(Held const &);
+	};
+	// RT-05-01: the sync and thread calls hold their object the same way (SetEvent ... GetExitCodeThread).
+}
+
 // ----------------------------------------------------------------------
 // Named objects (namespace per module; see NOTES-win32.md)
 
@@ -835,7 +867,8 @@ extern "C" void ExitThread(DWORD exitCode)
 
 extern "C" DWORD ResumeThread(HANDLE thread)
 {
-	Object *const o = lookup(thread, OK_thread);
+	Held const held(thread, OK_thread);
+	Object *const o = held.o;
 	if (!o)
 		return static_cast<DWORD>(-1);
 	waitLock();
@@ -852,7 +885,8 @@ extern "C" DWORD ResumeThread(HANDLE thread)
 // LogWindow). They fail with ERROR_NOT_SUPPORTED; see NOTES-win32.md.
 extern "C" DWORD SuspendThread(HANDLE thread)
 {
-	if (!lookup(thread, OK_thread))
+	Held const held(thread, OK_thread);
+	if (!held.o)
 		return static_cast<DWORD>(-1);
 	setError(ERROR_NOT_SUPPORTED);
 	return static_cast<DWORD>(-1);
@@ -860,7 +894,8 @@ extern "C" DWORD SuspendThread(HANDLE thread)
 
 extern "C" BOOL TerminateThread(HANDLE thread, DWORD)
 {
-	if (!lookup(thread, OK_thread))
+	Held const held(thread, OK_thread);
+	if (!held.o)
 		return FALSE;
 	setError(ERROR_NOT_SUPPORTED);
 	return FALSE;
@@ -869,14 +904,17 @@ extern "C" BOOL TerminateThread(HANDLE thread, DWORD)
 extern "C" BOOL GetExitCodeThread(HANDLE thread, LPDWORD exitCode)
 {
 	ThreadRecord *r = 0;
+	Held held(0);
 	if (thread == cs_currentThread)
 		r = currentRecord();
 	else
 	{
-		Object *const o = lookup(thread, OK_thread);
-		if (!o)
+		Held h(thread, OK_thread);
+		if (!h.o)
 			return FALSE;
-		r = o->thread;
+		held.o = h.o;   // ownership moves to the outer holder
+		h.o = 0;
+		r = held.o->thread;
 	}
 	if (exitCode)
 	{
@@ -892,14 +930,17 @@ extern "C" BOOL GetExitCodeThread(HANDLE thread, LPDWORD exitCode)
 extern "C" BOOL SetThreadPriority(HANDLE thread, int priority)
 {
 	ThreadRecord *r = 0;
+	Held held(0);
 	if (thread == cs_currentThread)
 		r = currentRecord();
 	else
 	{
-		Object *const o = lookup(thread, OK_thread);
-		if (!o)
+		Held h(thread, OK_thread);
+		if (!h.o)
 			return FALSE;
-		r = o->thread;
+		held.o = h.o;   // ownership moves to the outer holder
+		h.o = 0;
+		r = held.o->thread;
 	}
 	r->priority = priority;
 	return TRUE;
@@ -909,8 +950,8 @@ extern "C" int GetThreadPriority(HANDLE thread)
 {
 	if (thread == cs_currentThread)
 		return currentRecord()->priority;
-	Object *const o = lookup(thread, OK_thread);
-	return o ? o->thread->priority : 0x7fffffff;   // THREAD_PRIORITY_ERROR_RETURN
+	Held const held(thread, OK_thread);
+	return held.o ? held.o->thread->priority : 0x7fffffff;   // THREAD_PRIORITY_ERROR_RETURN
 }
 
 namespace { DWORD s_priorityClass = NORMAL_PRIORITY_CLASS; }
@@ -1193,7 +1234,8 @@ extern "C" HANDLE CreateSemaphoreA(LPSECURITY_ATTRIBUTES, LONG initialCount, LON
 
 extern "C" BOOL ReleaseSemaphore(HANDLE semaphore, LONG releaseCount, LPLONG previousCount)
 {
-	Object *const o = lookup(semaphore, OK_semaphore);
+	Held const held(semaphore, OK_semaphore);
+	Object *const o = held.o;
 	if (!o)
 		return FALSE;
 	waitLock();
@@ -1219,7 +1261,8 @@ extern "C" HANDLE CreateEventA(LPSECURITY_ATTRIBUTES, BOOL manualReset, BOOL ini
 
 extern "C" BOOL SetEvent(HANDLE event)
 {
-	Object *const o = lookup(event, OK_event);
+	Held const held(event, OK_event);
+	Object *const o = held.o;
 	if (!o)
 		return FALSE;
 	waitLock();
@@ -1231,7 +1274,8 @@ extern "C" BOOL SetEvent(HANDLE event)
 
 extern "C" BOOL ResetEvent(HANDLE event)
 {
-	Object *const o = lookup(event, OK_event);
+	Held const held(event, OK_event);
+	Object *const o = held.o;
 	if (!o)
 		return FALSE;
 	waitLock();
@@ -1244,7 +1288,8 @@ extern "C" BOOL PulseEvent(HANDLE event)
 {
 	// Approximation documented by Microsoft as unreliable even on Windows:
 	// release current waiters by signalling, then reset.
-	Object *const o = lookup(event, OK_event);
+	Held const held(event, OK_event);
+	Object *const o = held.o;
 	if (!o)
 		return FALSE;
 	waitLock();
@@ -1266,7 +1311,8 @@ extern "C" HANDLE CreateMutexA(LPSECURITY_ATTRIBUTES, BOOL initialOwner, LPCSTR 
 
 extern "C" BOOL ReleaseMutex(HANDLE mutex)
 {
-	Object *const o = lookup(mutex, OK_mutex);
+	Held const held(mutex, OK_mutex);
+	Object *const o = held.o;
 	if (!o)
 		return FALSE;
 	waitLock();
@@ -1403,23 +1449,50 @@ extern "C" DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL
 		setError(ERROR_INVALID_PARAMETER);
 		return WAIT_FAILED;
 	}
+	// RT-05-01: the wait holds a reference to each object (looked up under waitLock, which CloseHandle releases
+	// under), as the native kernel does: a CloseHandle during the wait closes the handle, not the object.
 	Object *objects[64];
+	struct Release
+	{
+		Object **objects;
+		DWORD    count;
+		~Release()
+		{
+			if (!count)
+				return;
+			waitLock();
+			for (DWORD i = 0; i < count; ++i)
+				if (objects[i] != &s_pseudoObject)
+					releaseObject(objects[i]);
+			waitUnlock();
+		}
+	} release = { objects, 0 };
+	waitLock();
 	for (DWORD i = 0; i < count; ++i)
 	{
 		if (handles[i] == cs_currentThread || handles[i] == cs_currentProcess)
 		{
 			objects[i] = &s_pseudoObject;   // W32-06: never signalled (was a dead store, then WAIT_FAILED)
+			release.count = i + 1;
 			continue;
 		}
 		objects[i] = lookupAny(handles[i]);
-		if (!objects[i])
-			return WAIT_FAILED;
-		switch (objects[i]->kind)
+		bool ok = objects[i] != 0;
+		if (ok)
+			switch (objects[i]->kind)
+			{
+				case OK_semaphore: case OK_event: case OK_mutex: case OK_thread: case OK_process: break;
+				default: setError(ERROR_INVALID_HANDLE); ok = false; break;
+			}
+		if (!ok)
 		{
-			case OK_semaphore: case OK_event: case OK_mutex: case OK_thread: case OK_process: break;
-			default: setError(ERROR_INVALID_HANDLE); return WAIT_FAILED;
+			waitUnlock();
+			return WAIT_FAILED;   // release drops the references taken so far
 		}
+		++objects[i]->references;
+		release.count = i + 1;
 	}
+	waitUnlock();
 	return waitObjects(count, objects, waitAll != FALSE, milliseconds);
 }
 
@@ -1573,34 +1646,6 @@ extern "C" int swg_win32_path_to_unix(const char *win32Path, char *unixPath, int
 
 namespace
 {
-	// A handle's object for the duration of one call (E5-645/E5-624): looked up and referenced under waitLock
-	// (CloseHandle releases under it), released when the call ends. Natively the kernel holds such a reference
-	// while a call runs, so another thread's CloseHandle of the same handle cannot free the object under it.
-	struct Held
-	{
-		Object *o;
-		explicit Held(Object *adopted) : o(adopted) {}
-		Held(HANDLE h, ObjectKind kind) : o(0)
-		{
-			waitLock();
-			o = lookup(h, kind);
-			if (o)
-				++o->references;
-			waitUnlock();
-		}
-		~Held()
-		{
-			if (!o)
-				return;
-			waitLock();
-			releaseObject(o);
-			waitUnlock();
-		}
-	private:
-		Held(Held const &);
-		Held &operator=(Held const &);
-	};
-
 	DWORD missingPathError(char const *unixPath)
 	{
 		// ENOENT: file missing (2) or a parent directory missing (3)
@@ -3223,6 +3268,10 @@ extern "C" HGLOBAL GlobalAlloc(UINT flags, SIZE_T bytes)
 	b->locks = 0;
 	b->size = bytes;
 	b->self = moveable ? static_cast<void *>(b) : static_cast<void *>(b + 1);
+	// Reused memory can still hold a freed moveable block's header exactly where the fixed data starts: globalBlock()
+	// would take the pointer for that handle and GlobalLock would return an address past this block.
+	if (!moveable)
+		memset(b + 1, 0, sizeof(GlobalBlock));
 	return reinterpret_cast<HGLOBAL>(b->self);
 }
 
@@ -3272,8 +3321,9 @@ extern "C" HGLOBAL GlobalFree(HGLOBAL memory)
 		setError(ERROR_INVALID_HANDLE);
 		return memory;   // failure: the handle is returned
 	}
-	b->magic = 0;
-	b->self = 0;
+	// volatile: the optimiser drops plain stores right before free(), and a stale header would still pass as a handle
+	static_cast<GlobalBlock volatile *>(b)->magic = 0;
+	static_cast<GlobalBlock volatile *>(b)->self = 0;
 	free(b);
 	return 0;
 }

@@ -20,7 +20,8 @@
 // whose cooked value changed. Browsers report pads to visible documents only.
 //
 // Shared with library_swg_win32.js (same canvas, independent listeners):
-//   - pointer lock: requested/exited ONLY here (swg_input_confine); the win32
+//   - pointer lock: requested/exited ONLY here (swg_input_confine, ClipCursor); an Escape the
+//     browser kept to end the lock is delivered to both layers from here; the win32
 //     layer only reads document.pointerLockElement to switch its cursor to
 //     relative movementX/Y;
 //   - system cursor (GetCursorPos/SetCursorPos/ClipCursor): win32 layer only;
@@ -35,6 +36,11 @@ var LibrarySwgDInput = {
     attached: false,
     canvas: null,
     wantLock: false,
+    ownUnlockAt: -1e9,    // performance.now() of our own exitPointerLock / exitFullscreen
+    playerUnlockAt: -1e9, // the player ended the lock with Escape
+    relockTimer: 0,
+    escapeTaken: 0,       // set while the browser has kept an Escape whose release the page has not seen
+    escapes: 0,
 
     // KeyboardEvent.code -> DIK_* (physical key positions, as DirectInput scan
     // codes). Values are the SDK dinput.h DIK_* constants.
@@ -105,8 +111,10 @@ var LibrarySwgDInput = {
 
     foreground: function() {
       return (typeof document.hasFocus != 'function' || document.hasFocus()) &&
-             document.visibilityState !== 'hidden';
+             document.visibilityState !== 'hidden' && !SWGDI.boxHas();
     },
+    // R2-INP-04: an in-page message box (library_swg_win32.js) has the input
+    boxHas: function(e) { return typeof SWGWIN32 != 'undefined' && !!SWGWIN32.boxHas && SWGWIN32.boxHas(e); },
 
     locked: function() {
       return SWGDI.canvas !== null && document.pointerLockElement === SWGDI.canvas;
@@ -114,14 +122,35 @@ var LibrarySwgDInput = {
 
     requestLock: function() {
       var c = SWGDI.canvas;
-      if (!c || !c.requestPointerLock || SWGDI.locked()) return;
+      if (!c || !c.requestPointerLock || SWGDI.locked() || SWGDI.boxHas()) return;
       // INP-05/06 (with W32-32): a plain lock, not unadjustedMovement. Movement then always carries the player's own
       // OS pointer settings (speed, "enhance pointer precision"), and SPI_GETMOUSE answers MouseSpeed 0 so
       // MouseCursor does not accelerate again: acceleration happens once, by the player's setting, as natively
       // (raw mickeys + the engine's copy of that setting). Raw counts would arrive only on some browsers, and only
       // after SetupClientObject had already read SPI_GETMOUSE, so they would lose the acceleration entirely.
-      // A refusal (no user activation) is retried on the next mousedown while confinement is wanted.
-      try { var p = c.requestPointerLock(); if (p && typeof p.catch == 'function') p.catch(function() {}); } catch (err) {}
+      // A refusal (no user activation) is retried on the next mousedown or key press while confinement is wanted
+      // (R2-INP-09: also after Alt+Tab back into the game), and when fullscreen begins.
+      try { var p = c.requestPointerLock(); if (p && typeof p.catch == 'function') p.catch(SWGDI.lockRefused); } catch (err) {}
+    },
+
+    // Chromium refuses a new lock for 1.25 s after the player ended the last one with Escape, even from a click. The
+    // player's click or key is still a valid gesture after that wait, so the request is made once more then.
+    lockRefused: function() {
+      var wait = SWGDI.playerUnlockAt + 1350 - performance.now();
+      if (SWGDI.relockTimer || !SWGDI.wantLock || wait <= 50) return;
+      SWGDI.relockTimer = setTimeout(function() {
+        SWGDI.relockTimer = 0;
+        if (SWGDI.alive && SWGDI.alive() && SWGDI.wantLock && SWGDI.foreground()) SWGDI.requestLock();
+      }, wait);
+    },
+    cancelRelock: function() { if (SWGDI.relockTimer) { clearTimeout(SWGDI.relockTimer); SWGDI.relockTimer = 0; } },
+
+    // our own unlock: never an Escape
+    releaseLock: function() {
+      SWGDI.cancelRelock();
+      if (!SWGDI.locked() || !document.exitPointerLock) return;
+      SWGDI.ownUnlockAt = performance.now();
+      document.exitPointerLock();
     },
 
     // ---- game controllers -------------------------------------------------
@@ -290,14 +319,81 @@ var LibrarySwgDInput = {
     // keyup with no keydown; DirectInput reports the press too (DIK_SYSRQ pressed is the client's screenshot key).
     // A release of a key not seen pressed is reported as press + release at the same time, in that order.
     var held = {};
+
+    // R2-INP-02: outside a keyboard-locked fullscreen the browser takes Escape to end the pointer lock and sends the
+    // page neither its keydown nor its keyup; only pointerlockchange tells. Natively the game gets that key, so a lock
+    // that ends while the page keeps the focus is delivered as one Escape press to both input layers. It is not one
+    // when we ended the lock ourselves, when the focus or visibility goes (Alt+Tab, another tab or window: the focus
+    // event can follow the unlock, hence the short wait), while Alt, Ctrl or the system key is down (a window-manager
+    // or browser shortcut), or when the page did get the Escape keydown (fullscreen with the keyboard locked).
+    // The pointer is then free, so the player can leave; the next click or key press takes it again.
+    var wasLocked = false, escapeTimer = 0;
+    function cancelEscape() { if (escapeTimer) { clearTimeout(escapeTimer); escapeTimer = 0; } }
+    function chord() {
+      return held[0x1D] || held[0x9D] || held[0x38] || held[0xB8] || held[0xDB] || held[0xDC];
+    }
+    function deliverEscape() {
+      escapeTimer = 0;
+      // The browser keeps the release and any auto-repeat of that Escape too, so it marks the NEXT press as a repeat
+      // (measured, Chromium 159): the first Escape keydown the page sees after it is a new press, for both layers.
+      SWGDI.escapeTaken = ++SWGDI.escapes;
+      if (!alive() || SWGDI.locked() || !SWGDI.foreground()) return;
+      var win32 = (typeof SWGWIN32 != 'undefined') ? SWGWIN32 : null;
+      if (win32 && win32.messageBoxOpen) return;
+      var t = _swg_win32_tick_at(performance.timeOrigin + performance.now()) >>> 0;
+      _swg_dinput_web_key(0x01, 1, t);
+      _swg_dinput_web_key(0x01, 0, t);
+      if (win32 && win32.sendEscape) win32.sendEscape();
+    }
+    on(document, 'pointerlockchange', function() {
+      if (SWGDI.locked()) {
+        wasLocked = true;
+        cancelEscape();
+        SWGDI.cancelRelock();
+        if (!SWGDI.wantLock || SWGDI.boxHas()) SWGDI.releaseLock();   // granted after the clip was dropped or a box came up
+        return;
+      }
+      if (!wasLocked) return;
+      wasLocked = false;
+      var now = performance.now(), own = now - SWGDI.ownUnlockAt < 1000;
+      SWGDI.ownUnlockAt = -1e9;
+      if (own) {
+        if (SWGDI.wantLock && SWGDI.foreground()) SWGDI.requestLock();   // clipped again while the exit was under way
+        return;
+      }
+      if (!SWGDI.wantLock || !SWGDI.foreground() || held[0x01] || chord()) return;
+      SWGDI.playerUnlockAt = now;
+      cancelEscape();
+      escapeTimer = setTimeout(deliverEscape, 100);
+    });
+    on(document, 'pointerlockerror', function() { SWGDI.lockRefused(); });
+    on(document, 'fullscreenchange', function() {
+      // requestFullscreen uses up the click's activation, so a lock asked for by the same click is refused; a
+      // fullscreen page needs none
+      if (document.fullscreenElement && SWGDI.wantLock) SWGDI.requestLock();
+    });
+
+    // R2-INP-09: a key press takes the pointer again, like a click. Not Escape and the modifiers (the way out), and
+    // not while the player types into a field of the host page.
+    function takesPointer(e) {
+      if (/^(Escape|(Alt|Control|Meta|OS)(Left|Right))$/.test(e.code || '') || chord()) return false;
+      var t = e.target;
+      if (!t || !t.tagName || (typeof SWGWIN32 != 'undefined' && t === SWGWIN32.ime)) return true;
+      return !(t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    }
+
     on(window, 'keydown', function(e) {
-      if (e.repeat) return;
+      if ((e.repeat && !(e.code === 'Escape' && SWGDI.escapeTaken && !held[0x01])) || SWGDI.boxHas(e)) return;
+      if (e.code === 'Escape') { cancelEscape(); SWGDI.cancelRelock(); }
+      else if (SWGDI.wantLock && !SWGDI.locked() && takesPointer(e)) SWGDI.requestLock();
       var k = SWGDI.dik[e.code];
       if (!k) return;
       held[k] = true;
       _swg_dinput_web_key(k, 1, SWGDI.time(e));
     }, true);
     on(window, 'keyup', function(e) {
+      if (e.code === 'Escape') SWGDI.escapeTaken = 0;
+      if (SWGDI.boxHas(e)) return;
       var k = SWGDI.dik[e.code];
       if (!k) return;
       var t = SWGDI.time(e);
@@ -315,6 +411,7 @@ var LibrarySwgDInput = {
     // fraction carries into the next event instead of being dropped (the win32 cursor path carries the same way).
     var restX = 0, restY = 0;
     on(document, 'mousemove', function(e) {
+      if (SWGDI.boxHas()) return;
       var fx = (+e.movementX || 0) + restX, fy = (+e.movementY || 0) + restY;
       var dx = Math.trunc(fx), dy = Math.trunc(fy);
       restX = fx - dx; restY = fy - dy;
@@ -323,6 +420,7 @@ var LibrarySwgDInput = {
 
     var target = canvas || document;
     on(target, 'mousedown', function(e) {
+      if (SWGDI.boxHas()) return;
       if (SWGDI.wantLock && !SWGDI.locked()) SWGDI.requestLock();
       var b = SWGDI.button[e.button];
       if (b !== undefined) _swg_dinput_web_mouse_button(b, 1, SWGDI.time(e));
@@ -330,6 +428,7 @@ var LibrarySwgDInput = {
     // releases are reported even outside the canvas (a press inside keeps the
     // capture, as on Windows), so a button never sticks
     on(document, 'mouseup', function(e) {
+      if (SWGDI.boxHas()) return;
       var b = SWGDI.button[e.button];
       if (b !== undefined) _swg_dinput_web_mouse_button(b, 0, SWGDI.time(e));
     }, true);
@@ -346,8 +445,10 @@ var LibrarySwgDInput = {
       var fg = SWGDI.foreground() ? 1 : 0;
       if (fg === lastFg) return;
       lastFg = fg;
+      if (!fg) { held = {}; cancelEscape(); SWGDI.cancelRelock(); }   // keys are released elsewhere; no Escape on Alt+Tab
       _swg_dinput_web_focus(fg);
     }
+    SWGDI.updateForeground = function() { if (alive()) updateForeground(); };
     on(window, 'focus', updateForeground);
     on(window, 'blur', updateForeground);
     on(document, 'visibilitychange', updateForeground);
@@ -386,7 +487,7 @@ var LibrarySwgDInput = {
     SWGDI.wantLock = !!confine;
     if (typeof document == 'undefined') return;
     if (confine) SWGDI.requestLock();
-    else if (SWGDI.locked() && document.exitPointerLock) document.exitPointerLock();
+    else SWGDI.releaseLock();
   }
 };
 

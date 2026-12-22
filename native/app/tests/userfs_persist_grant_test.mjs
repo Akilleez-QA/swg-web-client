@@ -16,14 +16,14 @@ let asks = 0;
 Object.defineProperty(globalThis, 'navigator', { value: { storage: { persist: async () => ++asks > 2 } }, configurable: true });
 const changes = [];
 const lib = { STORE: 'files', RETRY_MS: 20, PERSIST_MS: 30, onPersistChange: g => changes.push(g) };
-for (const name of ['queue', 'schedule', 'flushState', 'retryDelay', 'askPersist']) {
+for (const name of ['supersede', 'queue', 'schedule', 'flushState', 'retryDelay', 'askPersist']) {
   const m = method(name);
   if (!m) continue;
   const AsyncFunction = (async () => {}).constructor;
   lib[name] = new Function('SWGUSERFS', 'FS', 'MEMFS', 'err', `return ${m.async ? 'async ' : ''}function(${m.args}) {\n${m.body}\n};`)(lib, {}, {}, () => {});
 }
 const db = { transaction: () => { const tx = { error: null, commit() {}, objectStore: () => ({ delete() {}, put() {} }) }; setTimeout(() => tx.oncomplete(), 2); return tx; } };
-const st = { db, ops: [], timer: 0, flushing: null, keys: new Set(['a.cfg']), inputs: new Map(), tracking: true, namespace: 't',
+const st = { db, ops: [], timer: 0, flushing: null, keys: new Set(['a.cfg']), inputs: new Map(), tracking: true, checkpoint: new Map(), kept: new Map(), cpGen: 0, cpStored: 0, namespace: 't',
   mountpoint: '/swg', failures: 0, stats: { flushes: 0, puts: 0, deletes: 0, failed: 0 } };
 const settle = ms => new Promise(r => setTimeout(r, ms));
 check(typeof lib.askPersist === 'function', 'askPersist exists');

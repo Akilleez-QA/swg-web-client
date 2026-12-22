@@ -12,6 +12,8 @@
 //
 // Page configuration (Module or global):
 //   SWG_CANVAS   CSS selector of the game canvas (default '#canvas')
+//   SWG_FULLSCREEN  optional CSS selector of the element to make fullscreen (default: the canvas). A page whose
+//                canvas fills it names ':root', so its own overlays stay visible in fullscreen
 //   SWG_IME      true: route text input through a hidden textarea; its
 //                composition events drive the imm32 input context and the
 //                WM_IME_* messages (Win32User.cpp swg_win32_input_ime)
@@ -50,6 +52,7 @@ var LibrarySwgWin32 = {
     layoutMap: null,
     fullscreenWanted: false,
     fullscreenPending: false,
+    fullscreenRefused: 0,
 
     config: function(name, dflt) {
       if (typeof Module != 'undefined' && Module[name] !== undefined) return Module[name];
@@ -167,7 +170,7 @@ var LibrarySwgWin32 = {
 
     foreground: function() {
       return (typeof document.hasFocus != 'function' || document.hasFocus()) &&
-             document.visibilityState !== 'hidden';
+             document.visibilityState !== 'hidden' && !SWGWIN32.messageBoxOpen;
     },
 
     locked: function() {
@@ -182,20 +185,32 @@ var LibrarySwgWin32 = {
         else if (!on && navigator.keyboard.unlock) navigator.keyboard.unlock();
       } catch (e) {}
     },
+    fullscreenTarget: function() {
+      var sel = SWGWIN32.config('SWG_FULLSCREEN', null), el = null;
+      if (typeof sel == 'string' && sel) { try { el = document.querySelector(sel); } catch (e) {} }
+      return el || SWGWIN32.canvas;
+    },
+    isFullscreen: function() { return !!SWGWIN32.canvas && !!document.fullscreenElement && document.fullscreenElement === SWGWIN32.fullscreenTarget(); },
     enterFullscreen: function() {
-      var c = SWGWIN32.canvas;
-      if (!c || !c.requestFullscreen || document.fullscreenElement === c) return;
+      var c = SWGWIN32.fullscreenTarget();
+      if (!c || !c.requestFullscreen || document.fullscreenEnabled === false || document.fullscreenElement === c) return;
       try {
         var p = c.requestFullscreen({ navigationUI: 'hide' });
         SWGWIN32.fullscreenPending = true;
-        if (p && p.then) p.then(function() { SWGWIN32.fullscreenPending = false; }, function() {});
+        // Refused (no gesture yet, or the browser says no): the next key press tries again, a few times only, and
+        // every click does; the game goes on in the page meanwhile.
+        if (p && p.then) p.then(function() { SWGWIN32.fullscreenPending = false; SWGWIN32.fullscreenRefused = 0; },
+                                function() { SWGWIN32.fullscreenPending = SWGWIN32.fullscreenWanted && ++SWGWIN32.fullscreenRefused < 4; });
       } catch (e) {}
     },
     setFullscreen: function(on) {
       SWGWIN32.fullscreenWanted = on;
+      SWGWIN32.fullscreenRefused = 0;
       if (on) { SWGWIN32.enterFullscreen(); return; }
       SWGWIN32.fullscreenPending = false;
       SWGWIN32.lockKeyboard(false);
+      // leaving fullscreen also ends a pointer lock: ours, not the player's Escape
+      if (document.fullscreenElement && typeof SWGDI != 'undefined' && SWGDI.locked && SWGDI.locked()) SWGDI.ownUnlockAt = performance.now();
       try { if (document.fullscreenElement && document.exitFullscreen) { var p = document.exitFullscreen(); if (p && p.catch) p.catch(function() {}); } } catch (e) {}
     },
 
@@ -262,6 +277,51 @@ var LibrarySwgWin32 = {
     // Every native button set and icon: the page hook SWG_MESSAGEBOX(text, caption, labels[], icon) -> index or
     // Promise of it, else an in-page modal dialog over the whole page, else alert/confirm (no document).
     messageBoxOpen: null,
+    // R2-INP-04: while a message box is up the game window is inactive, as with MessageBox: the pointer is free and
+    // keys and mouse go to the box alone. The last box opened is on top. 'e' may be the very key that closed it.
+    boxes: [],
+    boxEvent: null,
+    messageBoxOpen: null,
+    boxHas: function(e) { return !!SWGWIN32.messageBoxOpen || (!!e && SWGWIN32.boxEvent === e); },
+    boxChanged: function() {
+      SWGWIN32.messageBoxOpen = SWGWIN32.boxes[SWGWIN32.boxes.length - 1] || null;
+      var di = (typeof SWGDI != 'undefined') ? SWGDI : null, open = !!SWGWIN32.messageBoxOpen;
+      if (open && di && di.releaseLock) di.releaseLock();
+      if (SWGWIN32.updateForeground) SWGWIN32.updateForeground();
+      if (di && di.updateForeground) di.updateForeground();
+      if (open) return;
+      var c = SWGWIN32.canvas;
+      if (SWGWIN32.ime && SWGWIN32.imeIsOpen) SWGWIN32.ime.focus(); else if (c && c.focus) c.focus();
+      if (di && di.wantLock && di.requestLock && di.foreground()) di.requestLock();
+    },
+    boxOpen: function(b) { SWGWIN32.boxes.push(b); SWGWIN32.boxChanged(); },
+    boxClose: function(b) {
+      var i = SWGWIN32.boxes.indexOf(b);
+      if (i >= 0) { SWGWIN32.boxes.splice(i, 1); SWGWIN32.boxChanged(); }
+    },
+    // The dialog keys of a Windows message box: Enter and Space press the focused button, Tab and the arrows move,
+    // Escape (Alt+F4) is Cancel, or OK when that is the only button, and a letter is the button's own (&Yes, &No).
+    boxKey: function(e, down) {
+      var b = SWGWIN32.messageBoxOpen;
+      SWGWIN32.boxEvent = e;
+      if (b.hook) return;   // the page's own dialog (SWG_MESSAGEBOX) handles its keys
+      e.preventDefault();
+      if (!down) {
+        if (e.code === 'Space' && b.space) b.choose(b.cur);
+        b.space = false;
+        return;
+      }
+      var n = b.labels.length, k = e.key || '';
+      if (k === 'Enter') b.choose(b.cur);
+      else if (k === 'Escape' || (k === 'F4' && e.altKey)) { if (n === 1) b.choose(0); else if (b.labels.indexOf('Cancel') >= 0) b.choose(b.labels.indexOf('Cancel')); }
+      else if (e.code === 'Space') b.space = true;
+      else if (k === 'Tab' ? e.shiftKey : (k === 'ArrowLeft' || k === 'ArrowUp')) b.focus((b.cur + n - 1) % n);
+      else if (k === 'Tab' || k === 'ArrowRight' || k === 'ArrowDown') b.focus((b.cur + 1) % n);
+      else if (k.length === 1 && !e.ctrlKey && !e.metaKey) {
+        // OK and Cancel have no letter on Windows
+        for (var i = 0; i < n; ++i) if (!/^(OK|Cancel)$/.test(b.labels[i]) && b.labels[i].charAt(0).toLowerCase() === k.toLowerCase()) { b.choose(i); break; }
+      }
+    },
     messageBox: function(text, caption, buttons, icon, def, idx) {
       var table = [['OK'], ['OK', 'Cancel'], ['Abort', 'Retry', 'Ignore'], ['Yes', 'No', 'Cancel'], ['Yes', 'No'],
                    ['Retry', 'Cancel'], ['Cancel', 'Try Again', 'Continue']];
@@ -279,8 +339,13 @@ var LibrarySwgWin32 = {
       try {
         var hook = cfg('SWG_MESSAGEBOX');
         if (typeof hook == 'function') {
-          Promise.resolve(hook(text, caption, labels.slice(), ['', 'error', 'question', 'warning', 'information'][icon] || ''))
-            .then(done, function() { done(-1); });
+          var own = { hook: true, labels: labels };
+          var answered = function(i) { SWGWIN32.boxClose(own); done(i); };
+          SWGWIN32.boxOpen(own);
+          try {
+            Promise.resolve(hook(text, caption, labels.slice(), ['', 'error', 'question', 'warning', 'information'][icon] || ''))
+              .then(answered, function() { answered(-1); });
+          } catch (e) { answered(-1); }
           return;
         }
         if (typeof document == 'undefined' || !document.createElement || !document.body) {
@@ -291,9 +356,10 @@ var LibrarySwgWin32 = {
           return;
         }
         var glyph = ['', '\u26D4', '\u2753', '\u26A0', '\u2139'][icon] || '';
-        var shade = document.createElement('div');
+        // a modal <dialog> is in the browser's top layer: seen and clickable over a fullscreen canvas too
+        var shade = document.createElement('dialog');
         shade.setAttribute('role', 'alertdialog');
-        shade.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;';
+        shade.style.cssText = 'position:fixed;inset:0;box-sizing:border-box;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;cursor:default;z-index:2147483647;background:rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;';
         var box = document.createElement('div');
         box.style.cssText = 'min-width:320px;max-width:640px;background:#f0f0f0;color:#000;font:13px Segoe UI,sans-serif;border:1px solid #888;box-shadow:0 4px 16px rgba(0,0,0,0.5);';
         var title = document.createElement('div');
@@ -305,8 +371,16 @@ var LibrarySwgWin32 = {
         var t = document.createElement('span'); t.textContent = text; body.appendChild(t);
         var row = document.createElement('div');
         row.style.cssText = 'padding:8px 12px;display:flex;justify-content:flex-end;gap:8px;';
-        var finished = false, list = [];
-        var choose = function(i) { if (finished) return; finished = true; SWGWIN32.messageBoxOpen = null; try { document.body.removeChild(shade); } catch (e) {} done(i); };
+        var finished = false, list = [], me = null;
+        var remove = function() { finished = true; try { if (shade.close) shade.close(); } catch (e) {} try { document.body.removeChild(shade); } catch (e) {} };
+        var choose = function(i) { if (finished) return; remove(); SWGWIN32.boxClose(me); done(i); };
+        var focus = function(i) {
+          me.cur = i;
+          list.forEach(function(b, j) { b.style.outline = j === i ? '2px solid #0067c0' : 'none'; });
+          if (list[i] && list[i].focus) list[i].focus();
+        };
+        // on top of an element that went fullscreen after it
+        var raise = function() { if (!shade.showModal) return; try { if (shade.open) shade.close(); shade.showModal(); } catch (e) {} focus(me.cur); };
         labels.forEach(function(label, i) {
           var b = document.createElement('button');
           b.textContent = label;
@@ -315,14 +389,16 @@ var LibrarySwgWin32 = {
           row.appendChild(b); list.push(b);
         });
         box.appendChild(title); box.appendChild(body); box.appendChild(row); shade.appendChild(box);
-        shade.addEventListener('keydown', function(e) {
-          e.stopPropagation();
-          if (e.key === 'Escape' && (labels.indexOf('Cancel') >= 0 || labels.length === 1)) choose(labels.length === 1 ? 0 : labels.indexOf('Cancel'));
-        }, true);
+        // the box is answered by boxKey and the buttons only: never by the browser's own dialog closing, and a click
+        // beside a button leaves the focus where it is
+        shade.addEventListener('cancel', function(e) { e.preventDefault(); });
+        shade.addEventListener('mousedown', function(e) { if (list.indexOf(e.target) < 0) e.preventDefault(); });
+        me = { labels: labels, choose: choose, icon: glyph, shade: shade, cur: list[def] ? def : 0, space: false, focus: focus, raise: raise, remove: remove };
         document.body.appendChild(shade);
-        if (list[def] && list[def].focus) list[def].focus();
-        SWGWIN32.messageBoxOpen = { labels: labels, choose: choose, icon: glyph, shade: shade };
-      } catch (e) { done(-1); }
+        raise();
+        SWGWIN32.boxOpen(me);
+        focus(me.cur);
+      } catch (e) { if (me) SWGWIN32.boxClose(me); done(-1); }
     },
     imeCandidates: function(list, selection, pageStart, pageSize) {
       list = Array.isArray(list) ? list : [];
@@ -389,6 +465,8 @@ var LibrarySwgWin32 = {
       for (var i = 0; i < listeners.length; ++i) listeners[i][0].removeEventListener(listeners[i][1], listeners[i][2], listeners[i][3]);
       listeners.length = 0;
       SWGWIN32.lockKeyboard(false);
+      SWGWIN32.boxes.splice(0).forEach(function(b) { if (b.remove) b.remove(); });   // boxes of an ended process go with it
+      SWGWIN32.messageBoxOpen = null;
     }
     function listen(target, type, fn, options) {
       var guarded = function(e) { if (!alive()) { detach(); return; } return fn.call(this, e); };
@@ -422,14 +500,42 @@ var LibrarySwgWin32 = {
     refreshLayoutMap();
 
     // ---------------------------------------------------------------- geometry
+    // The CSS box the frame is shown in. A fullscreen canvas fills the screen and the browser letterboxes a frame of
+    // another shape inside it (object-fit: contain), so the pointer maps to the frame, not to the bars.
+    function box() {
+      var r = canvas.getBoundingClientRect();
+      if (document.fullscreenElement !== canvas || !(canvas.width > 0) || !(canvas.height > 0) || !(r.width > 0) || !(r.height > 0)) return r;
+      if (typeof getComputedStyle == 'function' && getComputedStyle(canvas).objectFit !== 'contain') return r;
+      var s = Math.min(r.width / canvas.width, r.height / canvas.height), w = canvas.width * s, h = canvas.height * s;
+      return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+    }
+    // R2-W32-01: device pixels per window.screen unit, without the page zoom (native metrics ignore it). The page
+    // may state it (SWG_DISPLAY_SCALE). Otherwise: devicePixelRatio is OS scale x page zoom; Chromium keeps
+    // window.screen and outerWidth in zoom-free units while innerWidth shrinks with zoom, so outerWidth / innerWidth
+    // is the zoom (Firefox zooms window.screen too: the ratio is 1 and dpr alone is right). The ratio is accepted
+    // only near a browser zoom step that leaves a whole-quarter OS scale; anything else (a docked side panel) keeps
+    // devicePixelRatio as before.
+    function screenScale(dpr) {
+      var page = SWGWIN32.config('SWG_DISPLAY_SCALE', null);
+      if (typeof page == 'function') { try { page = page(); } catch (e) { page = null; } }
+      if (typeof page == 'number' && page > 0) return page;
+      var ow = window.outerWidth, iw = window.innerWidth;
+      if (!(ow > 0) || !(iw > 0)) return dpr;
+      var ratio = ow / iw, best = 1, err = 1e9;
+      [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.33, 1.5, 1.7, 1.75, 2, 2.4, 2.5, 3, 4, 5].forEach(function(z) {
+        var os = dpr / z, e = Math.abs(ratio - z) / z;
+        if (e < 0.03 && Math.abs(os * 4 - Math.round(os * 4)) < 0.02 && e < err) { best = z; err = e; }
+      });
+      return dpr / best;
+    }
     function geometry() {
       if (!canvas) return;
-      var r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      var r = box(), dpr = window.devicePixelRatio || 1;
       var w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
       // The "monitor" (SM_CXSCREEN, GetMonitorInfo, the display-mode list) is the physical screen the page is on:
       // window.screen CSS size x devicePixelRatio (W32-01/02). A page without window.screen keeps the canvas box.
       var s = window.screen, mw = Math.round(w * dpr), mh = Math.round(h * dpr);
-      if (s && s.width > 0 && s.height > 0) { mw = Math.round(s.width * dpr); mh = Math.round(s.height * dpr); }
+      if (s && s.width > 0 && s.height > 0) { var k = screenScale(dpr); mw = Math.round(s.width * k); mh = Math.round(s.height * k); }
       _swg_win32_input_geometry(w, h, mw, mh);
     }
     geometry();
@@ -462,8 +568,13 @@ var LibrarySwgWin32 = {
     });
 
     // ---------------------------------------------------------------- keyboard
-    var imeComposing = false;
+    var imeComposing = false, escapeSeen = 0;
     function post(down, vk, s, ch, repeat, dead) {
+      // the first Escape after one the browser kept is a press, though marked as a repeat (library_swg_dinput.js)
+      if (down && repeat && vk === 0x1B && typeof SWGDI != 'undefined' && SWGDI.escapeTaken && SWGDI.escapeTaken !== escapeSeen) {
+        escapeSeen = SWGDI.escapeTaken;
+        repeat = false;
+      }
       _swg_win32_input_key(down ? 1 : 0, vk, s & 0xFF, (s & 0x100) ? 1 : 0, repeat ? 1 : 0,
                            ch[0] || 0, ch[1] || 0, ch.length, dead ? 1 : 0);
     }
@@ -481,6 +592,11 @@ var LibrarySwgWin32 = {
       var s = Object.hasOwn(SWGWIN32.scan, e.code) ? SWGWIN32.scan[e.code] : 0;
       post(down, vk, s, down ? SWGWIN32.chars(e) : [], e.repeat, down && e.key === 'Dead');
     }
+    // R2-INP-02: the Escape press the browser kept to end the pointer lock (library_swg_dinput.js deliverEscape)
+    SWGWIN32.sendEscape = function() {
+      post(1, 0x1B, 0x01, [27], false, false);
+      post(0, 0x1B, 0x01, [], false, false);
+    };
     function isPasteShortcut(e) {
       var code = e.code || '', k = (e.key || '').toLowerCase();
       return ((e.ctrlKey || e.metaKey) && !e.altKey && (code === 'KeyV' || k === 'v')) ||
@@ -497,6 +613,7 @@ var LibrarySwgWin32 = {
       return code === 'F12' && !!SWGWIN32.config('SWG_F12_DEVTOOLS', false);
     }
     listen(window, 'keydown', function(e) {
+      if (SWGWIN32.messageBoxOpen) { SWGWIN32.boxKey(e, true); return; }
       // a paste shortcut: the clipboard is read only after the browser's
       // paste event (which follows this keydown); a timer ends the wait when
       // the browser sends none
@@ -504,7 +621,7 @@ var LibrarySwgWin32 = {
         _swg_win32_clipboard_pending(1);
         setTimeout(function() { if (alive()) _swg_win32_clipboard_pending(0); }, 0);
       }
-      if (SWGWIN32.fullscreenWanted && SWGWIN32.fullscreenPending && document.fullscreenElement !== canvas) SWGWIN32.enterFullscreen();
+      if (e.code !== 'Escape' && !e.repeat && SWGWIN32.fullscreenWanted && SWGWIN32.fullscreenPending && !SWGWIN32.isFullscreen()) SWGWIN32.enterFullscreen();
       if (SWGWIN32.pendingUrls.length) SWGWIN32.flushUrls();
       if (SWGWIN32.clipboardOut !== null) SWGWIN32.flushClipboard();
       if (Date.now() - layoutCheckedAt >= 1000) refreshLayoutMap();
@@ -512,30 +629,33 @@ var LibrarySwgWin32 = {
       if (!wantsDefault(e)) e.preventDefault();
     }, true);
     listen(window, 'keyup', function(e) {
+      if (SWGWIN32.messageBoxOpen) { SWGWIN32.boxKey(e, false); return; }
       key(e, false);
       if (!wantsDefault(e)) e.preventDefault();
     }, true);
 
     // ---------------------------------------------------------------- mouse
     listen(document, 'mousemove', function(e) {
+      if (SWGWIN32.messageBoxOpen) return;
       if (SWGWIN32.locked()) {
         // CSS-pixel motion; the C side scales it like an absolute move
         var dx = e.movementX || 0, dy = e.movementY || 0;
         if (dx || dy) _swg_win32_input_mouse_relative(dx, dy);
       } else if (canvas) {
-        var r = canvas.getBoundingClientRect();
+        var r = box();
         _swg_win32_input_mouse_move(e.clientX - r.left, e.clientY - r.top);
       }
     }, true);
     var xPressed = {};   // INP-08: X buttons pressed on the game
     listen((canvas || document), 'mousedown', function(e) {
+      if (SWGWIN32.messageBoxOpen) return;
       if (!SWGWIN32.locked() && canvas) {
-        var r = canvas.getBoundingClientRect();
+        var r = box();
         _swg_win32_input_mouse_move(e.clientX - r.left, e.clientY - r.top);
       }
       // back into fullscreen after the user left it (as clicking an exclusive
       // fullscreen game restores it after Alt+Tab)
-      if (SWGWIN32.fullscreenWanted && document.fullscreenElement !== canvas) SWGWIN32.enterFullscreen();
+      if (SWGWIN32.fullscreenWanted && !SWGWIN32.isFullscreen()) SWGWIN32.enterFullscreen();
       if (SWGWIN32.pendingUrls.length) SWGWIN32.flushUrls();
       if (SWGWIN32.clipboardOut !== null) SWGWIN32.flushClipboard();
       _swg_win32_input_mouse_button(e.button | 0, 1);
@@ -544,6 +664,7 @@ var LibrarySwgWin32 = {
       if (SWGWIN32.ime && SWGWIN32.imeIsOpen) SWGWIN32.ime.focus();
     }, true);
     listen(document, 'mouseup', function(e) {
+      if (SWGWIN32.messageBoxOpen) return;
       _swg_win32_input_mouse_button(e.button | 0, 0);
       // (a press that started on the game keeps its release, as the window keeps the capture on Windows)
       if ((e.button === 3 || e.button === 4) && (xPressed[e.button] || e.target === canvas || SWGWIN32.locked())) { xPressed[e.button] = false; e.preventDefault(); }
@@ -567,8 +688,10 @@ var LibrarySwgWin32 = {
 
     // ---------------------------------------------------------------- fullscreen
     listen(document, 'fullscreenchange', function() {
-      var full = !!canvas && document.fullscreenElement === canvas;
+      var full = SWGWIN32.isFullscreen();
+      if (document.fullscreenElement) SWGWIN32.boxes.forEach(function(b) { if (b.raise) b.raise(); });
       if (full) SWGWIN32.fullscreenPending = false;
+      geometry();
       SWGWIN32.lockKeyboard(full && SWGWIN32.fullscreenWanted);
     });
 
@@ -582,6 +705,7 @@ var LibrarySwgWin32 = {
       if (fg) { if (SWGWIN32.clipboardOut !== null) SWGWIN32.flushClipboard(); else SWGWIN32.refreshClipboard(fromPage); }
       _swg_win32_input_focus(fg);
     }
+    SWGWIN32.updateForeground = function() { if (alive()) updateForeground(); };
     listen(window, 'focus', updateForeground);
     listen(window, 'blur', updateForeground);
     listen(document, 'visibilitychange', updateForeground);
