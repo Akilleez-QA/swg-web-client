@@ -685,6 +685,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       closing = true;
       try { relay?.close?.(); } catch {}
       try { active?.world?.close?.(); } catch {}
+      try { nativeRoute?.close?.(); } catch {}
       server.closeIdleConnections?.();
     }
     return nativeClose(callback);

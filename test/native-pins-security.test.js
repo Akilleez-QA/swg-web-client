@@ -736,6 +736,7 @@ test('loadLoosePins valid file round-trip serves loose range bytes and keeps loo
 
   const rawSidecar = await invokeRoute(route, { url: '/native/loose.json' });
   assert.equal(rawSidecar.status, 404);
+  await route.close?.();
 });
 
 // ---------------------------------------------------------------------------

@@ -75,10 +75,11 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 | `/native/config.json` | `lib/native-app.js`, `lib/native-width.js` | Launch metadata (`ready`, `edition`, `entry`, `present`, `cfgs`, `args`, `profileNamespace`, `udp`, `archives`, `bootId`, plus optional `memory64: true` hint). Commits/mints `bootId` when the launch snapshot changes. |
 | `/native/status.json` | `lib/native-app.js` | Read-only launch snapshot with `archivesConfigured`; never mints or rotates `bootId`. |
 | `/native/udp-stats.json` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only counters (`activeSessions`, `packetsIn`, `packetsOut`, `bytesIn`, `bytesOut`, `droppedPackets`, `rejectedOrigins`). |
+| `/native/resolve?name=<host>` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only DNS resolver (`R2-NET-01`) backing `SWG_UDP_RESOLVE`; returns only IPv4 answers accepted by the relay policy (loopback, RFC 1918, `SWG_UDP_ALLOW`). One DNS-syntax `name` (≤ `253` chars, non-numeric), `3 s` timeout, ≤ `8` answers, `20`-request burst refilling every `500 ms`. |
 | `/native/terrain.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain profile (≤ 1 KiB); requires `X-SWG-Boot`, HD catalog, Memory64 build, and matching terrain shader. Adds `X-SWG-Materials: 1` when material settings match. |
 | `/native/materials.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain + 23 materials/lighting switches (≤ 1 KiB); requires matching `X-SWG-Boot` and material shader program. |
 | `/native/cfg/<name>` | `lib/native-app.js`, `lib/native-historical.js` | Loose cfgs from the selected folder (max `1 MiB`), plus synthetic `historical.cfg`. Supports optional `Range` and `X-Swg-Boot`. |
-| `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs; rejects `Range` with `416` and returns `503` when `indices.json` is absent. |
+| `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs (`R2-FILES-08` HMAC-SHA256 when a key is set, random fallback); rejects `Range` with `416` and returns `503` when `indices.json` is absent. |
 | `/native/archive/<id>` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` and a single explicit `Range: bytes=a-b` (`b - a < 524288`, max `512 KiB`). Returns `206`, `416`, `409`, `403`, or `404`. |
 | `/native/<file>` | `SWG_NATIVE_APP` | One-level startup allow-list for regular files matching `*.mjs`, `*.js`, or `*.wasm` (`409` `{ error: 'changed' }` on open-time identity mismatch). `OWN` entries always take precedence. |
 | `/udp` | `lib/udp-relay.js` | Same-origin WebSocket-to-UDP bridge (`1` WebSocket = `1` UDP socket, 6-byte IPv4 + uint16 BE port header per binary datagram frame). |
@@ -105,8 +106,10 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
   starts with `NATIVE_ARGS` (`['--', '@custom.cfg', '@remaster_gfx.cfg']`), and
   never passes `'@nextgen.cfg'`: like the native lab and QA launchers it loads only those two
   @files. `nextgen.cfg` is still staged and writable for the options page. With `?render=window`
-  (or `?render=WxH`), `boot.mjs` appends a page-written `@display_fit.cfg` (`PERF-02`, opt-in
-  in `2ee3b4e1` so saved window layouts at the installed size survive).
+  (or `?render=WxH`), `boot.mjs` appends a page-written `@display_fit.cfg` (`PERF-02`). When
+  saved window layouts (`profiles/**/*.uis|.cht`) exist, `savedLayoutSize()` starts HD at their
+  stored `RESO` size (keeping a one-time `<file>.pre-fit.bak` copy); only `?render=WxH` overrides
+  it, and profiles without layouts keep the installed size unless `?render=window` is passed.
 - **Memory64 companion-prefix detection (`lib/native-width.js`):** exports `WIDTH_PREFIX`
   (`128 KiB`) and `importsSharedMemory64(bytes, length)`. When `entry === 'SwgClient.mjs'` and
   companion `SwgClient.wasm` exists, `hasMemory64()` in `lib/native-app.js` reads at most the
@@ -159,7 +162,9 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
 3. **No client-supplied filesystem paths:** App binaries are resolved strictly through the
    startup `scanApp()` allow-list (`OWN` entries cannot be shadowed). Configs are constrained to
    `CFG_NAMES` (plus synthetic `historical.cfg`). Archives and loose HD assets are addressed only
-   by random 32-hex IDs minted per catalog.
+   by opaque 32-hex IDs (`R2-FILES-08`: HMAC-SHA256 of `(real path, size, mtimeNs)` using the
+   per-install `0600` secret in `runtime/native-archive-id.key` or `SWG_NATIVE_ID_KEY`, falling
+   back to random per-catalog IDs when unset or unreadable; a changed file mints a new ID).
 4. **Symlink and TOCTOU protection:** Archive, pin, and cfg reads verify regular files via
    `lstat`, `O_NOFOLLOW`, and `realpathSync.native` equality. Every range read checks the file
    identity stamp (`dev:ino:size:mtimeNs:ctimeNs`) before and after reading, returning `409` if
@@ -179,12 +184,14 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
      `pbr_materials.json` 27316 B, `reverb_zones.json` 2733894 B).
 6. **UDP relay confinement (`lib/udp-relay.js`):** Strict dotted-quad IPv4 validation permits
    only loopback (`127.0.0.0/8`) and RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)
-   destinations. Client WebSocket frames must be masked and are capped at `65507` payload bytes
-   plus the 6-byte address header; graceful opcode `8` Close frames pause reads and drain
-   pending/in-flight UDP sends (bounded by `CLOSE_DRAIN_MS = 1000`, `CLOSE_FLUSH_MS = 25` fallback,
-   `R2-NET-02`) before echoing close and tearing down UDP sockets.
-   destinations, plus an explicit operator allow-list (`SWG_UDP_ALLOW`, `/16` or narrower). Client WebSocket frames must be masked and are capped at `65507` payload bytes
-   plus the 6-byte address header.
+   destinations, plus an explicit operator allow-list (`SWG_UDP_ALLOW`, `/16` or narrower, max
+   `32` canonical unicast entries; `NET-01`). Bound primary and per-peer UDP sockets request
+   `RELAY_RECV_BUFFER = 4 MiB` (`R2-NET-03`), and `GET /native/resolve?name=<host>` resolves
+   hostnames only to relay-allowed IPv4 answers (`R2-NET-01`). Client WebSocket frames must be
+   masked and are capped at `65507` payload bytes plus the 6-byte address header; graceful opcode
+   `8` Close frames pause reads and drain pending/in-flight UDP sends (bounded by
+   `CLOSE_DRAIN_MS = 1000`, `CLOSE_FLUSH_MS = 25` fallback, `R2-NET-02`) before echoing close
+   and tearing down UDP sockets.
 7. **Upstream push safety (`origin=no_push`):** `tools/flywheel-remotes.mjs` verifies that every
    push destination either targets `Akilleez-QA/swg-web-client` or is locked to `no_push`,
    preventing accidental pushes upstream.
@@ -201,13 +208,13 @@ total) and audited by `npm run native:modules`.
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 12,813 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 56,745 B | 13 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount that skips removed HD startup files, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 56,745 B | 13 | Boot orchestrator, Memory64 `bigint` pointer support, archive binding, profile mount that skips removed HD startup files, `savedLayoutSize()` (`PERF-02`), `SWG_UDP_ALLOW` mirror (`NET-01`), `SWG_UDP_RESOLVE` hook (`R2-NET-01`), `terminateAllThreads()` on crash (`R2-NET-06`), `JSPI` notice & non-awaited `callMain()` promise error handling, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot` (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 41,874 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 10,259 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | 16,057 B | 3 | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) imported by `lib/native-historical.js` and `public/native/boot.mjs`. |
 | `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | 18,582 B | 2 | Optional archive reader and dedicated worker for checked local copies. |
 | `public/native/pbr-profile.mjs` | `/native/native-pbr-profile.mjs` | 38,908 B | 17 | `pbr_materials.json` validator and material profile resolver (standalone helper). |
-| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | 50,875 B | 16 | Zero-import read-only `/swg` profile importer (`FILES-07`; standalone helper). |
+| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | 50,875 B | 16 | Zero-import read-only `/swg` profile importer preserving `.uis`/`.cht` window layouts & chat windows (`FILES-07`; standalone helper). |
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 26,699 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 91,564 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 94,313 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
@@ -381,4 +388,4 @@ through. Presence of shader code alone cannot verify the result on screen.
 
 Historical Preservation never requests either preset. Neither mode restores a
 saved file over the reserved name. The launch leaves `nextgen.cfg`, camera,
-bloom, post-processing and display resolution untouched (opt-in `?render=window` or `?render=WxH` applies resolution separately via `@display_fit.cfg`).
+bloom, post-processing and display resolution untouched (in HD, saved `.uis`/`.cht` layouts pin resolution via `savedLayoutSize()` / `@display_fit.cfg`, and opt-in `?render=window` or `?render=WxH` applies resolution separately; explicit `?render=WxH` wins).

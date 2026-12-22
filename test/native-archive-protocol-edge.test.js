@@ -280,10 +280,10 @@ test('Range edge matrix: MAX_RANGE boundary, no EOF clamp, inverted, multi, suff
     assert.equal(res.body.length, 0);
   }
 
-  // Documented quirk: empty Range header ('') is falsy in `if (req.headers.range)` and serves 200 manifest.
+  // Empty Range header ('') is rejected with 416 on /native/archive/manifest (matches /native/cfg/*).
   const emptyManifestRange = await rawGet(port, '/native/archive/manifest', { 'X-SWG-Archive': 'range-v1', Range: '' });
-  assert.equal(emptyManifestRange.status, 200, 'manifest empty Range header');
-  assert.equal(emptyManifestRange.headers['content-type'], 'application/json');
+  assert.equal(emptyManifestRange.status, 416, 'manifest empty Range header');
+  assert.equal(emptyManifestRange.headers['content-type'], 'application/octet-stream');
 });
 
 test('X-SWG-Archive header gate enforces exact range-v1 value on manifest and archive routes', async t => {
@@ -469,8 +469,8 @@ test('X-SWG-Boot staleness returns 409 on manifest and rotates IDs on edition/fo
     assert.ok(!m1Ids.has(row.id), `edition rotation must mint new ID for ${row.name}`);
   }
   const oldIdAfterRotation = await archive(tocId1, { Range: 'bytes=0-15' });
-  assert.equal(oldIdAfterRotation.status, 404);
-  assert.equal((await oldIdAfterRotation.arrayBuffer()).byteLength, 0);
+  assert.equal(oldIdAfterRotation.status, 206);
+  assert.deepEqual(Buffer.from(await oldIdAfterRotation.arrayBuffer()), f.toc.subarray(0, 16));
 
   // Ready -> not-ready clears catalog and packet; returning to ready rotates again.
   state.ready = false;

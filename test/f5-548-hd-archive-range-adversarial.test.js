@@ -568,21 +568,21 @@ test('F5-548 native-app: /native/archive/<id> duplicate headers, Unicode digits,
     'Range: bytes=0-1',
     'Range: bytes=2-3',
   ]);
-  assert.equal(dupRange.status, 416);
+  assert.equal(dupRange.status, 400);
 
   const dupEmptyRange = await rawSocketGet(port, `/native/archive/${treId}`, [
     'X-SWG-Archive: range-v1',
     'Range: bytes=0-1',
     'Range: ',
   ]);
-  assert.equal(dupEmptyRange.status, 416);
+  assert.equal(dupEmptyRange.status, 400);
 
   const dupGate = await rawSocketGet(port, `/native/archive/${treId}`, [
     'X-SWG-Archive: range-v1',
     'X-SWG-Archive: range-v1',
     'Range: bytes=0-0',
   ]);
-  assert.equal(dupGate.status, 403);
+  assert.equal(dupGate.status, 400);
 
   // Non-ASCII digits (Arabic-Indic, Fullwidth, Devanagari) over raw socket (UTF-8 bytes) and parseRange -> 416 / null.
   for (const [label, range] of [
@@ -640,7 +640,8 @@ test('F5-548 native-app: /native/archive/<id> duplicate headers, Unicode digits,
   assert.equal((await rawGet(port, '/native/archive/bad-id', { 'X-SWG-Archive': 'range-v1', Range: 'bad' })).status, 409);
   state.ready = true;
   assert.equal((await rawGet(port, '/native/archive/bad-id', { 'X-SWG-Archive': 'range-v1', Range: 'bad' })).status, 404);
-  assert.equal((await rawGet(port, `/native/archive/${treId}`, { 'X-SWG-Archive': 'range-v1', Range: 'bad' })).status, 404);
+  // R2-FILES-08: retired valid treId stays recognized after ready toggle, so bad Range returns 416.
+  assert.equal((await rawGet(port, `/native/archive/${treId}`, { 'X-SWG-Archive': 'range-v1', Range: 'bad' })).status, 416);
   const manifest2 = JSON.parse((await rawGet(port, '/native/archive/manifest', { 'X-SWG-Archive': 'range-v1' })).body.toString('utf8'));
   const treId2 = manifest2.files.find(x => x.name === 'data_548_00.tre').id;
   assert.equal((await rawGet(port, `/native/archive/${treId2}`, { 'X-SWG-Archive': 'range-v1', Range: 'bad' })).status, 416);

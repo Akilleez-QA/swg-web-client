@@ -598,9 +598,7 @@ test('W10-FUZZ/2b: archive manifest without pins rejects mismatched x-swg-boot b
   }
 });
 
-test('W10-FUZZ/2c: REAL BUG — empty Range header on /native/archive/manifest bypasses 416 guard', {
-  todo: 'lib/native-app.js:685 uses `if (req.headers.range)` instead of `if (req.headers.range !== undefined)`; empty `Range: ` slips past 416',
-}, async t => {
+test('W10-FUZZ/2c: empty Range header on /native/archive/manifest returns 416', async t => {
   const f = makeFixture(t, { withPins: true });
   const srv = await startServer(t, { appDir: f.appDir, gameDir: f.gameDir });
   const res = await rawHttp(srv.port, '/native/archive/manifest', {
@@ -972,9 +970,7 @@ test('W10-FUZZ/4b: Mulberry32 mid-flight AbortSignal fuzz across async suspensio
   assert.equal(coverageReads, 1);
 });
 
-test('W10-FUZZ/4c: REAL BUG — mid-readLaunch abort on unheadered config.json still rotates packet.bootId', {
-  todo: 'lib/native-app.js:448-462 does not check `aborted?.()` inside `startup()` after `readLaunch()`, so an aborted unheadered config.json still rotates packet.bootId',
-}, async t => {
+test('W10-FUZZ/4c: mid-readLaunch abort on unheadered config.json does not rotate packet.bootId', async t => {
   const f = makeFixture(t, { withPins: true });
   let statusCall = 0;
   let releaseSecond = null;

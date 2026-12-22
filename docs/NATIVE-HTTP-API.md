@@ -60,12 +60,12 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/terrain.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain profile (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1` if compatible; `404` `{ "error": "unavailable" }`) |
 | `GET /native/materials.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain + 23 material/lighting switches (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1`; `404` `{ "error": "unavailable" }`) |
 | `GET /native/cfg/<name>` | `200`, `206`, `403`, `404`, `405`, `409`, `416` | `text/plain; charset=utf-8` | Snapshot config file (≤ 1 MiB, single `Range`) |
-| `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot or post-artwork change `409`) | Pinned archive catalog with random 32-hex IDs |
+| `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot or post-artwork change `409`) | Pinned archive catalog with opaque 32-hex IDs (`R2-FILES-08` HMAC-SHA256 when key is configured; random fallback) |
 | `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
 | `GET /native/<other>` | `404` | `application/json` | `{ "error": "missing" }` |
-| `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | Loopback/RFC 1918 UDPv4 datagram relay |
+| `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | Loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`, `NET-01`) UDPv4 datagram relay |
 
-Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }` on duplicate `Host` headers and `500 { "error": "internal" }` on uncaught gateway errors (both with `nativeHeaders(port)`).
+Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }` on duplicate `Host`, `X-SWG-Boot`, `X-SWG-Archive`, or `Range` headers and `500 { "error": "internal" }` on uncaught gateway errors (both with `nativeHeaders(port)`).
 
 ## Built-in Assets (`OWN` Allow-List)
 
@@ -121,7 +121,7 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 }
 ```
 
-**Ready responses contain 10 required keys and one optional memory hint.**
+**Ready responses contain 10 required keys and up to 2 optional fields (`udpAllow`, `memory64`).**
 
 | Key | Type / Bounds | Notes |
 |---|---|---|
@@ -135,9 +135,10 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 | `udp` | `string` | Exact `"ws://127.0.0.1:<port>/udp"` |
 | `archives` | `boolean` | `true` if `indices.json` (or `pins` option) is loaded |
 | `bootId` | `string` | 32 lowercase hex chars (`randomBytes(16)`) |
+| `udpAllow` | optional `string[]` | Normalized `SWG_UDP_ALLOW` entries (`"a.b.c.d/n"`, `NET-01`); emitted on ready `config.json` responses (including `X-SWG-Boot` probes) when non-empty |
 | `memory64` | optional `true` | The default launcher’s companion binary imports shared 64-bit memory. |
 
-The gateway inspects at most 128 KiB of `SwgClient.wasm` and caches the result by file identity. It omits the hint for custom launchers, missing files and unrecognized layouts. The hint describes the guest for telemetry. JavaScript allocation and archive calls keep the pointer type the running module returned. The read-only status response is unchanged.
+The gateway inspects at most 128 KiB of `SwgClient.wasm` and caches the result by file identity. It omits the hint for custom launchers, missing files and unrecognized layouts. The hint describes the guest for telemetry. JavaScript allocation and archive calls keep the pointer type the running module returned. On `X-SWG-Boot` probe requests, `bootId` and `memory64` are included only when the header matches the active packet and snapshot fingerprint. The read-only status response is unchanged.
 
 **Errors:** `409 { "error": "selection" }` if reading the selected folder or building the snapshot fails (e.g., folder disappeared, symlinked/unreadable cfg, or invalid stock mount table in [native-historical.js](../lib/native-historical.js)).
 
@@ -157,7 +158,7 @@ Read-only launch metadata (`commit: false`). **Never** creates or rotates `bootI
 | `archivesConfigured` | `boolean` (maps from `config.archives`) | `boolean` |
 | `udp` | `"ws://127.0.0.1:<port>/udp"` | `"ws://127.0.0.1:<port>/udp"` |
 
-`bootId` and `archives` are never present on `status.json`. **Errors:** `409 { "error": "selection" }` on snapshot read error.
+`bootId`, `archives`, `memory64`, and `udpAllow` are never present on `status.json`. **Errors:** `409 { "error": "selection" }` on snapshot read error.
 
 ### `GET /native/udp-stats.json`
 
@@ -303,8 +304,8 @@ Reads one explicit byte slice from a cataloged archive or HD loose resource.
   - `Content-Length: <b - a + 1>`
 - **Errors (all `application/octet-stream`, empty body):**
   - `403`: missing/wrong `X-SWG-Archive`.
-  - `409`: no game folder selected, file changed/unreadable during read, or selection changed mid-read.
-  - `404`: `id` is not 32 lowercase hex chars or not in the current catalog (e.g., stale ID after folder/edition change).
+  - `409`: no game folder selected, file changed/unreadable during read, or selection cleared/failed mid-read.
+  - `404`: `id` is not 32 lowercase hex chars or is absent from both the current and retired catalogs (`RETIRED_MAX = 16384`; with `R2-FILES-08` stable HMAC IDs, both editions are warmed once after restart, so a changed file or evicted/unknown ID returns `404`, while random-ID fallback also invalidates IDs across restart/switch).
   - `416`: missing/invalid/oversized/out-of-bounds `Range`; includes `Content-Range: bytes */<entry.length>`.
 
 > **Staged helpers:** `FILES-07` (`public/native/profile-import.mjs`) and `FILES-19` (`public/native/user-files.mjs`) are promoted and registered in `OWN` (14 entries). Four standalone Node modules remain staged for gateway wiring: `[SharedFile]` archive resolution (`FILES-04`, `lib/native-archives.js`), loose override indexing (`FILES-05`, `lib/native-loose.js`), recursive `.include` discovery (`FILES-06`, `lib/native-cfg-includes.js`), and pinned archive fd pooling (`FILES-28`, `lib/native-archive-handles.js`). Current HTTP route behavior and bounds (`1024` `loose` rows / `32 MiB` total) documented above remain unchanged.
@@ -341,6 +342,7 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 | Condition | Behavior | Counter effect |
 |---|---|---|
 | `MAX_DATAGRAM` payload | `65507` bytes (max WS message = `65513` bytes including 6-byte header) | — |
+| `RELAY_RECV_BUFFER` | `4194304` bytes (`4 MiB`) requested via `setRecvBufferSize()` on bound primary and per-peer UDP sockets (`R2-NET-03`); OS grant logged once per relay | — |
 | `DEFAULT_MAX_SESSIONS` | `64` concurrent `/udp` WebSocket sessions; excess upgrades return `503` | — |
 | `DEFAULT_IDLE_TIMEOUT_MS` | `5`-minute idle timeout; sends close frame `1000` (reset on open, datagrams, and pings) | None (`activeSessions--`) |
 | `MAX_PEERS` | `64` LRU-evicting known `ip:port` peers per session; inbound datagrams from unknown peers are dropped | `droppedPackets++` |
