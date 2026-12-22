@@ -162,7 +162,8 @@ test('build radius is the legacy 4096*sqrt(2) unless farTerrainRadius is larger'
 // install's own cfg files and local machine options.
 const game=process.env.SWG_CLIENT;
 const installed=!!game&&existsSync(join(game,'sku0_client.toc'));
-test('Corellia selection at a native standing point',{skip:!installed},async t=>{
+test('Corellia selection at a native standing point',{skip:!installed&&
+  'set SWG_CLIENT to a game folder with sku0_client.toc to run this check'},async t=>{
   const {Assets}=await import('../lib/assets.js');
   const {loadTerrain}=await import('../lib/terrain/index.js');
   const assets=new Assets(undefined,game);

@@ -74,7 +74,8 @@ import {gunzipSync} from 'node:zlib';
 
 const game=process.env.RIVERBANK_TEST_GAME;
 test('the portable client poses the display with only its packaged Three files',
-  {skip:!game || !process.env.SWG_HD_LIBRARY},async t=>{
+  {skip:(!game || !process.env.SWG_HD_LIBRARY) &&
+    'set RIVERBANK_TEST_GAME to a game folder and SWG_HD_LIBRARY to an HD library file to run this check'},async t=>{
     const root=await mkdtemp(join(tmpdir(),'swg-portable-pose-'));
     t.after(()=>rm(root,{recursive:true,force:true}));
     const src=file=>new URL('../'+file,import.meta.url);

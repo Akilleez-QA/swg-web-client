@@ -440,7 +440,7 @@ test('W10-8: boot skips Module.callMain and preserves status when onAbort or onE
       args: ['--'],
       bootId: BOOT_ID,
     };
-    t.mock.method(globalThis, 'fetch', async url => {
+    const fetchMock = t.mock.method(globalThis, 'fetch', async url => {
       if (url === '/native/config.json') return Response.json(config);
       throw new Error('unexpected fetch: ' + url);
     });
@@ -460,6 +460,8 @@ test('W10-8: boot skips Module.callMain and preserves status when onAbort or onE
     };
 
     await boot(doc);
+    // Restore on every pass: stacked mocks would leave a fake fetch behind for later tests.
+    fetchMock.mock.restore();
     assert.equal(state.callMain, 0, `${mode}: callMain must not run after early termination`);
     assert.equal(docListeners.get('fullscreenchange')?.size ?? 0, 0, `${mode}: fullscreenchange detached`);
     assert.equal(globalListeners.get('error')?.size ?? 0, 0, `${mode}: runtime error watcher not attached`);

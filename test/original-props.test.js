@@ -36,7 +36,7 @@ test('original-only props require authenticated inputs and a local light set',()
 
 const game=process.env.RIVERBANK_TEST_GAME;
 test('previews bind the original material, room and UV. Other modes keep their own keys',
-  {skip:!game},async()=>{
+  {skip:!game && 'set RIVERBANK_TEST_GAME to a game folder to run this check'},async()=>{
     const a=new Assets(undefined,game,'historical');
     const room=id=>previewScene(a,id).rooms.find(r=>r.index===id);
     const read=key=>JSON.parse(gunzipSync(a.resource(key).bytes));

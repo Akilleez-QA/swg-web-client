@@ -10,7 +10,8 @@ const path='appearance/mesh/poi_all_bunker_mad_bio_s01_r28_transition6_mesh_r28.
 const shader='shader/w2_bunk_mine_walkgrate_a1_cs8.sht';
 
 test('managed R28 lower walkway is opaque and distinct from the real alpha grate',
-  {skip:!installed},()=>{
+  {skip:!installed &&
+    'set RIVERBANK_TEST_GAME to a game folder and SWG_HD_LIBRARY to an HD library file to run this check'},()=>{
     const make=()=>new Assets(undefined,game,'hd');
     const hd=make();
     assert(['full','core','starter'].includes(hd.overlay?.library));

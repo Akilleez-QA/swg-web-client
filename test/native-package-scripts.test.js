@@ -401,7 +401,7 @@ test('package.json is valid UTF-8, schema-compliant, and has no duplicate keys',
   assert.deepEqual(errors, [], `package.json schema errors:\n${errors.join('\n')}`);
   assert.ok(pkg);
   assert.ok(Object.keys(pkg.scripts).length >= 1);
-  assert.equal(pkg.scripts.test, 'node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js');
+  assert.equal(pkg.scripts.test, 'node --test --import ./test/real-tmpdir.mjs --test-isolation=process --test-concurrency=6 test/*.test.js');
 });
 
 test('every package.json script resolves to an existing file with clean flags', () => {

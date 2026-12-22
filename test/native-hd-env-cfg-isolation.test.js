@@ -82,7 +82,7 @@ test('hd_environment.cfg is absent from gateway CFG allowlists and rejected by c
   assert.equal(sameLaunch(base, tampered), false);
 });
 
-test('SWGUSERFS.clean rejects backslash path variants that would alias root configs in OsFile::userfs::key', { skip: 'Pending native/ fork-guard sync of library_swg_userfs.js clean() backslash guard' }, () => {
+test('SWGUSERFS drops stored rows whose path would alias a root config under another spelling', () => {
   const clean = loadSwgUserFsClean();
   const blocked = [
     '.\\hd_environment.cfg',
@@ -100,7 +100,14 @@ test('SWGUSERFS.clean rejects backslash path variants that would alias root conf
     'hd_environment.cfg\0.txt',
     '../hd_environment.cfg',
   ];
+  // clean() turns a path into its one canonical spelling, or '' when it leaves the folder. The restore
+  // keeps a row only when its path is already that spelling, so an alias must never equal its own result.
   for (const path of blocked) {
+    assert.notEqual(clean(path), path, `expected ${JSON.stringify(path)} not to count as canonical`);
+  }
+  assert.match(readFileSync(USERFS_PATH, 'utf8'), /if \(!rel \|\| rel !== row\.path \|\|/);
+  for (const path of ['\\hd_environment.cfg', 'a\\..\\hd_environment.cfg', '/hd_environment.cfg',
+    'hd_environment.cfg\0.txt', '../hd_environment.cfg']) {
     assert.equal(clean(path), '', `expected clean(${JSON.stringify(path)}) to return empty string`);
   }
   assert.equal(clean('hd_environment.cfg'), 'hd_environment.cfg');
@@ -109,7 +116,7 @@ test('SWGUSERFS.clean rejects backslash path variants that would alias root conf
   assert.equal(clean('./hd_environment.cfg'), 'hd_environment.cfg');
 });
 
-test('Historical attachUserProfile blocks hd_environment.cfg case variants, ./, and .\\ rows in userfs restore', { skip: 'Pending native/ fork-guard sync of library_swg_userfs.js clean() backslash guard' }, async () => {
+test('Historical attachUserProfile blocks hd_environment.cfg case variants, ./, and .\\ rows in userfs restore', async () => {
   const clean = loadSwgUserFsClean();
   const hdBytes = Buffer.from('[ClientTerrain]\nterrainHexBlend=1\n[NextGen/Renderer]\nanisotropyLevel=16\n', 'latin1');
   const rows = [

@@ -32,7 +32,8 @@ test('an untrusted exhibit cannot admit private studies, external filenames or t
 // Optional integration check. Neither an installation nor game content is
 // required for CI. Supply the test-only local paths to exercise a real copy.
 const file=process.env.RIVERBANK_TEST_FILE,root=process.env.RIVERBANK_TEST_GAME;
-test('verified offline layout only resolves local HD art',{skip:!file||!root},async t=>{
+test('verified offline layout only resolves local HD art',{skip:(!file||!root) &&
+  'set RIVERBANK_TEST_FILE to a riverbank file and RIVERBANK_TEST_GAME to a game folder to run this check'},async t=>{
   const token=await loadRoriExhibit(file);
   assert.ok(token && Object.isFrozen(token));
   assert.deepEqual(Object.keys(token),[]);

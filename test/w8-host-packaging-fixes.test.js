@@ -151,7 +151,7 @@ test('W8: docs/NATIVE-HTTP-API.md summary table matches lib/native-app.js artwor
   assert.match(artworkRow, /`feed \\\|\\\| update\.count`/);
 });
 
-test('W8: PowerShell scripts parse cleanly with pwsh when installed', { skip: !hasPwsh }, () => {
+test('W8: PowerShell scripts parse cleanly with pwsh when installed', { skip: !hasPwsh && 'needs PowerShell (pwsh) on the PATH' }, () => {
   for (const rel of ['host/PackageClient.ps1', 'WebClient.ps1']) {
     const abs = join(repoRoot, rel);
     const out = execFileSync(

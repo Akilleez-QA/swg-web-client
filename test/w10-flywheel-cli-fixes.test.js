@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  checkForkRemote,
   checkOriginRemote,
   checkOwnFiles,
   runDoctor,
@@ -168,12 +170,20 @@ if (args.includes('branch') && args.includes('--show-current')) {
     encoding: 'utf8',
     env: repo.env,
   });
-  assert.equal(linkRes.status, 0, linkRes.stderr || linkRes.stdout);
+  // The remote checks describe the maintainers' push setup, which an ordinary clone does not have, and
+  // an archive download has no Git data at all. Every other check must pass on any copy.
+  const cannotPass = [
+    ...(checkOriginRemote(repoRoot).ok ? [] : ['origin']),
+    ...(checkForkRemote(repoRoot).ok ? [] : ['fork']),
+    ...(existsSync(join(repoRoot, '.git')) ? [] : ['trackedFiles']),
+  ];
+  assert.equal(linkRes.status, cannotPass.length ? 1 : 0, linkRes.stderr || linkRes.stdout);
   const report = JSON.parse(linkRes.stdout);
   assert.deepEqual(Object.keys(report), ['ok', 'durationMs', 'passCount', 'totalCount', 'checks']);
   assert.deepEqual(Object.keys(report.checks), ['node', 'origin', 'fork', 'ownFiles', 'forbiddenTokens', 'trackedFiles', 'syntax']);
   assert.deepEqual(Object.keys(report.checks.origin), ['ok', 'state', 'detail']);
-  assert.equal(report.ok, true);
+  assert.deepEqual(Object.keys(report.checks).filter(name => !report.checks[name].ok), cannotPass);
+  assert.equal(report.ok, cannotPass.length === 0);
 });
 
 // ===========================================================================

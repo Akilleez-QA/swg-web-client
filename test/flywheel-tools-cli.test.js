@@ -19,6 +19,11 @@ import { looseRootSizes, validateLoose } from '../lib/native-app.js';
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const toolsDir = join(repoRoot, 'tools');
 
+// These checks compare the repository before and after each tool runs, so they need its Git data.
+const needsClone = {
+  skip: !existsSync(join(repoRoot, '.git')) && 'needs a Git clone; this copy has no .git (downloaded as an archive?)',
+};
+
 const SCRIPTS = {
   eval: join(toolsDir, 'flywheel-eval.mjs'),
   ship: join(toolsDir, 'flywheel-ship.mjs'),
@@ -128,7 +133,7 @@ test('all 5 target CLI scripts exist under tools/', () => {
   }
 });
 
-test('flywheel-eval.mjs: --help and missing option values exit 1 without mutations or unhandled rejections', () => {
+test('flywheel-eval.mjs: --help and missing option values exit 1 without mutations or unhandled rejections', needsClone, () => {
   const before = snapshotGitRepo(repoRoot);
   const cases = [
     { args: ['--help'], match: /Missing value for --help/ },
@@ -149,7 +154,7 @@ test('flywheel-eval.mjs: --help and missing option values exit 1 without mutatio
   assert.deepEqual(snapshotGitRepo(repoRoot), before, 'repo mutated by flywheel-eval CLI checks');
 });
 
-test('flywheel-ship.mjs: isolated temp-repo guard checks reject unsafe remotes and dirty trees', t => {
+test('flywheel-ship.mjs: isolated temp-repo guard checks reject unsafe remotes and dirty trees', needsClone, t => {
   const repoBefore = snapshotGitRepo(repoRoot);
 
   // Case 1: origin push URL not locked to no_push (even with --help).
@@ -237,7 +242,7 @@ test('flywheel-ship.mjs: isolated temp-repo guard checks reject unsafe remotes a
   assert.deepEqual(snapshotGitRepo(repoRoot), repoBefore, 'repo mutated by flywheel-ship CLI checks');
 });
 
-test('flywheel-doctor.mjs: read-only health check and CLI error exits without mutations', t => {
+test('flywheel-doctor.mjs: read-only health check and CLI error exits without mutations', needsClone, t => {
   const repoBefore = snapshotGitRepo(repoRoot);
 
   // Unknown flags (including --help/-h) and missing --root values exit 1.
@@ -291,7 +296,7 @@ test('flywheel-doctor.mjs: read-only health check and CLI error exits without mu
   assert.deepEqual(snapshotGitRepo(repoRoot), repoBefore, 'repo mutated by flywheel-doctor CLI checks');
 });
 
-test('flywheel-summary.mjs: --help, read-only markdown report, and error exits without mutations', t => {
+test('flywheel-summary.mjs: --help, read-only markdown report, and error exits without mutations', needsClone, t => {
   const repoBefore = snapshotGitRepo(repoRoot);
 
   // -h and --help exit 0 with usage on stdout.
@@ -365,7 +370,7 @@ test('flywheel-summary.mjs: --help, read-only markdown report, and error exits w
   assert.deepEqual(snapshotGitRepo(repoRoot), repoBefore, 'repo mutated by flywheel-summary CLI checks');
 });
 
-test('generate-native-pins.mjs: usage/error exits and temp loose.json generation without repo mutations', t => {
+test('generate-native-pins.mjs: usage/error exits and temp loose.json generation without repo mutations', needsClone, t => {
   const repoBefore = snapshotGitRepo(repoRoot);
   const work = mkdtempSync(join(tmpdir(), 'swg-cli-pins-'));
   t.after(() => rmSync(work, { recursive: true, force: true }));

@@ -14,7 +14,8 @@ const survey=process.env.SWG_RORI_TERRAIN_SURVEY;
 let assets;
 const open=name=>loadTerrain(async p=>(assets??=new Assets(undefined,game)).file(p),'terrain/'+name+'.trn');
 
-test('Corellia matches where a native player stood',{skip:!installed},async()=>{
+test('Corellia matches where a native player stood',{skip:!installed&&
+  'set SWG_CLIENT to a game folder with sku0_client.toc to run this check'},async()=>{
   const t=await open('corellia');
   assert.equal(t.info.chunkWidth,8);
   assert.equal(t.info.waterHeight,0);
@@ -25,7 +26,8 @@ test('Corellia matches where a native player stood',{skip:!installed},async()=>{
 });
 
 test('Rori matches every leaf sample of a native terrain survey',
-  {skip:!installed||!survey||!existsSync(survey)},async()=>{
+  {skip:(!installed||!survey||!existsSync(survey))&&
+    'set SWG_CLIENT to a game folder and SWG_RORI_TERRAIN_SURVEY to a survey export to run this check'},async()=>{
     const t=await open('rori');
     assert.equal(t.info.waterHeight,75);
     const rows=readFileSync(survey,'utf8').trimEnd().split(/\r?\n/).slice(1).map(l=>l.split('\t'));
