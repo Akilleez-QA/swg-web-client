@@ -104,9 +104,15 @@ export const RENDER_GRAPH_PASSES = Object.freeze([
 
 const UINT_KEY_RE = /^\d+$/;
 const MAX_BINDING_SLOTS = 256;
+const RESERVED_UBO_MAX = RESERVED_UBO_RANGE[1];
+const EMPTY_SAMPLER_TYPES = Object.freeze([]);
+const SAMPLER_2D = TEXTURE_UNITS[0].samplerTypes;
+const SAMPLER_CUBE = TEXTURE_UNITS[10].samplerTypes;
+const SAMPLER_2D_OR_SHADOW = TEXTURE_UNITS[11].samplerTypes;
+const SAMPLER_2D_SHADOW = Object.freeze(['sampler2DShadow']);
 
 function normalizeZero(value) {
-  return Object.is(value, -0) ? 0 : value;
+  return value === 0 ? 0 : value;
 }
 
 function ownProp(obj, key) {
@@ -147,20 +153,140 @@ function safeStr(value) {
 
 function parseSamplerTypes(raw) {
   if (raw === undefined || raw === null) return null;
-  if (typeof raw !== 'string') return [];
-  const parts = raw.split('|').map((s) => s.trim()).filter(Boolean);
+  if (typeof raw !== 'string') return EMPTY_SAMPLER_TYPES;
+  if (raw === 'sampler2D') return SAMPLER_2D;
+  if (raw === 'samplerCube') return SAMPLER_CUBE;
+  if (raw === 'sampler2DShadow') return SAMPLER_2D_SHADOW;
+  if (raw === 'sampler2D|sampler2DShadow') return SAMPLER_2D_OR_SHADOW;
+  const pipe = raw.indexOf('|');
+  if (pipe === -1) {
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? [trimmed] : EMPTY_SAMPLER_TYPES;
+  }
+  const parts = [];
+  let start = 0;
+  let idx = pipe;
+  while (idx !== -1) {
+    const part = raw.slice(start, idx).trim();
+    if (part.length > 0) parts.push(part);
+    start = idx + 1;
+    idx = raw.indexOf('|', start);
+  }
+  const tail = raw.slice(start).trim();
+  if (tail.length > 0) parts.push(tail);
   return parts;
 }
 
 function sameTypeSet(a, b) {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (!b.includes(a[i])) return false;
+  const len = a.length;
+  if (len !== b.length) return false;
+  if (a === b) return true;
+  if (len === 1) return a[0] === b[0];
+  for (let i = 0; i < len; i++) {
+    if (b.indexOf(a[i]) === -1) return false;
   }
-  for (let i = 0; i < b.length; i++) {
-    if (!a.includes(b[i])) return false;
+  for (let i = 0; i < len; i++) {
+    if (a.indexOf(b[i]) === -1) return false;
   }
   return true;
+}
+
+function checkTextureBinding(rawUnit, source, name, resource, rawSamplerType, seenUnits, errors, warnings) {
+  const unit = normalizeZero(rawUnit);
+  if (!Number.isInteger(unit) || unit < 0 || unit >= MAX_TEXTURE_UNITS) {
+    errors.push({
+      code: 'texture-unit-out-of-range',
+      unit,
+      source,
+      name,
+      message: `Texture unit ${safeStr(unit)} is outside WebGL2 guaranteed range [0, ${MAX_TEXTURE_UNITS - 1}]`,
+    });
+    return;
+  }
+
+  const slot = TEXTURE_UNITS[unit];
+  const samplerTypes = parseSamplerTypes(rawSamplerType);
+
+  if (samplerTypes !== null) {
+    const stLen = samplerTypes.length;
+    if (stLen === 0) {
+      errors.push({
+        code: 'sampler-type-conflict',
+        unit,
+        samplerType: rawSamplerType,
+        allowedTypes: slot.samplerTypes,
+        source,
+        name,
+        message: `Texture unit ${unit} (${slot.canonicalResource}) received invalid sampler type ${safeStr(rawSamplerType)}`,
+      });
+    } else if (samplerTypes !== slot.samplerTypes) {
+      const allowed = slot.samplerTypes;
+      let invalid = null;
+      for (let i = 0; i < stLen; i++) {
+        const t = samplerTypes[i];
+        if (allowed.indexOf(t) === -1) {
+          if (invalid === null) invalid = [t];
+          else invalid.push(t);
+        }
+      }
+      if (invalid !== null) {
+        errors.push({
+          code: 'sampler-type-conflict',
+          unit,
+          samplerType: rawSamplerType,
+          invalidTypes: invalid,
+          allowedTypes: allowed,
+          source,
+          name,
+          message: `Texture unit ${unit} (${slot.canonicalResource}) expects ${allowed.join('|')}, got ${rawSamplerType}`,
+        });
+      }
+    }
+  }
+
+  if (resource !== null && resource !== undefined && resource !== slot.canonicalResource) {
+    warnings.push({
+      code: 'resource-alias',
+      unit,
+      resource,
+      canonicalResource: slot.canonicalResource,
+      source,
+      name,
+      message: `Texture unit ${unit} binds "${resource}" (canonical resource is "${slot.canonicalResource}")`,
+    });
+  }
+
+  const prev = seenUnits[unit];
+  if (prev !== null) {
+    errors.push({
+      code: 'texture-unit-collision',
+      unit,
+      source,
+      name,
+      conflictsWith: { source: prev.source, name: prev.name, resource: prev.resource },
+      message: `Texture unit ${unit} (${slot.canonicalResource}) is bound more than once in the same pass`,
+    });
+    if (
+      prev.samplerTypes &&
+      samplerTypes &&
+      prev.samplerTypes.length > 0 &&
+      samplerTypes.length > 0 &&
+      !sameTypeSet(prev.samplerTypes, samplerTypes)
+    ) {
+      errors.push({
+        code: 'sampler-type-conflict',
+        unit,
+        samplerType: samplerTypes.join('|'),
+        previousSamplerType: prev.samplerTypes.join('|'),
+        source,
+        name,
+        message: `Texture unit ${unit} has conflicting sampler types within the same pass (${prev.samplerTypes.join('|')} vs ${samplerTypes.join('|')})`,
+      });
+    }
+    return;
+  }
+
+  seenUnits[unit] = { source, name, resource: resource ?? null, samplerTypes };
 }
 
 /**
@@ -193,109 +319,29 @@ export function validatePassBindings(passDef, options = {}) {
   }
 
   const rawId = ownProp(passDef, 'id');
-  const rawName = ownProp(passDef, 'name');
-  const passId = typeof rawId === 'string'
-    ? rawId
-    : (typeof rawName === 'string' ? rawName : null);
-
-  /** @type {Map<number, { source: string, name: string | null, resource: string | null, samplerTypes: string[] | null }>} */
-  const seenUnits = new Map();
-
-  function checkTextureBinding(rawUnit, { source, name = null, resource = null, rawSamplerType = undefined }) {
-    const unit = normalizeZero(rawUnit);
-    if (!Number.isInteger(unit) || unit < 0 || unit >= MAX_TEXTURE_UNITS) {
-      errors.push({
-        code: 'texture-unit-out-of-range',
-        unit,
-        source,
-        name,
-        message: `Texture unit ${safeStr(unit)} is outside WebGL2 guaranteed range [0, ${MAX_TEXTURE_UNITS - 1}]`,
-      });
-      return;
-    }
-
-    const slot = TEXTURE_UNITS[unit];
-    const samplerTypes = parseSamplerTypes(rawSamplerType);
-
-    if (samplerTypes !== null) {
-      if (samplerTypes.length === 0) {
-        errors.push({
-          code: 'sampler-type-conflict',
-          unit,
-          samplerType: rawSamplerType,
-          allowedTypes: slot.samplerTypes,
-          source,
-          name,
-          message: `Texture unit ${unit} (${slot.canonicalResource}) received invalid sampler type ${safeStr(rawSamplerType)}`,
-        });
-      } else {
-        const invalid = samplerTypes.filter((t) => !slot.samplerTypes.includes(t));
-        if (invalid.length > 0) {
-          errors.push({
-            code: 'sampler-type-conflict',
-            unit,
-            samplerType: rawSamplerType,
-            invalidTypes: invalid,
-            allowedTypes: slot.samplerTypes,
-            source,
-            name,
-            message: `Texture unit ${unit} (${slot.canonicalResource}) expects ${slot.samplerTypes.join('|')}, got ${rawSamplerType}`,
-          });
-        }
-      }
-    }
-
-    if (resource !== null && resource !== undefined && resource !== slot.canonicalResource) {
-      warnings.push({
-        code: 'resource-alias',
-        unit,
-        resource,
-        canonicalResource: slot.canonicalResource,
-        source,
-        name,
-        message: `Texture unit ${unit} binds "${resource}" (canonical resource is "${slot.canonicalResource}")`,
-      });
-    }
-
-    const prev = seenUnits.get(unit);
-    if (prev) {
-      errors.push({
-        code: 'texture-unit-collision',
-        unit,
-        source,
-        name,
-        conflictsWith: { source: prev.source, name: prev.name, resource: prev.resource },
-        message: `Texture unit ${unit} (${slot.canonicalResource}) is bound more than once in the same pass`,
-      });
-      if (
-        prev.samplerTypes &&
-        samplerTypes &&
-        prev.samplerTypes.length > 0 &&
-        samplerTypes.length > 0 &&
-        !sameTypeSet(prev.samplerTypes, samplerTypes)
-      ) {
-        errors.push({
-          code: 'sampler-type-conflict',
-          unit,
-          samplerType: samplerTypes.join('|'),
-          previousSamplerType: prev.samplerTypes.join('|'),
-          source,
-          name,
-          message: `Texture unit ${unit} has conflicting sampler types within the same pass (${prev.samplerTypes.join('|')} vs ${samplerTypes.join('|')})`,
-        });
-      }
-      return;
-    }
-
-    seenUnits.set(unit, { source, name, resource: resource ?? null, samplerTypes });
+  let passId;
+  if (typeof rawId === 'string') {
+    passId = rawId;
+  } else {
+    const rawName = ownProp(passDef, 'name');
+    passId = typeof rawName === 'string' ? rawName : null;
   }
+
+  /** @type {Array<{ source: string, name: string | null, resource: string | null, samplerTypes: readonly string[] | null } | null> | null} */
+  let seenUnits = null;
 
   const passInputs = ownProp(passDef, 'inputs');
   if (passInputs !== undefined) {
     if (!isPlainObject(passInputs)) {
       errors.push({ code: 'invalid-field', field: 'inputs', message: 'passDef.inputs must be a plain object' });
     } else {
-      for (const [key, value] of Object.entries(passInputs)) {
+      const keys = Object.keys(passInputs);
+      if (keys.length > 0 && seenUnits === null) {
+        seenUnits = [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null];
+      }
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const value = passInputs[key];
         if (!UINT_KEY_RE.test(key)) {
           errors.push({
             code: 'texture-unit-out-of-range',
@@ -310,18 +356,27 @@ export function validatePassBindings(passDef, options = {}) {
           const vName = ownProp(value, 'name');
           const vRes = ownProp(value, 'resource');
           const vSampler = ownProp(value, 'samplerType');
-          const vGlsl = ownProp(value, 'glsl_type');
-          checkTextureBinding(unit, {
-            source: 'inputs',
-            name: typeof vName === 'string' ? vName : null,
-            resource: typeof vRes === 'string' ? vRes : null,
-            rawSamplerType: vSampler ?? vGlsl,
-          });
+          checkTextureBinding(
+            unit,
+            'inputs',
+            typeof vName === 'string' ? vName : null,
+            typeof vRes === 'string' ? vRes : null,
+            vSampler ?? ownProp(value, 'glsl_type'),
+            seenUnits,
+            errors,
+            warnings,
+          );
         } else {
-          checkTextureBinding(unit, {
-            source: 'inputs',
-            resource: typeof value === 'string' ? value : null,
-          });
+          checkTextureBinding(
+            unit,
+            'inputs',
+            null,
+            typeof value === 'string' ? value : null,
+            undefined,
+            seenUnits,
+            errors,
+            warnings,
+          );
         }
       }
     }
@@ -334,13 +389,17 @@ export function validatePassBindings(passDef, options = {}) {
     } else {
       const len = passTextures.length;
       const limit = Number.isFinite(len) && len > 0 ? Math.min(len, MAX_BINDING_SLOTS) : 0;
+      if (limit > 0 && seenUnits === null) {
+        seenUnits = [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null];
+      }
       for (let i = 0; i < limit; i++) {
         const entry = Object.hasOwn(passTextures, i) ? passTextures[i] : undefined;
+        const source = `textures[${i}]`;
         if (!isPlainObject(entry)) {
           errors.push({
             code: 'texture-unit-out-of-range',
             unit: normalizeZero(entry),
-            source: `textures[${i}]`,
+            source,
             message: `textures[${i}] must be an object with a numeric unit`,
           });
           continue;
@@ -348,13 +407,16 @@ export function validatePassBindings(passDef, options = {}) {
         const eName = ownProp(entry, 'name');
         const eRes = ownProp(entry, 'resource');
         const eSampler = ownProp(entry, 'samplerType');
-        const eGlsl = ownProp(entry, 'glsl_type');
-        checkTextureBinding(ownProp(entry, 'unit'), {
-          source: `textures[${i}]`,
-          name: typeof eName === 'string' ? eName : null,
-          resource: typeof eRes === 'string' ? eRes : null,
-          rawSamplerType: eSampler ?? eGlsl,
-        });
+        checkTextureBinding(
+          ownProp(entry, 'unit'),
+          source,
+          typeof eName === 'string' ? eName : null,
+          typeof eRes === 'string' ? eRes : null,
+          eSampler ?? ownProp(entry, 'glsl_type'),
+          seenUnits,
+          errors,
+          warnings,
+        );
       }
       if (len > MAX_BINDING_SLOTS) {
         errors.push({
@@ -375,13 +437,17 @@ export function validatePassBindings(passDef, options = {}) {
     } else {
       const len = passSamplers.length;
       const limit = Number.isFinite(len) && len > 0 ? Math.min(len, MAX_BINDING_SLOTS) : 0;
+      if (limit > 0 && seenUnits === null) {
+        seenUnits = [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null];
+      }
       for (let i = 0; i < limit; i++) {
         const entry = Object.hasOwn(passSamplers, i) ? passSamplers[i] : undefined;
+        const source = `samplers[${i}]`;
         if (!isPlainObject(entry)) {
           errors.push({
             code: 'texture-unit-out-of-range',
             unit: normalizeZero(entry),
-            source: `samplers[${i}]`,
+            source,
             message: `samplers[${i}] must be an object with a numeric unit or composite_unit`,
           });
           continue;
@@ -390,17 +456,24 @@ export function validatePassBindings(passDef, options = {}) {
         const unit = eUnit !== undefined ? eUnit : ownProp(entry, 'composite_unit');
         const eName = ownProp(entry, 'name');
         const eRes = ownProp(entry, 'resource');
-        const eSharedRes = ownProp(entry, 'shared_resource');
+        let resource;
+        if (typeof eRes === 'string') {
+          resource = eRes;
+        } else {
+          const eSharedRes = ownProp(entry, 'shared_resource');
+          resource = typeof eSharedRes === 'string' ? eSharedRes : null;
+        }
         const eSampler = ownProp(entry, 'samplerType');
-        const eGlsl = ownProp(entry, 'glsl_type');
-        checkTextureBinding(unit, {
-          source: `samplers[${i}]`,
-          name: typeof eName === 'string' ? eName : null,
-          resource: typeof eRes === 'string'
-            ? eRes
-            : (typeof eSharedRes === 'string' ? eSharedRes : null),
-          rawSamplerType: eSampler ?? eGlsl,
-        });
+        checkTextureBinding(
+          unit,
+          source,
+          typeof eName === 'string' ? eName : null,
+          resource,
+          eSampler ?? ownProp(entry, 'glsl_type'),
+          seenUnits,
+          errors,
+          warnings,
+        );
       }
       if (len > MAX_BINDING_SLOTS) {
         errors.push({
@@ -419,54 +492,64 @@ export function validatePassBindings(passDef, options = {}) {
     if (!Array.isArray(passUbos)) {
       errors.push({ code: 'invalid-field', field: 'ubos', message: 'passDef.ubos must be an array' });
     } else {
-      /** @type {Map<number, { source: string, blockName: string | null }>} */
-      const seenUbos = new Map();
       const len = passUbos.length;
       const limit = Number.isFinite(len) && len > 0 ? Math.min(len, MAX_BINDING_SLOTS) : 0;
+      const seenUbos = limit > 1
+        ? [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
+        : null;
       for (let i = 0; i < limit; i++) {
         const entry = Object.hasOwn(passUbos, i) ? passUbos[i] : undefined;
-        const binding = normalizeZero(isPlainObject(entry) ? ownProp(entry, 'binding') : entry);
-        const eBlockName = isPlainObject(entry) ? ownProp(entry, 'blockName') : undefined;
-        const eBlockSnake = isPlainObject(entry) ? ownProp(entry, 'block_name') : undefined;
-        const blockName = isPlainObject(entry)
-          ? (typeof eBlockName === 'string'
-            ? eBlockName
-            : (typeof eBlockSnake === 'string' ? eBlockSnake : null))
-          : null;
-        const source = `ubos[${i}]`;
+        let binding;
+        let blockName = null;
+        if (typeof entry === 'number') {
+          binding = entry === 0 ? 0 : entry;
+        } else if (isPlainObject(entry)) {
+          binding = normalizeZero(ownProp(entry, 'binding'));
+          const eBlockName = ownProp(entry, 'blockName');
+          if (typeof eBlockName === 'string') {
+            blockName = eBlockName;
+          } else {
+            const eBlockSnake = ownProp(entry, 'block_name');
+            if (typeof eBlockSnake === 'string') blockName = eBlockSnake;
+          }
+        } else {
+          binding = entry;
+        }
 
         if (!Number.isInteger(binding) || binding < 0 || binding >= MAX_UBO_BINDINGS) {
           errors.push({
             code: 'ubo-binding-out-of-range',
             binding,
             blockName,
-            source,
+            source: `ubos[${i}]`,
             message: `UBO binding ${safeStr(binding)} is outside WebGL2 guaranteed range [0, ${MAX_UBO_BINDINGS - 1}]`,
           });
           continue;
         }
 
-        if (seenUbos.has(binding)) {
-          errors.push({
-            code: 'ubo-binding-collision',
-            binding,
-            blockName,
-            source,
-            conflictsWith: seenUbos.get(binding),
-            message: `UBO binding ${binding} is bound more than once in the same pass`,
-          });
-          continue;
+        if (seenUbos !== null) {
+          const prevUbo = seenUbos[binding];
+          if (prevUbo !== null) {
+            errors.push({
+              code: 'ubo-binding-collision',
+              binding,
+              blockName,
+              source: `ubos[${i}]`,
+              conflictsWith: prevUbo,
+              message: `UBO binding ${binding} is bound more than once in the same pass`,
+            });
+            continue;
+          }
+          seenUbos[binding] = { source: `ubos[${i}]`, blockName };
         }
 
-        seenUbos.set(binding, { source, blockName });
-
-        if (binding > RESERVED_UBO_RANGE[1]) {
+        if (binding > RESERVED_UBO_MAX) {
           const issue = {
             code: 'ubo-binding-unregistered',
             binding,
             blockName,
-            source,
-            message: `UBO binding ${binding} is in free range [${RESERVED_UBO_RANGE[1] + 1}, ${MAX_UBO_BINDINGS - 1}] and not registered in E5-41 v2`,
+            source: `ubos[${i}]`,
+            message: `UBO binding ${binding} is in free range [${RESERVED_UBO_MAX + 1}, ${MAX_UBO_BINDINGS - 1}] and not registered in E5-41 v2`,
           };
           if (strictReservedUbos) {
             errors.push(issue);
@@ -479,7 +562,7 @@ export function validatePassBindings(passDef, options = {}) {
             binding,
             blockName,
             expectedBlockName: UBO_BINDINGS[binding].blockName,
-            source,
+            source: `ubos[${i}]`,
             message: `UBO binding ${binding} is reserved for ${UBO_BINDINGS[binding].blockName}, got ${blockName}`,
           });
         }

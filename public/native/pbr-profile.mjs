@@ -103,6 +103,10 @@ function clamp(v, lo, hi) {
   return v;
 }
 
+function isValidBlendMode(v) {
+  return v === 'opaque' || v === 'cutout' || v === 'translucent' || v === 'additive';
+}
+
 function isPlainObject(v) {
   if (v === null || typeof v !== 'object') return false;
   try {
@@ -165,12 +169,19 @@ export function normalizeTextureStem(input) {
   } catch {
     return '';
   }
-  let stem = raw.toLowerCase().replace(/\\/g, '/').trim();
-  const slash = stem.lastIndexOf('/');
-  if (slash >= 0) stem = stem.slice(slash + 1);
+  const trimmed = raw.trim();
+  let slash = -1;
+  for (let i = trimmed.length - 1; i >= 0; i -= 1) {
+    const ch = trimmed.charCodeAt(i);
+    if (ch === 47 || ch === 92) {
+      slash = i;
+      break;
+    }
+  }
+  let stem = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
   const dot = stem.lastIndexOf('.');
   if (dot > 0) stem = stem.slice(0, dot);
-  return stem;
+  return stem.toLowerCase();
 }
 
 /**
@@ -213,13 +224,21 @@ export function computeEffectiveF0(profile, albedoLinear = null) {
   const reflectance = clamp(Math.sqrt(Math.max(0.0, dielectricF0) / E510_SPEC_F0_SCALE), 0.0, 1.0);
 
   if (f0FromAlbedo) {
-    let effectiveF0 = [dielectricF0, dielectricF0, dielectricF0];
+    let effectiveF0;
     if (Array.isArray(albedoLinear) && albedoLinear.length >= 3) {
-      effectiveF0 = [0, 1, 2].map((i) => {
-        const rawC = Object.hasOwn(albedoLinear, i) ? albedoLinear[i] : undefined;
-        const c = isFiniteNum(rawC) ? clamp(rawC, 0.0, 1.0) : dielectricF0;
-        return dielectricF0 + (c - dielectricF0) * metallic;
-      });
+      const r0 = Object.hasOwn(albedoLinear, 0) ? albedoLinear[0] : undefined;
+      const r1 = Object.hasOwn(albedoLinear, 1) ? albedoLinear[1] : undefined;
+      const r2 = Object.hasOwn(albedoLinear, 2) ? albedoLinear[2] : undefined;
+      const c0 = isFiniteNum(r0) ? clamp(r0, 0.0, 1.0) : dielectricF0;
+      const c1 = isFiniteNum(r1) ? clamp(r1, 0.0, 1.0) : dielectricF0;
+      const c2 = isFiniteNum(r2) ? clamp(r2, 0.0, 1.0) : dielectricF0;
+      effectiveF0 = [
+        dielectricF0 + (c0 - dielectricF0) * metallic,
+        dielectricF0 + (c1 - dielectricF0) * metallic,
+        dielectricF0 + (c2 - dielectricF0) * metallic,
+      ];
+    } else {
+      effectiveF0 = [dielectricF0, dielectricF0, dielectricF0];
     }
     return {
       fresnelPath: 'metallic_albedo',
@@ -252,9 +271,7 @@ export function resolveAlphaState(profile) {
   const src = isPlainObject(profile) ? profile : FALLBACK_DEFAULT_DIELECTRIC;
   const alphaCutout = ownProp(src, 'alphaCutout') === true;
   const rawHintVal = ownProp(src, 'blendModeHint');
-  const rawHint = typeof rawHintVal === 'string' && VALID_BLEND_MODES.includes(rawHintVal)
-    ? rawHintVal
-    : 'opaque';
+  const rawHint = isValidBlendMode(rawHintVal) ? rawHintVal : 'opaque';
 
   if (alphaCutout) {
     const effectiveBlendMode = rawHint === 'translucent' || rawHint === 'additive' ? rawHint : 'cutout';
@@ -320,7 +337,7 @@ function cloneProfileBase(src) {
     base.alphaCutout = alphaCutout;
   }
   const blendModeHint = ownProp(src, 'blendModeHint');
-  if (typeof blendModeHint === 'string' && VALID_BLEND_MODES.includes(blendModeHint)) {
+  if (isValidBlendMode(blendModeHint)) {
     base.blendModeHint = blendModeHint;
   }
   const sssRaw = ownProp(src, 'sss_radius_rgb');
@@ -355,7 +372,7 @@ function mergeOverride(base, overrideObj) {
     }
   }
   const blendModeHint = ownProp(overrideObj, 'blendModeHint');
-  if (typeof blendModeHint === 'string' && VALID_BLEND_MODES.includes(blendModeHint)) {
+  if (isValidBlendMode(blendModeHint)) {
     out.blendModeHint = blendModeHint;
   }
   const sssRaw = ownProp(overrideObj, 'sss_radius_rgb');
@@ -370,6 +387,33 @@ function mergeOverride(base, overrideObj) {
     ];
   }
   return out;
+}
+
+function copyNormalizedProfile(src) {
+  const rgb = src.sss_radius_rgb;
+  return {
+    id: src.id,
+    display_name: src.display_name,
+    roughness: src.roughness,
+    metallic: src.metallic,
+    F0: src.F0,
+    F0_from_albedo: src.F0_from_albedo,
+    sss: src.sss,
+    sss_radius_rgb: [rgb[0], rgb[1], rgb[2]],
+    coat: src.coat,
+    clearCoatRoughness: src.clearCoatRoughness,
+    sheen: src.sheen,
+    sheenRoughness: src.sheenRoughness,
+    anisotropy: src.anisotropy,
+    ior: src.ior,
+    thinFilmWeight: src.thinFilmWeight,
+    thinFilmThicknessNm: src.thinFilmThicknessNm,
+    thinFilmIOR: src.thinFilmIOR,
+    emissiveScale: src.emissiveScale,
+    specMapInvertToRoughness: src.specMapInvertToRoughness,
+    alphaCutout: src.alphaCutout,
+    blendModeHint: src.blendModeHint,
+  };
 }
 
 function clampField(obj, field, lo, hi, clampedFields) {
@@ -389,6 +433,27 @@ function clampField(obj, field, lo, hi, clampedFields) {
  * @param {object} sidecar
  * @returns {{ ok: boolean, errors: string[], warnings: string[], stats: object }}
  */
+function validateMaterialRangeFields(label, obj, errors) {
+  for (let i = 0; i < NUMERIC_PROFILE_FIELDS.length; i += 1) {
+    const field = NUMERIC_PROFILE_FIELDS[i];
+    if (!Object.hasOwn(obj, field)) continue;
+    const val = obj[field];
+    if (!isFiniteNum(val)) {
+      errors.push(`${label}.${field} is not a finite number`);
+    } else if (field === 'roughness' && (val < PBR_ROUGHNESS_MIN || val > PBR_ROUGHNESS_MAX)) {
+      errors.push(`${label}.roughness=${val} outside [${PBR_ROUGHNESS_MIN}, ${PBR_ROUGHNESS_MAX}]`);
+    } else if (field === 'metallic' && (val < 0.0 || val > 1.0)) {
+      errors.push(`${label}.metallic=${val} outside [0.0, 1.0]`);
+    }
+  }
+  if (Object.hasOwn(obj, 'blendModeHint')) {
+    const hint = obj.blendModeHint;
+    if (!isValidBlendMode(hint)) {
+      errors.push(`${label}.blendModeHint="${safeStr(hint)}" is invalid`);
+    }
+  }
+}
+
 export function validateSidecar(sidecar) {
   const errors = [];
   const warnings = [];
@@ -414,42 +479,30 @@ export function validateSidecar(sidecar) {
   if (familyKeys.length === 0) {
     errors.push('sidecar.families is empty');
   }
-  const validateMaterialRangeFields = (label, obj) => {
-    for (const field of NUMERIC_PROFILE_FIELDS) {
-      if (!Object.hasOwn(obj, field)) continue;
-      const val = obj[field];
-      if (!isFiniteNum(val)) {
-        errors.push(`${label}.${field} is not a finite number`);
-      } else if (field === 'roughness' && (val < PBR_ROUGHNESS_MIN || val > PBR_ROUGHNESS_MAX)) {
-        errors.push(`${label}.roughness=${val} outside [${PBR_ROUGHNESS_MIN}, ${PBR_ROUGHNESS_MAX}]`);
-      } else if (field === 'metallic' && (val < 0.0 || val > 1.0)) {
-        errors.push(`${label}.metallic=${val} outside [0.0, 1.0]`);
-      }
-    }
-    if (Object.hasOwn(obj, 'blendModeHint')) {
-      const hint = obj.blendModeHint;
-      if (!VALID_BLEND_MODES.includes(hint)) {
-        errors.push(`${label}.blendModeHint="${safeStr(hint)}" is invalid`);
-      }
-    }
-  };
 
-  for (const key of familyKeys) {
+  for (let i = 0; i < familyKeys.length; i += 1) {
+    const key = familyKeys[i];
     const fam = families[key];
     if (!isPlainObject(fam)) {
       errors.push(`family "${key}" is not an object`);
       continue;
     }
-    validateMaterialRangeFields(`family "${key}"`, fam);
+    validateMaterialRangeFields(`family "${key}"`, fam, errors);
   }
 
-  for (const [alias, target] of Object.entries(aliases)) {
+  const aliasKeys = Object.keys(aliases);
+  for (let i = 0; i < aliasKeys.length; i += 1) {
+    const alias = aliasKeys[i];
+    const target = aliases[alias];
     if (typeof target !== 'string' || !Object.hasOwn(families, target)) {
       errors.push(`alias "${alias}" targets missing family "${safeStr(target)}"`);
     }
   }
 
-  for (const [ovrKey, ovr] of Object.entries(curated)) {
+  const curatedKeys = Object.keys(curated);
+  for (let i = 0; i < curatedKeys.length; i += 1) {
+    const ovrKey = curatedKeys[i];
+    const ovr = curated[ovrKey];
     if (!isPlainObject(ovr)) {
       errors.push(`override "${ovrKey}" is not an object`);
       continue;
@@ -464,7 +517,7 @@ export function validateSidecar(sidecar) {
     if (ownProp(ovr, 'alphaCutout') === true && !Object.hasOwn(ovr, 'blendModeHint') && isPlainObject(base) && ownProp(base, 'blendModeHint') === 'opaque') {
       warnings.push(`override "${ovrKey}" sets alphaCutout=true but inherits blendModeHint="opaque" from "${famKey}"`);
     }
-    validateMaterialRangeFields(`override "${ovrKey}"`, ovr);
+    validateMaterialRangeFields(`override "${ovrKey}"`, ovr, errors);
   }
 
   const rulesLen = rules.length;
@@ -473,8 +526,9 @@ export function validateSidecar(sidecar) {
   } else {
     for (let i = 0; i < rulesLen; i += 1) {
       const rule = Object.hasOwn(rules, i) ? rules[i] : undefined;
-      const ruleRegex = isPlainObject(rule) ? ownProp(rule, 'regex') : undefined;
-      if (!isPlainObject(rule) || typeof ruleRegex !== 'string') {
+      const ruleObj = isPlainObject(rule);
+      const ruleRegex = ruleObj ? ownProp(rule, 'regex') : undefined;
+      if (!ruleObj || typeof ruleRegex !== 'string') {
         errors.push(`pattern_rules[${i}] missing regex string`);
         continue;
       }
@@ -505,8 +559,8 @@ export function validateSidecar(sidecar) {
     warnings,
     stats: {
       families: familyKeys.length,
-      aliases: Object.keys(aliases).length,
-      curatedOverrides: Object.keys(curated).length,
+      aliases: aliasKeys.length,
+      curatedOverrides: curatedKeys.length,
       patternRules: rulesLen,
     },
   };
@@ -515,6 +569,8 @@ export function validateSidecar(sidecar) {
 const MAX_PATTERN_REGEX_LENGTH = 512;
 const MAX_RULE_COUNT = 4096;
 const REPEATED_GROUP_ATOM = Symbol('repeated-group');
+const REPEAT_BRACE_RE = /^(\d+)(?:,(\d*))?$/;
+const OPT_BRACE_RE = /^(\d+),(\d*)$/;
 
 function readRepeatableQuantifier(pattern, idx) {
   if (idx >= pattern.length) return -1;
@@ -526,7 +582,7 @@ function readRepeatableQuantifier(pattern, idx) {
     const close = pattern.indexOf('}', idx + 1);
     if (close < 0) return -1;
     const body = pattern.slice(idx + 1, close);
-    const match = /^(\d+)(?:,(\d*))?$/.exec(body);
+    const match = REPEAT_BRACE_RE.exec(body);
     if (!match) return -1;
     const min = Number(match[1]);
     const hasComma = match[2] !== undefined;
@@ -548,7 +604,7 @@ function readOptionalQuantifier(pattern, idx) {
     const close = pattern.indexOf('}', idx + 1);
     if (close < 0) return -1;
     const body = pattern.slice(idx + 1, close);
-    const match = /^(\d+),(\d*)$/.exec(body);
+    const match = OPT_BRACE_RE.exec(body);
     if (!match) return -1;
     const min = Number(match[1]);
     const max = match[2] === '' ? Infinity : Number(match[2]);
@@ -560,8 +616,9 @@ function readOptionalQuantifier(pattern, idx) {
 }
 
 function isWildcardAtom(atom) {
+  if (atom === '.') return true;
+  if (typeof atom !== 'string' || atom.length !== 6 || atom.charCodeAt(0) !== 91) return false;
   return (
-    atom === '.' ||
     atom === '[\\s\\S]' ||
     atom === '[\\S\\s]' ||
     atom === '[\\d\\D]' ||
@@ -586,17 +643,22 @@ function clampProfileScalars(profile, clampedFields) {
   clampField(profile, 'ior', 1.0, 4.0, clampedFields);
   clampField(profile, 'thinFilmThicknessNm', 0.0, 2000.0, clampedFields);
   clampField(profile, 'thinFilmIOR', 1.0, 4.0, clampedFields);
-  if (Array.isArray(profile.sss_radius_rgb)) {
+  const rgb = profile.sss_radius_rgb;
+  if (Array.isArray(rgb)) {
     let sssClamped = false;
-    profile.sss_radius_rgb = profile.sss_radius_rgb.map((v) => {
+    for (let i = 0; i < rgb.length; i += 1) {
+      const v = rgb[i];
       if (typeof v !== 'number' || Number.isNaN(v)) {
         sssClamped = true;
-        return 0.0;
+        rgb[i] = 0.0;
+      } else {
+        const c = clamp(v, 0.0, 10.0);
+        if (c !== v) {
+          sssClamped = true;
+          rgb[i] = c;
+        }
       }
-      const c = clamp(v, 0.0, 10.0);
-      if (c !== v) sssClamped = true;
-      return c;
-    });
+    }
     if (sssClamped) clampedFields.push('sss_radius_rgb');
   }
 }
@@ -795,43 +857,102 @@ export function createPbrProfileResolver(sidecar) {
   const src = isPlainObject(sidecar) ? sidecar : {};
   const rawFamilies = ownProp(src, 'families');
   const families = Object.create(null);
+  const baseProfiles = Object.create(null);
   if (isPlainObject(rawFamilies)) {
-    for (const [k, v] of Object.entries(rawFamilies)) {
-      families[k] = snapshotShallowObject(v);
+    const famKeys = Object.keys(rawFamilies);
+    for (let i = 0; i < famKeys.length; i += 1) {
+      const k = famKeys[i];
+      const snap = snapshotShallowObject(rawFamilies[k]);
+      families[k] = snap;
+      baseProfiles[k] = cloneProfileBase(snap);
     }
   }
   Object.freeze(families);
 
+  const defaultBase = Object.hasOwn(baseProfiles, 'default_dielectric')
+    ? baseProfiles.default_dielectric
+    : cloneProfileBase(FALLBACK_DEFAULT_DIELECTRIC);
+
   const rawAliases = ownProp(src, 'family_aliases');
   const aliases = Object.create(null);
   if (isPlainObject(rawAliases)) {
-    for (const [k, v] of Object.entries(rawAliases)) {
-      aliases[k] = v;
+    const aliasKeys = Object.keys(rawAliases);
+    for (let i = 0; i < aliasKeys.length; i += 1) {
+      const k = aliasKeys[i];
+      aliases[k] = rawAliases[k];
     }
   }
   Object.freeze(aliases);
 
+  const foliageKey = resolveFamilyKey('foliage', families, aliases) ?? 'default_dielectric';
+  const foliageBase = Object.hasOwn(baseProfiles, foliageKey) ? baseProfiles[foliageKey] : defaultBase;
+
   const rawCurated = ownProp(src, 'curated_overrides');
   const curated = Object.create(null);
+  const curatedEntries = [];
+  const curatedByExact = new Map();
   if (isPlainObject(rawCurated)) {
-    for (const [k, v] of Object.entries(rawCurated)) {
-      curated[k] = snapshotShallowObject(v);
+    const curatedKeys = Object.keys(rawCurated);
+    for (let i = 0; i < curatedKeys.length; i += 1) {
+      const k = curatedKeys[i];
+      const snap = snapshotShallowObject(rawCurated[k]);
+      curated[k] = snap;
+      if (k.length > 0 && isPlainObject(snap)) {
+        const lowerKey = k.toLowerCase();
+        const famKey = resolveFamilyKey(ownProp(snap, 'family'), families, aliases) ?? 'default_dielectric';
+        const famBase = Object.hasOwn(baseProfiles, famKey) ? baseProfiles[famKey] : defaultBase;
+        const entry = {
+          key: lowerKey,
+          familyKey: famKey,
+          baseProfile: mergeOverride(famBase, snap),
+        };
+        curatedEntries.push(entry);
+        if (!curatedByExact.has(lowerKey)) {
+          curatedByExact.set(lowerKey, entry);
+        }
+      }
     }
   }
   Object.freeze(curated);
 
-  const curatedEntries = Object.entries(curated)
-    .filter(([key, val]) => key.length > 0 && isPlainObject(val))
-    .map(([key, val]) => [key.toLowerCase(), val]);
-
   const rawTagHints = ownProp(src, 'swg_shader_tag_hints');
-  const tagHints = Object.create(null);
+  const compiledTagHints = Object.create(null);
   if (isPlainObject(rawTagHints)) {
-    for (const [k, v] of Object.entries(rawTagHints)) {
-      if (isPlainObject(v)) tagHints[k.toUpperCase()] = snapshotShallowObject(v);
+    const hintKeys = Object.keys(rawTagHints);
+    for (let i = 0; i < hintKeys.length; i += 1) {
+      const k = hintKeys[i];
+      const v = rawTagHints[k];
+      if (!isPlainObject(v)) continue;
+      const snap = snapshotShallowObject(v);
+      const hintFamilyBias = ownProp(snap, 'family_bias');
+      let familyBiasKey = null;
+      let familyBiasBase = null;
+      if (typeof hintFamilyBias === 'string') {
+        familyBiasKey = resolveFamilyKey(hintFamilyBias, families, aliases) ?? 'default_dielectric';
+        familyBiasBase = Object.hasOwn(baseProfiles, familyBiasKey) ? baseProfiles[familyBiasKey] : defaultBase;
+      }
+      const rDelta = ownProp(snap, 'roughness_delta');
+      const cBias = ownProp(snap, 'coat_bias');
+      const aBias = ownProp(snap, 'anisotropy_bias');
+      const eScale = ownProp(snap, 'emissiveScale');
+      const tfWeight = ownProp(snap, 'thinFilmWeight');
+      compiledTagHints[k.toUpperCase()] = {
+        familyBiasKey,
+        familyBiasBase,
+        hasRoughDelta: isFiniteNum(rDelta),
+        roughDelta: isFiniteNum(rDelta) ? rDelta : 0,
+        hasCoatBias: isFiniteNum(cBias),
+        coatBias: isFiniteNum(cBias) ? cBias : 0,
+        hasAnisoBias: isFiniteNum(aBias),
+        anisoBias: isFiniteNum(aBias) ? aBias : 0,
+        hasEmissiveScale: isFiniteNum(eScale),
+        emissiveScale: isFiniteNum(eScale) ? eScale : 0,
+        hasThinFilmWeight: isFiniteNum(tfWeight),
+        thinFilmWeight: isFiniteNum(tfWeight) ? tfWeight : 0,
+        useSpecMapRoughness: ownProp(snap, 'roughness_from_inverted_luminance') === true,
+      };
     }
   }
-  Object.freeze(tagHints);
 
   const compileErrors = [];
   const rawPixelRules = ownProp(src, 'pixel_program_rules');
@@ -847,7 +968,34 @@ export function createPbrProfileResolver(sidecar) {
         if (!isPlainObject(r)) continue;
         const snap = snapshotShallowObject(r);
         if (typeof snap.contains === 'string' && snap.contains.length > 0) {
-          pixelRules.push(snap);
+          const needle = snap.contains.toLowerCase();
+          const rEmissive = ownProp(snap, 'emissiveScale');
+          const rCoatBias = ownProp(snap, 'coat_bias');
+          const rRoughDelta = ownProp(snap, 'roughness_delta');
+          const rAnisoBias = ownProp(snap, 'anisotropy_bias');
+          const rAlpha = ownProp(snap, 'alphaCutout') === true;
+          const rBlend = ownProp(snap, 'blendModeHint');
+          const hasValidBlend = isValidBlendMode(rBlend);
+          const hasCoatBias = isFiniteNum(rCoatBias);
+          const hasAnisoBias = isFiniteNum(rAnisoBias);
+          pixelRules.push({
+            contains: snap.contains,
+            needle,
+            hasEmissive: isFiniteNum(rEmissive),
+            emissiveScale: isFiniteNum(rEmissive) ? rEmissive : 0,
+            hasCoatBias,
+            coatBias: hasCoatBias ? rCoatBias : 0,
+            hasRoughDelta: isFiniteNum(rRoughDelta),
+            roughDelta: isFiniteNum(rRoughDelta) ? rRoughDelta : 0,
+            hasAnisoBias,
+            anisoBias: hasAnisoBias ? rAnisoBias : 0,
+            isEnvRule: needle.includes('envmask') || hasCoatBias,
+            useSpecMapRoughness: ownProp(snap, 'use_spec_map_roughness') === true,
+            alphaCutout: rAlpha,
+            hasValidBlend,
+            blendModeHint: hasValidBlend ? rBlend : 'opaque',
+            hasBlend: rAlpha || hasValidBlend,
+          });
         }
       }
     }
@@ -878,7 +1026,8 @@ export function createPbrProfileResolver(sidecar) {
         return aP < bP ? -1 : aP > bP ? 1 : 0;
       });
 
-      for (const rule of sorted) {
+      for (let i = 0; i < sorted.length; i += 1) {
+        const rule = sorted[i];
         const famKey = resolveFamilyKey(rule.family, families, aliases);
         if (!famKey) {
           compileErrors.push(`Unknown family "${rule.family}" in pattern rule`);
@@ -897,6 +1046,7 @@ export function createPbrProfileResolver(sidecar) {
           compiledPatterns.push({
             priority: isFiniteNum(prio) ? prio : 999,
             family: famKey,
+            baseProfile: baseProfiles[famKey],
             regex: new RegExp(rule.regex, 'i'),
           });
         } catch (err) {
@@ -907,21 +1057,40 @@ export function createPbrProfileResolver(sidecar) {
   }
   Object.freeze(compileErrors);
 
-  function getFamilyBase(name) {
-    const key = resolveFamilyKey(name, families, aliases);
-    if (key) return { key, profile: cloneProfileBase(families[key]) };
-    if (Object.hasOwn(families, 'default_dielectric')) {
-      return { key: 'default_dielectric', profile: cloneProfileBase(families.default_dielectric) };
-    }
-    return { key: 'default_dielectric', profile: cloneProfileBase(FALLBACK_DEFAULT_DIELECTRIC) };
-  }
-
   function resolveFamily(familyName) {
-    const { key, profile } = getFamilyBase(familyName);
+    const resolvedKey = resolveFamilyKey(familyName, families, aliases);
+    const key = resolvedKey ?? 'default_dielectric';
+    const profile = copyNormalizedProfile(resolvedKey ? baseProfiles[resolvedKey] : defaultBase);
     const clampedFields = [];
     clampProfileScalars(profile, clampedFields);
-    const alphaState = resolveAlphaState(profile);
-    const fresnelState = computeEffectiveF0(profile, null);
+
+    const alphaCutout = profile.alphaCutout;
+    const rawHint = profile.blendModeHint;
+    let effectiveBlendMode;
+    let surfaceClass;
+    let blendModeMismatchFixed;
+    if (alphaCutout) {
+      effectiveBlendMode = rawHint === 'translucent' || rawHint === 'additive' ? rawHint : 'cutout';
+      surfaceClass = 1;
+      blendModeMismatchFixed = rawHint === 'opaque';
+    } else {
+      effectiveBlendMode = rawHint;
+      surfaceClass = rawHint === 'cutout' || rawHint === 'translucent' ? 1 : 0;
+      blendModeMismatchFixed = false;
+    }
+
+    const metallic = profile.metallic;
+    const dielectricF0 = profile.F0;
+    const f0FromAlbedo = profile.F0_from_albedo;
+    const reflectance = clamp(Math.sqrt(Math.max(0.0, dielectricF0) / E510_SPEC_F0_SCALE), 0.0, 1.0);
+    const effectiveF0 = [dielectricF0, dielectricF0, dielectricF0];
+    const partialMetallicAdvisory = !f0FromAlbedo && metallic > 0.0;
+    const fresnelPath = f0FromAlbedo
+      ? 'metallic_albedo'
+      : (partialMetallicAdvisory ? 'dielectric_partial_metal' : 'dielectric');
+    const e510SpecScalar = f0FromAlbedo ? null : clamp(dielectricF0 / E510_SPEC_F0_SCALE, 0.0, 1.0);
+    const requiresMetallicPath = f0FromAlbedo || metallic >= 0.5;
+
     const charClassId = Object.hasOwn(FAMILY_TO_CHAR_CLASS, key)
       ? FAMILY_TO_CHAR_CLASS[key]
       : CHAR_CLASS_IDS.STANDARD;
@@ -931,9 +1100,36 @@ export function createPbrProfileResolver(sidecar) {
       familyId: profile.id,
       charClassId,
       charClassName: CHAR_CLASS_NAMES[charClassId] || 'STANDARD',
-      ...profile,
-      ...alphaState,
-      ...fresnelState,
+      id: profile.id,
+      display_name: profile.display_name,
+      roughness: profile.roughness,
+      metallic,
+      F0: dielectricF0,
+      F0_from_albedo: f0FromAlbedo,
+      sss: profile.sss,
+      sss_radius_rgb: profile.sss_radius_rgb,
+      coat: profile.coat,
+      clearCoatRoughness: profile.clearCoatRoughness,
+      sheen: profile.sheen,
+      sheenRoughness: profile.sheenRoughness,
+      anisotropy: profile.anisotropy,
+      ior: profile.ior,
+      thinFilmWeight: profile.thinFilmWeight,
+      thinFilmThicknessNm: profile.thinFilmThicknessNm,
+      thinFilmIOR: profile.thinFilmIOR,
+      emissiveScale: profile.emissiveScale,
+      specMapInvertToRoughness: profile.specMapInvertToRoughness,
+      alphaCutout,
+      blendModeHint: rawHint,
+      effectiveBlendMode,
+      surfaceClass,
+      blendModeMismatchFixed,
+      fresnelPath,
+      effectiveF0,
+      e510SpecScalar,
+      reflectance,
+      requiresMetallicPath,
+      partialMetallicAdvisory,
       clampedFields,
     };
   }
@@ -947,99 +1143,92 @@ export function createPbrProfileResolver(sidecar) {
     let matchedBy = 'fallback';
     let matchedKey = null;
     let overrideKey = null;
-    let profile = getFamilyBase('default_dielectric').profile;
+    let selectedBase = defaultBase;
 
     // 1. Prioritize explicit E5-10 shader c7.w = -37/-38 markers over stem regexes/substrings.
     if (shaderMarker !== null) {
-      const foliage = getFamilyBase('foliage');
-      familyKey = foliage.key;
-      profile = foliage.profile;
+      familyKey = foliageKey;
+      selectedBase = foliageBase;
       matchedBy = shaderMarker === 'leaf' ? 'shader_marker_leaf' : 'shader_marker_canopy';
       matchedKey = shaderMarker === 'leaf' ? 'c7.w=-37' : 'c7.w=-38';
     } else if (stem) {
-      // 2. Curated overrides: exact match first, then insertion-order substring match.
-      let matchedCurated = null;
-      for (const [key, val] of curatedEntries) {
-        if (stem === key) {
-          matchedCurated = [key, val, 'curated_exact'];
-          break;
-        }
-      }
-      if (!matchedCurated) {
-        for (const [key, val] of curatedEntries) {
-          if (stem.includes(key)) {
-            matchedCurated = [key, val, 'curated_substring'];
+      // 2. Curated overrides: O(1) exact match first, then insertion-order substring match.
+      const exact = curatedByExact.get(stem);
+      if (exact !== undefined) {
+        familyKey = exact.familyKey;
+        selectedBase = exact.baseProfile;
+        matchedBy = 'curated_exact';
+        matchedKey = exact.key;
+        overrideKey = exact.key;
+      } else {
+        let matchedSub = null;
+        for (let i = 0; i < curatedEntries.length; i += 1) {
+          const entry = curatedEntries[i];
+          if (stem.includes(entry.key)) {
+            matchedSub = entry;
             break;
           }
         }
-      }
-
-      if (matchedCurated) {
-        const [key, val, method] = matchedCurated;
-        const base = getFamilyBase(ownProp(val, 'family'));
-        familyKey = base.key;
-        profile = mergeOverride(base.profile, val);
-        matchedBy = method;
-        matchedKey = key;
-        overrideKey = key;
-      } else {
-        // 3. Priority-ordered pattern_rules regexes.
-        for (const rule of compiledPatterns) {
-          if (rule.regex.test(stem)) {
-            const base = getFamilyBase(rule.family);
-            familyKey = base.key;
-            profile = base.profile;
-            matchedBy = 'pattern';
-            matchedKey = rule.family;
-            break;
+        if (matchedSub !== null) {
+          familyKey = matchedSub.familyKey;
+          selectedBase = matchedSub.baseProfile;
+          matchedBy = 'curated_substring';
+          matchedKey = matchedSub.key;
+          overrideKey = matchedSub.key;
+        } else {
+          // 3. Priority-ordered pattern_rules regexes.
+          for (let i = 0; i < compiledPatterns.length; i += 1) {
+            const rule = compiledPatterns[i];
+            if (rule.regex.test(stem)) {
+              familyKey = rule.family;
+              selectedBase = rule.baseProfile;
+              matchedBy = 'pattern';
+              matchedKey = rule.family;
+              break;
+            }
           }
         }
       }
     }
+
+    let profile = copyNormalizedProfile(selectedBase);
 
     // 4. Apply swg_shader_tag_hints modifiers (e.g. DIRT, ENVM, EMIS, GLOW, IRID, SPEC).
     const appliedTags = [];
     let useSpecMapRoughness = false;
     const rawShaderTags = ownProp(opts, 'shaderTags');
     if (Array.isArray(rawShaderTags) && rawShaderTags.length <= MAX_RULE_COUNT) {
-      const seenTags = new Set();
       const tagLen = rawShaderTags.length;
+      const seenTags = tagLen > 1 ? new Set() : null;
       for (let idx = 0; idx < tagLen; idx += 1) {
         if (!Object.hasOwn(rawShaderTags, idx)) continue;
         const rawTag = rawShaderTags[idx];
         const tag = safeStr(rawTag).toUpperCase().trim();
-        if (!tag || seenTags.has(tag) || !Object.hasOwn(tagHints, tag)) continue;
-        seenTags.add(tag);
-        const hint = tagHints[tag];
+        if (!tag || (seenTags !== null && seenTags.has(tag)) || !Object.hasOwn(compiledTagHints, tag)) continue;
+        if (seenTags !== null) seenTags.add(tag);
+        const hint = compiledTagHints[tag];
         appliedTags.push(tag);
 
-        const hintFamilyBias = ownProp(hint, 'family_bias');
         if (
           matchedBy === 'fallback' &&
           shaderMarker === null &&
-          typeof hintFamilyBias === 'string'
+          hint.familyBiasKey !== null
         ) {
-          const biased = getFamilyBase(hintFamilyBias);
-          familyKey = biased.key;
-          profile = biased.profile;
+          familyKey = hint.familyBiasKey;
+          profile = copyNormalizedProfile(hint.familyBiasBase);
           matchedBy = 'tag_bias';
           matchedKey = tag;
         }
-        const rDelta = ownProp(hint, 'roughness_delta');
-        if (isFiniteNum(rDelta)) profile.roughness += rDelta;
-        const cBias = ownProp(hint, 'coat_bias');
-        if (isFiniteNum(cBias)) profile.coat += cBias;
-        const aBias = ownProp(hint, 'anisotropy_bias');
-        if (isFiniteNum(aBias)) profile.anisotropy += aBias;
-        const eScale = ownProp(hint, 'emissiveScale');
-        if (isFiniteNum(eScale)) {
-          profile.emissiveScale = Math.max(profile.emissiveScale, eScale);
+        if (hint.hasRoughDelta) profile.roughness += hint.roughDelta;
+        if (hint.hasCoatBias) profile.coat += hint.coatBias;
+        if (hint.hasAnisoBias) profile.anisotropy += hint.anisoBias;
+        if (hint.hasEmissiveScale) {
+          profile.emissiveScale = Math.max(profile.emissiveScale, hint.emissiveScale);
         }
-        const tfWeight = ownProp(hint, 'thinFilmWeight');
-        if (isFiniteNum(tfWeight)) {
-          profile.thinFilmWeight = Math.max(profile.thinFilmWeight, tfWeight);
+        if (hint.hasThinFilmWeight) {
+          profile.thinFilmWeight = Math.max(profile.thinFilmWeight, hint.thinFilmWeight);
         }
-        if (ownProp(hint, 'roughness_from_inverted_luminance') === true) {
+        if (hint.useSpecMapRoughness) {
           useSpecMapRoughness = true;
         }
       }
@@ -1048,7 +1237,7 @@ export function createPbrProfileResolver(sidecar) {
     // 5. Apply pixel_program_rules modifiers (grouped to avoid double-stacking specific+general rules).
     const appliedPixelRules = [];
     const rawPixelProgram = ownProp(opts, 'pixelProgram');
-    if (typeof rawPixelProgram === 'string' && rawPixelProgram.length > 0) {
+    if (typeof rawPixelProgram === 'string' && rawPixelProgram.length > 0 && pixelRules.length > 0) {
       const psh = rawPixelProgram.toLowerCase();
       let emissiveApplied = false;
       let envApplied = false;
@@ -1056,52 +1245,43 @@ export function createPbrProfileResolver(sidecar) {
       let roughOnlyApplied = false;
       let blendApplied = false;
 
-      for (const rule of pixelRules) {
-        const needle = rule.contains.toLowerCase();
-        if (!psh.includes(needle)) continue;
+      for (let i = 0; i < pixelRules.length; i += 1) {
+        const rule = pixelRules[i];
+        if (!psh.includes(rule.needle)) continue;
         appliedPixelRules.push(rule.contains);
 
-        const rEmissive = ownProp(rule, 'emissiveScale');
-        if (!emissiveApplied && isFiniteNum(rEmissive)) {
-          profile.emissiveScale = Math.max(profile.emissiveScale, rEmissive);
+        if (!emissiveApplied && rule.hasEmissive) {
+          profile.emissiveScale = Math.max(profile.emissiveScale, rule.emissiveScale);
           emissiveApplied = true;
         }
-        const rCoatBias = ownProp(rule, 'coat_bias');
-        const rRoughDelta = ownProp(rule, 'roughness_delta');
-        const rAnisoBias = ownProp(rule, 'anisotropy_bias');
-        const isEnvRule = needle.includes('envmask') || isFiniteNum(rCoatBias);
-        const isAnisoRule = isFiniteNum(rAnisoBias);
         let roughDeltaUsed = false;
-        if (!envApplied && isEnvRule) {
-          if (isFiniteNum(rRoughDelta)) {
-            profile.roughness += rRoughDelta;
+        if (!envApplied && rule.isEnvRule) {
+          if (rule.hasRoughDelta) {
+            profile.roughness += rule.roughDelta;
             roughDeltaUsed = true;
           }
-          if (isFiniteNum(rCoatBias)) profile.coat += rCoatBias;
+          if (rule.hasCoatBias) profile.coat += rule.coatBias;
           envApplied = true;
         }
-        if (!anisoApplied && isAnisoRule) {
-          profile.anisotropy += rAnisoBias;
-          if (!roughDeltaUsed && isFiniteNum(rRoughDelta)) {
-            profile.roughness += rRoughDelta;
+        if (!anisoApplied && rule.hasAnisoBias) {
+          profile.anisotropy += rule.anisoBias;
+          if (!roughDeltaUsed && rule.hasRoughDelta) {
+            profile.roughness += rule.roughDelta;
             roughDeltaUsed = true;
           }
           anisoApplied = true;
         }
-        if (!roughDeltaUsed && !isEnvRule && !isAnisoRule && !roughOnlyApplied && isFiniteNum(rRoughDelta)) {
-          profile.roughness += rRoughDelta;
+        if (!roughDeltaUsed && !rule.isEnvRule && !rule.hasAnisoBias && !roughOnlyApplied && rule.hasRoughDelta) {
+          profile.roughness += rule.roughDelta;
           roughOnlyApplied = true;
         }
-        if (ownProp(rule, 'use_spec_map_roughness') === true) {
+        if (rule.useSpecMapRoughness) {
           useSpecMapRoughness = true;
         }
-        const rAlpha = ownProp(rule, 'alphaCutout');
-        const rBlend = ownProp(rule, 'blendModeHint');
-        const hasValidBlend = typeof rBlend === 'string' && VALID_BLEND_MODES.includes(rBlend);
-        if (!blendApplied && (rAlpha === true || hasValidBlend)) {
-          if (rAlpha === true) profile.alphaCutout = true;
-          if (hasValidBlend) {
-            profile.blendModeHint = rBlend;
+        if (!blendApplied && rule.hasBlend) {
+          if (rule.alphaCutout) profile.alphaCutout = true;
+          if (rule.hasValidBlend) {
+            profile.blendModeHint = rule.blendModeHint;
           }
           blendApplied = true;
         }
@@ -1112,8 +1292,58 @@ export function createPbrProfileResolver(sidecar) {
     const clampedFields = [];
     clampProfileScalars(profile, clampedFields);
 
-    const alphaState = resolveAlphaState(profile);
-    const fresnelState = computeEffectiveF0(profile, ownProp(opts, 'albedoLinear') ?? null);
+    const alphaCutout = profile.alphaCutout;
+    const rawHint = profile.blendModeHint;
+    let effectiveBlendMode;
+    let surfaceClass;
+    let blendModeMismatchFixed;
+    if (alphaCutout) {
+      effectiveBlendMode = rawHint === 'translucent' || rawHint === 'additive' ? rawHint : 'cutout';
+      surfaceClass = 1;
+      blendModeMismatchFixed = rawHint === 'opaque';
+    } else {
+      effectiveBlendMode = rawHint;
+      surfaceClass = rawHint === 'cutout' || rawHint === 'translucent' ? 1 : 0;
+      blendModeMismatchFixed = false;
+    }
+
+    const albedoLinear = ownProp(opts, 'albedoLinear') ?? null;
+    const metallic = profile.metallic;
+    const dielectricF0 = profile.F0;
+    const f0FromAlbedo = profile.F0_from_albedo;
+    const reflectance = clamp(Math.sqrt(Math.max(0.0, dielectricF0) / E510_SPEC_F0_SCALE), 0.0, 1.0);
+    let fresnelPath;
+    let effectiveF0;
+    let e510SpecScalar;
+    let requiresMetallicPath;
+    let partialMetallicAdvisory;
+    if (f0FromAlbedo) {
+      if (Array.isArray(albedoLinear) && albedoLinear.length >= 3) {
+        const r0 = Object.hasOwn(albedoLinear, 0) ? albedoLinear[0] : undefined;
+        const r1 = Object.hasOwn(albedoLinear, 1) ? albedoLinear[1] : undefined;
+        const r2 = Object.hasOwn(albedoLinear, 2) ? albedoLinear[2] : undefined;
+        const c0 = isFiniteNum(r0) ? clamp(r0, 0.0, 1.0) : dielectricF0;
+        const c1 = isFiniteNum(r1) ? clamp(r1, 0.0, 1.0) : dielectricF0;
+        const c2 = isFiniteNum(r2) ? clamp(r2, 0.0, 1.0) : dielectricF0;
+        effectiveF0 = [
+          dielectricF0 + (c0 - dielectricF0) * metallic,
+          dielectricF0 + (c1 - dielectricF0) * metallic,
+          dielectricF0 + (c2 - dielectricF0) * metallic,
+        ];
+      } else {
+        effectiveF0 = [dielectricF0, dielectricF0, dielectricF0];
+      }
+      fresnelPath = 'metallic_albedo';
+      e510SpecScalar = null;
+      requiresMetallicPath = true;
+      partialMetallicAdvisory = false;
+    } else {
+      partialMetallicAdvisory = metallic > 0.0;
+      fresnelPath = partialMetallicAdvisory ? 'dielectric_partial_metal' : 'dielectric';
+      effectiveF0 = [dielectricF0, dielectricF0, dielectricF0];
+      e510SpecScalar = clamp(dielectricF0 / E510_SPEC_F0_SCALE, 0.0, 1.0);
+      requiresMetallicPath = metallic >= 0.5;
+    }
 
     let charClassId = Object.hasOwn(FAMILY_TO_CHAR_CLASS, familyKey)
       ? FAMILY_TO_CHAR_CLASS[familyKey]
@@ -1132,9 +1362,36 @@ export function createPbrProfileResolver(sidecar) {
       shaderMarker,
       charClassId,
       charClassName: CHAR_CLASS_NAMES[charClassId] || 'STANDARD',
-      ...profile,
-      ...alphaState,
-      ...fresnelState,
+      id: profile.id,
+      display_name: profile.display_name,
+      roughness: profile.roughness,
+      metallic,
+      F0: dielectricF0,
+      F0_from_albedo: f0FromAlbedo,
+      sss: profile.sss,
+      sss_radius_rgb: profile.sss_radius_rgb,
+      coat: profile.coat,
+      clearCoatRoughness: profile.clearCoatRoughness,
+      sheen: profile.sheen,
+      sheenRoughness: profile.sheenRoughness,
+      anisotropy: profile.anisotropy,
+      ior: profile.ior,
+      thinFilmWeight: profile.thinFilmWeight,
+      thinFilmThicknessNm: profile.thinFilmThicknessNm,
+      thinFilmIOR: profile.thinFilmIOR,
+      emissiveScale: profile.emissiveScale,
+      specMapInvertToRoughness: profile.specMapInvertToRoughness,
+      alphaCutout,
+      blendModeHint: rawHint,
+      effectiveBlendMode,
+      surfaceClass,
+      blendModeMismatchFixed,
+      fresnelPath,
+      effectiveF0,
+      e510SpecScalar,
+      reflectance,
+      requiresMetallicPath,
+      partialMetallicAdvisory,
       appliedTags,
       appliedPixelRules,
       useSpecMapRoughness,

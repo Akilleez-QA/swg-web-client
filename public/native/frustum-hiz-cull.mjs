@@ -257,30 +257,45 @@ export function transformPoint4(out, m, x, y, z, w = 1.0) {
  * Extracts the 8 world-space corners of a WebGL2 [-1, 1] NDC frustum given invViewProj.
  * Ordering: 4 near corners (z=-1) then 4 far corners (z=+1), each (BL, BR, TR, TL).
  */
+const NDC_CORNERS = Object.freeze([
+  -1, -1, -1,  1, -1, -1,  1, 1, -1, -1, 1, -1,
+  -1, -1,  1,  1, -1,  1,  1, 1,  1, -1, 1,  1,
+]);
+
 export function extractFrustumCorners(invViewProj) {
-  const ndc = [
-    [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
-    [-1, -1,  1], [1, -1,  1], [1, 1,  1], [-1, 1,  1],
-  ];
-  const tmp = new Float64Array(4);
-  return ndc.map(([x, y, z]) => {
-    transformPoint4(tmp, invViewProj, x, y, z, 1.0);
-    const w = tmp[3];
+  const m0 = invViewProj[0],  m1 = invViewProj[1],  m2 = invViewProj[2],  m3 = invViewProj[3];
+  const m4 = invViewProj[4],  m5 = invViewProj[5],  m6 = invViewProj[6],  m7 = invViewProj[7];
+  const m8 = invViewProj[8],  m9 = invViewProj[9],  m10 = invViewProj[10], m11 = invViewProj[11];
+  const m12 = invViewProj[12], m13 = invViewProj[13], m14 = invViewProj[14], m15 = invViewProj[15];
+  const corners = new Array(8);
+  for (let i = 0; i < 8; i++) {
+    const k = i * 3;
+    const x = NDC_CORNERS[k];
+    const y = NDC_CORNERS[k + 1];
+    const z = NDC_CORNERS[k + 2];
+    const tx = m0 * x + m4 * y + m8 * z + m12;
+    const ty = m1 * x + m5 * y + m9 * z + m13;
+    const tz = m2 * x + m6 * y + m10 * z + m14;
+    const w = m3 * x + m7 * y + m11 * z + m15;
     if (!Number.isFinite(w) || w === 0) {
-      return [0, 0, 0];
+      corners[i] = [0, 0, 0];
+      continue;
     }
     const invW = 1.0 / w;
     if (!Number.isFinite(invW)) {
-      return [0, 0, 0];
+      corners[i] = [0, 0, 0];
+      continue;
     }
-    const cx = tmp[0] * invW;
-    const cy = tmp[1] * invW;
-    const cz = tmp[2] * invW;
+    const cx = tx * invW;
+    const cy = ty * invW;
+    const cz = tz * invW;
     if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) {
-      return [0, 0, 0];
+      corners[i] = [0, 0, 0];
+      continue;
     }
-    return [cx, cy, cz];
-  });
+    corners[i] = [cx, cy, cz];
+  }
+  return corners;
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +323,33 @@ export function extractFrustumCorners(invViewProj) {
  * @param {Float64Array} [options.out] Optional pre-allocated Float64Array(24).
  * @returns {Float64Array} Packed 6 planes (24 float64s).
  */
+function writeFrustumPlane(out, idx, a, b, c, d) {
+  const o = idx * 4;
+  const len = Math.hypot(a, b, c);
+  const inv = len > 0 ? 1.0 / len : Infinity;
+  const nx = a * inv;
+  const ny = b * inv;
+  const nz = c * inv;
+  const nd = d * inv;
+  if (
+    inv > 0 && Number.isFinite(inv) &&
+    Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz) &&
+    Number.isFinite(nd)
+  ) {
+    out[o] = nx;
+    out[o + 1] = ny;
+    out[o + 2] = nz;
+    out[o + 3] = nd;
+  } else {
+    // Degenerate plane (e.g., infinite far plane, subnormal 1/len, or d*inv overflow):
+    // keep distance sign safely inside.
+    out[o] = 0;
+    out[o + 1] = 0;
+    out[o + 2] = 0;
+    out[o + 3] = d < 0 ? -1e30 : 1e30;
+  }
+}
+
 export function extractFrustumPlanes(viewProj, options = {}) {
   const opts = options ?? {};
   const ndcDepthMode = ownProp(opts, 'ndcDepthMode', 'gl');
@@ -326,46 +368,19 @@ export function extractFrustumPlanes(viewProj, options = {}) {
   const r20 = viewProj[2], r21 = viewProj[6], r22 = viewProj[10], r23 = viewProj[14];
   const r30 = viewProj[3], r31 = viewProj[7], r32 = viewProj[11], r33 = viewProj[15];
 
-  const writePlane = (idx, a, b, c, d) => {
-    const o = idx * 4;
-    const len = Math.hypot(a, b, c);
-    const inv = len > 0 ? 1.0 / len : Infinity;
-    const nx = a * inv;
-    const ny = b * inv;
-    const nz = c * inv;
-    const nd = d * inv;
-    if (
-      inv > 0 && Number.isFinite(inv) &&
-      Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz) &&
-      Number.isFinite(nd)
-    ) {
-      out[o] = nx;
-      out[o + 1] = ny;
-      out[o + 2] = nz;
-      out[o + 3] = nd;
-    } else {
-      // Degenerate plane (e.g., infinite far plane, subnormal 1/len, or d*inv overflow):
-      // keep distance sign safely inside.
-      out[o] = 0;
-      out[o + 1] = 0;
-      out[o + 2] = 0;
-      out[o + 3] = d < 0 ? -1e30 : 1e30;
-    }
-  };
-
-  writePlane(PLANE_LEFT,   r30 + r00, r31 + r01, r32 + r02, r33 + r03);
-  writePlane(PLANE_RIGHT,  r30 - r00, r31 - r01, r32 - r02, r33 - r03);
-  writePlane(PLANE_BOTTOM, r30 + r10, r31 + r11, r32 + r12, r33 + r13);
-  writePlane(PLANE_TOP,    r30 - r10, r31 - r11, r32 - r12, r33 - r13);
+  writeFrustumPlane(out, PLANE_LEFT,   r30 + r00, r31 + r01, r32 + r02, r33 + r03);
+  writeFrustumPlane(out, PLANE_RIGHT,  r30 - r00, r31 - r01, r32 - r02, r33 - r03);
+  writeFrustumPlane(out, PLANE_BOTTOM, r30 + r10, r31 + r11, r32 + r12, r33 + r13);
+  writeFrustumPlane(out, PLANE_TOP,    r30 - r10, r31 - r11, r32 - r12, r33 - r13);
 
   if (ndcDepthMode === 'gl') {
     // WebGL2 / OpenGL NDC z in [-1, 1] => c_w + c_z >= 0
-    writePlane(PLANE_NEAR, r30 + r20, r31 + r21, r32 + r22, r33 + r23);
+    writeFrustumPlane(out, PLANE_NEAR, r30 + r20, r31 + r21, r32 + r22, r33 + r23);
   } else {
     // D3D9 / Vulkan NDC z in [0, 1] => c_z >= 0 (provided only for mismatch tests)
-    writePlane(PLANE_NEAR, r20, r21, r22, r23);
+    writeFrustumPlane(out, PLANE_NEAR, r20, r21, r22, r23);
   }
-  writePlane(PLANE_FAR, r30 - r20, r31 - r21, r32 - r22, r33 - r23);
+  writeFrustumPlane(out, PLANE_FAR, r30 - r20, r31 - r21, r32 - r22, r33 - r23);
 
   return out;
 }
@@ -472,6 +487,57 @@ export function testPointFrustum(planes, x, y, z, epsilon = 0) {
   return true;
 }
 
+function testSphereFrustumPreTol(planes, tols, cx, cy, cz, radius) {
+  const radiusFinite = Number.isFinite(radius);
+  if (radius < 0) radius = 0;
+  let allInside = radiusFinite;
+  for (let i = 0; i < 6; i++) {
+    const o = i * 4;
+    const dist = planes[o] * cx + planes[o + 1] * cy + planes[o + 2] * cz + planes[o + 3];
+    const tol = tols[i];
+    if (!Number.isFinite(dist)) {
+      allInside = false;
+    }
+    if (dist < -radius - tol) {
+      return CULL_OUTSIDE;
+    }
+    if (dist < radius + tol) {
+      allInside = false;
+    }
+  }
+  return allInside ? CULL_INSIDE : CULL_INTERSECT;
+}
+
+function testAabbFrustumPreTol(planes, tols, minX, minY, minZ, maxX, maxY, maxZ) {
+  let allInside = true;
+  for (let i = 0; i < 6; i++) {
+    const o = i * 4;
+    const nx = planes[o];
+    const ny = planes[o + 1];
+    const nz = planes[o + 2];
+    const d = planes[o + 3];
+    const tol = tols[i];
+    const px = nx >= 0 ? maxX : minX;
+    const py = ny >= 0 ? maxY : minY;
+    const pz = nz >= 0 ? maxZ : minZ;
+    const pDist = nx * px + ny * py + nz * pz + d;
+    if (!Number.isFinite(pDist)) {
+      allInside = false;
+    }
+    if (pDist < -tol) {
+      return CULL_OUTSIDE;
+    }
+    const qx = nx >= 0 ? minX : maxX;
+    const qy = ny >= 0 ? minY : maxY;
+    const qz = nz >= 0 ? minZ : maxZ;
+    const qDist = nx * qx + ny * qy + nz * qz + d;
+    if (!Number.isFinite(qDist) || qDist < tol) {
+      allInside = false;
+    }
+  }
+  return allInside ? CULL_INSIDE : CULL_INTERSECT;
+}
+
 // ---------------------------------------------------------------------------
 // 3. Conservative Hi-Z Depth Pyramid (WebGL2 Fragment-Pass Compatible)
 // ---------------------------------------------------------------------------
@@ -485,6 +551,33 @@ export function testPointFrustum(planes, x, y, z, epsilon = 0) {
  *   while the last column/row covers an extra 3rd texel (3x3 conservative rule) so NO
  *   depth sample is ever dropped!
  */
+function clampUnit(v, fallback) {
+  return typeof v === 'number' && !Number.isNaN(v) ? (v <= 0.0 ? 0.0 : (v >= 1.0 ? 1.0 : v)) : fallback;
+}
+
+function reduceHiZBox(sdata, sw, sx0, sxMax, sy0, syMax, rev) {
+  if (rev) {
+    let acc = Infinity;
+    for (let sy = sy0; sy <= syMax; sy++) {
+      const rowOffset = sy * sw;
+      for (let sx = sx0; sx <= sxMax; sx++) {
+        const v = sdata[rowOffset + sx];
+        if (Number.isFinite(v) && v < acc) acc = v;
+      }
+    }
+    return acc === Infinity ? 0.0 : acc;
+  }
+  let acc = -Infinity;
+  for (let sy = sy0; sy <= syMax; sy++) {
+    const rowOffset = sy * sw;
+    for (let sx = sx0; sx <= sxMax; sx++) {
+      const v = sdata[rowOffset + sx];
+      if (Number.isFinite(v) && v > acc) acc = v;
+    }
+  }
+  return acc === -Infinity ? 1.0 : acc;
+}
+
 export class HiZPyramid {
   /**
    * @param {number} width Mip-0 width in texels (>0).
@@ -558,7 +651,8 @@ export class HiZPyramid {
    */
   rebuild() {
     const rev = this.reversedZ;
-    for (let level = 1; level < this.mips.length; level++) {
+    const mipCount = this.mips.length;
+    for (let level = 1; level < mipCount; level++) {
       const src = this.mips[level - 1];
       const dst = this.mips[level];
       const sw = src.width;
@@ -570,29 +664,83 @@ export class HiZPyramid {
 
       const oddW = (sw & 1) === 1;
       const oddH = (sh & 1) === 1;
+      const evenW = oddW ? dw - 1 : dw;
+      const evenH = oddH ? dh - 1 : dh;
 
-      for (let dy = 0; dy < dh; dy++) {
-        const sy0 = dy * 2;
-        const extraY = oddH && dy === dh - 1 ? 1 : 0;
-        const syMax = Math.min(sh - 1, sy0 + 1 + extraY);
-
-        for (let dx = 0; dx < dw; dx++) {
-          const sx0 = dx * 2;
-          const extraX = oddW && dx === dw - 1 ? 1 : 0;
-          const sxMax = Math.min(sw - 1, sx0 + 1 + extraX);
-
-          let acc = NaN;
-          for (let sy = sy0; sy <= syMax; sy++) {
-            const rowOffset = sy * sw;
-            for (let sx = sx0; sx <= sxMax; sx++) {
-              const v = sdata[rowOffset + sx];
-              if (!Number.isFinite(v)) continue;
-              if (Number.isNaN(acc) || (rev ? v < acc : v > acc)) {
-                acc = v;
-              }
+      if (rev) {
+        for (let dy = 0; dy < evenH; dy++) {
+          const row0 = (dy << 1) * sw;
+          const row1 = row0 + sw;
+          const dstRow = dy * dw;
+          for (let dx = 0; dx < evenW; dx++) {
+            const sx0 = dx << 1;
+            const v0 = sdata[row0 + sx0];
+            const v1 = sdata[row0 + sx0 + 1];
+            const v2 = sdata[row1 + sx0];
+            const v3 = sdata[row1 + sx0 + 1];
+            if (Number.isFinite(v0 + v1 + v2 + v3)) {
+              let m = v0 < v1 ? v0 : v1;
+              if (v2 < m) m = v2;
+              if (v3 < m) m = v3;
+              ddata[dstRow + dx] = m;
+            } else {
+              let acc = Infinity;
+              if (Number.isFinite(v0) && v0 < acc) acc = v0;
+              if (Number.isFinite(v1) && v1 < acc) acc = v1;
+              if (Number.isFinite(v2) && v2 < acc) acc = v2;
+              if (Number.isFinite(v3) && v3 < acc) acc = v3;
+              ddata[dstRow + dx] = acc === Infinity ? 0.0 : acc;
             }
           }
-          ddata[dy * dw + dx] = Number.isNaN(acc) ? (rev ? 0.0 : 1.0) : acc;
+        }
+      } else {
+        for (let dy = 0; dy < evenH; dy++) {
+          const row0 = (dy << 1) * sw;
+          const row1 = row0 + sw;
+          const dstRow = dy * dw;
+          for (let dx = 0; dx < evenW; dx++) {
+            const sx0 = dx << 1;
+            const v0 = sdata[row0 + sx0];
+            const v1 = sdata[row0 + sx0 + 1];
+            const v2 = sdata[row1 + sx0];
+            const v3 = sdata[row1 + sx0 + 1];
+            if (Number.isFinite(v0 + v1 + v2 + v3)) {
+              let m = v0 > v1 ? v0 : v1;
+              if (v2 > m) m = v2;
+              if (v3 > m) m = v3;
+              ddata[dstRow + dx] = m;
+            } else {
+              let acc = -Infinity;
+              if (Number.isFinite(v0) && v0 > acc) acc = v0;
+              if (Number.isFinite(v1) && v1 > acc) acc = v1;
+              if (Number.isFinite(v2) && v2 > acc) acc = v2;
+              if (Number.isFinite(v3) && v3 > acc) acc = v3;
+              ddata[dstRow + dx] = acc === -Infinity ? 1.0 : acc;
+            }
+          }
+        }
+      }
+
+      if (oddW) {
+        const dx = dw - 1;
+        const sx0 = dx << 1;
+        const sxMax = sw - 1;
+        for (let dy = 0; dy < evenH; dy++) {
+          const sy0 = dy << 1;
+          const syMax = Math.min(sh - 1, sy0 + 1);
+          ddata[dy * dw + dx] = reduceHiZBox(sdata, sw, sx0, sxMax, sy0, syMax, rev);
+        }
+      }
+
+      if (oddH) {
+        const dy = dh - 1;
+        const sy0 = dy << 1;
+        const syMax = sh - 1;
+        const dstRow = dy * dw;
+        for (let dx = 0; dx < dw; dx++) {
+          const sx0 = dx << 1;
+          const sxMax = oddW && dx === dw - 1 ? sw - 1 : Math.min(sw - 1, sx0 + 1);
+          ddata[dstRow + dx] = reduceHiZBox(sdata, sw, sx0, sxMax, sy0, syMax, rev);
         }
       }
     }
@@ -603,7 +751,6 @@ export class HiZPyramid {
    * using the selected mip level (sampling all texels touched by the rect for NPOT safety).
    */
   queryMaxDepth(minU, minV, maxU, maxV, levelOverride = -1) {
-    const clampUnit = (v, fallback) => (typeof v === 'number' && !Number.isNaN(v) ? Math.max(0.0, Math.min(1.0, v)) : fallback);
     let cMinU = clampUnit(minU, 0.0);
     let cMaxU = clampUnit(maxU, 1.0);
     let cMinV = clampUnit(minV, 0.0);
@@ -611,15 +758,17 @@ export class HiZPyramid {
     if (cMinU > cMaxU) { const t = cMinU; cMinU = cMaxU; cMaxU = t; }
     if (cMinV > cMaxV) { const t = cMinV; cMinV = cMaxV; cMaxV = t; }
 
+    const baseW = this.mips[0].width;
+    const baseH = this.mips[0].height;
+    const maxLv = this.mips.length - 1;
     let level = typeof levelOverride === 'number' && Number.isFinite(levelOverride) ? Math.trunc(levelOverride) : -1;
     if (level < 0) {
-      const spanPx = Math.max(
-        (cMaxU - cMinU) * this.width,
-        (cMaxV - cMinV) * this.height,
-      );
-      level = Math.max(0, Math.min(this.mips.length - 1, Math.ceil(Math.log2(Math.max(1.0, spanPx)))));
+      const spanU = (cMaxU - cMinU) * baseW;
+      const spanV = (cMaxV - cMinV) * baseH;
+      const spanPx = spanU > spanV ? spanU : spanV;
+      level = spanPx <= 1.0 ? 0 : Math.min(maxLv, Math.ceil(Math.log2(spanPx)));
     } else {
-      level = Math.max(0, Math.min(this.mips.length - 1, level));
+      level = level <= 0 ? 0 : (level >= maxLv ? maxLv : level);
     }
     level = Number.isFinite(level) ? level : 0;
 
@@ -628,34 +777,47 @@ export class HiZPyramid {
     const h = mip.height;
     const data = mip.data;
 
-    const mip0X0 = Math.max(0, Math.min(this.width - 1, Math.floor(cMinU * this.width)));
-    const mip0X1 = Math.max(0, Math.min(this.width - 1, Math.floor(cMaxU * this.width)));
-    const mip0Y0 = Math.max(0, Math.min(this.height - 1, Math.floor(cMinV * this.height)));
-    const mip0Y1 = Math.max(0, Math.min(this.height - 1, Math.floor(cMaxV * this.height)));
+    let mip0X0 = Math.floor(cMinU * baseW);
+    if (mip0X0 < 0) mip0X0 = 0; else if (mip0X0 >= baseW) mip0X0 = baseW - 1;
+    let mip0X1 = Math.floor(cMaxU * baseW);
+    if (mip0X1 < 0) mip0X1 = 0; else if (mip0X1 >= baseW) mip0X1 = baseW - 1;
+    let mip0Y0 = Math.floor(cMinV * baseH);
+    if (mip0Y0 < 0) mip0Y0 = 0; else if (mip0Y0 >= baseH) mip0Y0 = baseH - 1;
+    let mip0Y1 = Math.floor(cMaxV * baseH);
+    if (mip0Y1 < 0) mip0Y1 = 0; else if (mip0Y1 >= baseH) mip0Y1 = baseH - 1;
 
-    // Map mip-0 integer indices through exact division + clamp (avoiding signed 32-bit
-    // shift overflow) so NPOT odd border texels are ALWAYS covered conservatively.
-    const divisor = 2 ** level;
-    const x0 = Math.min(w - 1, level >= 53 ? 0 : Math.floor(mip0X0 / divisor));
-    const x1 = Math.min(w - 1, level >= 53 ? 0 : Math.floor(mip0X1 / divisor));
-    const y0 = Math.min(h - 1, level >= 53 ? 0 : Math.floor(mip0Y0 / divisor));
-    const y1 = Math.min(h - 1, level >= 53 ? 0 : Math.floor(mip0Y1 / divisor));
+    // Unsigned shift is exact for non-negative mip-0 coordinates <= MAX_HIZ_DIMENSION
+    // and clamps to mip bounds so NPOT odd border texels are ALWAYS covered conservatively.
+    const shiftSafe = level < 31;
+    const x0 = Math.min(w - 1, shiftSafe ? (mip0X0 >>> level) : 0);
+    const x1 = Math.min(w - 1, shiftSafe ? (mip0X1 >>> level) : 0);
+    const y0 = Math.min(h - 1, shiftSafe ? (mip0Y0 >>> level) : 0);
+    const y1 = Math.min(h - 1, shiftSafe ? (mip0Y1 >>> level) : 0);
 
     const rev = this.reversedZ;
-    let acc = NaN;
-    let samples = 0;
-    for (let y = y0; y <= y1; y++) {
-      const rowOffset = y * w;
-      for (let x = x0; x <= x1; x++) {
-        const v = data[rowOffset + x];
-        samples++;
-        if (!Number.isFinite(v)) continue;
-        if (Number.isNaN(acc) || (rev ? v < acc : v > acc)) {
-          acc = v;
+    const samples = (y1 - y0 + 1) * (x1 - x0 + 1);
+    let depth;
+    if (rev) {
+      let acc = Infinity;
+      for (let y = y0; y <= y1; y++) {
+        const rowOffset = y * w;
+        for (let x = x0; x <= x1; x++) {
+          const v = data[rowOffset + x];
+          if (Number.isFinite(v) && v < acc) acc = v;
         }
       }
+      depth = acc === Infinity ? 0.0 : acc;
+    } else {
+      let acc = -Infinity;
+      for (let y = y0; y <= y1; y++) {
+        const rowOffset = y * w;
+        for (let x = x0; x <= x1; x++) {
+          const v = data[rowOffset + x];
+          if (Number.isFinite(v) && v > acc) acc = v;
+        }
+      }
+      depth = acc === -Infinity ? 1.0 : acc;
     }
-    const depth = Number.isNaN(acc) ? (rev ? 0.0 : 1.0) : acc;
     return { depth, level, samples, x0, x1, y0, y1 };
   }
 }
@@ -665,19 +827,16 @@ export class HiZPyramid {
  * Returns `behindNear: true` if ANY corner lies at/behind the near plane so the caller
  * stays strictly conservative (never falsely occludes camera-straddling boxes).
  */
-export function projectAabbToScreenRect(
+function projectAabbCore(
   viewProj,
   minX, minY, minZ,
   maxX, maxY, maxZ,
-  options = {},
+  nearWEps,
+  reversedZ,
+  ndcDepthMode,
 ) {
-  const opts = options ?? {};
-  const nearWEps = ownProp(opts, 'nearWEps', DEFAULT_NEAR_W_EPS);
-  const reversedZ = ownProp(opts, 'reversedZ', false);
-  const ndcDepthMode = ownProp(opts, 'ndcDepthMode', 'gl');
-  if (ndcDepthMode !== 'gl' && ndcDepthMode !== 'd3d') {
-    throw new RangeError(`Unsupported ndcDepthMode: ${safeStr(ndcDepthMode)}`);
-  }
+  const isD3d = ndcDepthMode === 'd3d';
+  const nearClipZ = isD3d ? 0.0 : -1.0;
 
   let minU = Infinity;
   let maxU = -Infinity;
@@ -686,26 +845,33 @@ export function projectAabbToScreenRect(
   let nearestDepth = reversedZ ? -Infinity : Infinity;
   let farthestDepth = reversedZ ? Infinity : -Infinity;
 
-  const xs = [minX, maxX];
-  const ys = [minY, maxY];
-  const zs = [minZ, maxZ];
-  const tmp = new Float64Array(4);
+  const m0 = viewProj[0],  m1 = viewProj[1],  m2 = viewProj[2],  m3 = viewProj[3];
+  const m4 = viewProj[4],  m5 = viewProj[5],  m6 = viewProj[6],  m7 = viewProj[7];
+  const m8 = viewProj[8],  m9 = viewProj[9],  m10 = viewProj[10], m11 = viewProj[11];
+  const m12 = viewProj[12], m13 = viewProj[13], m14 = viewProj[14], m15 = viewProj[15];
 
   for (let ix = 0; ix < 2; ix++) {
-    const x = xs[ix];
+    const x = ix === 0 ? minX : maxX;
+    const x0 = m0 * x;
+    const x1 = m1 * x;
+    const x2 = m2 * x;
+    const x3 = m3 * x;
     for (let iy = 0; iy < 2; iy++) {
-      const y = ys[iy];
+      const y = iy === 0 ? minY : maxY;
+      const xy0 = x0 + m4 * y;
+      const xy1 = x1 + m5 * y;
+      const xy2 = x2 + m6 * y;
+      const xy3 = x3 + m7 * y;
       for (let iz = 0; iz < 2; iz++) {
-        const z = zs[iz];
-        transformPoint4(tmp, viewProj, x, y, z, 1.0);
-        const w = tmp[3];
+        const z = iz === 0 ? minZ : maxZ;
+        const w = xy3 + m11 * z + m15;
         if (!Number.isFinite(w) || !(w > nearWEps)) {
           return { valid: false, behindNear: true, offscreen: false };
         }
         const invW = 1.0 / w;
-        const ndcX = tmp[0] * invW;
-        const ndcY = tmp[1] * invW;
-        const ndcZ = tmp[2] * invW;
+        const ndcX = (xy0 + m8 * z + m12) * invW;
+        const ndcY = (xy1 + m9 * z + m13) * invW;
+        const ndcZ = (xy2 + m10 * z + m14) * invW;
         if (
           !Number.isFinite(invW) ||
           !Number.isFinite(ndcX) ||
@@ -715,7 +881,6 @@ export function projectAabbToScreenRect(
           return { valid: false, behindNear: true, offscreen: false };
         }
 
-        const nearClipZ = ndcDepthMode === 'd3d' ? 0.0 : -1.0;
         if (reversedZ ? ndcZ > 1.0 : ndcZ < nearClipZ) {
           // Straddles near clip plane (NDC z < -1 GL / < 0 D3D standard, > +1 reversed-Z).
           return { valid: false, behindNear: true, offscreen: false };
@@ -724,8 +889,8 @@ export function projectAabbToScreenRect(
         // WebGL2 bottom-left origin UV mapping (no D3D9 Y flip).
         const u = 0.5 * ndcX + 0.5;
         const v = 0.5 * ndcY + 0.5;
-        const rawDepth = ndcDepthMode === 'd3d' ? ndcZ : 0.5 * ndcZ + 0.5;
-        const depth = Math.max(0.0, Math.min(1.0, rawDepth));
+        const rawDepth = isD3d ? ndcZ : 0.5 * ndcZ + 0.5;
+        const depth = rawDepth <= 0.0 ? 0.0 : (rawDepth >= 1.0 ? 1.0 : rawDepth);
 
         if (u < minU) minU = u;
         if (u > maxU) maxU = u;
@@ -756,6 +921,159 @@ export function projectAabbToScreenRect(
   };
 }
 
+function queryHiZDepthOnly(hizPyramid, minU, minV, maxU, maxV) {
+  const cMinU = minU <= 0.0 ? 0.0 : (minU >= 1.0 ? 1.0 : minU);
+  const cMaxU = maxU <= 0.0 ? 0.0 : (maxU >= 1.0 ? 1.0 : maxU);
+  const cMinV = minV <= 0.0 ? 0.0 : (minV >= 1.0 ? 1.0 : minV);
+  const cMaxV = maxV <= 0.0 ? 0.0 : (maxV >= 1.0 ? 1.0 : maxV);
+  const mips = hizPyramid.mips;
+  const baseW = mips[0].width;
+  const baseH = mips[0].height;
+  const maxLv = mips.length - 1;
+  const spanU = (cMaxU - cMinU) * baseW;
+  const spanV = (cMaxV - cMinV) * baseH;
+  const spanPx = spanU > spanV ? spanU : spanV;
+  const level = spanPx <= 1.0 ? 0 : Math.min(maxLv, Math.ceil(Math.log2(spanPx)));
+
+  const mip = mips[level];
+  const w = mip.width;
+  const h = mip.height;
+  const data = mip.data;
+
+  let mip0X0 = Math.floor(cMinU * baseW);
+  if (mip0X0 < 0) mip0X0 = 0; else if (mip0X0 >= baseW) mip0X0 = baseW - 1;
+  let mip0X1 = Math.floor(cMaxU * baseW);
+  if (mip0X1 < 0) mip0X1 = 0; else if (mip0X1 >= baseW) mip0X1 = baseW - 1;
+  let mip0Y0 = Math.floor(cMinV * baseH);
+  if (mip0Y0 < 0) mip0Y0 = 0; else if (mip0Y0 >= baseH) mip0Y0 = baseH - 1;
+  let mip0Y1 = Math.floor(cMaxV * baseH);
+  if (mip0Y1 < 0) mip0Y1 = 0; else if (mip0Y1 >= baseH) mip0Y1 = baseH - 1;
+
+  const shiftSafe = level < 31;
+  const x0 = Math.min(w - 1, shiftSafe ? (mip0X0 >>> level) : 0);
+  const x1 = Math.min(w - 1, shiftSafe ? (mip0X1 >>> level) : 0);
+  const y0 = Math.min(h - 1, shiftSafe ? (mip0Y0 >>> level) : 0);
+  const y1 = Math.min(h - 1, shiftSafe ? (mip0Y1 >>> level) : 0);
+
+  if (hizPyramid.reversedZ) {
+    let acc = Infinity;
+    for (let y = y0; y <= y1; y++) {
+      const rowOffset = y * w;
+      for (let x = x0; x <= x1; x++) {
+        const v = data[rowOffset + x];
+        if (Number.isFinite(v) && v < acc) acc = v;
+      }
+    }
+    return acc === Infinity ? 0.0 : acc;
+  }
+  let acc = -Infinity;
+  for (let y = y0; y <= y1; y++) {
+    const rowOffset = y * w;
+    for (let x = x0; x <= x1; x++) {
+      const v = data[rowOffset + x];
+      if (Number.isFinite(v) && v > acc) acc = v;
+    }
+  }
+  return acc === -Infinity ? 1.0 : acc;
+}
+
+function isAabbHiZOccluded(
+  hizPyramid,
+  viewProj,
+  minX, minY, minZ,
+  maxX, maxY, maxZ,
+  bias,
+  nearWEps,
+  isD3d,
+) {
+  const reversedZ = hizPyramid.reversedZ;
+  const nearClipZ = isD3d ? 0.0 : -1.0;
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  let nearestDepth = reversedZ ? -Infinity : Infinity;
+
+  const m0 = viewProj[0],  m1 = viewProj[1],  m2 = viewProj[2],  m3 = viewProj[3];
+  const m4 = viewProj[4],  m5 = viewProj[5],  m6 = viewProj[6],  m7 = viewProj[7];
+  const m8 = viewProj[8],  m9 = viewProj[9],  m10 = viewProj[10], m11 = viewProj[11];
+  const m12 = viewProj[12], m13 = viewProj[13], m14 = viewProj[14], m15 = viewProj[15];
+
+  for (let ix = 0; ix < 2; ix++) {
+    const x = ix === 0 ? minX : maxX;
+    const x0 = m0 * x;
+    const x1 = m1 * x;
+    const x2 = m2 * x;
+    const x3 = m3 * x;
+    for (let iy = 0; iy < 2; iy++) {
+      const y = iy === 0 ? minY : maxY;
+      const xy0 = x0 + m4 * y;
+      const xy1 = x1 + m5 * y;
+      const xy2 = x2 + m6 * y;
+      const xy3 = x3 + m7 * y;
+      for (let iz = 0; iz < 2; iz++) {
+        const z = iz === 0 ? minZ : maxZ;
+        const w = xy3 + m11 * z + m15;
+        if (!Number.isFinite(w) || !(w > nearWEps)) return false;
+        const invW = 1.0 / w;
+        const ndcX = (xy0 + m8 * z + m12) * invW;
+        const ndcY = (xy1 + m9 * z + m13) * invW;
+        const ndcZ = (xy2 + m10 * z + m14) * invW;
+        if (
+          !Number.isFinite(invW) ||
+          !Number.isFinite(ndcX) ||
+          !Number.isFinite(ndcY) ||
+          !Number.isFinite(ndcZ)
+        ) {
+          return false;
+        }
+        if (reversedZ ? ndcZ > 1.0 : ndcZ < nearClipZ) return false;
+
+        const u = 0.5 * ndcX + 0.5;
+        const v = 0.5 * ndcY + 0.5;
+        const rawDepth = isD3d ? ndcZ : 0.5 * ndcZ + 0.5;
+        const depth = rawDepth <= 0.0 ? 0.0 : (rawDepth >= 1.0 ? 1.0 : rawDepth);
+
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+        if (reversedZ) {
+          if (depth > nearestDepth) nearestDepth = depth;
+        } else {
+          if (depth < nearestDepth) nearestDepth = depth;
+        }
+      }
+    }
+  }
+
+  if (maxU < 0.0 || minU > 1.0 || maxV < 0.0 || minV > 1.0) return false;
+  const occluderDepth = queryHiZDepthOnly(hizPyramid, minU, minV, maxU, maxV);
+  return reversedZ
+    ? nearestDepth < occluderDepth - bias
+    : nearestDepth > occluderDepth + bias;
+}
+
+export function projectAabbToScreenRect(
+  viewProj,
+  minX, minY, minZ,
+  maxX, maxY, maxZ,
+  options = {},
+) {
+  const opts = options ?? {};
+  const nearWEps = ownProp(opts, 'nearWEps', DEFAULT_NEAR_W_EPS);
+  const reversedZ = ownProp(opts, 'reversedZ', false);
+  const ndcDepthMode = ownProp(opts, 'ndcDepthMode', 'gl');
+  if (ndcDepthMode !== 'gl' && ndcDepthMode !== 'd3d') {
+    throw new RangeError(`Unsupported ndcDepthMode: ${safeStr(ndcDepthMode)}`);
+  }
+  return projectAabbCore(
+    viewProj, minX, minY, minZ, maxX, maxY, maxZ,
+    nearWEps, reversedZ, ndcDepthMode,
+  );
+}
+
 /**
  * Conservative Hi-Z occlusion test for a world-space AABB.
  * Returns { occluded: boolean, reason: string, rect, query }.
@@ -773,9 +1091,12 @@ export function testAabbHiZ(
   const ndcDepthMode = ownProp(opts, 'ndcDepthMode', 'gl');
   const bias = Number.isFinite(depthBias) ? Math.max(0.0, depthBias) : DEFAULT_HIZ_DEPTH_BIAS;
   const rev = hizPyramid.reversedZ;
-  const rect = projectAabbToScreenRect(
+  if (ndcDepthMode !== 'gl' && ndcDepthMode !== 'd3d') {
+    throw new RangeError(`Unsupported ndcDepthMode: ${safeStr(ndcDepthMode)}`);
+  }
+  const rect = projectAabbCore(
     viewProj, minX, minY, minZ, maxX, maxY, maxZ,
-    { nearWEps, reversedZ: rev, ndcDepthMode },
+    nearWEps, rev, ndcDepthMode,
   );
 
   if (rect.behindNear) {
@@ -915,10 +1236,11 @@ export function quantizeDepth24(distance, near, far, invert = false) {
   return invert ? (0xFFFFFF - q) : q;
 }
 
-const MASK_3  = 0x7n;
-const MASK_2  = 0x3n;
-const MASK_16 = 0xFFFFn;
-const MASK_24 = 0xFFFFFFn;
+const MASK_3_U32  = 0x7;
+const MASK_2_U32  = 0x3;
+const MASK_16_U32 = 0xFFFF;
+const MASK_24_U32 = 0xFFFFFF;
+const MASK_32_N   = 0xFFFFFFFFn;
 
 /**
  * Determines whether a render pass / blend mode requires strict back-to-front depth sorting.
@@ -941,45 +1263,43 @@ export function isTransparentKey(renderPass, blendMode) {
  * Transparent / additive / overlay layout (strict B2F depth priority):
  *   [63..61 pass:3][60..59 blend:2][58..35 depthB2F:24][34..19 shader:16][18..3 material:16][2..0 lod:3]
  */
-function toMaskedBigInt(value, mask, clampNegative = false) {
-  if (typeof value === 'bigint') {
-    if (clampNegative && value < 0n) return 0n;
-    return value & mask;
-  }
+function toMaskedU32(value, mask) {
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return 0n;
-    const trunc = Math.trunc(value);
-    if (clampNegative && trunc < 0) return 0n;
-    return BigInt(trunc) & mask;
+    if (!Number.isFinite(value)) return 0;
+    return (value | 0) & mask;
+  }
+  if (typeof value === 'bigint') {
+    return Number(value & BigInt(mask));
   }
   try {
-    const parsed = BigInt(value);
-    if (clampNegative && parsed < 0n) return 0n;
-    return parsed & mask;
+    return Number(BigInt(value) & BigInt(mask));
   } catch {
-    return 0n;
+    return 0;
   }
+}
+
+function packSortKey(p, b, s, m, l, d, transparent) {
+  let hi;
+  let lo;
+  if (transparent) {
+    hi = ((p << 29) | (b << 27) | (d << 3) | (s >>> 13)) >>> 0;
+    lo = (((s & 0x1FFF) << 19) | (m << 3) | l) >>> 0;
+  } else {
+    hi = ((p << 29) | (b << 27) | (s << 11) | (m >>> 5)) >>> 0;
+    lo = (((m & 0x1F) << 27) | (l << 24) | d) >>> 0;
+  }
+  return (BigInt(hi) << 32n) | BigInt(lo);
 }
 
 export function makeSortKey(params = {}) {
   const pObj = params ?? {};
-  const renderPass = ownProp(pObj, 'renderPass', RENDER_PASS.OPAQUE);
-  const blendMode = ownProp(pObj, 'blendMode', BLEND_MODE.OPAQUE);
-  const shaderId = ownProp(pObj, 'shaderId', 0);
-  const materialId = ownProp(pObj, 'materialId', 0);
-  const lodLevel = ownProp(pObj, 'lodLevel', 0);
-  const depth24 = ownProp(pObj, 'depth24', 0);
-  const p = toMaskedBigInt(renderPass, MASK_3);
-  const b = toMaskedBigInt(blendMode, MASK_2);
-  const s = toMaskedBigInt(shaderId, MASK_16);
-  const m = toMaskedBigInt(materialId, MASK_16);
-  const l = toMaskedBigInt(lodLevel, MASK_3);
-  const d = toMaskedBigInt(depth24, MASK_24);
-
-  if (isTransparentKey(Number(p), Number(b))) {
-    return (p << 61n) | (b << 59n) | (d << 35n) | (s << 19n) | (m << 3n) | l;
-  }
-  return (p << 61n) | (b << 59n) | (s << 43n) | (m << 27n) | (l << 24n) | d;
+  const p = toMaskedU32(ownProp(pObj, 'renderPass', RENDER_PASS.OPAQUE), MASK_3_U32);
+  const b = toMaskedU32(ownProp(pObj, 'blendMode', BLEND_MODE.OPAQUE), MASK_2_U32);
+  const s = toMaskedU32(ownProp(pObj, 'shaderId', 0), MASK_16_U32);
+  const m = toMaskedU32(ownProp(pObj, 'materialId', 0), MASK_16_U32);
+  const l = toMaskedU32(ownProp(pObj, 'lodLevel', 0), MASK_3_U32);
+  const d = toMaskedU32(ownProp(pObj, 'depth24', 0), MASK_24_U32);
+  return packSortKey(p, b, s, m, l, d, isTransparentKey(p, b));
 }
 
 /**
@@ -990,8 +1310,10 @@ export function decodeSortKey(key) {
     throw new TypeError(`decodeSortKey expected a BigInt sort key, got ${typeof key}`);
   }
   const k = BigInt.asUintN(64, key);
-  const renderPass = Number((k >> 61n) & MASK_3);
-  const blendMode = Number((k >> 59n) & MASK_2);
+  const hi = Number(k >> 32n);
+  const lo = Number(k & MASK_32_N);
+  const renderPass = (hi >>> 29) & MASK_3_U32;
+  const blendMode = (hi >>> 27) & MASK_2_U32;
   const transparent = isTransparentKey(renderPass, blendMode);
 
   if (transparent) {
@@ -999,28 +1321,32 @@ export function decodeSortKey(key) {
       renderPass,
       blendMode,
       transparent: true,
-      depth24: Number((k >> 35n) & MASK_24),
-      shaderId: Number((k >> 19n) & MASK_16),
-      materialId: Number((k >> 3n) & MASK_16),
-      lodLevel: Number(k & MASK_3),
+      depth24: (hi >>> 3) & MASK_24_U32,
+      shaderId: ((hi & 0x7) << 13) | (lo >>> 19),
+      materialId: (lo >>> 3) & MASK_16_U32,
+      lodLevel: lo & MASK_3_U32,
     };
   }
   return {
     renderPass,
     blendMode,
     transparent: false,
-    shaderId: Number((k >> 43n) & MASK_16),
-    materialId: Number((k >> 27n) & MASK_16),
-    lodLevel: Number((k >> 24n) & MASK_3),
-    depth24: Number(k & MASK_24),
+    shaderId: (hi >>> 11) & MASK_16_U32,
+    materialId: ((hi & 0x7FF) << 5) | (lo >>> 27),
+    lodLevel: (lo >>> 24) & MASK_3_U32,
+    depth24: lo & MASK_24_U32,
   };
+}
+
+function compareSortKey(a, b) {
+  return a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0;
 }
 
 /**
  * Sorts draw batch entries ascending by exact 64-bit BigInt `sortKey`.
  */
 export function sortDrawBatches(batches) {
-  return batches.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
+  return batches.sort(compareSortKey);
 }
 
 /**
@@ -1077,7 +1403,8 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
     throw new RangeError(`cullSceneBatch objects length ${safeStr(objLen)} exceeds maximum ${MAX_BATCH_LEN}`);
   }
 
-  const planes = extractFrustumPlanes(camera.viewProj, { ndcDepthMode });
+  const viewProj = camera.viewProj;
+  const planes = extractFrustumPlanes(viewProj, { ndcDepthMode });
   const visible = [];
   const culledCounts = {
     distance: 0,
@@ -1087,26 +1414,107 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
     total: 0,
   };
 
+  const camPos = camera.pos;
+  const camX = camPos[0];
+  const camY = camPos[1];
+  const camZ = camPos[2];
+  const camNear = camera.near;
+  const camFar = camera.far;
+
+  const eps = typeof planeEpsilon === 'number' && !Number.isNaN(planeEpsilon) && planeEpsilon > 0 ? planeEpsilon : 0;
+  const planeTols = new Float64Array(6);
+  if (eps > 0) {
+    for (let p = 0; p < 6; p++) {
+      planeTols[p] = eps * (1.0 + Math.abs(planes[p * 4 + 3]));
+    }
+  }
+
+  const doPixelCull = minPixelSize > 0 && Boolean(camera.projection);
+  let projIsOrtho = false;
+  let projValid = false;
+  let projOrthoH = 0;
+  let projVh = 0;
+  let projFocalPx = 0;
+  let projMargin = 1.0;
+  if (doPixelCull) {
+    const proj = camera.projection;
+    const vh = proj.viewportHeightPx;
+    if (Number.isFinite(vh) && vh > 0) {
+      projVh = vh;
+      if (proj.isOrtho) {
+        projIsOrtho = true;
+        const orthoH = proj.orthoHeightWorld;
+        if (Number.isFinite(orthoH) && orthoH > 0) {
+          projValid = true;
+          projOrthoH = orthoH;
+        }
+      } else {
+        const tanHalfFovY = Math.tan(proj.fovYRadians * 0.5);
+        if (tanHalfFovY > 0 && Number.isFinite(tanHalfFovY)) {
+          projValid = true;
+          projFocalPx = (0.5 * vh) / tanHalfFovY;
+          projMargin = Number.isFinite(proj.offAxisMargin) && proj.offAxisMargin >= 1.0
+            ? proj.offAxisMargin
+            : 1.0;
+        }
+      }
+    }
+  }
+
+  const hizBias = Number.isFinite(hizDepthBias) ? Math.max(0.0, hizDepthBias) : DEFAULT_HIZ_DEPTH_BIAS;
+  const isD3d = ndcDepthMode === 'd3d';
+
   for (let i = 0; i < objLen; i++) {
     if (!Object.hasOwn(objects, i)) continue;
     const obj = objects[i];
     if (!obj || typeof obj !== 'object') continue;
+    const cx = obj.cx;
+    const cy = obj.cy;
+    const cz = obj.cz;
+    const radius = obj.radius;
     const maxDist = Object.hasOwn(obj, 'maxDistance') && obj.maxDistance !== undefined ? obj.maxDistance : defaultMaxDistance;
 
     // 1. Distance cull
-    const distRes = testDistanceCull(camera.pos, obj.cx, obj.cy, obj.cz, obj.radius, maxDist);
-    if (distRes.culled) {
+    const dx = cx - camX;
+    const dy = cy - camY;
+    const dz = cz - camZ;
+    const distSq = dx * dx + dy * dy + dz * dz;
+    const distCenter = (!Number.isFinite(distSq) || (distSq === 0 && (dx !== 0 || dy !== 0 || dz !== 0)))
+      ? Math.hypot(dx, dy, dz)
+      : Math.sqrt(distSq);
+    const safeR = Math.max(0, radius);
+    const nearestDist = Math.max(0.0, distCenter - safeR);
+    if (Number.isFinite(maxDist) && maxDist >= 0 && nearestDist > maxDist) {
       culledCounts.distance++;
       culledCounts.total++;
       continue;
     }
 
     // 2. Small-object pixel-size cull
-    if (minPixelSize > 0 && camera.projection) {
-      const pxRes = testSmallObjectCull(
-        camera.pos, obj.cx, obj.cy, obj.cz, obj.radius, camera.projection, minPixelSize,
-      );
-      if (pxRes.culled) {
+    if (doPixelCull && !Number.isNaN(radius)) {
+      let pixelDiameter;
+      if (safeR === 0) {
+        pixelDiameter = 0;
+      } else if (!Number.isFinite(safeR) || !projValid) {
+        pixelDiameter = Infinity;
+      } else if (projIsOrtho) {
+        pixelDiameter = (2.0 * safeR / projOrthoH) * projVh;
+      } else {
+        const rSq = safeR * safeR;
+        if (!Number.isFinite(distSq) || !Number.isFinite(rSq) || (distSq === 0 && (dx !== 0 || dy !== 0 || dz !== 0))) {
+          if (!Number.isFinite(distCenter) || distCenter <= safeR) {
+            pixelDiameter = Infinity;
+          } else {
+            const ratio = safeR / distCenter;
+            pixelDiameter = 2.0 * projFocalPx * (ratio / Math.sqrt(Math.max(0, 1.0 - ratio * ratio))) * projMargin;
+          }
+        } else if (distSq <= rSq) {
+          pixelDiameter = Infinity;
+        } else {
+          pixelDiameter = 2.0 * projFocalPx * (safeR / Math.sqrt(distSq - rSq)) * projMargin;
+        }
+      }
+      if (pixelDiameter < minPixelSize) {
         culledCounts.pixelSize++;
         culledCounts.total++;
         continue;
@@ -1114,7 +1522,7 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
     }
 
     // 3. Frustum cull (sphere first, then AABB if bounds are provided)
-    const sphereRes = testSphereFrustum(planes, obj.cx, obj.cy, obj.cz, obj.radius, planeEpsilon);
+    const sphereRes = testSphereFrustumPreTol(planes, planeTols, cx, cy, cz, radius);
     if (sphereRes === CULL_OUTSIDE) {
       culledCounts.frustum++;
       culledCounts.total++;
@@ -1130,11 +1538,10 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
       Object.hasOwn(obj, 'maxZ') && typeof obj.maxZ === 'number';
 
     if (hasAabb && sphereRes !== CULL_INSIDE) {
-      const aabbRes = testAabbFrustum(
-        planes,
+      const aabbRes = testAabbFrustumPreTol(
+        planes, planeTols,
         obj.minX, obj.minY, obj.minZ,
         obj.maxX, obj.maxY, obj.maxZ,
-        planeEpsilon,
       );
       if (aabbRes === CULL_OUTSIDE) {
         culledCounts.frustum++;
@@ -1145,19 +1552,20 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
 
     // 4. Conservative Hi-Z occlusion cull
     if (hizPyramid) {
-      const hizRes = hasAabb
-        ? testAabbHiZ(
-            hizPyramid, camera.viewProj,
+      const occluded = hasAabb
+        ? isAabbHiZOccluded(
+            hizPyramid, viewProj,
             obj.minX, obj.minY, obj.minZ,
             obj.maxX, obj.maxY, obj.maxZ,
-            { depthBias: hizDepthBias, nearWEps, ndcDepthMode },
+            hizBias, nearWEps, isD3d,
           )
-        : testSphereHiZ(
-            hizPyramid, camera.viewProj,
-            obj.cx, obj.cy, obj.cz, obj.radius,
-            { depthBias: hizDepthBias, nearWEps, ndcDepthMode },
+        : isAabbHiZOccluded(
+            hizPyramid, viewProj,
+            cx - safeR, cy - safeR, cz - safeR,
+            cx + safeR, cy + safeR, cz + safeR,
+            hizBias, nearWEps, isD3d,
           );
-      if (hizRes.occluded) {
+      if (occluded) {
         culledCounts.hiz++;
         culledCounts.total++;
         continue;
@@ -1167,29 +1575,29 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
     // 5. Build 64-bit sort key
     const renderPass = Object.hasOwn(obj, 'renderPass') && obj.renderPass !== undefined ? obj.renderPass : RENDER_PASS.OPAQUE;
     const blendMode = Object.hasOwn(obj, 'blendMode') && obj.blendMode !== undefined ? obj.blendMode : BLEND_MODE.OPAQUE;
-    const maskedPass = Number(toMaskedBigInt(renderPass, MASK_3));
-    const maskedBlend = Number(toMaskedBigInt(blendMode, MASK_2));
+    const maskedPass = toMaskedU32(renderPass, MASK_3_U32);
+    const maskedBlend = toMaskedU32(blendMode, MASK_2_U32);
     const transparent = isTransparentKey(maskedPass, maskedBlend);
-    const depth24 = quantizeDepth24(distRes.distCenter, camera.near, camera.far, transparent);
-    const sortKey = makeSortKey({
-      renderPass: maskedPass,
-      blendMode: maskedBlend,
-      shaderId: Object.hasOwn(obj, 'shaderId') && obj.shaderId !== undefined ? obj.shaderId : 0,
-      materialId: Object.hasOwn(obj, 'materialId') && obj.materialId !== undefined ? obj.materialId : 0,
-      lodLevel: Object.hasOwn(obj, 'lodLevel') && obj.lodLevel !== undefined ? obj.lodLevel : 0,
-      depth24,
-    });
+    const depth24 = quantizeDepth24(distCenter, camNear, camFar, transparent);
+    const shaderId = toMaskedU32(Object.hasOwn(obj, 'shaderId') && obj.shaderId !== undefined ? obj.shaderId : 0, MASK_16_U32);
+    const materialId = toMaskedU32(Object.hasOwn(obj, 'materialId') && obj.materialId !== undefined ? obj.materialId : 0, MASK_16_U32);
+    const lodLevel = toMaskedU32(Object.hasOwn(obj, 'lodLevel') && obj.lodLevel !== undefined ? obj.lodLevel : 0, MASK_3_U32);
+    const sortKey = packSortKey(maskedPass, maskedBlend, shaderId, materialId, lodLevel, depth24, transparent);
 
     visible.push({
       id: obj.id,
       object: obj,
-      distance: distRes.distCenter,
+      distance: distCenter,
       sortKey,
     });
   }
 
-  sortDrawBatches(visible);
-  const sortKeys = packSortKeysBigUint64(visible);
+  visible.sort(compareSortKey);
+  const visLen = visible.length;
+  const sortKeys = new BigUint64Array(visLen);
+  for (let i = 0; i < visLen; i++) {
+    sortKeys[i] = visible[i].sortKey;
+  }
 
   return { visible, culledCounts, sortKeys, planes };
 }
