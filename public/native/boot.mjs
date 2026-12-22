@@ -183,6 +183,24 @@ async function getJson(url, headers = {}, inspect, outerSignal = null) {
   }, FETCH_TIMEOUT_MS, outerSignal);
 }
 
+// Player-friendly diagnostics for known /native/archive/manifest pin errors (RC-2 / Blocker #4).
+// Unknown error strings pass through untouched for sanitization and contract tests.
+function manifestError(error, edition) {
+  const code = safeErrorText(error);
+  if (code === 'archives') {
+    return edition === 'hd'
+      ? Error('The HD game archives could not be verified. Check that the selected folder contains the unmodified HD pack files matching indices.json and loose.json (no symlinks), or switch to Historical Preservation.')
+      : Error('The game archives could not be verified. Check that the selected folder contains the unmodified .tre/.toc files matching indices.json (no symlinks).');
+  }
+  if (code === 'noCatalog') {
+    return Error('The archive pin catalog (indices.json) is missing from the native app directory.');
+  }
+  if (code === 'gameFiles') return Error('Choose a game folder in the web client first.');
+  if (code === 'selection') return Error('The game selection changed. Reload the page.');
+  if (code === 'artwork') return Error('Could not verify the optional HD artwork selection. Reload the page.');
+  return error;
+}
+
 // Module options for the two display contracts. present=draw: canvas #draw (offscreen,
 // moved to the pthread at link time), no mainScriptUrlOrBlob (assertion builds
 // reject it). present=canvas: as the boot harness. SWG_FULLSCREEN: the client's fullscreen takes the
@@ -720,6 +738,7 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
   const enhanced = doc.getElementById('terrain-hd');
   const note = doc.getElementById('graphics-note');
   const materials = doc.getElementById('materials-hd');
+  if (!panel || !current || !enhanced || !materials || !note) return null;
   let preset = null, supported = false;
   const request = (name, signal) => {
     const init = { mode: 'same-origin', credentials: 'omit',
@@ -784,7 +803,11 @@ async function chooseEnvironment(doc, config, catalog, notice, outerSignal = nul
     try {
       outerSignal?.addEventListener?.('abort', onAbort, { once: true });
       panel.addEventListener('close', onClose, { once: true });
-      panel.showModal();
+      if (!panel.open) panel.showModal();
+      else {
+        try { panel.close?.(''); } catch {}
+        panel.showModal();
+      }
     } catch (error) {
       if (!settled) {
         settled = true;
@@ -837,6 +860,10 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
   const doneBtn = doc.getElementById('files-continue');
   if (!panel || !fileInput || !importBtn || !note || !host || !doneBtn) return false;
   const hasUserFs = Boolean(module.SWGUSERFS && typeof module.SWGUSERFS.attach === 'function' && config.profileNamespace);
+  fileInput.value = '';
+  fileInput.disabled = false;
+  importBtn.disabled = true;
+  note.textContent = 'Import an existing profile folder into this browser or inspect saved files before launching.';
   if (!hasUserFs) {
     fileInput.disabled = true;
     importBtn.disabled = true;
@@ -846,6 +873,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
   let pendingPlan = null;
   let importAbort = null;
   let importing = false;
+  let closed = false;
   if (hasUserFs) {
     const [{ planProfileImport, applyProfileImport }, { createUserFilesView }] = await Promise.all([
       import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-profile-import.mjs' : './profile-import.mjs'),
@@ -856,6 +884,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
     fileInput.disabled = false;
     importBtn.disabled = true;
     fileInput.onchange = () => {
+      if (closed) return;
       const files = fileInput.files;
       if (!files?.length) {
         pendingPlan = null;
@@ -873,7 +902,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
       importBtn.disabled = pendingPlan.toImport.length === 0;
     };
     importBtn.onclick = async () => {
-      if (!pendingPlan || importing) return;
+      if (closed || !pendingPlan || importing) return;
       importing = true;
       importBtn.disabled = true;
       fileInput.disabled = true;
@@ -887,17 +916,20 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
           signal: importAbort?.signal,
           flush: () => module.SWGUSERFS.flush?.(),
         });
+        if (closed) return;
         view?.refresh();
         const flushNote = res.flushError ? ` (flush error: ${res.flushError})` : '';
         note.textContent = `Imported ${res.imported.length} file(s) (${res.writtenBytes} B); ` +
           `${res.skipped.length} skipped, ${res.rejected.length} rejected, ${res.failed.length} failed.` + flushNote;
       } catch (error) {
-        if (error?.name !== 'AbortError') note.textContent = 'Profile import failed: ' + safeErrorText(error);
+        if (!closed && error?.name !== 'AbortError') note.textContent = 'Profile import failed: ' + safeErrorText(error);
       } finally {
         importing = false;
         importAbort = null;
-        fileInput.value = '';
-        fileInput.disabled = false;
+        if (!closed) {
+          fileInput.value = '';
+          fileInput.disabled = false;
+        }
       }
     };
   }
@@ -932,6 +964,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
         outerSignal?.addEventListener?.('abort', onAbort, { once: true });
         panel.addEventListener('close', onClose, { once: true });
         panel.showModal();
+        doneBtn.focus?.({ preventScroll: true });
       } catch (error) {
         if (!settled) {
           settled = true;
@@ -941,6 +974,7 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
       }
     });
   } finally {
+    closed = true;
     importAbort?.abort?.();
     fileInput.onchange = importBtn.onclick = doneBtn.onclick = null;
     view?.destroy();
@@ -1059,6 +1093,14 @@ function watchRuntimeErrors(config, onFault) {
 
 const hasJspi = (W = globalThis.WebAssembly) =>
   typeof W?.Suspending === 'function' && typeof W?.promising === 'function' && W.swgNoJspi !== true;
+
+// Pre-start probe for shared 64-bit WebAssembly memory (matches lib/native-width.js flags=7).
+// Never pass { index: 'i64' } to WebAssembly.Memory — finalized API uses 'address' and throws.
+const MEMORY64_PROBE = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 5, 4, 1, 7, 0, 1]);
+const hasMemory64 = (W = globalThis.WebAssembly) => {
+  try { return typeof W?.validate === 'function' && W.validate(MEMORY64_PROBE) === true; }
+  catch { return false; }
+};
 
 const DEFAULT_KLID = '00000409';
 const KLID_HEX_RE = /^[0-9a-f]{8}$/i;
@@ -1187,6 +1229,7 @@ async function startPerfRecorder(Module, doc, { config, fit, terrain, jspi }) {
 }
 
 let activeFrameDetach;
+let activeFullscreenDetach;
 let activePagehide;
 let activeProfileDetach;
 let activeBootAbort;
@@ -1216,6 +1259,10 @@ export async function boot(doc = document) {
   if (activeFrameDetach) {
     activeFrameDetach();
     activeFrameDetach = undefined;
+  }
+  if (activeFullscreenDetach) {
+    activeFullscreenDetach();
+    activeFullscreenDetach = undefined;
   }
   if (activePagehide) {
     globalThis.removeEventListener?.('pagehide', activePagehide);
@@ -1258,6 +1305,16 @@ export async function boot(doc = document) {
   if (typeof config.entry !== 'string' || !SAFE_ENTRY.test(config.entry) || config.entry.includes('..'))
     throw Error('Invalid native selection. Reload the page.');
   telemetry.setConfig(config);
+  if (config.memory64 === true && !hasMemory64()) {
+    throw Error(
+      'This browser does not support 64-bit WebAssembly memory (memory64). ' +
+      'Use Chrome or Edge 133 or newer (137 or newer recommended). ' +
+      'Safari cannot run this client; Firefox is untested.'
+    );
+  }
+  const klidPromise = keyboardLayout({
+    search: typeof doc?.location?.search === 'string' ? doc.location.search : globalThis.location?.search,
+  });
   async function confirmSelection() {
     assertCurrent();
     const latest = await getJson(BASE + 'config.json', { 'X-SWG-Boot': config.bootId }, undefined, bootSignal);
@@ -1276,7 +1333,7 @@ export async function boot(doc = document) {
               setBootTitle('SWG native client — artwork update unavailable');
               console.warn('native client:' + notice);
             }
-          }, bootSignal))
+          }, bootSignal).catch(err => { throw manifestError(err, config.edition); }))
     : null;
   assertCurrent();
   if (config.archives && !catalog) throw Error('The requested game archive catalog is empty.');
@@ -1302,6 +1359,18 @@ export async function boot(doc = document) {
   let fit = renderSize(config, doc.getElementById('stage'));
   input.focus({ preventScroll: true });
   let userProfile, haptics, frameDetach;
+  let unwatchFullscreen = () => {};
+  const onFullscreenChange = () => {
+    if (isCurrent() && !doc.fullscreenElement) input.focus?.({ preventScroll: true });
+  };
+  if (typeof doc?.addEventListener === 'function') {
+    doc.addEventListener('fullscreenchange', onFullscreenChange);
+    unwatchFullscreen = () => {
+      doc.removeEventListener?.('fullscreenchange', onFullscreenChange);
+      if (activeFullscreenDetach === unwatchFullscreen) activeFullscreenDetach = undefined;
+    };
+    activeFullscreenDetach = unwatchFullscreen;
+  }
   const detachFrame = () => {
     frameDetach?.();
     if (activeFrameDetach === frameDetach) activeFrameDetach = undefined;
@@ -1330,6 +1399,7 @@ export async function boot(doc = document) {
     if (!crashed) {
       crashed = true;
       unwatchCrash();
+      unwatchFullscreen();
       stopHaptics();
       save();
       endThreads(mod);
@@ -1339,9 +1409,7 @@ export async function boot(doc = document) {
     }
     say('The native client stopped: ' + safeText(what), 'error');
   };
-  const klid = await keyboardLayout({
-    search: typeof doc?.location?.search === 'string' ? doc.location.search : globalThis.location?.search,
-  });
+  const klid = await klidPromise;
   assertCurrent();
   const Module = await telemetry.measure('moduleInitMs', () => SwgClient({
     ...displayOptions(config, input, draw),
@@ -1387,39 +1455,60 @@ export async function boot(doc = document) {
       inputs[DISPLAY_CFG] = displayFitCfg(fit);
       FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
     }
-    for (const name of config.cfgs) {
+    const cfgAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    const onBootAbort = () => { try { cfgAbort?.abort(bootSignal?.reason); } catch {} };
+    if (cfgAbort && bootSignal) {
+      if (bootSignal.aborted) onBootAbort();
+      else bootSignal.addEventListener?.('abort', onBootAbort, { once: true });
+    }
+    try {
+      const loadedCfgs = await Promise.all(config.cfgs.map(name =>
+        withTimeout(async signal => {
+          const init = { redirect: 'error', mode: 'same-origin',
+            credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } };
+          if (signal) init.signal = signal;
+          const r = await fetch(BASE + 'cfg/' + name, init);
+          if (r.status !== 200) {
+            await cancelBody(r);
+            throw Error('Cannot read ' + name + ' (' + r.status + ').');
+          }
+          if (hasUnexpectedMime(r, 'text/plain')) {
+            await cancelBody(r);
+            throw Error('Cannot read ' + name + ' (invalid type).');
+          }
+          return readProfileBytes(r, MAX_CFG, 'Cannot read ' + name + ' (invalid size).', signal);
+        }, FETCH_TIMEOUT_MS, cfgAbort?.signal ?? bootSignal).catch(err => {
+          try { cfgAbort?.abort(err); } catch {}
+          throw err;
+        })
+      ));
       assertCurrent();
-      const data = await withTimeout(async signal => {
-        const init = { redirect: 'error', mode: 'same-origin',
-          credentials: 'omit', cache: 'no-store', headers: { 'X-SWG-Boot': config.bootId } };
-        if (signal) init.signal = signal;
-        const r = await fetch(BASE + 'cfg/' + name, init);
-        if (r.status !== 200) {
-          await cancelBody(r);
-          throw Error('Cannot read ' + name + ' (' + r.status + ').');
-        }
-        if (hasUnexpectedMime(r, 'text/plain')) {
-          await cancelBody(r);
-          throw Error('Cannot read ' + name + ' (invalid type).');
-        }
-        return readProfileBytes(r, MAX_CFG, 'Cannot read ' + name + ' (invalid size).', signal);
-      }, FETCH_TIMEOUT_MS, bootSignal);
-      assertCurrent();
-      inputs[name] = data;
-      FS.writeFile('/swg/' + name, data);
+      for (let i = 0; i < config.cfgs.length; i++) {
+        const name = config.cfgs[i];
+        inputs[name] = loadedCfgs[i];
+        FS.writeFile('/swg/' + name, loadedCfgs[i]);
+      }
+    } finally {
+      bootSignal?.removeEventListener?.('abort', onBootAbort);
     }
   });
+  const screenshotsPromise = (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace)
+    ? import(BASE + 'native-screenshots.mjs').catch(error => {
+        if (isCurrent()) console.warn('native client: screenshot exporter unavailable:', safeErrorText(error));
+        return null;
+      })
+    : Promise.resolve(null);
   await confirmSelection();
   let screenshots = null;
   if (Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && config.profileNamespace) {
-    const mod = await import(BASE + 'native-screenshots.mjs').catch(error => {
-      if (isCurrent()) console.warn('native client: screenshot exporter unavailable:', safeErrorText(error));
-      return null;
-    });
+    const mod = await screenshotsPromise;
     assertCurrent();
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter({ revokeDelayMs: 60_000 });
   }
   userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots }));
+  const hapticsPromise = import(
+    import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
+  ).then(mod => ({ ok: true, mod }), error => ({ ok: false, error }));
   let onPagehide;
   const detachProfile = () => {
     const detach = profileDetach.get(userProfile);
@@ -1457,10 +1546,10 @@ export async function boot(doc = document) {
         throw Error('Cannot confirm the render size settings. Reload the page.');
     }
     telemetry.setProfileMode(userProfile?.mode);
-    const { createHapticsController } = await import(
-      import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'
-    );
+    const hapticsLoaded = await hapticsPromise;
     assertCurrent();
+    if (!hapticsLoaded.ok) throw hapticsLoaded.error;
+    const { createHapticsController } = hapticsLoaded.mod;
     haptics = createHapticsController();
     haptics.bindModuleHaptics(Module);
     if (catalog && adapter) {
@@ -1501,7 +1590,7 @@ export async function boot(doc = document) {
       }
     }
     await confirmSelection();
-    onPagehide = () => { perf?.stop(); detachFrame(); stopHaptics(); save(); };
+    onPagehide = () => { perf?.stop(); unwatchFullscreen(); detachFrame(); stopHaptics(); save(); };
     if (activePagehide) globalThis.removeEventListener?.('pagehide', activePagehide);
     activePagehide = onPagehide;
     globalThis.addEventListener?.('pagehide', onPagehide);
@@ -1537,6 +1626,8 @@ export async function boot(doc = document) {
       globalThis.removeEventListener?.('pagehide', onPagehide);
       activePagehide = undefined;
     }
+    perf?.stop();
+    unwatchFullscreen();
     detachFrame();
     if (isCurrent()) installScreenReader(null, screenEpoch);
     stopHaptics();

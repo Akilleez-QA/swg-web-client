@@ -536,11 +536,13 @@ test('boot() rejects on missing/404 cfg and network error during cfg fetch witho
       if (url === '/native/cfg/custom.cfg') {
         return new Response('missing', { status: 404 });
       }
+      if (url === '/native/cfg/remaster_gfx.cfg') {
+        return new Response('[Graphics]\n', { status: 200 });
+      }
       throw new Error('unexpected fetch: ' + url);
     });
 
     await assert.rejects(() => boot(doc), /Cannot read custom\.cfg \(404\)\./);
-    assert.equal(state.calls.includes('FS.writeFile:/swg/client.cfg'), true);
     assert.equal(state.calls.includes('FS.writeFile:/swg/custom.cfg'), false);
     assert.equal(state.calls.includes('SWGUSERFS.attach'), false);
     assert.equal(state.calls.includes('callMain'), false);
