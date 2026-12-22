@@ -13,6 +13,7 @@ Source of truth: [server.js](../server.js), [native-app.js](../lib/native-app.js
 | `/native`, `/native/*` | `--native-app <dir>` or `SWG_NATIVE_APP`, and **not** `--preview-only` | Standard gateway `404` JSON `{ "error": "missing" }` without COOP/COEP headers |
 | `/udp` WebSocket relay | Always attached unless `--preview-only` | Upgrade not handled by `attachUdpRelay` |
 | Coverage capture | `--native-coverage <watch.json>` (requires native app, not `--preview-only`) | Off; adds **no** HTTP or WebSocket fields |
+| Artwork feed | `SWG_NATIVE_ARTWORK_URL` (requires native app, HD Memory64 launch, matching `X-SWG-Boot`) | Local staged updates only; `X-SWG-Artwork` / `X-SWG-Artwork-Count` headers emitted only when `update.count > 0` |
 
 The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `config.webPort`). `SWG_NATIVE_PRESENT` selects `draw` (default) or `canvas`; any other value throws at startup.
 
@@ -61,7 +62,7 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot `409`) | Pinned archive catalog with random 32-hex IDs |
 | `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
 | `GET /native/<other>` | `404` | `application/json` | `{ "error": "missing" }` |
-| `WS /udp` | `101`, `400`, `403`, `404` | Binary RFC 6455 frames | Loopback/RFC 1918 UDPv4 datagram relay |
+| `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | Loopback/RFC 1918 UDPv4 datagram relay |
 
 Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }` on duplicate `Host` headers and `500 { "error": "internal" }` on uncaught gateway errors (both with `nativeHeaders(port)`).
 
@@ -97,7 +98,7 @@ At startup, `scanApp(appDir)` performs a one-level directory scan:
 - MIME types: `.mjs` and `.js` → `text/javascript`; `.wasm` → `application/wasm`.
 - The configured entry module (default `SwgClient.mjs`) must exist at startup.
 - Sidecars `indices.json` and `loose.json` are excluded from the allow-list.
-- Responses stream with `200` and `Content-Length: info.size`: already destroyed/ended responses exit immediately, 0-byte files end with `res.end()` without opening a stream, and non-empty files (such as `SwgClient.wasm`) stream via `createReadStream(..., { flags: O_RDONLY | O_NOFOLLOW, end: info.size - 1 })`, `res.once('close', closeStream)`, and `pipeline(stream, res, ...)` to destroy both stream and socket on error or abort without leaking file descriptors. Open-time `lstat`/`fstat` identity mismatch returns `409 { "error": "changed" }`. Missing or non-regular files at request time return `404 { "error": "missing" }`.
+- Responses stream with `200` and `Content-Length: info.size`: already destroyed/ended responses exit immediately, 0-byte files end with `res.end()` without opening a stream, and non-empty files (such as `SwgClient.wasm`) open via `open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)` and stream via `handle.createReadStream({ start: 0, end: size - 1, autoClose: true })`, `res.once('close', closeStream)`, and `pipeline(stream, res, ...)` to destroy both stream and socket on error or abort without leaking file descriptors. Open-time `lstat`/`fstat` identity mismatch returns `409 { "error": "changed" }`. Missing or non-regular files at request time return `404 { "error": "missing" }`.
 
 ## JSON Endpoints
 
@@ -167,16 +168,17 @@ Always returns `200` with exact 7 non-negative safe integer keys (`Number.isSafe
 | `bytesIn` | Client → UDPv4 payload bytes (excludes 6-byte address header) |
 | `bytesOut` | UDPv4 → client payload bytes (excludes 6-byte address header) |
 | `droppedPackets` | Dropped binary frames (truncated, disallowed IP, port `0`, or WS backpressure > 4 MiB) |
-| `rejectedOrigins` | `/udp` upgrades rejected with `403` (bad peer, `Host`, or `Origin`) |
+| `rejectedOrigins` | `/udp` upgrades rejected with `403` (bad peer, `Host`, `Origin`, or `Sec-Fetch-Site`) |
 
 Reading `udp-stats.json` never touches game selection or rotates `bootId`.
 
 ## One-launch graphics settings
 
 `GET /native/terrain.cfg` and `GET /native/materials.cfg` require the
-current `X-SWG-Boot` header, a loaded HD archive catalog and a compatible
-Memory64 client. Both return generated text. Neither endpoint reads a
-same-named file from the game folder.
+current `X-SWG-Boot` header, a loaded HD archive catalog containing at least
+one active HD pin (`row.role === 'hd' && row.priority !== null`), and a
+compatible Memory64 client. Both return generated text. Neither endpoint reads
+a same-named file from the game folder.
 
 Both endpoints emit `X-SWG-Materials: 1` when the gateway finds all 23
 additional material settings and a matching shader (always present on a
@@ -255,11 +257,13 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
   New uploads appear in `loose` with ordinary opaque IDs. Existing IDs stay
   readable for tabs using the same base folder and edition. The gateway
   returns `409` with `{"error":"artwork"}` if the active selection is invalid.
-- Two optional success headers report the selection. `X-SWG-Artwork` is
-  `local` for a staged selection, `current` for a verified feed, or `offline`
-  when the feed could not be refreshed. `X-SWG-Artwork-Count` is the number
-  of selected update paths (0 to 1024). Zero means installed files only.
-  Neither header appears on Historical launches.
+- Two optional success headers report the selection when `SWG_NATIVE_ARTWORK_URL`
+  (`feed`) is configured or `update.count > 0` (`if (feed || update.count)`).
+  `X-SWG-Artwork` is `local` for a staged selection, `current` for a verified
+  feed, or `offline` when the feed could not be refreshed. `X-SWG-Artwork-Count`
+  is the number of selected update paths (0 to 1024). Zero means installed files
+  only and is emitted only when a feed is configured. Neither header appears on
+  Historical launches or on local-only launches with zero staged updates.
 - **Schema & bounds:**
 
 | Field / Sidecar | Constraints |
@@ -268,7 +272,7 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
 | `edition` | `"historical"` \| `"source"` \| `"hd"` |
 | `files` | `1..512` rows; unique `name` matching `/^[a-z0-9_][a-z0-9_.-]{0,90}\.(tre\|toc)$/` (no `..`); unique `id` (`[0-9a-f]{32}`); `bytes` integer `36..2147483647`; `priority` `null` or integer `0..99`; optional `sha256` (64 lowercase hex whole-file digest from `fileSha256`) |
 | `indices.json` pin sidecar | Regular non-symlink file, `1..524288` bytes; `role` in `["stock","source","hd"]`; `head` integer `1..min(bytes, 16777216)` (16 MiB); `sha256` 64 lowercase hex; optional `indexHash` 64 lowercase hex (index block `<= 8388608` bytes / 8 MiB); optional `fileSha256` 64 lowercase hex (must equal `sha256` when `head === bytes`) |
-| `loose` (HD only) | `1..1024` rows from optional `loose.json` (`1..524288` bytes); strictly ascending unique `name` (`< 260` chars); unique `id` (`[0-9a-f]{32}`); cumulative `bytes <= 33554432` (32 MiB) |
+| `loose` (HD only) | `1..1024` rows from optional `loose.json` (`1..524288` bytes); strictly ascending unique `name` (`< 260` chars); required lowercase 64-hex `sha256` (enforced by `bindLoose()`); unique `id` (`[0-9a-f]{32}`); cumulative `bytes <= 33554432` (32 MiB) |
 | Fixed HD root `loose` sizes | `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`) |
 | Fixed HD shader `loose` sizes | `shaders_nextgen/gl07_parity/fullscreen_quad_vs30.cso` (`344`), `ssao_fast_ps30.cso` (`8540`), `aces_colorgrade_ps30.cso` (`8992`); verified for SM3.0 magic (`0xfffe0300` VS / `0xffff0300` PS) and end token `0xffff` |
 | Other `loose` sizes | Allow-listed subdirectories/extensions (`ui/`, `object/`, `datatables/`, `string/`, `appearance/`, `clientdata/`, `customization/`, `misc/`, `shader/`, `texture/`); `bytes` integer `36..4194304` (4 MiB) |
@@ -305,10 +309,11 @@ Bridges the native client's SOE UDPv4 socket seam (`sendto`/`recvfrom`) over one
 ### Upgrade Handshake
 
 1. **Path:** `req.url` must start with `/`, raw path before `?` must equal `/udp`, and `new URL(req.url, 'http://127.0.0.1:<port>').pathname === '/udp'` (query string permitted; `/udp/`, `/UDP`, `/udp2`, `//udp`, and percent-encoded variants fail with `404`).
-2. **Loopback, duplicate `Host` & `Origin`:** `remoteAddress === '127.0.0.1'` (else `403` and increments `rejectedOrigins`); duplicate raw `Host` header fields fail with `400` (without incrementing `rejectedOrigins`); `Host === 127.0.0.1:<port>` and `Origin === http://127.0.0.1:<port>` (exact case/port match; missing, empty, `null`, `localhost`, IPv6 loopback, trailing slash, or duplicate `Origin` fails with `403` and increments `rejectedOrigins`).
-3. **WebSocket headers:** `Upgrade` matching `'websocket'` case-insensitively, `Sec-WebSocket-Version: 13`, and canonical 16-byte base64 `Sec-WebSocket-Key` (`/^[A-Za-z0-9+/]{21}[AQgw]==$/`) (otherwise `400`; does not increment `rejectedOrigins`).
-4. **Reject wire format:** `HTTP/1.1 <code> <reason>\r\nConnection: close\r\n\r\n` using `STATUS_TEXT` (`400 Bad Request`, `403 Forbidden`, `404 Not Found`).
-5. **Accept (`101`):** `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: <base64(sha1(key + 258EAFA5-E914-47DA-95CA-C5AB0DC85B11))>\r\n\r\n`.
+2. **Loopback, duplicate `Host`, `Origin` & `Sec-Fetch-Site`:** `remoteAddress === '127.0.0.1'` (else `403` and increments `rejectedOrigins`); duplicate raw `Host` header fields fail with `400` (without incrementing `rejectedOrigins`); `Host === 127.0.0.1:<port>`, `Origin === http://127.0.0.1:<port>` (exact case/port match; missing, empty, `null`, `localhost`, IPv6 loopback, trailing slash, or duplicate `Origin` fails with `403` and increments `rejectedOrigins`), and `Sec-Fetch-Site` must be `undefined` or `'same-origin'` (else `403` and increments `rejectedOrigins`).
+3. **Request & WebSocket headers:** `req.method === 'GET'`, `HTTP/1.1+`, `Connection` header containing `'upgrade'` token (case-insensitive, comma-separated), `Upgrade` matching `'websocket'` case-insensitively, `Sec-WebSocket-Version: 13`, and canonical 16-byte base64 `Sec-WebSocket-Key` (`/^[A-Za-z0-9+/]{21}[AQgw]==$/`) (otherwise `400`; does not increment `rejectedOrigins`).
+4. **Session limit:** if `activeSessions >= 64` (default `maxSessions`), fails with `503` (does not increment `rejectedOrigins`).
+5. **Reject wire format:** `HTTP/1.1 <code> <reason>\r\nConnection: close\r\n\r\n` using `STATUS_TEXT` (`400 Bad Request`, `403 Forbidden`, `404 Not Found`, `503 Service Unavailable`).
+6. **Accept (`101`):** `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: <base64(sha1(key + 258EAFA5-E914-47DA-95CA-C5AB0DC85B11))>\r\n\r\n`.
 
 ### Binary Frame Format
 
@@ -329,17 +334,21 @@ Both directions use binary WebSocket frames (opcode `2`) with a 6-byte big-endia
 | Condition | Behavior | Counter effect |
 |---|---|---|
 | `MAX_DATAGRAM` payload | `65507` bytes (max WS message = `65513` bytes including 6-byte header) | — |
-| Oversized single frame, fragmented sum `> 65513`, `> 128` fragments, or 64-bit length with MSB set | Session closed immediately | None (`activeSessions--`) |
-| Unmasked client frame | Session closed immediately | None (`activeSessions--`) |
-| Opcode `8` (Close) | Idempotent close; trailing frames in same TCP chunk ignored | None (`activeSessions--`) |
-| Opcode `9` (Ping) | Echoes opcode `10` (Pong) with identical payload | None |
+| `DEFAULT_MAX_SESSIONS` | `64` concurrent `/udp` WebSocket sessions; excess upgrades return `503` | — |
+| `DEFAULT_IDLE_TIMEOUT_MS` | `5`-minute idle timeout; sends close frame `1000` (reset on open, datagrams, and pings) | None (`activeSessions--`) |
+| `MAX_PEERS` | `64` LRU-evicting known `ip:port` peers per session; inbound datagrams from unknown peers are dropped | `droppedPackets++` |
+| `FrameReader` protocol checks | Unmasked client frame, non-zero `rsv` bits, reserved opcodes (`3..7`, `11..15`), fragmented (`!fin`) or oversized (`> 125` B) control frames, unstarted continuation opcode `0` (or new data opcode mid-fragment), or `> 128` fragments throw `FrameError(..., 1002)` closing the session | None (`activeSessions--`) |
+| Oversized frame or message | Single frame or fragmented sum `> 65513` bytes throws `FrameError('frame', 1009)` closing the session | None (`activeSessions--`) |
+| Invalid close frame | Length `1` or close code outside `1000..1003`, `1007..1011`, `3000..4999` closes with `1002`; invalid UTF-8 reason closes with `1007` | None (`activeSessions--`) |
+| Opcode `8` (Close) | Idempotent close echoing close code (default `1000`); trailing frames in same TCP chunk ignored | None (`activeSessions--`) |
+| Opcode `9` (Ping) | Echoes opcode `10` (Pong) with identical payload (when `socket.writableLength <= 4194304`) and refreshes idle timer | None |
 | Opcode `10` (Pong) or `1` (Text) | Ignored | None |
-| Opcode `2` (or unstarted `0` with `FIN=1`) and `length < 6` | Dropped | `droppedPackets++` |
+| Opcode `2` with `length < 6` | Dropped (unstarted opcode `0` throws `FrameError('fragment', 1002)` and closes the session) | `droppedPackets++` |
 | Destination IP fails `relayAllowed(ip)` | Dropped | `droppedPackets++` |
 | Destination `port === 0` | Dropped | `droppedPackets++` |
-| UDP → WS when `socket.writableLength > 4194304` (4 MiB) | Dropped | `droppedPackets++` |
-| Valid outbound datagram (`port` in `1..65535`) | Sent via UDPv4 | `packetsIn++`, `bytesIn += payload.length` |
-| Valid inbound datagram (under backpressure limit) | Sent as binary WS frame | `packetsOut++`, `bytesOut += msg.length` |
+| UDP → WS when `socket.writableLength > 4194304` or `writableLength + frameLen > 4194304` (4 MiB) | Dropped | `droppedPackets++` |
+| Valid outbound datagram (`port` in `1..65535`) | Backpressured/queued and sent via UDPv4 | `packetsIn++`, `bytesIn += payload.length` |
+| Valid inbound datagram (known peer, under 4 MiB write buffer limit) | Sent as binary WS frame | `packetsOut++`, `bytesOut += msg.length` |
 
 `relayAllowed(ip)` accepts strict dotted-quad IPv4 strings only (no leading zeros, octets `0..255`; rejects IPv6, IPv4-mapped IPv6, scoped addresses, CGNAT `100.64.0.0/10`, link-local `169.254.0.0/16`, multicast `224.0.0.0/4`, reserved `240.0.0.0/4`, broadcast, and `0.0.0.0/8`):
 

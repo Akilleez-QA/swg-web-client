@@ -665,7 +665,8 @@ test('git config insteadOf, pushInsteadOf, include.path, GIT_CONFIG_COUNT, multi
   });
   assertStrictSchema(res, 'GIT_CONFIG_COUNT insteadOf');
   assertNoLeak(res, [secret], 'GIT_CONFIG_COUNT insteadOf');
-  assert.equal(res.ok, false);
+  // Wave 4 strips GIT_CONFIG_* env overrides so injected insteadOf cannot hijack the check.
+  assert.equal(res.ok, true);
   vectors++;
 
   // 6. insteadOf injected via local include.path

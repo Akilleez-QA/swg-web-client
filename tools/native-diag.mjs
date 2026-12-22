@@ -156,32 +156,43 @@ export function parseArgs(argv) {
       throw new UsageError(`Missing value for --${key}`);
     }
     if (key === 'url') {
-      if (out.port !== null) throw new UsageError('Options --url and --port are mutually exclusive.');
       out.url = value;
     } else if (key === 'port') {
-      if (out.url !== null) throw new UsageError('Options --url and --port are mutually exclusive.');
-      if (!/^[1-9][0-9]{0,4}$/.test(value)) {
-        throw new UsageError(`Invalid --port value: ${redactSecrets(value)} (expected 1-65535).`);
-      }
-      const port = Number(value);
-      if (port < 1 || port > 65535) {
-        throw new UsageError(`Invalid --port value: ${redactSecrets(value)} (expected 1-65535).`);
-      }
-      out.port = port;
+      out.port = value;
     } else if (key === 'timeout') {
-      if (!/^[1-9][0-9]{0,5}$/.test(value)) {
-        throw new UsageError(`Invalid --timeout value: ${redactSecrets(value)} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
-      }
-      const ms = Number(value);
-      if (ms < MIN_TIMEOUT_MS || ms > MAX_TIMEOUT_MS) {
-        throw new UsageError(`Invalid --timeout value: ${redactSecrets(value)} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
-      }
-      out.timeoutMs = ms;
+      out.timeoutMs = value;
     }
   }
-  const target = out.url !== null ? out.url : out.port !== null ? `http://127.0.0.1:${out.port}` : DEFAULT_ORIGIN;
+  if (out.help) {
+    return { origin: DEFAULT_ORIGIN, port: 8787, json: out.json, timeoutMs: DEFAULT_TIMEOUT_MS, help: true };
+  }
+  if (out.url !== null && out.port !== null) {
+    throw new UsageError('Options --url and --port are mutually exclusive.');
+  }
+  let parsedPort = null;
+  if (out.port !== null) {
+    if (!/^[1-9][0-9]{0,4}$/.test(out.port)) {
+      throw new UsageError(`Invalid --port value: ${redactSecrets(out.port)} (expected 1-65535).`);
+    }
+    parsedPort = Number(out.port);
+    if (parsedPort < 1 || parsedPort > 65535) {
+      throw new UsageError(`Invalid --port value: ${redactSecrets(out.port)} (expected 1-65535).`);
+    }
+  }
+  let timeoutMs = DEFAULT_TIMEOUT_MS;
+  if (typeof out.timeoutMs === 'string') {
+    if (!/^[1-9][0-9]{0,5}$/.test(out.timeoutMs)) {
+      throw new UsageError(`Invalid --timeout value: ${redactSecrets(out.timeoutMs)} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
+    }
+    const ms = Number(out.timeoutMs);
+    if (ms < MIN_TIMEOUT_MS || ms > MAX_TIMEOUT_MS) {
+      throw new UsageError(`Invalid --timeout value: ${redactSecrets(out.timeoutMs)} (expected ${MIN_TIMEOUT_MS}-${MAX_TIMEOUT_MS}).`);
+    }
+    timeoutMs = ms;
+  }
+  const target = out.url !== null ? out.url : parsedPort !== null ? `http://127.0.0.1:${parsedPort}` : DEFAULT_ORIGIN;
   const { origin, port } = parseLoopbackOrigin(target);
-  return { origin, port, json: out.json, timeoutMs: out.timeoutMs, help: out.help };
+  return { origin, port, json: out.json, timeoutMs, help: out.help };
 }
 
 function isPlainObject(value) {

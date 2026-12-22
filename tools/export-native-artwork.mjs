@@ -86,6 +86,35 @@ function writeLockOwner(lock) {
   } finally { closeSync(fd); }
 }
 
+const isStaleTombstone = (name, lockName) =>
+  name.startsWith(lockName + '.stale-') &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name.slice(lockName.length + 7));
+
+function removeStaleTombstone(tombstone) {
+  const info = stat(tombstone);
+  if (!info) return;
+  check(info.isDirectory() && !info.isSymbolicLink(), 'Unexpected stale lock entry');
+  const entries = [];
+  const stream = opendirSync(tombstone);
+  try {
+    for (let e; (e = stream.readSync());) {
+      entries.push(e.name);
+      check(entries.length === 1 && e.name === 'owner.json', 'Unexpected stale lock entry');
+    }
+  } finally { stream.closeSync(); }
+  if (entries.length === 1) {
+    const ownerPath = join(tombstone, 'owner.json');
+    const ownerInfo = stat(ownerPath);
+    if (ownerInfo) {
+      check(ownerInfo.isFile() && ownerInfo.nlink === 1n, 'Unexpected stale lock entry');
+      try { unlinkSync(ownerPath); }
+      catch (e) { if (e?.code !== 'ENOENT') throw e; }
+    }
+  }
+  try { rmdirSync(tombstone); }
+  catch (e) { if (e?.code !== 'ENOENT') throw e; }
+}
+
 function tryRecoverStaleLock(parent, lock, lockName, staleAgeMs = STALE_LOCK_AGE_MS) {
   const info = stat(lock);
   if (!info || !info.isDirectory() || info.isSymbolicLink()) return false;
@@ -130,14 +159,9 @@ function tryRecoverStaleLock(parent, lock, lockName, staleAgeMs = STALE_LOCK_AGE
   try { renameSync(lock, tombstone); }
   catch (e) { if (e?.code === 'ENOENT') return true; return false; }
   try {
-    if (entries.length === 1) {
-      const ownerPath = join(tombstone, 'owner.json');
-      const ownerInfo = stat(ownerPath);
-      if (ownerInfo?.isFile() && ownerInfo.nlink === 1n) unlinkSync(ownerPath);
-    }
-    rmdirSync(tombstone);
+    removeStaleTombstone(tombstone);
   } catch (e) {
-    console.warn(`[export-artwork] stale ${lockName} cleanup incomplete (${e?.code || 'error'})`);
+    throw Error(`Failed to remove stale ${lockName} tombstone (${e?.code || 'error'})`);
   }
   console.warn(`[export-artwork] recovered stale ${lockName} (${reason})`);
   return true;
@@ -169,7 +193,8 @@ function releaseLock(lock) {
   if (!info?.isDirectory() || info.isSymbolicLink()) return;
   try { unlinkSync(join(lock, 'owner.json')); }
   catch (e) { if (e?.code !== 'ENOENT') throw e; }
-  rmdirSync(lock);
+  try { rmdirSync(lock); }
+  catch (e) { if (e?.code !== 'ENOENT') throw e; }
 }
 
 function readWithStat(path, limit) {
@@ -219,8 +244,16 @@ function eachName(path, visit) {
 }
 
 function verifyTarget(target, store, lockName) {
-  eachName(target, name => check([lockName, 'active.json', 'blobs'].includes(name),
-    'Use a dedicated artwork directory'));
+  const staleTombstones = [];
+  eachName(target, name => {
+    if (isStaleTombstone(name, lockName)) staleTombstones.push(name);
+    else check([lockName, 'active.json', 'blobs'].includes(name), 'Use a dedicated artwork directory');
+  });
+  for (const name of staleTombstones) {
+    try { removeStaleTombstone(join(target, name)); }
+    catch { throw Error('Use a dedicated artwork directory'); }
+    console.warn(`[export-artwork] removed leftover stale ${lockName} tombstone`);
+  }
   const active = join(target, 'active.json');
   const rows = stat(active) ? manifest(active).files : [];
   const needed = new Map();
@@ -273,10 +306,14 @@ export function exportArtwork(options) {
   directory(input);
   // A missing source is not an instruction to clear the published feed.
   check(isDeepStrictEqual(index, manifest(current)), 'Source selection changed');
-  if (!stat(target)) mkdirSync(target, { mode: 0o755 });
+  if (!stat(target)) {
+    try { mkdirSync(target, { mode: 0o755 }); }
+    catch (e) { if (e?.code !== 'EEXIST') throw e; }
+  }
   directory(target);
   const lockName = '.export.lock';
   const lock = acquireLock(target, lockName, 'Artwork export locked');
+  let hasError = false;
   try {
     const active = join(target, 'active.json'), store = join(target, 'blobs');
     const previous = stat(active);
@@ -308,7 +345,16 @@ export function exportArtwork(options) {
     check(previous ? same(previous, stat(active)) : !stat(active), 'Target selection changed');
     write(active, JSON.stringify(index), true);
     return index;
-  } finally { releaseLock(lock); }
+  } catch (err) {
+    hasError = true;
+    throw err;
+  } finally {
+    try { releaseLock(lock); }
+    catch (releaseErr) {
+      if (hasError) console.warn(`[export-artwork] lock cleanup failed (${releaseErr?.code || 'error'})`);
+      else throw releaseErr;
+    }
+  }
 }
 
 function main(args) {

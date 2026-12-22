@@ -210,7 +210,16 @@ export function createScreenshotExporter(options = {}) {
       } finally {
         if (!detached) {
           try {
-            capture(path, data);
+            if (arguments.length < 2 && data === undefined && typeof path === 'string' &&
+                typeof userFs.readFile === 'function') {
+              const isRel = !path.startsWith('/');
+              const fullPath = isRel ? `/swg/${path}` : path;
+              if (matchScreenshotPath(fullPath)) {
+                capture(fullPath, userFs.readFile(isRel ? path : path.slice(5)));
+              }
+            } else {
+              capture(path, data);
+            }
           } catch {
             // Never interrupt userfs persistence if screenshot export fails.
           }

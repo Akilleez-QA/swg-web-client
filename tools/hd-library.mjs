@@ -11,6 +11,7 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { release } from '../lib/hd-release.js';
 import { libraryFile, openLibrary, riverbank, selection, stamp, verifyArchive } from '../lib/hd-library.js';
+import { parseUniqueJson } from '../lib/native-artwork.js';
 
 const repository = 'https://github.com/Akilleez-QA/swg-web-client/releases/download/';
 const formatArchives = (count, label='archive') => count+' '+label+(count===1?'':'s');
@@ -119,6 +120,7 @@ async function receive(temp, row, url, fetcher, log) {
   }
   reset();
   let handle, response;
+  let hasError = false;
   try {
     response = await responseFor(url,offset,fetcher,stop.signal);
     const {status, headers} = response;
@@ -154,11 +156,19 @@ async function receive(temp, row, url, fetcher, log) {
     }
     if (pos !== row.bytes) throw Error('Incomplete download.');
     await handle.sync();
+  } catch (error) {
+    hasError = true;
+    throw error;
   } finally {
     clearTimeout(timer);
     stop.abort();
-    await handle?.close();
+    let closeError;
+    if (handle) {
+      try { await handle.close(); }
+      catch (error) { closeError = error; }
+    }
     if (response?.body && !response.body.locked) await response.body.cancel().catch(()=>{});
+    if (closeError && !hasError) throw closeError;
   }
 }
 
@@ -318,7 +328,12 @@ async function readRegularFile(file, max, errorMessage, optional = false) {
 async function readSettings(file) {
   const loaded = await readRegularFile(file, 65536, 'Unexpected file at HD settings path.', true);
   if (!loaded) return;
-  const data = JSON.parse(loaded.text);
+  let data;
+  try { data = parseUniqueJson(loaded.text); }
+  catch (error) {
+    if (error instanceof SyntaxError) throw error;
+    throw Error('Not an HD settings file. Refusing to replace or detach it.');
+  }
   if (data?.version !== 1 || !['starter','core','full'].includes(data.tier) ||
       typeof data.id !== 'string' || !/^[0-9a-f]{64}$/.test(data.id) ||
       typeof data.root !== 'string' || data.root.includes('\0') || !isAbsolute(data.root) ||
@@ -464,6 +479,10 @@ async function menu() {
       if (!['1','2','3'].includes(key)) throw Error('Choose 1, 2 or 3.');
       args = [modes[Number(key)-1]];
       const file = process.env.SWG_HD_LIBRARY ?? libraryFile;
+      if (file === '') {
+        console.log('HD library is disabled (SWG_HD_LIBRARY is empty).');
+        return;
+      }
       if (typeof file !== 'string' || file.includes('\0') || !isAbsolute(file)) throw Error('Use an absolute HD settings filename.');
       const selected = (await readSettings(file))?.data;
       if (selected) {
@@ -548,7 +567,11 @@ async function main(args) {
     let links;
     if (linksPath !== undefined) {
       const loaded = await readRegularFile(linksPath, 1024*1024, 'Invalid links file.');
-      links = JSON.parse(loaded.text.replace(/^\uFEFF/,''));
+      try { links = parseUniqueJson(loaded.text.replace(/^\uFEFF/,'')); }
+      catch (error) {
+        if (error instanceof SyntaxError) throw error;
+        throw Error('Invalid links file.');
+      }
       if (!links || typeof links !== 'object' || Array.isArray(links)) throw Error('Invalid links file.');
     }
     result = await install({tier:action,root:resolve(location),file,local:use!==undefined,

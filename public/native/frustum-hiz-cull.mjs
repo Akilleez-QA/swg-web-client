@@ -622,7 +622,10 @@ export function projectAabbToScreenRect(
   maxX, maxY, maxZ,
   options = {},
 ) {
-  const { nearWEps = DEFAULT_NEAR_W_EPS, reversedZ = false } = options ?? {};
+  const { nearWEps = DEFAULT_NEAR_W_EPS, reversedZ = false, ndcDepthMode = 'gl' } = options ?? {};
+  if (ndcDepthMode !== 'gl' && ndcDepthMode !== 'd3d') {
+    throw new RangeError(`Unsupported ndcDepthMode: ${ndcDepthMode}`);
+  }
 
   let minU = Infinity;
   let maxU = -Infinity;
@@ -658,15 +661,17 @@ export function projectAabbToScreenRect(
           return { valid: false, behindNear: true, offscreen: false };
         }
 
-        if (reversedZ ? ndcZ > 1.0 : ndcZ < -1.0) {
-          // Straddles WebGL2 near clip plane (NDC z < -1 standard, > +1 reversed-Z).
+        const nearClipZ = ndcDepthMode === 'd3d' ? 0.0 : -1.0;
+        if (reversedZ ? ndcZ > 1.0 : ndcZ < nearClipZ) {
+          // Straddles near clip plane (NDC z < -1 GL / < 0 D3D standard, > +1 reversed-Z).
           return { valid: false, behindNear: true, offscreen: false };
         }
 
         // WebGL2 bottom-left origin UV mapping (no D3D9 Y flip).
         const u = 0.5 * ndcX + 0.5;
         const v = 0.5 * ndcY + 0.5;
-        const depth = Math.max(0.0, Math.min(1.0, 0.5 * ndcZ + 0.5));
+        const rawDepth = ndcDepthMode === 'd3d' ? ndcZ : 0.5 * ndcZ + 0.5;
+        const depth = Math.max(0.0, Math.min(1.0, rawDepth));
 
         if (u < minU) minU = u;
         if (u > maxU) maxU = u;
@@ -708,12 +713,16 @@ export function testAabbHiZ(
   maxX, maxY, maxZ,
   options = {},
 ) {
-  const { depthBias = DEFAULT_HIZ_DEPTH_BIAS, nearWEps = DEFAULT_NEAR_W_EPS } = options ?? {};
+  const {
+    depthBias = DEFAULT_HIZ_DEPTH_BIAS,
+    nearWEps = DEFAULT_NEAR_W_EPS,
+    ndcDepthMode = 'gl',
+  } = options ?? {};
   const bias = Number.isFinite(depthBias) ? Math.max(0.0, depthBias) : DEFAULT_HIZ_DEPTH_BIAS;
   const rev = hizPyramid.reversedZ;
   const rect = projectAabbToScreenRect(
     viewProj, minX, minY, minZ, maxX, maxY, maxZ,
-    { nearWEps, reversedZ: rev },
+    { nearWEps, reversedZ: rev, ndcDepthMode },
   );
 
   if (rect.behindNear) {
@@ -1071,12 +1080,12 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
             hizPyramid, camera.viewProj,
             obj.minX, obj.minY, obj.minZ,
             obj.maxX, obj.maxY, obj.maxZ,
-            { depthBias: hizDepthBias, nearWEps },
+            { depthBias: hizDepthBias, nearWEps, ndcDepthMode },
           )
         : testSphereHiZ(
             hizPyramid, camera.viewProj,
             obj.cx, obj.cy, obj.cz, obj.radius,
-            { depthBias: hizDepthBias, nearWEps },
+            { depthBias: hizDepthBias, nearWEps, ndcDepthMode },
           );
       if (hizRes.occluded) {
         culledCounts.hiz++;
@@ -1088,11 +1097,13 @@ export function cullSceneBatch(objects, camera, hizPyramid = null, options = {})
     // 5. Build 64-bit sort key
     const renderPass = Object.hasOwn(obj, 'renderPass') && obj.renderPass !== undefined ? obj.renderPass : RENDER_PASS.OPAQUE;
     const blendMode = Object.hasOwn(obj, 'blendMode') && obj.blendMode !== undefined ? obj.blendMode : BLEND_MODE.OPAQUE;
-    const transparent = isTransparentKey(renderPass, blendMode);
+    const maskedPass = Number(toMaskedBigInt(renderPass, MASK_3));
+    const maskedBlend = Number(toMaskedBigInt(blendMode, MASK_2));
+    const transparent = isTransparentKey(maskedPass, maskedBlend);
     const depth24 = quantizeDepth24(distRes.distCenter, camera.near, camera.far, transparent);
     const sortKey = makeSortKey({
-      renderPass,
-      blendMode,
+      renderPass: maskedPass,
+      blendMode: maskedBlend,
       shaderId: Object.hasOwn(obj, 'shaderId') && obj.shaderId !== undefined ? obj.shaderId : 0,
       materialId: Object.hasOwn(obj, 'materialId') && obj.materialId !== undefined ? obj.materialId : 0,
       lodLevel: Object.hasOwn(obj, 'lodLevel') && obj.lodLevel !== undefined ? obj.lodLevel : 0,

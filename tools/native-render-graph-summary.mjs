@@ -4,7 +4,7 @@
 // or JSON summaries of passes, texture units, UBO slots, VRAM tiers
 // (1080p/1440p/4k), and validateGraphV4() status.
 import { createHash } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -319,10 +319,12 @@ export function buildSummaryFromModule(mod, meta = {}, options = {}) {
   const rawVram = mod.VRAM_BUDGETS_V4 ?? graph.vramBudgets ?? {};
 
   const validationRaw = mod.validateGraphV4();
+  const hasErrorsArray = Array.isArray(validationRaw?.errors);
+  const hasWarningsArray = Array.isArray(validationRaw?.warnings);
   const validationErrors = normalizeIssueList(validationRaw?.errors);
   const validationWarnings = normalizeIssueList(validationRaw?.warnings);
-  const validationOk = validationRaw?.ok === true && validationErrors.length === 0;
-  const checkPassed = validationOk && validationWarnings.length === 0;
+  const validationOk = validationRaw?.ok === true && hasErrorsArray && validationErrors.length === 0;
+  const checkPassed = validationOk && hasWarningsArray && validationWarnings.length === 0;
   const topologicalOrder = Array.isArray(validationRaw?.topologicalOrder)
     ? [...validationRaw.topologicalOrder]
     : [];
@@ -574,16 +576,41 @@ export async function summarizeRenderGraph(options = {}) {
     throw new Error('Invalid root directory');
   }
   const resolvedRoot = resolve(root);
-  const fullPath = join(resolvedRoot, GRAPH_MODULE_REL);
-  if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
+  let realRoot;
+  try {
+    realRoot = realpathSync(resolvedRoot);
+    if (!statSync(realRoot).isDirectory()) {
+      throw new Error(`Missing ${GRAPH_MODULE_REL}`);
+    }
+  } catch {
     throw new Error(`Missing ${GRAPH_MODULE_REL}`);
   }
-  const realRoot = realpathSync(resolvedRoot);
-  const realFull = realpathSync(fullPath);
+  let cur = realRoot;
+  const relParts = GRAPH_MODULE_REL.split('/');
+  for (let i = 0; i < relParts.length; i++) {
+    cur = join(cur, relParts[i]);
+    let st;
+    try {
+      st = lstatSync(cur);
+    } catch {
+      throw new Error(`Missing ${GRAPH_MODULE_REL}`);
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`${GRAPH_MODULE_REL} must not traverse symlinks`);
+    }
+    if (i < relParts.length - 1 ? !st.isDirectory() : !st.isFile()) {
+      throw new Error(`Missing ${GRAPH_MODULE_REL}`);
+    }
+  }
+  const realFull = realpathSync(cur);
   if (escapesBase(realRoot, realFull)) {
     throw new Error(`${GRAPH_MODULE_REL} escapes repository root`);
   }
   const raw = readRegularBuffer(realFull, MAX_MODULE_BYTES);
+  const postStat = lstatSync(realFull);
+  if (postStat.isSymbolicLink() || !postStat.isFile() || escapesBase(realRoot, realpathSync(realFull))) {
+    throw new Error(`${GRAPH_MODULE_REL} must not traverse symlinks`);
+  }
   let mod;
   try {
     mod = await import(pathToFileURL(realFull).href);

@@ -37,7 +37,10 @@ function cleanup(immediate = false, forceKill = false) {
             return;
           }
           try { browser.kill('SIGTERM'); } catch {}
-          if (!killTimer) killTimer = setTimeout(() => { if (isAlive()) try { browser.kill('SIGKILL'); } catch {} }, 2000);
+          if (!killTimer) {
+            killTimer = setTimeout(() => { if (isAlive()) try { browser.kill('SIGKILL'); } catch {} }, 2000);
+            killTimer.unref?.();
+          }
         };
         termTimer = immediate ? (escalate(forceKill), null) : setTimeout(() => escalate(false), 5000);
         try {
@@ -63,13 +66,13 @@ const onSignal = signal => {
   if (first) exitSignal = signal;
   cleanup(true, !first).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
 };
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, onSignal);
 const server = createServer(async (req, res) => {
   if (req.url === '/favicon.ico') return res.writeHead(204).end();
   try {
     if (!await route(req, res)) res.writeHead(404).end();
   } catch { res.destroy(); }
 });
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, onSignal);
 
 async function check(present, dpr) {
   route = createNativeApp({ appDir, game, present });

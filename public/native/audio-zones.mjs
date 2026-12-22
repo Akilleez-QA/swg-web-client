@@ -69,7 +69,7 @@ function snapshotSurfaceClass(cls) {
   for (const key of ['acoustic_class', 'swg_sample_token', 'steam_audio_material', 'swg_sample_wav_count']) {
     if (Object.hasOwn(cls, key)) out[key] = cls[key];
   }
-  if (Object.hasOwn(cls, 'exclude_substrings')) out.exclude_substrings = cloneStringArray(cls.exclude_substrings);
+  if (Object.hasOwn(cls, 'exclude_substrings')) out.exclude_substrings = cloneLowerStringArray(cls.exclude_substrings);
   if (Object.hasOwn(cls, 'texture_prefixes')) out.texture_prefixes = cloneLowerStringArray(cls.texture_prefixes);
   if (Object.hasOwn(cls, 'token_patterns')) out.token_patterns = cloneLowerStringArray(cls.token_patterns);
   if (Object.hasOwn(cls, 'acoustic_material')) {
@@ -171,11 +171,12 @@ export function createFootstepResolver(footstepMap) {
   Object.freeze(classes);
   const rawFallback = ownProp(fm, 'fallback_surface');
   const fallback = typeof rawFallback === 'string' ? rawFallback : 'stone';
+  const fallbackKey = fallback.toLowerCase();
   const rawAliases = ownProp(fm, 'interior_iff_surface_aliases');
   const aliases = Object.create(null);
   if (isPlainObject(rawAliases)) {
     for (const [k, v] of Object.entries(rawAliases)) {
-      if (typeof v === 'string') aliases[k.toLowerCase()] = v;
+      if (typeof v === 'string') aliases[k.toLowerCase()] = v.toLowerCase();
     }
   }
   Object.freeze(aliases);
@@ -185,7 +186,7 @@ export function createFootstepResolver(footstepMap) {
     for (const [pfx, clsName] of Object.entries(rawPrefixLookup)) {
       const lp = pfx.toLowerCase();
       if (lp.length > 0 && typeof clsName === 'string' && clsName.length > 0) {
-        prefixMap[lp] = clsName;
+        prefixMap[lp] = clsName.toLowerCase();
       }
     }
   }
@@ -225,7 +226,7 @@ export function createFootstepResolver(footstepMap) {
         const cls = clsKey && Object.hasOwn(classes, clsKey) ? classes[clsKey] : null;
         const excludes = cls && Array.isArray(ownProp(cls, 'exclude_substrings')) ? cls.exclude_substrings : [];
         const excluded = excludes.some((ex) => typeof ex === 'string' && ex.length > 0 && base.includes(ex));
-        if (!excluded) return { surface: clsName, matchedBy: `prefix-fallback:${pfx}` };
+        if (!excluded) return { surface: clsKey, matchedBy: `prefix-fallback:${pfx}` };
       }
     }
 
@@ -246,7 +247,8 @@ export function createFootstepResolver(footstepMap) {
     busHeadroom = FOOTSTEP_BUS_HEADROOM
   ) {
     const cls = typeof surfaceName === 'string' && Object.hasOwn(classes, surfaceName) ? classes[surfaceName]
-      : (Object.hasOwn(classes, fallback) ? classes[fallback] : null);
+      : (typeof surfaceName === 'string' && Object.hasOwn(classes, surfaceName.toLowerCase()) ? classes[surfaceName.toLowerCase()]
+        : (Object.hasOwn(classes, fallbackKey) ? classes[fallbackKey] : null));
     const mat = isPlainObject(cls) ? ownProp(cls, 'acoustic_material') : undefined;
     if (!isPlainObject(cls) || !isPlainObject(mat)) {
       throw new Error(`Unknown footstep surface class: ${safeString(surfaceName)}`);

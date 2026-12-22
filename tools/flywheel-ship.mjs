@@ -15,10 +15,14 @@ const CPU_ENV = {
   __GLX_VENDOR_LIBRARY_NAME: 'mesa',
 };
 for (const key of [
-  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
-  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_REPLACE_REF_BASE',
+  'GIT_SHALLOW_FILE', 'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
   'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+  'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_ATTR_SOURCE', 'GIT_TEMPLATE_DIR',
+  'GIT_PAGER', 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+  'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_PROXY_COMMAND',
+  'LD_PRELOAD', 'LD_LIBRARY_PATH',
 ]) {
   delete CPU_ENV[key];
 }
@@ -168,7 +172,20 @@ function checkDestinations() {
     checkConfiguredRef(`branch.${branch}.remote`);
   }
   // Inline self-contained check (flywheel-ship.mjs may be copied standalone in tests).
-  const protectedOriginRe = /github\.com[/:]cekis(?:\/|$)/i;
+  const decodeSafe = s => {
+    let out = String(s ?? '');
+    for (let i = 0; i < 16; i++) {
+      const next = out.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      if (next === out) break;
+      out = next;
+    }
+    return out;
+  };
+  const protectedOriginRe = /github\.com\.?(?::\d{1,5})?[/:]+cekis(?:\/|$|[?#])/i;
+  const matchesProtectedOrigin = raw => {
+    const text = String(raw ?? '').trim();
+    return Boolean(text) && (protectedOriginRe.test(text) || protectedOriginRe.test(decodeSafe(text)));
+  };
   const specificPrefixRe = /^[a-z][a-z0-9+.-]*:\/\/[^/]+\/[^/]+|^[^@:/]+@[^:]+:[^/]+/i;
   const originUrls = [];
   for (const key of ['remote.origin.url', 'remote.origin.pushurl']) {
@@ -194,7 +211,7 @@ function checkDestinations() {
       if (!match) throw Error('ABORT: unable to parse git url rewrite rule');
       const b = match[1].trim();
       const v = value.trim();
-      let blocked = protectedOriginRe.test(b) || protectedOriginRe.test(v);
+      let blocked = matchesProtectedOrigin(b) || matchesProtectedOrigin(v);
       if (!blocked) {
         const normBase = b.replace(/\/+$/, '').toLowerCase();
         const normVal = v.replace(/\/+$/, '').toLowerCase();
@@ -269,9 +286,9 @@ function main() {
   }
 
   // Fetch and rebase cleanly onto fork/main if fork moved
-  run('git', ['fetch', 'fork']);
+  run('git', ['fetch', 'fork', '--no-tags']);
   const before = run('git', ['rev-parse', 'HEAD']).stdout.trim();
-  const forkMain = run('git', ['rev-parse', 'fork/main']).stdout.trim();
+  const forkMain = run('git', ['rev-parse', 'refs/remotes/fork/main']).stdout.trim();
   const mb = run('git', ['merge-base', '--is-ancestor', forkMain, before], { allowFail: true });
   if (mb.error || mb.signal || (mb.status !== 0 && mb.status !== 1)) {
     throw Error(redactSecrets(`git merge-base --is-ancestor failed (${formatStatus(mb)}):\n${mb.stdout || ''}\n${mb.stderr || ''}`));
@@ -279,7 +296,7 @@ function main() {
   const isAncestor = mb.status === 0;
   let rebased = false;
   if (!isAncestor) {
-    const rb = run('git', ['rebase', 'fork/main'], { allowFail: true });
+    const rb = run('git', ['rebase', 'refs/remotes/fork/main'], { allowFail: true });
     if (rb.status !== 0 || rb.error || rb.signal) {
       const warn = abortRebase();
       throw Error(redactSecrets(`Rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}${warn}`));
@@ -315,8 +332,8 @@ function main() {
     if (!isRace || attempts >= 3) {
       throw Error(redactSecrets(`git push fork ${head}:refs/heads/main failed (${formatStatus(pushMain)}):\n${err}`));
     }
-    run('git', ['fetch', 'fork']);
-    const rb = run('git', ['rebase', 'fork/main'], { allowFail: true });
+    run('git', ['fetch', 'fork', '--no-tags']);
+    const rb = run('git', ['rebase', 'refs/remotes/fork/main'], { allowFail: true });
     if (rb.status !== 0 || rb.error || rb.signal) {
       const warn = abortRebase();
       throw Error(redactSecrets(`Retry rebase onto fork/main failed:\n${rb.stdout || ''}\n${rb.stderr || ''}${warn}`));

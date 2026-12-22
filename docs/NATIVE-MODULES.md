@@ -12,7 +12,7 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 |---|---|---|---|---|
 | `public/native/boot.mjs` | `/native/native-boot.mjs` | Page boot, config/launch checks, profile mount, archive binding, boot telemetry | Loaded by `public/native/index.html` | `test/native-app.test.js`, `test/native-boot-telemetry.test.js`, `test/native-launch.test.js` |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | Web Gamepad dual-rumble bridge (`Module.SWGHAPTICS`) | Imported by `boot.mjs` before `callMain()` | `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` |
-| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | Resumable local archive copies | Opt-in after archive seal | `test/native-pins-to-boot-e2e.test.js` |
+| `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | Resumable local archive copies | Dynamically imported by `boot.mjs` after archive bind when `?opfs=1\|import\|fit` is set, OPFS exports exist, and a catalog file has `sha256` | `test/native-pins-to-boot-e2e.test.js` |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` | Imported by `boot.mjs` when `SWGUSERFS.attach` exists | `test/native-screenshots.test.js` |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) | Imported by `lib/native-historical.js` and `public/native/boot.mjs` (when `mapRestoredFile` exists) | `test/native-profile-reserved.test.js`, `test/native-stock-mjs-contract.test.js` |
@@ -99,7 +99,7 @@ Historical applies the same configuration filter to its initial files and saved 
 - **Exports (3):**
   - Functions: `filterStockConfig`, `mapStockRestore`, `stockLines`
 - **Notes:** Strips repeated leading UTF-16/UTF-8 BOM sequences, rejects unsafe absolute/`..` path tokens across multi-value and quoted assignments (including BOM bytes on `//` slash lines), and normalizes backslashes and leading `./` or `/` prefixes in `mapStockRestore()`.
-- **Tests:** `test/native-profile-reserved.test.js`, `test/native-historical-edge.test.js`, `test/native-stock-mjs-contract.test.js`
+- **Tests:** `test/f5-528-native-stock-and-visual-tools.test.js`, `test/native-stock-mjs-contract.test.js` *(indirectly via `lib/native-historical.js` and `boot.mjs`: `test/native-profile-reserved.test.js`, `test/native-historical-edge.test.js`)*
 
 ### `public/native/pbr-profile.mjs` — `/native/native-pbr-profile.mjs`
 

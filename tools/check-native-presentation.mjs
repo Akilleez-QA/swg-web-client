@@ -24,7 +24,8 @@ export function evaluatePresentation(samples) {
   const hold = reason => ({ ok: false, reason });
   if (!Array.isArray(samples) || !samples.length || samples.length > 10_000) return hold('samples');
   let first, prev, prevTime, start, lastChange;
-  let longestFlatMs = 0, largestGapMs = 0;
+  let longestFlatMs = 0, longestFlatUpperMs = 0, largestGapMs = 0;
+  let wasFlat = false;
   for (let i = 0; i < samples.length; i++) {
     if (!Object.hasOwn(samples, i)) return hold('shape');
     const row = samples[i];
@@ -41,8 +42,16 @@ export function evaluatePresentation(samples) {
       if (s.width !== first.width || s.height !== first.height) return hold('resized');
       if (s.shown < prev.shown || s.failed < prev.failed || s.displayMs < prev.displayMs) return hold('reset');
       largestGapMs = Math.max(largestGapMs, time - prevTime);
-      if (s.shown !== prev.shown) lastChange = time;
-      else longestFlatMs = Math.max(longestFlatMs, time - lastChange);
+      if (s.shown !== prev.shown) {
+        if (wasFlat) longestFlatUpperMs = Math.max(longestFlatUpperMs, time - lastChange);
+        lastChange = time;
+        wasFlat = false;
+      } else {
+        const flatSpan = time - lastChange;
+        longestFlatMs = Math.max(longestFlatMs, flatSpan);
+        longestFlatUpperMs = Math.max(longestFlatUpperMs, flatSpan);
+        wasFlat = true;
+      }
     }
     prevTime = time;
     prev = s;
@@ -51,7 +60,7 @@ export function evaluatePresentation(samples) {
   const shown = prev.shown - first.shown;
   const failed = prev.failed - first.failed;
   const reason = failed ? 'display-error'
-    : longestFlatMs >= stallMs ? 'stalled'
+    : (longestFlatMs >= stallMs || longestFlatUpperMs > stallMs) ? 'stalled'
     : largestGapMs > maxGapMs ? 'sparse'
     : durationMs < minWindowMs || !shown ? 'insufficient'
     : 'advancing';

@@ -81,7 +81,7 @@ above.
   4. `ownFiles` — Every `OWN` entry in `lib/native-app.js` exists as a regular non-symlink file in `public/`.
   5. `forbiddenTokens` — Forbidden DOM/CSS patterns are absent from `public/native/boot.mjs` and `public/native/native.css`.
   6. `trackedFiles` — Scans `git ls-files -z` for tracked `.tre`/`.toc`, keys/certs, `.env`, SSH private keys, and local config/secret JSON files.
-  7. `syntax` — Runs `node --check` (concurrency 8) on `tools/*.mjs`, `lib/*.js`, and `public/native/*.mjs`.
+  7. `syntax` — Runs `node --check` (concurrency 8) on `tools/*.mjs`, `lib/*.js`, `public/native/*.mjs`, `public/*.js`, `server.js`, and `check.js`.
 - **Flags:**
   - `--json` — Emit structured JSON report instead of text.
   - `--root <dir>` — Override repository root (default: parent of `tools/`).
@@ -94,7 +94,7 @@ above.
 
 - **Alias:** `npm run flywheel`
 - **Purpose:** Four-gate CPU-only evaluator for the fork:
-  1. `tests` — Runs all `test/*.test.js` files via `node --test --test-concurrency=12` (capped to `min(12, files.length)`).
+  1. `tests` — Runs all `test/*.test.js` files via `node --test --test-isolation=process --test-concurrency=12` (capped to `min(12, files.length)`).
   2. `nativeProbe` — Starts a temporary loopback `gateway()` with synthetic HD and historical fixtures (`present: 'draw'`) and verifies `/native/` (`200`, COOP/COEP headers), `/native/native-boot.mjs` (`userfs+idbfs`), `/native/native.css` (`#stage { height: 100vh; }`), `/native/config.json`, `/native/archive/manifest`, range reads, and bidirectional edition switching isolation (retired boot ID returns `409`, retired handle returns `404`).
   3. `remotes` — Calls `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
   4. `pins` — Validates `--indices` and/or `--loose` via `parsePins()` and `validateLoose()` from `lib/native-app.js` when supplied.
@@ -180,9 +180,10 @@ above.
   - Absence of Node-only imports/globals outside comments (`node:*`, `require(`, `process.env`, `Buffer`).
   - Dynamic ESM import health, export list/count, byte size, and SHA-256 digest.
   - Self-verification by invoking `validateGraphV3()` and/or `validateGraphV4()` whenever a module exports them.
-- **Flags** (supports `--root value` and `--root=value`):
+- **Flags** (supports `--flag value` and `--flag=value`):
   - `--json` — Print structured JSON report.
   - `--strict` — Promote empty directory, orphan `OWN` routes, MIME mismatches, and duplicate route mappings from warnings to errors.
+  - `--glue <file>` — Check generated `SwgClient.mjs` `EM_ASM` arguments without running the client.
   - `--root <dir>` — Override repository root (default: parent of `tools/`).
   - `-h`, `--help` — Print usage and exit `0`.
 - **Exit codes:** `0` when audit passes (or on `--help`); `1` on audit errors or missing `lib/native-app.js` / `public/native/`; `2` on invalid/unknown/unexpected arguments.
@@ -257,6 +258,7 @@ oversized input. This check measures delivery only. Inspect the actual frames fo
   - `--hd-dir <dir>` — Directory containing HD texture/geometry `.tre` shards.
   - `--pbr-dir <dir>` — Directory containing HD PBR ORM `.tre` shards.
   - `--mount-cfg <file>` — Flat `[SharedFile]` config defining `maxSearchPriority` and `searchTree_00_<n>` mounts (requires `--out-indices`).
+  - `--hash-dir <game-dir>` — Directory of flat archive files to stream-hash for whole-file `fileSha256` pins (requires `--out-indices`).
   - `--out-indices <file>` — Output path for validated `indices.json`.
   - `--base-loose <file>` — Existing `loose.json` to validate and carry forward reviewed entries from (requires `--out-loose`).
   - `--loose-dir <dir>` — Directory containing loose HD root files (required with `--out-loose`).

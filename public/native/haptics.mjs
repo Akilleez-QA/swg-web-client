@@ -89,6 +89,12 @@ function readProp(obj, key, fallback) {
   }
 }
 
+function defaultNow() {
+  const perf = globalThis.performance;
+  if (perf && typeof perf.now === 'function') return perf.now();
+  return Date.now();
+}
+
 /**
  * Create a Web Gamepad dual-rumble haptics controller.
  *
@@ -99,7 +105,7 @@ function readProp(obj, key, fallback) {
 export function createHapticsController(options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
   const getGamepads = typeof opts.getGamepads === 'function' ? opts.getGamepads : defaultGetGamepads;
-  const now = typeof opts.now === 'function' ? opts.now : Date.now;
+  const now = typeof opts.now === 'function' ? opts.now : defaultNow;
   /** @type {Map<number, number>} padIndex -> expiry timestamp (ms) */
   const activePads = new Map();
   let stopEpoch = 0;
@@ -140,7 +146,7 @@ export function createHapticsController(options = {}) {
   function isSupported(index) {
     const pads = readPads();
     if (index !== undefined && index !== null) {
-      if (!Number.isInteger(index) || index < 0) return false;
+      if (!Number.isInteger(index) || index < 0 || index >= MAX_GAMEPADS) return false;
       const pad = readPad(pads, index);
       return isConnectedPad(pad) && hasDualRumble(readActuator(pad));
     }
@@ -176,7 +182,7 @@ export function createHapticsController(options = {}) {
     let actuator;
 
     if (padIndex !== undefined && padIndex !== null) {
-      if (!Number.isInteger(padIndex) || padIndex < 0) {
+      if (!Number.isInteger(padIndex) || padIndex < 0 || padIndex >= MAX_GAMEPADS) {
         return { ok: false, reason: 'invalid-index' };
       }
       const pad = readPad(pads, padIndex);

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Strictly read-only Markdown summary of recent flywheel history runs and origin=no_push guard status.
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseUniqueJson } from '../lib/native-artwork.js';
 import { runGateRemotes } from './flywheel-remotes.mjs';
 
 const thisFile = fileURLToPath(import.meta.url);
@@ -106,9 +107,12 @@ export function parseHistory(text) {
     if (!trimmed) continue;
     let parsed;
     try {
-      parsed = JSON.parse(trimmed);
+      parsed = parseUniqueJson(trimmed);
     } catch (err) {
-      throw Error(`Invalid JSON on line ${i + 1}: ${redactSecrets(err.message)}`);
+      const detail = err?.message === 'Invalid native artwork update.'
+        ? 'duplicate JSON key or non-finite number'
+        : err.message;
+      throw Error(`Invalid JSON on line ${i + 1}: ${redactSecrets(detail)}`);
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw Error(`Expected JSON object on line ${i + 1}`);
@@ -161,11 +165,28 @@ const GIT_REDIRECT_VARS = [
   'GIT_INDEX_FILE',
   'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_SHALLOW_FILE',
   'GIT_CONFIG',
   'GIT_CONFIG_GLOBAL',
   'GIT_CONFIG_SYSTEM',
   'GIT_CONFIG_PARAMETERS',
   'GIT_CONFIG_COUNT',
+  'GIT_EXEC_PATH',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_ATTR_SOURCE',
+  'GIT_TEMPLATE_DIR',
+  'GIT_PAGER',
+  'GIT_CEILING_DIRECTORIES',
+  'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+  'GIT_SSH',
+  'GIT_SSH_COMMAND',
+  'GIT_ASKPASS',
+  'SSH_ASKPASS',
+  'GIT_PROXY_COMMAND',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
 ];
 const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
 
@@ -332,20 +353,60 @@ function main(argv = process.argv.slice(2)) {
   }
   const repoDir = args.repo ? resolve(args.repo) : defaultRepoRoot;
   const historyPath = args.history ? resolve(args.history) : join(repoDir, defaultHistoryRel);
+  let openPath = historyPath;
+  if (args.history) {
+    let cur = dirname(historyPath);
+    while (true) {
+      let st;
+      try {
+        st = lstatSync(cur);
+      } catch (err) {
+        if (err?.code === 'ENOENT') throw Error('History file not found');
+        if (err?.code === 'ELOOP') throw Error('History path must not be a symlink');
+        throw err;
+      }
+      if (st.isSymbolicLink()) throw Error('History path must not be a symlink');
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  } else {
+    let cur;
+    try {
+      cur = realpathSync(repoDir);
+    } catch {
+      throw Error('History file not found');
+    }
+    for (const part of ['.local', 'flywheel']) {
+      cur = join(cur, part);
+      let st;
+      try {
+        st = lstatSync(cur);
+      } catch (err) {
+        if (err?.code === 'ENOENT') throw Error('History file not found');
+        if (err?.code === 'ELOOP') throw Error('History path must not be a symlink');
+        throw err;
+      }
+      if (st.isSymbolicLink()) throw Error('History path must not be a symlink');
+    }
+    openPath = join(cur, 'history.jsonl');
+  }
   let fd;
   try {
-    fd = openSync(historyPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    fd = openSync(openPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (err) {
     if (err?.code === 'ENOENT') throw Error('History file not found');
     if (err?.code === 'ELOOP') {
       let st;
-      try { st = lstatSync(historyPath); } catch {}
+      try { st = lstatSync(openPath); } catch {}
       if (st?.isSymbolicLink()) {
         try { statSync(historyPath); } catch (e) {
           if (e?.code === 'ENOENT') throw Error('History file not found');
+          if (e?.code === 'ELOOP') throw Error('History path must not be a symlink');
         }
         throw Error('History path must not be a symlink');
       }
+      throw Error('History path must not traverse symlinks');
     }
     throw err;
   }

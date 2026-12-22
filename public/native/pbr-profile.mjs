@@ -551,8 +551,9 @@ function hasNestedQuantifier(pattern) {
         if (frame && (frame.hasQuantifier || frame.hasAlternation)) return true;
         if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
         i = qEnd - 1;
-      } else if (frame && frame.hasQuantifier && stack.length > 0) {
-        stack[stack.length - 1].hasQuantifier = true;
+      } else if (frame && stack.length > 0) {
+        if (frame.hasQuantifier) stack[stack.length - 1].hasQuantifier = true;
+        if (frame.hasAlternation) stack[stack.length - 1].hasAlternation = true;
       }
       continue;
     }
@@ -810,6 +811,7 @@ export function createPbrProfileResolver(sidecar) {
       let emissiveApplied = false;
       let envApplied = false;
       let anisoApplied = false;
+      let roughOnlyApplied = false;
       let blendApplied = false;
 
       for (const rule of pixelRules) {
@@ -825,8 +827,10 @@ export function createPbrProfileResolver(sidecar) {
         const rCoatBias = ownProp(rule, 'coat_bias');
         const rRoughDelta = ownProp(rule, 'roughness_delta');
         const rAnisoBias = ownProp(rule, 'anisotropy_bias');
+        const isEnvRule = needle.includes('envmask') || isFiniteNum(rCoatBias);
+        const isAnisoRule = isFiniteNum(rAnisoBias);
         let roughDeltaUsed = false;
-        if (!envApplied && (needle.includes('envmask') || isFiniteNum(rCoatBias))) {
+        if (!envApplied && isEnvRule) {
           if (isFiniteNum(rRoughDelta)) {
             profile.roughness += rRoughDelta;
             roughDeltaUsed = true;
@@ -834,12 +838,17 @@ export function createPbrProfileResolver(sidecar) {
           if (isFiniteNum(rCoatBias)) profile.coat += rCoatBias;
           envApplied = true;
         }
-        if (!anisoApplied && isFiniteNum(rAnisoBias)) {
+        if (!anisoApplied && isAnisoRule) {
           profile.anisotropy += rAnisoBias;
           if (!roughDeltaUsed && isFiniteNum(rRoughDelta)) {
             profile.roughness += rRoughDelta;
+            roughDeltaUsed = true;
           }
           anisoApplied = true;
+        }
+        if (!roughDeltaUsed && !isEnvRule && !isAnisoRule && !roughOnlyApplied && isFiniteNum(rRoughDelta)) {
+          profile.roughness += rRoughDelta;
+          roughOnlyApplied = true;
         }
         if (ownProp(rule, 'use_spec_map_roughness') === true) {
           useSpecMapRoughness = true;

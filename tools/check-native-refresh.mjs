@@ -38,11 +38,14 @@ function cleanup(immediate = false, forceKill = false) {
           if (!isAlive()) return;
           if (killNow) {
             if (killTimer) { clearTimeout(killTimer); killTimer = null; }
-            browser.kill('SIGKILL');
+            try { browser.kill('SIGKILL'); } catch {}
             return;
           }
-          browser.kill('SIGTERM');
-          if (!killTimer) killTimer = setTimeout(() => { if (isAlive()) browser.kill('SIGKILL'); }, 2000);
+          try { browser.kill('SIGTERM'); } catch {}
+          if (!killTimer) {
+            killTimer = setTimeout(() => { if (isAlive()) try { browser.kill('SIGKILL'); } catch {} }, 2000);
+            killTimer.unref?.();
+          }
         };
         termTimer = immediate ? (escalate(forceKill), null) : setTimeout(() => escalate(false), 5000);
         try {
@@ -67,7 +70,6 @@ const onSignal = signal => {
   if (first) exitSignal = signal;
   cleanup(true, !first).finally(() => process.exit(exitSignal === 'SIGINT' ? 130 : 143));
 };
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, onSignal);
 const settings = [];
 const server = createServer(async (req, res) => {
   const path = req.url?.split('?')[0] ?? '';
@@ -75,6 +77,7 @@ const server = createServer(async (req, res) => {
   try { if (!await route(req, res)) res.writeHead(404).end(); }
   catch { res.destroy(); }
 });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, onSignal);
 
 async function publish(value) {
   const dds = Buffer.alloc(132);

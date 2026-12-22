@@ -288,7 +288,7 @@ async function measureEndpoint(route, { warmup, iterations, exec }) {
   const suiteStart = process.hrtime.bigint();
   for (let i = 0; i < iterations; i++) {
     const t0 = process.hrtime.bigint();
-    const got = await exec(i, false);
+    const got = await exec(i, warmup === 0 && i === 0);
     const t1 = process.hrtime.bigint();
     samplesMs.push(Number(t1 - t0) / NS_PER_MS);
     bytesTotal += got;

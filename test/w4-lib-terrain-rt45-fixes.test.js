@@ -313,7 +313,7 @@ test('native-artwork-feed: member download failure logs fetch-member stage inste
 // ---------------------------------------------------------------------------
 // 7. native-historical: bidi stripping and // directive behavior in stockMounts
 // ---------------------------------------------------------------------------
-test('native-historical: stockMounts strips bidi format chars and tracks // section directives', () => {
+test('native-historical: stockMounts strips bidi format chars and fails closed on // section directives', () => {
   const cfg = Buffer.from(
     '//\xe2\x80\x8e[SharedFile]\n' +
     '\xe2\x80\xae\xc2\xadsearchTree_02_3 = custom_stock.tre\n' +
@@ -323,11 +323,8 @@ test('native-historical: stockMounts strips bidi format chars and tracks // sect
   );
   const inputs = new Map([['client.cfg', cfg]]);
   const pins = [{ name: 'custom_stock.tre', role: 'stock', priority: 3 }];
-  const out = historicalFiles(inputs, pins);
-  assert.equal(
-    out.get('historical.cfg').toString('latin1'),
-    '[SharedFile]\nmaxSearchPriority=3\nsearchTree_02_3=custom_stock.tre\n',
-  );
+  // Per locked f5-641 contract, commented // [SharedFile] must NOT activate SharedFile.
+  assert.throws(() => historicalFiles(inputs, pins), /No stock SKU mapping/);
 });
 
 // ---------------------------------------------------------------------------

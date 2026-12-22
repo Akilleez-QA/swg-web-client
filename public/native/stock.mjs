@@ -235,7 +235,7 @@ export function filterStockConfig(name, text, overridden) {
         section = stripInvisibleAll(trimBomEdge(slashHeader[1])).trim();
         corruptSection = false;
         changed = true;
-      } else if (/^[[.]/.test(rest) || policyLine !== line || line.includes('=') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf') || rawUtf8Invisible.test(line)) {
+      } else if (/^[[.]/.test(rest) || policyLine !== line || line.includes('=') || line.includes('&') || line.includes('\0') || line.includes('\ufeff') || line.includes('\xef\xbb\xbf') || rawUtf8Invisible.test(line)) {
         if (/^\[/.test(rest)) {
           section = '';
           corruptSection = true;
@@ -248,7 +248,7 @@ export function filterStockConfig(name, text, overridden) {
       /^(\.include "(?:login|live|options|preload|user)\.cfg")(?:\s*(?:[#;]|\/\/).*)?$/.exec(line);
     if (include) {
       // The native include reader ignores a comment after the closing quote.
-      if (line.includes('&') || line.includes('\0')) changed = true;
+      if (include[1] !== line || line.includes('&') || line.includes('\0')) changed = true;
       selected.push(include[1]);
       continue;
     }

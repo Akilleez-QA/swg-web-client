@@ -517,12 +517,16 @@ test('F5-696: udp-relay WS_KEY_RE, fakeSocket contract, FrameReader views, and s
   const accepted = [];
   for (const ch of b64) {
     const req = {
+      method: 'GET',
       url: '/udp',
+      httpVersionMajor: 1,
+      httpVersionMinor: 1,
       socket: { remoteAddress: '127.0.0.1' },
       headers: {
         host: '127.0.0.1:12345',
         origin: 'http://127.0.0.1:12345',
         upgrade: 'websocket',
+        connection: 'Upgrade',
         'sec-websocket-version': '13',
         'sec-websocket-key': 'A'.repeat(21) + ch + '==',
       },

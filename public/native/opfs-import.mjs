@@ -107,9 +107,15 @@ async function copyOne(dir, storage, request, row, report) {
   catch (error) { if (error?.name !== 'NotFoundError') throw error; }
   if (existing) {
     const reader = await existing.createSyncAccessHandle({ mode: 'read-only' });
+    let failed = false;
     try {
       if (verify(reader, row, report)) return;
-    } finally { reader.close(); }
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      try { reader.close()?.catch?.(() => {}); } catch (closeError) { if (!failed) throw closeError; }
+    }
   }
 
   const checkRoom = async remaining => {
@@ -140,6 +146,7 @@ async function copyOne(dir, storage, request, row, report) {
   if (typeof part.move !== 'function') throw Error('Atomic archive rename unavailable');
   const writer = await part.createSyncAccessHandle();
   let discardPart = false;
+  let failed = false;
   try {
     try {
       let at = writer.getSize();
@@ -152,14 +159,7 @@ async function copyOne(dir, storage, request, row, report) {
       while (at < row.bytes) {
         const chunk = await fetchChunk(request, row, at, Math.min(at + RANGE, row.bytes));
         for (let used = 0; used < chunk.length;) {
-          let n;
-          try {
-            n = checkCount(writer.write(chunk.subarray(used), { at }), chunk.length - used);
-          } catch (writeError) {
-            discardPart = true;
-            try { writer.truncate(0); } catch {}
-            throw writeError;
-          }
+          const n = checkCount(writer.write(chunk.subarray(used), { at }), chunk.length - used);
           at += n;
           used += n;
         }
@@ -171,20 +171,26 @@ async function copyOne(dir, storage, request, row, report) {
         throw Error('Archive copy did not match the catalog');
       }
     } catch (error) {
+      failed = true;
       if (!discardPart && error?.name === 'QuotaExceededError') {
         discardPart = true;
         try { writer.truncate(0); } catch {}
       }
       throw error;
     } finally {
-      writer.close();
+      try { writer.close()?.catch?.(() => {}); } catch (closeError) { if (!failed) throw closeError; }
     }
   } finally {
     if (discardPart) {
       try { await dir.removeEntry?.(key + '.part'); } catch {}
     }
   }
-  await part.move(key);
+  try {
+    await part.move(key);
+  } catch (moveError) {
+    try { await dir.removeEntry?.(key + '.part'); } catch {}
+    throw moveError;
+  }
 }
 
 // Only the optional fit mode may skip storage failures. A changed selection,

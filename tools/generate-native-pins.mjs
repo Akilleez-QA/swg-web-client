@@ -202,7 +202,7 @@ function mountMap(file) {
 function scanTreDir(dir, pbr, skipNames, mounts) {
   const abs = realpathSync.native(resolve(dir));
   const files = readdirSync(abs, { withFileTypes: true })
-    .filter(e => e.name.endsWith('.tre') && (e.isFile() || e.isSymbolicLink()))
+    .filter(e => e.name.endsWith('.tre') && e.isFile())
     .map(e => e.name)
     .sort();
   const rows = [];
@@ -210,9 +210,9 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
     if (skipNames.has(name)) continue;
     // Both native groups can share a directory.
     if (pbr ? name.startsWith('akilleez_hd_') && !material.test(name) : material.test(name)) continue;
-    const full = realpathSync.native(join(abs, name));
+    const full = join(abs, name);
     const stat = lstatSync(full, { bigint: true });
-    if (!stat.isFile()) throw Error(`Not a regular file: ${basename(full)}`);
+    if (!stat.isFile() || realpathSync.native(full) !== full) throw Error(`Not a regular file: ${basename(full)}`);
     const bytes = Number(stat.size);
     if (bytes < HEAD_BYTES || bytes > INT_MAX) throw Error(`TRE size out of bounds (${bytes}): ${name}`);
     const head = readSlice(full, 0, HEAD_BYTES);
@@ -237,7 +237,7 @@ function scanTreDir(dir, pbr, skipNames, mounts) {
   if (mounts) return rows;
   const regular = rows.filter(row => !row.name.includes('compat_source'));
   if (pbr && regular.length > 10) throw Error(`Priority overflow in ${basename(dir)}: 95 > 94`);
-  if (!pbr) regular.sort((a, b) => a.name.localeCompare(b.name));
+  if (!pbr) regular.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const priorities = regular.map(row => nativePriority(row.name));
   if (!pbr && regular.length > 25 && priorities.includes(null))
     throw Error(`Too many full_hd shards (${regular.length} > 25)`);

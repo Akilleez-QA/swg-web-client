@@ -1093,6 +1093,18 @@ export function validateGraphV3(
                 message: `Stage-disjoint UBO "${blockName}" (slot ${binding}) is not assigned to pass "${id}"`,
               });
             }
+          } else if (
+            slotEntries.length > 0 &&
+            slotEntries.every((e) => e.aliasingMode === 'stage_disjoint' && Array.isArray(e.passes) && !includesOwn(e.passes, id))
+          ) {
+            errors.push({
+              code: 'ubo-stage-disjoint-violation',
+              passId: id,
+              binding,
+              blockName: null,
+              allowedPasses: slotEntries.flatMap((e) => (Array.isArray(e.passes) ? e.passes : [])),
+              message: `Stage-disjoint UBO slot ${binding} is not assigned to pass "${id}"`,
+            });
           }
         }
       }
@@ -1108,8 +1120,8 @@ export function validateGraphV3(
       const oa = orderById.get(a);
       const ob = orderById.get(b);
       if (oa !== ob) return oa < ob ? -1 : 1;
-      const c = a.localeCompare(b);
-      return c !== 0 ? c : (a < b ? -1 : a > b ? 1 : 0);
+      const d = a.localeCompare(b);
+      return d !== 0 ? d : a < b ? -1 : a > b ? 1 : 0;
     };
     const heap = [];
     const heapPush = (id) => {
@@ -1224,6 +1236,15 @@ export function validateGraphV3(
           else if (tTier === 'optional') optV2Sum = addSafe(optV2Sum, tBytes);
           else if (tTier === 'optional_v3') optV3RtSum = addSafe(optV3RtSum, tBytes);
           else if (tTier === 'optional_v3_asset') optV3AssetSum = addSafe(optV3AssetSum, tBytes);
+          else {
+            warnings.push({
+              code: 'unknown-vram-tier',
+              preset,
+              target: ownProp(t, 'name'),
+              tier: tTier,
+              message: `VRAM preset "${preset}" target "${safeStr(ownProp(t, 'name'))}" has unknown tier "${safeStr(tTier)}"`,
+            });
+          }
         }
         const rtTotal = addSafe(addSafe(coreSum, optV2Sum), optV3RtSum);
         const fullTotal = addSafe(rtTotal, optV3AssetSum);
