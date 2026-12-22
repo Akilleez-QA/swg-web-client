@@ -1,5 +1,7 @@
-// Row 1 (R2-HDNG-01, R2-BH-02): admit installed 4840-byte aces_colorgrade_ps30.cso
-// alongside the 8992-byte build, reject bad sizes/magics, and verify HD launch args
+// Row 1 (R2-HDNG-01, R2-BH-02): gateway and client share one grade-program list (8992 reference,
+// 5660 published). The installed 4840-byte program has no client translation: an old pin still
+// validates but it is never served or pinned, so the client grades with its built-in pair.
+// Bad sizes/magics are rejected, and HD launch args
 // never include @nextgen.cfg even when nextgen.cfg exists on disk.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -94,9 +96,9 @@ function makeMinimalHdAppDir(t, gradeBytes, { includeNextgen = true, includeRoot
   return { root, gameDir, appDir, pins, looseRows, gradeBuf, quadBuf };
 }
 
-test('R2-HDNG-01: validateLoose and checkLooseProgram admit both 4840 and 8992 byte aces_colorgrade_ps30.cso', () => {
+test('R2-HDNG-01: validateLoose and checkLooseProgram admit the 8992 and 5660 byte aces_colorgrade_ps30.cso', () => {
   assert.equal(looseProgramSizes.get(GRADE_PATH), 8992);
-  for (const size of [4840, 8992]) {
+  for (const size of [5660, 8992]) {
     const rows = [
       { name: GRADE_PATH, bytes: size },
       { name: QUAD_PATH, bytes: 344 },
@@ -105,36 +107,41 @@ test('R2-HDNG-01: validateLoose and checkLooseProgram admit both 4840 and 8992 b
     assert.doesNotThrow(() => checkLooseProgram(GRADE_PATH, makeCso(size, 0xffff0300)));
   }
   // Neighboring sizes and bad stage/end tokens must still be rejected.
-  for (const badSize of [4839, 4841, 8991, 8993]) {
+  // An old 4840 pin still validates (never served); the program itself is not admitted.
+  assert.doesNotThrow(() => validateLoose([{ name: GRADE_PATH, bytes: 4840 }], 'hd'));
+  assert.throws(() => checkLooseProgram(GRADE_PATH, makeCso(4840, 0xffff0300)));
+  for (const badSize of [4839, 4841, 5659, 5661, 8991, 8993]) {
     assert.throws(() => validateLoose([{ name: GRADE_PATH, bytes: badSize }], 'hd'), /invalid loose file row/);
     assert.throws(() => checkLooseProgram(GRADE_PATH, makeCso(badSize, 0xffff0300)));
   }
-  const badStage = makeCso(4840, 0xfffe0300);
+  const badStage = makeCso(5660, 0xfffe0300);
   assert.throws(() => checkLooseProgram(GRADE_PATH, badStage));
-  const badEnd = makeCso(4840, 0xffff0300);
-  badEnd.writeUInt32LE(0x0000, 4836);
+  const badEnd = makeCso(5660, 0xffff0300);
+  badEnd.writeUInt32LE(0x0000, 5656);
   assert.throws(() => checkLooseProgram(GRADE_PATH, badEnd));
 });
 
-test('R2-HDNG-01: buildCatalog admits installed 4840-byte aces_colorgrade_ps30.cso and 344-byte fullscreen_quad_vs30.cso', (t) => {
-  const { gameDir, pins, looseRows } = makeMinimalHdAppDir(t, 4840);
-  const catalog = buildCatalog(gameDir, 'hd', pins, looseRows);
-  const manifest = JSON.parse(catalog.manifest.toString('utf8'));
-  const byName = new Map(manifest.loose.map(r => [r.name, r]));
-  assert.equal(byName.get(GRADE_PATH)?.bytes, 4840);
-  assert.equal(byName.get(QUAD_PATH)?.bytes, 344);
+test('R2-HDNG-01: buildCatalog serves a 5660-byte grade, and leaves an installed 4840-byte one unserved without refusing', (t) => {
+  for (const [size, served] of [[5660, true], [4840, false]]) {
+    const { gameDir, pins, looseRows } = makeMinimalHdAppDir(t, size);
+    const catalog = buildCatalog(gameDir, 'hd', pins, looseRows);
+    const manifest = JSON.parse(catalog.manifest.toString('utf8'));
+    const byName = new Map(manifest.loose.map(r => [r.name, r]));
+    assert.equal(byName.get(GRADE_PATH)?.bytes, served ? size : undefined);
+    assert.equal(byName.get(QUAD_PATH)?.bytes, 344);
+  }
 });
 
-test('R2-HDNG-01: indexLooseOverrides admits 4840-byte aces_colorgrade_ps30.cso with enforceFixedSizes', (t) => {
-  const { gameDir } = makeMinimalHdAppDir(t, 4840);
-  const result = indexLooseOverrides(gameDir, 'hd', {
-    roots: ['shaders_nextgen'],
-    enforceFixedSizes: true,
-  });
-  assert.ok(result.files.some(f => f.relPath === GRADE_PATH && f.bytes === 4840), JSON.stringify(result.rejected));
+test('R2-HDNG-01: indexLooseOverrides admits a 5660-byte grade and marks a 4840-byte one untranslated', (t) => {
+  const opts = { roots: ['shaders_nextgen'], enforceFixedSizes: true };
+  const ok = indexLooseOverrides(makeMinimalHdAppDir(t, 5660).gameDir, 'hd', opts);
+  assert.ok(ok.files.some(f => f.relPath === GRADE_PATH && f.bytes === 5660), JSON.stringify(ok.rejected));
+  const old = indexLooseOverrides(makeMinimalHdAppDir(t, 4840).gameDir, 'hd', opts);
+  assert.equal(old.files.some(f => f.relPath === GRADE_PATH), false);
+  assert.ok(old.rejected.some(r => r.relPath === GRADE_PATH && r.reason === 'untranslated_program'));
 });
 
-test('R2-HDNG-01: generate-native-pins accepts 4840-byte aces_colorgrade_ps30.cso and emits loose.json', (t) => {
+test('R2-HDNG-01: generate-native-pins leaves an installed 4840-byte grade out of loose.json', (t) => {
   const { root, gameDir } = makeMinimalHdAppDir(t, 4840, { includeRootLoose: true });
   const outLoose = join(root, 'loose.out.json');
   execFileSync(process.execPath, [
@@ -143,7 +150,7 @@ test('R2-HDNG-01: generate-native-pins accepts 4840-byte aces_colorgrade_ps30.cs
     '--out-loose', outLoose,
   ], { cwd: process.cwd(), stdio: 'pipe' });
   const emitted = JSON.parse(readFileSync(outLoose, 'utf8'));
-  assert.ok(emitted.some(r => r.name === GRADE_PATH && r.bytes === 4840));
+  assert.equal(emitted.some(r => r.name === GRADE_PATH), false);
   assert.ok(emitted.some(r => r.name === QUAD_PATH && r.bytes === 344));
 });
 

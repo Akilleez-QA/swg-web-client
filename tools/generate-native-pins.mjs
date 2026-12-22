@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkLooseProgram, looseProgramAltSizes, looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
+import { checkLooseProgram, looseProgramAltSizes, looseProgramSizes, looseProgramUntranslatedSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 import { parseUniqueJson } from '../lib/native-artwork.js';
 import { sameRealPath } from '../lib/native-cfg-includes.js';
 
@@ -459,6 +459,8 @@ function main() {
       archiveInputs.add(`${stat.dev}:${stat.ino}`);
       const bytes = Number(stat.size);
       if (stat.size !== BigInt(bytes)) throw Error(`Loose root file size out of bounds for ${name}`);
+      // A known program without a client translation is left out: the client grades with its built-in pair.
+      if (looseProgramUntranslatedSizes.get(name)?.includes(bytes)) continue;
       const allowedBytes = expectedBytes === undefined ? undefined
         : [expectedBytes, ...(looseProgramAltSizes.get(name) ?? [])];
       if (allowedBytes && !allowedBytes.includes(bytes)) throw Error(`Loose root file size mismatch for ${name}: got ${bytes}, expected ${allowedBytes.join(' or ')}`);

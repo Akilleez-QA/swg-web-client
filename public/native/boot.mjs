@@ -34,8 +34,10 @@ const looseProgramSizes = new Map([
   ['shaders_nextgen/gl07_parity/ssao_fast_ps30.cso', 8540],
 ]);
 const looseProgramAltSizes = new Map([
-  ['shaders_nextgen/gl07_parity/aces_colorgrade_ps30.cso', [4840]],
+  ['shaders_nextgen/gl07_parity/aces_colorgrade_ps30.cso', [5660]],
 ]);
+// Mirrors lib/native-loose.js UNTRANSLATED_LOOSE_SIZES: such rows validate but are never served.
+const untranslated = (name, bytes) => bytes === 4840 && name === 'shaders_nextgen/gl07_parity/aces_colorgrade_ps30.cso';
 const fixedLooseSizes = new Map([...looseRootSizes, ...looseProgramSizes]);
 function validateLoose(rows, edition) {
   if (rows === undefined) return [];
@@ -46,7 +48,7 @@ function validateLoose(rows, edition) {
     const { name, bytes } = row ?? {};
     if (typeof name !== 'string' || name.length >= 260 || name <= last || !Number.isInteger(bytes) ||
         (fixedLooseSizes.has(name)
-          ? bytes !== fixedLooseSizes.get(name) && !looseProgramAltSizes.get(name)?.includes(bytes)
+          ? bytes !== fixedLooseSizes.get(name) && !looseProgramAltSizes.get(name)?.includes(bytes) && !untranslated(name, bytes)
           : !looseTypes.some(type => type.test(name)) || bytes < 36 || bytes > 4194304) ||
         (total += bytes) > 33554432)
       throw Error('invalid loose file row');

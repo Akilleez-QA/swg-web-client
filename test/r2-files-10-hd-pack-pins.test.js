@@ -51,7 +51,7 @@ test('R2-FILES-10: generate-native-pins pins 22-tex + 5-geom + compat_source (ba
   for (const [name, size] of looseRootSizes) {
     writeFileSync(join(hdDir, name), Buffer.alloc(size, 0x20));
   }
-  writeFileSync(join(hdDir, GRADE_PATH), makeCso(4840, 0xffff0300));
+  writeFileSync(join(hdDir, GRADE_PATH), makeCso(4840, 0xffff0300));   // untranslated: not pinned
   writeFileSync(join(hdDir, QUAD_PATH), makeCso(344, 0xfffe0300));
 
   const outIndices = join(root, 'indices.json');
@@ -76,7 +76,7 @@ test('R2-FILES-10: generate-native-pins pins 22-tex + 5-geom + compat_source (ba
   assert.equal(byName.get('akilleez_hd_compat_source.tre'), 89);
 
   const loose = JSON.parse(readFileSync(outLoose, 'utf8'));
-  assert.ok(loose.some(r => r.name === GRADE_PATH && r.bytes === 4840));
+  assert.equal(loose.some(r => r.name === GRADE_PATH), false);
   assert.ok(loose.some(r => r.name === QUAD_PATH && r.bytes === 344));
 
   // Verify buildCatalog accepts the generated pins + loose directly.
