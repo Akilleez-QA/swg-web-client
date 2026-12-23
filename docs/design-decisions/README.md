@@ -4,7 +4,7 @@ A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 a
 
 **On this page:** [Summary](#summary) · [Why things were done this way](#why-things-were-done-this-way) · [What to modernise first](#what-to-modernise-first) · [What must not change](#what-must-not-change) · [Decisions for Akilleez](#decisions-for-akilleez) · [Everything that no longer makes sense](#everything-that-no-longer-makes-sense) · [What was not covered](#what-was-not-covered) · [How to read the full record](#how-to-read-the-full-record)
 
-**Latest:** [corrections, numbers and findings from each round](updates.md) · [Design guide for the HD look, first draft](design-guide.md) · [HD work that does not reach the game](unused-hd-work.md)
+**Latest:** [corrections, numbers and findings from each round](updates.md) · [Design guide for the HD look, first draft](design-guide.md) · [Then and now: the 2003 trade-offs and what we learned from others](then-and-now.md) · [HD work that does not reach the game](unused-hd-work.md)
 
 **Full record:** [Feel and preservation baseline](feel-and-preservation.md) · [World: terrain, plants, objects, space](world.md) · [Materials, shaders and render passes](materials-and-rendering.md) · [Engine core, threads and simulation](engine-core.md) · [Loading, files and memory](loading-and-memory.md) · [Interface, sound, effects and input](interface-sound-input.md) · [Browser port, network and movement](browser-port-and-network.md)
 
@@ -45,6 +45,8 @@ A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 a
 ### The ground test
 
 The same recorded frame on Rori at 4K. Drawing every layer in one pass changed 0.3% of the pixels, nearly all by one step out of 255, and by three at most. Card time fell from 10.35 to 9.85 ms, too little to call a gain. The change was not adopted, and the layers stay as they are.
+
+**Update, 22 December, round 5:** the question is open again. Akilleez accepts another way of drawing the ground if the picture is proven equal or better. The launch game drew up to four grounds in one pass. On one Endor view 3.4% of the pixels differed. [Details](then-and-now.md#the-ground-and-its-layers)
 
 ## Why things were done this way
 

@@ -7,6 +7,9 @@
 ## 22 December 2026, round 5 (in progress)
 
 - **HD work that does not reach the game:** 18,468 material maps (21.0 GB) are read by nothing, and 8,627 distance models are named by no game file. Both look like missing connections. [Details, numbers and open questions](unused-hd-work.md)
+- **All studies in one place:** the limits of 2003 against today, and what we learned from three.js, Babylon.js, PlayCanvas, Colyseus, Unity and Godot, noclip.website, Cesium, Filament and McMaster-Carr. [Then and now](then-and-now.md)
+- **Ground layers, changed decision:** another way of drawing them is allowed if the picture is proven equal or better. Older notes on these pages that say the layers are never regrouped are out of date. [Details](then-and-now.md#the-ground-and-its-layers)
+- **Correction:** the one-pass test differed in 0.3% of the pixels at Rori only. On one Endor view it was 3.4%.
 - The other results of this round are being checked independently and will follow.
 
 ## 22 December 2026, round 4
