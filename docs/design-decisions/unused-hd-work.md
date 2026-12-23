@@ -50,12 +50,16 @@ About three quarters of the unused part is the material maps.
 | Middle detail levels | 12,103 models, 2.9 GB | Never shown, because HD always uses the finest level. This is a setting, not a fault |
 | HD models that only the native HD client has | 236: 146 fixed, 90 animated | The browser shows the original. Our packing tool leaves out files that still hold longer pieces of original data |
 | Finer room parts of version 1 | 1,606 | Replaced by simpler ones with bevelled edges. No written reason found |
-| Shaders that are not drawn | 193 | A fix exists and is being reviewed |
-| See-through models without their drawing order | 676 | Parts may overlap wrongly. Not yet seen in the game |
-| Parts of large ships and stations | 12 | Coarser than the original up close |
+| Shaders drawn in a simpler form or not at all | 18 | A fix exists. An earlier version of this page said 193; that count had read an outdated file |
+| Models that lost their drawing order | 1,394, of which 676 are see-through | Parts may overlap wrongly. Not yet seen in the game |
+| Parts of large ships and stations | 56 files, 10 parts clearly | Coarser than the original |
 
 ### The same mistake in the code
 
+- **229 HD loading pictures** (1.07 GB) are not in the packs the browser loads, and the settings lines they need are shipped nowhere.
+- **86 more HD textures**, among them faces and 43 tattoos, are not in those packs either. The reason is not known yet.
+- **Finished switches were never turned on:** five speedups, a repair of the loot window, controller vibration, and several changes to the look that Akilleez has to see first.
+- **Half finished:** wet ground, snow, wind in the plants and four newer light systems cannot take effect, because the last step is missing.
 - One group of HD feel settings has a start function that nothing calls, so a setting never takes effect.
 - 17 finished fixes had never been put into a build. Several renderer fixes were built, but every game build kept using an older renderer. They are now being reviewed for the next test version.
 
@@ -67,7 +71,7 @@ About three quarters of the unused part is the material maps.
 
 ## What happens next
 
-1. **The check of all files is done, the check of all HD features in the code is still running.** Work on the missing connections has started, metal and armour first.
+1. **The check of all files is done, and so is the check of the HD features in the code.** Work on the missing connections has started, metal and armour first.
 2. **Connect what is missing, one thing at a time.** Each change gets a switch, a picture comparison and a time measurement.
 3. **Akilleez decides wherever the look changes.** Material maps will change how surfaces look, and the original look is the reference. There will be pictures side by side first.
 4. **A check for every build** should list HD files and finished fixes that nothing can reach, so this does not happen again.

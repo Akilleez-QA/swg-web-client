@@ -143,9 +143,9 @@ Nothing in it makes a frame faster. The comparison did show a weakness of ours: 
 
 Its worlds convince because their makers check the picture closely. The same care showed us faults of our own:
 
-- 193 of our shaders are not drawn. A repair brings 294 of 295 pairs in line with the reference.
-- The original paints lava nearly black in its small sizes, so it calms down in the distance. Five HD textures lost such a fade.
-- Old cards cut light values at 1. We copied most of these limits, but not all.
+- 18 shaders are affected by a mismatch: 17 are drawn in a simpler form, and one is not drawn at all. We first counted 193, because our tool had read an outdated file. So we need checks on our checks, too.
+- The original paints lava nearly black in its small sizes, so it calms down in the distance. Three HD textures lost such a fade: both lavas and one sea floor.
+- Old cards cut light values at 1. We copied most of these limits, but not all: the sun is brighter than 1 at some hour in 955 of 1,073 weather settings, so clouds and other surfaces can come out differently.
 
 ### Cesium
 
@@ -192,7 +192,7 @@ All at 4K, except Rori running, which was recorded at 3120 x 1755.
 
 ## What we do with it
 
-1. **Repair faults first:** shaders that are not drawn, lost chat when the tab closes, the pause at each hit, the missing text shadow.
+1. **Repair faults first:** colour limits that are missing, lost chat when the tab closes, the pause at each hit, the missing text shadow.
 2. **Fix what counts frames,** before the game gets faster.
 3. **Remove work:** ground kept on the card, one pass per tile if the picture is proven, resting plants, the picture shown directly.
 4. **Start faster:** unpack on several threads, use the login screen, load the nearest things first.
