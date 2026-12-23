@@ -30,7 +30,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run native:modules` | `tools/native-modules-check.mjs --strict` | Read-only | Audit all `public/native/*.mjs` modules, `OWN` routes, ESM imports, and `validateGraphV3()` / `validateGraphV4()`. |
 | `npm run native:graph` | `tools/native-render-graph-summary.mjs --check` | Read-only | Summarize and validate `public/native/render-graph-v4.mjs` (passes, texture units, UBOs, VRAM, `validateGraphV4()`). |
 
-Other `package.json` scripts (`npm start`, `npm run hd`, `npm run flywheel:ship`,
+Other `package.json` scripts (`npm start`, `npm run flywheel:ship`,
 `npm run pins`) are covered in [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) and the root
 [README.md](../README.md).
 

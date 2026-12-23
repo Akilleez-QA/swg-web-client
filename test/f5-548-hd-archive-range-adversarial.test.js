@@ -25,7 +25,7 @@ import { deflateSync } from 'node:zlib';
 import { openLibrary, selection, verifyArchive } from '../lib/hd-library.js';
 import { MAX_RANGE, parseRange } from '../lib/native-app.js';
 import { gateway } from '../server.js';
-import { downloadSpace, install } from '../tools/hd-library.mjs';
+import { install } from '../tools/hd-library.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 
@@ -77,7 +77,6 @@ async function makeHdLab(t, body = makeTre(TEX), maps = makeTre(ORM, makeBc3Orm(
     aliases: { models: { 'shader/a.sht': { path: 'shader/b.sht', sha256: 'a'.repeat(64) } } },
   };
   const path = join(root, starter.name);
-  const part = join(root, '.swg-hd-' + starter.sha256 + '.part');
   const events = [];
   const run = (options = {}) => install({
     root,
@@ -85,11 +84,9 @@ async function makeHdLab(t, body = makeTre(TEX), maps = makeTre(ORM, makeBc3Orm(
     catalog,
     tier: 'starter',
     log: msg => events.push(msg),
-    retry: async () => {},
-    fetcher: async () => { throw Error('Unexpected network'); },
     ...options,
   });
-  return { root, file, starter, material, catalog, path, part, body, maps, events, run };
+  return { root, file, starter, material, catalog, path, body, maps, events, run };
 }
 
 function makeArchiveFixture(t) {
@@ -200,7 +197,7 @@ test('F5-548 hd-library: selection rejects non-plain aliases and hasCompanion re
 
   await writeFile(lab.path, lab.body);
   await writeFile(join(lab.root, lab.material.name), lab.maps);
-  await lab.run({ local: true, tier: 'full' });
+  await lab.run({ tier: 'full' });
 
   const lib = openLibrary(lab.file, lab.catalog);
   assert.equal(lib.hasCompanion(ORM), true);
@@ -226,7 +223,7 @@ test('F5-548 hd-library: selection rejects non-plain aliases and hasCompanion re
 test('F5-548 hd-library: openLibrary reads receipt with a bounded read loop instead of unbounded readFileSync', async t => {
   const lab = await makeHdLab(t);
   await writeFile(lab.path, lab.body);
-  await lab.run({ local: true, tier: 'starter' });
+  await lab.run({ tier: 'starter' });
 
   const hookId = 'f5-548-hd-bound';
   const mockFsUrl = 'data:text/javascript,' + encodeURIComponent(`
@@ -257,235 +254,16 @@ test('F5-548 hd-library: openLibrary reads receipt with a bounded read loop inst
   assert.equal(globalThis.__f5548ReadFileSyncCalls, 0, 'openLibrary must not use unbounded readFileSync(fd)');
 });
 
-test('F5-548 hd-library installer: rejects redirected responses, insecure response.url, and cancels body without leaking URL', async t => {
-  const lab = await makeHdLab(t);
-  const secretToken = 'signed-secret-token-548';
-  const cases = [
-    ['response.redirected=true', () => {
-      let cancelled = 0;
-      const resp = {
-        status: 200,
-        redirected: true,
-        url: 'https://example.com/file?token=' + secretToken,
-        headers: new Headers(),
-        body: { async cancel() { cancelled++; }, async *[Symbol.asyncIterator]() { yield lab.body; } },
-      };
-      return { resp, getCancelled: () => cancelled };
-    }],
-    ['insecure http response.url', () => {
-      let cancelled = 0;
-      const resp = {
-        status: 200,
-        redirected: false,
-        url: 'http://downgrade.example/file?token=' + secretToken,
-        headers: new Headers(),
-        body: { async cancel() { cancelled++; }, async *[Symbol.asyncIterator]() { yield lab.body; } },
-      };
-      return { resp, getCancelled: () => cancelled };
-    }],
-    ['credentialed response.url', () => {
-      let cancelled = 0;
-      const resp = {
-        status: 200,
-        redirected: false,
-        url: 'https://user:pass@example.com/file?token=' + secretToken,
-        headers: new Headers(),
-        body: { async cancel() { cancelled++; }, async *[Symbol.asyncIterator]() { yield lab.body; } },
-      };
-      return { resp, getCancelled: () => cancelled };
-    }],
-  ];
-
-  for (const [label, build] of cases) {
-    let totalCancelled = 0;
-    await assert.rejects(
-      () => lab.run({
-        fetcher: async () => {
-          const item = build();
-          const origCancel = item.resp.body.cancel;
-          item.resp.body.cancel = async () => { await origCancel(); totalCancelled++; };
-          return item.resp;
-        },
-      }),
-      err => /Could not finish/.test(err.message) && !err.message.includes(secretToken),
-      label,
-    );
-    assert.ok(totalCancelled >= 1, `${label}: response body must be cancelled`);
-    assert.ok(!lab.events.join('').includes(secretToken), `${label}: log must not leak signed URL`);
-  }
-});
-
-test('F5-548 hd-library installer: rejects unsolicited 206 when offset=0, Content-Encoding variants, and non-Uint8Array chunks', async t => {
-  const lab = await makeHdLab(t);
-
-  // Unsolicited 206 with offset=0 (no Range header sent).
-  let sentRange;
-  await assert.rejects(
-    () => lab.run({
-      fetcher: async (_url, opts) => {
-        sentRange = opts.headers.Range;
-        return new Response(lab.body, {
-          status: 206,
-          headers: { 'Content-Range': `bytes 0-${lab.body.length - 1}/${lab.body.length}` },
-        });
-      },
-    }),
-    /Could not finish/,
-  );
-  assert.equal(sentRange, undefined);
-  assert.deepEqual(readdirSync(lab.root), []);
-
-  // Adversarial Content-Encoding headers must all fail closed.
-  for (const enc of ['gzip', 'GZIP', 'br', 'deflate', 'identity, gzip', '']) {
-    await assert.rejects(
-      () => lab.run({
-        fetcher: async () => new Response(lab.body, { status: 200, headers: { 'Content-Encoding': enc } }),
-      }),
-      /Could not finish/,
-      `Content-Encoding=${JSON.stringify(enc)}`,
-    );
-  }
-
-  // Non-Uint8Array chunk (DataView has length===undefined; string counts UTF-16 units not UTF-8 bytes).
-  for (const chunk of [new DataView(lab.body.buffer, lab.body.byteOffset, lab.body.byteLength), '\u20ac'.repeat(lab.body.length)]) {
-    await assert.rejects(
-      () => lab.run({
-        fetcher: async () => ({
-          status: 200,
-          redirected: false,
-          url: '',
-          headers: new Headers(),
-          body: { async cancel() {}, async *[Symbol.asyncIterator]() { yield chunk; } },
-        }),
-      }),
-      /Could not finish/,
-    );
-  }
-  assert.equal(readdirSync(lab.root).includes(lab.starter.name), false);
-  assert.equal((await readFile(lab.part)).length, 0);
-});
-
-test('F5-548 hd-library installer: downloadSpace rejects zero/negative block sizes and offset > bytes bypass', () => {
-  for (const badBlock of [0n, -4096n, 4096, 0]) {
-    assert.throws(() => downloadSpace([{ bytes: 100, offset: 0 }], badBlock), /Invalid filesystem block size/);
-  }
-  for (const badEntry of [
-    { bytes: 100, offset: 200 },
-    { bytes: -10, offset: 0 },
-    { bytes: 100, offset: -1 },
-    { bytes: 10.5, offset: 0 },
-    { bytes: Number.NaN, offset: 0 },
-  ]) {
-    assert.throws(() => downloadSpace([badEntry], 4096n), /Invalid download space entry/);
-  }
-  // Valid case still computes exact growth and peak.
-  assert.deepEqual(downloadSpace([{ bytes: 100, offset: 20 }, { bytes: 50, offset: 0 }], 16n), {
-    download: 130,
-    growth: 144n,
-    peak: 208n,
-  });
-});
-
-test('F5-548 hd-library installer: copyFile fallback cleans partial target and preserves verified .part on verify failure', async t => {
-  const hookId = 'f5-548-copy-fallback';
-  const mockFsUrl = 'data:text/javascript,' + encodeURIComponent(`
-    import * as real from 'node:fs/promises';
-    export const { lstat, mkdir, open, realpath, rename, statfs, unlink, writeFile } = real;
-    export async function link(...args) {
-      const mode = globalThis.__f5548CopyMode;
-      if (mode) {
-        const err = new Error('Simulated EXDEV');
-        err.code = 'EXDEV';
-        throw err;
-      }
-      return real.link(...args);
-    }
-    export async function copyFile(src, dst, flags) {
-      const mode = globalThis.__f5548CopyMode;
-      if (mode === 'partial-enospc') {
-        await real.writeFile(dst, Buffer.alloc(7, 0xaa), { flag: 'wx' });
-        const err = new Error('Simulated ENOSPC');
-        err.code = 'ENOSPC';
-        throw err;
-      }
-      if (mode === 'corrupt-copy') {
-        const data = Buffer.from(await real.readFile(src));
-        data[data.length - 1] ^= 0xff;
-        await real.writeFile(dst, data, { flag: 'wx' });
-        return;
-      }
-      if (mode === 'eexist') {
-        const err = new Error('Simulated EEXIST');
-        err.code = 'EEXIST';
-        throw err;
-      }
-      return real.copyFile(src, dst, flags);
-    }
-  `);
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === 'node:fs/promises' && context.parentURL?.includes(hookId)) {
-        return { shortCircuit: true, url: mockFsUrl };
-      }
-      return next(specifier, context);
-    },
-  });
-  t.after(() => {
-    delete globalThis.__f5548CopyMode;
-    hooks.deregister();
-  });
-
-  const { install: hookedInstall } = await import(`../tools/hd-library.mjs?${hookId}=1`);
-
-  // Case 1: mid-copy ENOSPC removes partial target path and keeps .part intact.
-  const lab1 = await makeHdLab(t);
-  globalThis.__f5548CopyMode = 'partial-enospc';
-  await assert.rejects(
-    () => hookedInstall({
-      root: lab1.root, file: lab1.file, catalog: lab1.catalog, tier: 'starter',
-      log: () => {}, retry: async () => {}, fetcher: async () => new Response(lab1.body),
-    }),
-    /ENOSPC/,
-  );
-  assert.equal(readdirSync(lab1.root).includes(lab1.starter.name), false, 'partial target must be unlinked');
-  assert.equal(readdirSync(lab1.root).includes(basename(lab1.part)), true, 'verified .part must stay');
-
-  // Case 2: post-copy verification failure unlinks corrupt target and preserves verified .part.
-  const lab2 = await makeHdLab(t);
-  globalThis.__f5548CopyMode = 'corrupt-copy';
-  await assert.rejects(
-    () => hookedInstall({
-      root: lab2.root, file: lab2.file, catalog: lab2.catalog, tier: 'starter',
-      log: () => {}, retry: async () => {}, fetcher: async () => new Response(lab2.body),
-    }),
-    /SHA-256/,
-  );
-  assert.equal(readdirSync(lab2.root).includes(lab2.starter.name), false, 'corrupt copy must be unlinked');
-  assert.equal(readdirSync(lab2.root).includes(basename(lab2.part)), true, 'verified .part must survive corrupt copy');
-
-  // Case 3: EEXIST during copyFile must NOT unlink the winning file.
-  const lab3 = await makeHdLab(t);
-  globalThis.__f5548CopyMode = 'eexist';
-  await assert.rejects(
-    () => hookedInstall({
-      root: lab3.root, file: lab3.file, catalog: lab3.catalog, tier: 'starter',
-      log: () => {}, retry: async () => {}, fetcher: async () => new Response(lab3.body),
-    }),
-    /EEXIST/,
-  );
-  assert.equal(readdirSync(lab3.root).includes(basename(lab3.part)), true);
-});
-
-test('F5-548 hd-library installer: readRegularFile rejects mid-read modification of settings receipt', async t => {
+test('F5-548 hd-library tool: readRegularFile rejects mid-read modification of settings receipt', async t => {
   const lab = await makeHdLab(t);
   await writeFile(lab.path, lab.body);
-  await lab.run({ local: true, tier: 'starter' });
+  await lab.run({ tier: 'starter' });
   const original = await readFile(lab.file);
 
   const hookId = 'f5-548-settings-toctou';
   const mockFsUrl = 'data:text/javascript,' + encodeURIComponent(`
     import * as real from 'node:fs/promises';
-    export const { copyFile, link, lstat, mkdir, realpath, rename, statfs, unlink, writeFile } = real;
+    export const { lstat, realpath, rename, unlink, writeFile } = real;
     export async function open(path, flags, mode) {
       const fh = await real.open(path, flags, mode);
       const hook = globalThis.__f5548SettingsHook;
@@ -528,30 +306,26 @@ test('F5-548 hd-library installer: readRegularFile rejects mid-read modification
   const { install: hookedInstall } = await import(`../tools/hd-library.mjs?${hookId}=1`);
   await assert.rejects(
     () => hookedInstall({
-      root: lab.root, file: lab.file, catalog: lab.catalog, tier: 'starter', local: true,
-      log: () => {}, retry: async () => {},
+      root: lab.root, file: lab.file, catalog: lab.catalog, tier: 'starter',
+      log: () => {},
     }),
     /Unexpected file at HD settings path/,
   );
   assert.equal(globalThis.__f5548SettingsHook.fired, true);
 });
 
-test('F5-548 hd-library installer: quarantine keeps active receipt intact on corrupt download and duplicate virtual path', async t => {
+test('F5-548 hd-library tool: keeps the active receipt intact on a duplicate virtual path', async t => {
   const dup = makeTre(TEX);
   const lab = await makeHdLab(t, dup, dup);
   await writeFile(lab.path, lab.body);
-  await lab.run({ local: true, tier: 'starter' });
+  await lab.run({ tier: 'starter' });
   const prevReceipt = await readFile(lab.file);
 
   // Full upgrade with same archive contents (duplicate virtual member path across starter/core & materials).
-  await assert.rejects(
-    () => lab.run({ tier: 'full', fetcher: async () => new Response(lab.maps) }),
-    /HD library changed or incomplete/,
-  );
+  await writeFile(join(lab.root, lab.material.name), lab.maps);
+  await assert.rejects(() => lab.run({ tier: 'full' }), /Could not verify/);
   assert.deepEqual(await readFile(lab.file), prevReceipt);
   assert.equal(openLibrary(lab.file, lab.catalog).read(TEX).bytes.toString(), 'local pixels');
-  assert.equal(readdirSync(lab.root).filter(n => n.includes('.bad-')).length, 1);
-  assert.equal(readdirSync(lab.root).includes(lab.material.name), false);
 });
 
 test('F5-548 native-app: /native/archive/<id> duplicate headers, Unicode digits, If-Range/If-None-Match, and status ordering', async t => {

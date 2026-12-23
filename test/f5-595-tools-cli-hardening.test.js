@@ -175,24 +175,20 @@ test('hd-library rejects duplicate flags, dangling flags without action, invalid
   const dirB = join(work, 'dir-b');
   mkdirSync(dirA);
   mkdirSync(dirB);
-  const linksA = join(work, 'links-a.json');
-  const linksB = join(work, 'links-b.json');
-  writeFileSync(linksA, '{}');
-  writeFileSync(linksB, '{}');
   const hdEnv = { ...CPU_ENV, SWG_HD_LIBRARY: join(work, 'hd.json') };
 
   for (const args of [
-    ['starter', '--to', dirA, '--to', dirB],
     ['starter', '--use', dirA, '--use', dirB],
-    ['starter', '--to', dirA, '--mirror', 'https://a.example.test/', '--mirror', 'https://b.example.test/'],
-    ['starter', '--to', dirA, '--links', linksA, '--links', linksB],
     ['--use', dirA],
-    ['--to', dirA],
-    ['starter', '--to', '--use'],
+    ['starter'],
+    ['starter', '--use', ''],
+    ['starter', '--to', dirA],
+    ['--menu'],
+    ['status', '--use', dirA],
   ]) {
     const res = runCli('hd-library.mjs', args, hdEnv);
     assert.equal(res.status, 1, `expected exit 1 for ${args.join(' ')}`);
-    assert.match(res.stderr, /Akilleez HD artwork for the local web gateway/);
+    assert.match(res.stderr, /Checks Akilleez HD packs that are already on this computer/);
   }
 
   // Non-string and NUL-containing paths must fail cleanly in install().
@@ -202,7 +198,7 @@ test('hd-library rejects duplicate flags, dangling flags without action, invalid
     { root: dirA, file: join(work, 'bad\0file.json') },
   ]) {
     await assert.rejects(
-      install({ tier: 'starter', local: true, ...bad }),
+      install({ tier: 'starter', ...bad }),
       /Use absolute local paths/,
     );
   }
@@ -225,7 +221,7 @@ test('hd-library rejects duplicate flags, dangling flags without action, invalid
   writeFileSync(join(dirA, row.name), tre);
   const settingsFile = join(work, 'settings.json');
   const catalog = { tag: 't', starterTag: 's', starter: [row], core: [row], materials: [] };
-  const status = await install({ tier: 'starter', root: dirA, file: settingsFile, local: true, catalog, log: () => {} });
+  const status = await install({ tier: 'starter', root: dirA, file: settingsFile, catalog, log: () => {} });
   assert.equal(status.project, 1);
   assert.equal(readdirSync(work).some(n => n.endsWith('.tmp')), false);
 });

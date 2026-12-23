@@ -21,7 +21,7 @@ import { once } from 'node:events';
 
 import { exportArtwork } from '../tools/export-native-artwork.mjs';
 import { indexReleaseArtwork } from '../tools/index-release-artwork.mjs';
-import { install, remoteFor } from '../tools/hd-library.mjs';
+import { install } from '../tools/hd-library.mjs';
 import { auditNativeModules, parseOwnMap } from '../tools/native-modules-check.mjs';
 import { buildSummaryFromModule, summarizeRenderGraph } from '../tools/native-render-graph-summary.mjs';
 import { scanDocs, scanMirrorPairs, scanOwnRoutes } from '../tools/native-repo-summary.mjs';
@@ -123,81 +123,13 @@ test('index-release-artwork: rejects null/non-object options and invalid catalog
   }
 });
 
-test('hd-library: handles null options, null download body, malformed Content-Length, FIFO/UTF-8 links and settings', async t => {
+test('hd-library: handles null options and FIFO settings', async t => {
   for (const bad of [null, undefined, 'str', []]) {
     await assert.rejects(() => install(bad), /Use absolute local paths/);
   }
 
-  assert.throws(() => remoteFor({ mirror: 'http://example.invalid/' }, 'a.tre'), /HTTPS/);
-  assert.throws(() => remoteFor({ mirror: 'https://user:pass@example.invalid/' }, 'a.tre'), /HTTPS/);
-  assert.throws(() => remoteFor({ mirror: 'https://example.invalid/' }, '../evil.tre'), /Invalid archive/);
-
   const root = makeTmp(t, 'f5-505-hd-');
-  const libFile = join(root, 'receipt.json');
-  const libDir = join(root, 'lib');
-  const body = Buffer.alloc(64, 3);
-  const row = { name: 'akilleez_hd_web_starter.tre', bytes: body.length, files: 1, sha256: sha(body) };
-  const catalog = { tag: 'test-tag', starterTag: 'test-starter', starter: [row], core: [row], materials: [] };
-
-  // Null body response must fail cleanly (not hang or crash with unhandled error).
-  await assert.rejects(
-    () => install({
-      tier: 'starter',
-      root: libDir,
-      file: libFile,
-      catalog,
-      log: () => {},
-      retry: async () => {},
-      fetcher: async () => new Response(null, { status: 200 }),
-    }),
-    /Could not finish/,
-  );
-
-  // Malformed Content-Length values ("", "0x40", "+64") must be rejected.
-  // (Note: WHATWG Headers trims leading/trailing OWS, so " 64 " normalizes to "64".)
-  for (const badLen of ['', '0x40', '+64']) {
-    await assert.rejects(
-      () => install({
-        tier: 'starter',
-        root: libDir,
-        file: libFile,
-        catalog,
-        log: () => {},
-        retry: async () => {},
-        fetcher: async () => new Response(body, { status: 200, headers: { 'Content-Length': badLen } }),
-      }),
-      /Could not finish/,
-    );
-  }
-
-  // Invalid UTF-8 --links file must fail cleanly via CLI.
-  const badUtf8 = join(root, 'bad-links.json');
-  writeFileSync(badUtf8, Buffer.from([0x7b, 0xff, 0x7d]));
-  const utf8Res = runNode(HD_CLI, ['starter', '--to', libDir, '--links', badUtf8], {
-    env: { ...CPU_ENV, SWG_HD_LIBRARY: libFile },
-  });
-  assert.notEqual(utf8Res.status, 0);
-  assert.match(utf8Res.stderr, /Invalid links file/);
-
-  // Oversized --links file (> 1 MiB) must fail cleanly without reading unbounded data.
-  const bigLinks = join(root, 'big-links.json');
-  writeFileSync(bigLinks, Buffer.alloc(1024 * 1024 + 16, 0x20));
-  const bigRes = runNode(HD_CLI, ['starter', '--to', libDir, '--links', bigLinks], {
-    env: { ...CPU_ENV, SWG_HD_LIBRARY: libFile },
-  });
-  assert.notEqual(bigRes.status, 0);
-  assert.match(bigRes.stderr, /Invalid links file/);
-
   if (hasMkfifo) {
-    const fifoLinks = join(root, 'fifo-links.json');
-    makeFifo(fifoLinks);
-    const fifoRes = runNode(HD_CLI, ['starter', '--to', libDir, '--links', fifoLinks], {
-      env: { ...CPU_ENV, SWG_HD_LIBRARY: libFile },
-      timeout: 3000,
-    });
-    assert.equal(fifoRes.signal, null);
-    assert.notEqual(fifoRes.status, 0);
-
     const fifoReceipt = join(root, 'fifo-receipt.json');
     makeFifo(fifoReceipt);
     const recRes = runNode(HD_CLI, ['status'], {

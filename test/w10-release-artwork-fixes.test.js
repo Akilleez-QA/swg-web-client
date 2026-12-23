@@ -12,7 +12,6 @@ import { test } from 'node:test';
 import { stageArtwork } from '../lib/native-artwork-store.js';
 import { sanitizeFailureReason } from '../tools/check-release-artwork.mjs';
 import { exportArtwork } from '../tools/export-native-artwork.mjs';
-import { remoteFor } from '../tools/hd-library.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TOOL = name => join(ROOT, 'tools', name);
@@ -80,14 +79,11 @@ async function loadHdInternals(t, hookVar) {
     .replace("'../lib/hd-library.js'", JSON.stringify(pathToFileURL(LIB('hd-library.js')).href))
     .replace("'../lib/native-artwork.js'", JSON.stringify(pathToFileURL(LIB('native-artwork.js')).href))
     .replace(
-      "import { copyFile, link, lstat, mkdir, open, realpath, rename, statfs, unlink, writeFile } from 'node:fs/promises';",
-      `import { copyFile as _copyFile, link as _link, lstat, mkdir, open as _open, realpath, rename, statfs, unlink as _unlink, writeFile } from 'node:fs/promises';
-const link = (...a) => globalThis.${hookVar}?.link ? globalThis.${hookVar}.link(_link, ...a) : _link(...a);
-const copyFile = (...a) => globalThis.${hookVar}?.copyFile ? globalThis.${hookVar}.copyFile(_copyFile, ...a) : _copyFile(...a);
-const open = (...a) => globalThis.${hookVar}?.open ? globalThis.${hookVar}.open(_open, ...a) : _open(...a);
-const unlink = (...a) => globalThis.${hookVar}?.unlink ? globalThis.${hookVar}.unlink(_unlink, ...a) : _unlink(...a);`,
+      "import { lstat, open, realpath, rename, unlink, writeFile } from 'node:fs/promises';",
+      `import { lstat, open as _open, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+const open = (...a) => globalThis.${hookVar}?.open ? globalThis.${hookVar}.open(_open, ...a) : _open(...a);`,
     );
-  src += '\nexport { acquire, activate, assertRealParent, secure };\n';
+  src += '\nexport { activate, assertRealParent };\n';
   writeFileSync(out, src);
   return import(pathToFileURL(out).href + `?t=${Date.now()}`);
 }
@@ -215,18 +211,10 @@ test('W10 check-release-artwork: cleanReasonText bounds input, redacts C:/ and =
   assert.match(c1, /\[PATH\]/);
 });
 
-test('W10 hd-library: secure rejects bare #, activate re-runs assertRealParent, acquire guards fallback unlink', async t => {
-  // 1. secure() rejects bare trailing '#'.
-  assert.throws(() => remoteFor({ mirror: 'https://example.com/hd#' }, 'a.tre'), /fragment/i);
-  assert.throws(() => remoteFor({ mirror: 'https://example.com/hd/#' }, 'a.tre'), /fragment/i);
-  assert.throws(() => remoteFor({ links: { 'a.tre': 'https://example.com/a.tre#' } }, 'a.tre'), /fragment/i);
-
+test('W10 hd-library: activate re-runs assertRealParent', async t => {
   const hookVar = '__w10HdHook';
   const mod = await loadHdInternals(t, hookVar);
-  assert.throws(() => mod.secure('https://example.com/path#'), /fragment/i);
-  assert.ok(mod.secure('https://example.com/path?x=1%23y'));
-
-  // 2. activate() re-checks assertRealParent(file) before opening temp receipt file.
+  // activate() re-checks assertRealParent(file) before opening temp receipt file.
   const work = makeTemp(t, 'w10-hd-act-');
   const realDir = join(work, 'real');
   const symDir = join(work, 'sym');
@@ -246,120 +234,9 @@ test('W10 hd-library: secure rejects bare #, activate re-runs assertRealParent, 
   }
   assert.equal(openCalled, false);
   assert.deepEqual(readdirSync(realDir), []);
-
-  // 3. acquire() fallback unlink never deletes a full-size file or symlink, and cleans genuine partial files.
-  const validTre = makeSingleFileTre5('texture/w10_test.dds', Buffer.alloc(16, 0x33));
-  const row = {
-    name: 'akilleez_hd_web_starter.tre',
-    bytes: validTre.length,
-    files: 1,
-    sha256: sha256Hex(validTre),
-  };
-
-  // Case A: full-size file created concurrently before ENOSPC must NOT be unlinked.
-  const dirFull = join(work, 'fallback-full');
-  mkdirSync(dirFull);
-  writeFileSync(join(dirFull, `.swg-hd-${row.sha256}.part`), validTre);
-  const fullDest = join(dirFull, row.name);
-  let unlinkedFull = false;
-  globalThis[hookVar] = {
-    link: async () => { const e = Error('EXDEV'); e.code = 'EXDEV'; throw e; },
-    copyFile: async () => {
-      writeFileSync(fullDest, validTre);
-      const e = Error('ENOSPC');
-      e.code = 'ENOSPC';
-      throw e;
-    },
-    unlink: async (orig, p) => { if (p === fullDest) unlinkedFull = true; return orig(p); },
-  };
-  try {
-    await assert.rejects(
-      () => mod.acquire(dirFull, row, {
-        local: false,
-        mirror: 'https://example.invalid/hd/',
-        fetcher: async () => { throw Error('should not fetch'); },
-        log: () => {},
-        retry: async () => {},
-      }, new Set()),
-      e => e?.code === 'ENOSPC',
-    );
-  } finally {
-    delete globalThis[hookVar];
-  }
-  assert.equal(unlinkedFull, false);
-  assert.equal(existsSync(fullDest), true);
-
-  // Case B: genuine partial file (< row.bytes) IS unlinked on ENOSPC.
-  const dirPart = join(work, 'fallback-partial');
-  mkdirSync(dirPart);
-  writeFileSync(join(dirPart, `.swg-hd-${row.sha256}.part`), validTre);
-  const partDest = join(dirPart, row.name);
-  let unlinkedPart = false;
-  globalThis[hookVar] = {
-    link: async () => { const e = Error('EXDEV'); e.code = 'EXDEV'; throw e; },
-    copyFile: async () => {
-      writeFileSync(partDest, validTre.subarray(0, 10));
-      const e = Error('ENOSPC');
-      e.code = 'ENOSPC';
-      throw e;
-    },
-    unlink: async (orig, p) => { if (p === partDest) unlinkedPart = true; return orig(p); },
-  };
-  try {
-    await assert.rejects(
-      () => mod.acquire(dirPart, row, {
-        local: false,
-        mirror: 'https://example.invalid/hd/',
-        fetcher: async () => { throw Error('should not fetch'); },
-        log: () => {},
-        retry: async () => {},
-      }, new Set()),
-      e => e?.code === 'ENOSPC',
-    );
-  } finally {
-    delete globalThis[hookVar];
-  }
-  assert.equal(unlinkedPart, true);
-  assert.equal(existsSync(partDest), false);
-
-  // Case C: symlink at destination is never unlinked.
-  const dirSym = join(work, 'fallback-sym');
-  mkdirSync(dirSym);
-  writeFileSync(join(dirSym, `.swg-hd-${row.sha256}.part`), validTre);
-  const symDest = join(dirSym, row.name);
-  const victim = join(work, 'victim.dat');
-  writeFileSync(victim, 'keep');
-  let unlinkedSym = false;
-  globalThis[hookVar] = {
-    link: async () => { const e = Error('EXDEV'); e.code = 'EXDEV'; throw e; },
-    copyFile: async () => {
-      symlinkSync(victim, symDest);
-      const e = Error('EIO');
-      e.code = 'EIO';
-      throw e;
-    },
-    unlink: async (orig, p) => { if (p === symDest) unlinkedSym = true; return orig(p); },
-  };
-  try {
-    await assert.rejects(
-      () => mod.acquire(dirSym, row, {
-        local: false,
-        mirror: 'https://example.invalid/hd/',
-        fetcher: async () => { throw Error('should not fetch'); },
-        log: () => {},
-        retry: async () => {},
-      }, new Set()),
-      e => e?.code === 'EIO',
-    );
-  } finally {
-    delete globalThis[hookVar];
-  }
-  assert.equal(unlinkedSym, false);
-  assert.equal(lstatSync(symDest).isSymbolicLink(), true);
-  assert.equal(readFileSync(victim, 'utf8'), 'keep');
 });
 
-test('W10 hd-library: assertRealParent and menu realpath guard accept win32 NTFS case diffs and reject symlinks', async t => {
+test('W10 hd-library: assertRealParent accepts win32 NTFS case diffs and reject symlinks', async t => {
   const mod = await loadHdInternals(t, '__w10HdWinHook');
   const work = makeTemp(t, 'w10-hd-win-');
   const realDir = join(work, 'realDir');
@@ -385,5 +262,4 @@ test('W10 hd-library: assertRealParent and menu realpath guard accept win32 NTFS
     Object.defineProperty(realpathSync, 'native', { value: origNative, configurable: true });
     Object.defineProperty(process, 'platform', origPlatform);
   }
-  assert.match(readFileSync(TOOL('hd-library.mjs'), 'utf8'), /!sameRealPath\(selected\.root, await realpath\(selected\.root\)\)/);
 });

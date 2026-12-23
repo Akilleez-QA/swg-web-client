@@ -42,7 +42,7 @@ four variables into child processes they spawn.
 | `tools/flywheel-ship.mjs` | `npm run flywheel:ship` | `0`, `1` | Mutating (git/net/report) | Guarded commit, rebase, eval, and fast-forward push to `fork`. |
 | `tools/flywheel-summary.mjs` | `npm run flywheel:summary` | `0`, `1` | Read-only | Markdown summary table of `history.jsonl` and `origin=no_push` guard status. |
 | `tools/generate-native-pins.mjs` | `npm run pins` | `0`, `1` | Writes `--out-*` only | Generate and validate `indices.json` and `loose.json` pin sidecars. |
-| `tools/hd-library.mjs` | `npm run hd` | `0`, `1`, `130`, `143` | Mixed (see details) | Offline/HTTPS installer, verifier, status, and detach CLI for HD packs. |
+| `tools/hd-library.mjs` | None | `0`, `1`, `130`, `143` | Mixed (see details) | Checks HD packs that are already on this computer. Downloads nothing. |
 | `tools/launcher.mjs` | *(none — Windows .cmd files)* | `0`, `1`, `2` | Mixed (see details) | Start, stop and game-folder shortcuts for the Windows package without PowerShell scripts. |
 | `tools/index-release-artwork.mjs` | *(none)* | `0`, `1` | Read-only | Print metadata-only selection from an installed HD release. |
 | `tools/native-artwork.mjs` | *(none)* | `0`, `1` | Mutating (`--app`) | Local artwork publisher (`stage`, `status`, `clear`). |
@@ -323,24 +323,17 @@ lower-case texture (`.dds`) or appearance (`.msh`) name, up to 1,024 per call.
 
 ### `tools/hd-library.mjs`
 
-- **Alias:** `npm run hd`
-- **Purpose:** Offline and HTTPS installer, verifier, status inspector, and detach utility for optional Akilleez HD artwork packs (`starter`, `core`, `full`). Downloads resume digest-named `.part` files with `Range`, `redirect: 'manual'`, `credentials: 'omit'`, up to 3 retries, strict HTTPS validation (no username, password, or fragment), free-space checks (accounting for drives without hard links via `COPYFILE_EXCL`), and SHA-256 verification before atomic activation of the settings JSON (`hd-library.json` or `SWG_HD_LIBRARY`).
+- **Alias:** none
+- **Purpose:** Checks a folder with a complete set of HD packs (`starter`, `core` or `full`) by size and SHA-256 and notes it in the settings file (`hd-library.json` next to `server.js`, or `SWG_HD_LIBRARY`). The two release artwork tools above read their files from there. It downloads nothing: players get HD from the [game's graphics options](PLAYING.md#hd-packs). Core and Full are accepted with the current packs and as they were before two packs were replaced.
 - **Subcommands & Flags:**
-  - `starter | core | full` — Install or switch pack using one source mode:
-    - `--to <folder>` — Download/reuse destination (default: profile `.swg-web-client/<tag>`).
-    - `--use <folder>` — Verify existing local files offline without downloading or copying (mutually exclusive with `--to`).
-    - `--mirror <https-base>` — Alternate HTTPS mirror base URL (no query string; mutually exclusive with `--use` and `--links`).
-    - `--links <private-json>` — JSON file (`<=1 MiB`) mapping archive filenames to HTTPS URLs (mutually exclusive with `--use` and `--mirror`).
-  - `verify` — Re-verify the currently configured library offline and rewrite the settings receipt (no extra flags allowed).
-  - `status` — Print active library tier, archive count, size, and path (no extra flags allowed).
-  - `detach` — Remove the active settings JSON while leaving archives on disk (no extra flags allowed).
-  - `--menu` — Interactive stdin menu (only when passed as the sole argument).
-  - `-h`, `--help` *(or no positional arguments)* — Print usage and pack size summary.
+  - `starter | core | full --use <folder>` — Check the packs in this folder and select it.
+  - `verify` — Check the selected folder again.
+  - `status` — Print the selected set, archive count, size, and path.
+  - `detach` — Remove the settings file; the archives stay.
+  - `-h`, `--help` *(or no arguments)* — Print usage and the size of each set.
   - **Environment variable:** `SWG_HD_LIBRARY` — If set, must be an absolute path to the settings JSON file.
-- **Exit codes:** `0` on success, `--help`, no-arg usage, quitting `--menu`, or `status`/`detach` without a selected library; `1` (`process.exitCode = 1`) on invalid flags/JSON, missing settings (for `verify`), insufficient disk space, failed downloads, or checksum mismatches; `130`/`143` on `SIGINT`/`SIGTERM` during an install. *(Syntax errors on `--links` JSON are redacted to `Invalid JSON input.` to avoid leaking signed URLs.)*
-- **Mutation guarantee:** **Mixed.**
-  - *Read-only:* `status`, `--help`, and no-arg usage.
-  - *Mutating:* `starter`/`core`/`full` downloads write `.part` files, verified archives, and atomically update the settings JSON (corrupt downloads may be renamed to `.bad-<uuid>`). `--use` and `verify` only read archives and atomically rewrite the settings JSON. `detach` deletes the settings JSON only (keeps archives intact).
+- **Exit codes:** `0` on success, `--help`, no-arg usage, or `status`/`detach` without a selected library; `1` on invalid flags or settings, missing or wrong archives; `130`/`143` on `SIGINT`/`SIGTERM` during a check.
+- **Mutation guarantee:** **Mixed.** `status` and `--help` write nothing. `--use` and `verify` only read the archives and atomically rewrite the settings file. `detach` deletes the settings file only.
 
 ### Library helpers
 

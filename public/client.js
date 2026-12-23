@@ -249,9 +249,9 @@ let selectingFolder = false;
 function fileIssue({ issue, detail, ready }) {
   const messages = {
     invalidRemaster: ready
-      ? 'The remaster could not load. The original artwork is in use. Check the HD installer.'
+      ? 'The HD packs on this computer are incomplete or changed. The original artwork is in use. The game\'s graphics options download HD.'
       : 'Check the HD files and select Check again.',
-    noRemaster: 'No HD library found. Run Install HD.cmd (or node tools/hd-library.mjs starter), then restart the gateway.',
+    noRemaster: 'The HD packs are no longer there. The original artwork is in use. The game\'s graphics options download HD.',
     invalid: 'That is not a full folder path. Paste the whole path, starting with a drive letter on Windows or / on Mac and Linux.',
     drives: 'Could not list drives. Paste the installation path from File Explorer.',
     folder: 'That folder is unavailable. Reconnect the drive or choose another installation.',

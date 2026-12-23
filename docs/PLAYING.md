@@ -78,100 +78,45 @@ See also the [HTTP and WebSocket reference](NATIVE-HTTP-API.md).
 
 ## HD packs
 
-### Turn on HD in the game
+Open the game's graphics options and turn on **HD models and textures**. This is the only way to get HD.
 
-This is the usual way. Open the game's graphics options and turn on **HD models and textures**.
+| | |
+| --- | ---: |
+| Download | 62.1 GB |
+| On your disk when it is finished | 67.9 GB |
+| Free disk space needed to begin | 90 GB |
 
-- The client downloads about 53 GiB in the background, from this project's GitHub release. You can go on playing, and you can pause the download.
-- It needs that much free disk space and 10 GB more.
-- HD is used **from the next start after the download is complete**. An interrupted download continues at the next start.
+- The files come from this project's GitHub release and are checked by SHA-256. You can go on playing, and you can pause the download.
+- Eight of the 35 packs, most of them models, are made on your computer from the download and your own game files. If one of your game files is missing or changed, only the HD files that need it stay original. Everything else is HD.
+- The free space is what is still to be downloaded and made, and 10 GB more. The game's options say so if there is too little.
+- HD is used **from the next start after everything is complete**. An interrupted download continues at the next start.
 - Turning the option off stops the download, keeps the files that are finished, and brings back the original artwork at the next start.
 - The files go to `runtime/hd-files/` next to `server.js`, or to the folder in `SWG_HD_CACHE`. Your game folder is only read.
-- If you already have all the HD packs, in the HD library or in your game folder, nothing is downloaded: the option only switches between them and the original artwork.
 - Operators can turn the download off with `SWG_HD_STREAM=0`.
 
 HD takes longer to load and uses more memory. The measured numbers are in the [design updates](design-decisions/updates.md).
 
+### If you already have HD files
+
+- **A download from an earlier version of this client**, finished or not, goes on where it was; a paused one when you resume it. If you put the new version in another folder, move `runtime/hd-files/` there first. After a finished one, 7.7 GB are still missing, and 31 GB of free disk space are needed. Until they are there the game uses the original artwork.
+- **Packs from the installer** (`Install HD.cmd`) that earlier versions had: turn on HD in the game as above. The client copies what fits from your packs and downloads only the rest. It looks for complete `akilleez_hd_*.tre` files in your game folder and in the installer's folder: the one named in `hd-library.json` next to `server.js` (copy that file if you put the new version in another folder), otherwise the usual `.swg-web-client` folder in your user profile. The copies need the same free disk space as a download. When HD is complete, you can delete the installer's folder.
+
 ### Which artwork is used
 
-The start page has no control for this; the option in the game decides. Your choice is saved as `"edition"` in `game-folders.json`, `"hd"` or `"historical"` (the original artwork). Without a saved choice, HD is used when an HD library is installed. You can also edit the file while the gateway is stopped.
+The start page has no control for this; the option in the game decides.
 
 - **Original artwork** uses your game files as your own settings files name them, including your server's archives, without the HD packs.
 - **HD** puts the HD packs above your game files. The originals fill the gaps.
 
-### Install HD packs yourself
+### Graphics settings with HD
 
-The installer downloads a pack of your choice from [Releases](https://github.com/Akilleez-QA/swg-web-client/releases) into its own folder, the HD library. The gateway uses these packs only if the `indices.json` next to the built game lists them; without that file the game starts without them. **Starter** is the smallest.
-
-1. Stop the gateway. On Windows, open **Install HD.cmd**, select a pack and press Enter to download. On other systems use the commands under **From source**. Choose a **separate folder** for the HD archives.
-2. [Create `indices.json`](NATIVE.md#create-the-archive-list) with `--hd-dir` set to that folder. For Full, also set `--pbr-dir` to the same folder.
-3. Start the gateway again and wait for **Game files ready**.
-
-A matching copy of a pack in your game folder is used instead of the one in the library. Your settings stay as they are. If your game folder has its own `custom.cfg`, nothing is added to it, so that file has to name the packs.
-
-| Pack | TREs | Virtual files | Archive size | What it adds |
-| --- | ---: | ---: | ---: | --- |
-| Starter | 1 | 378 | 376.17 MiB | A small selection of remastered surfaces, models and materials |
-| Core | 30 | 56,190 | 52.88 GiB | The larger texture, shader metadata and qualified geometry library |
-| Full | 40 | 74,810 | 72.44 GiB | Core and ten additional material archives |
-
-Availability follows the published release assets. Only download one pack to begin. Starter is self-contained as an overlay and is separate from Core. Selecting Full in the same library folder as Core reuses its 30 verified archives. The client loads particular maps only where it supports their material and geometry. Starter includes 18 selected material maps. Core focuses on textures and models and omits those maps. Full covers both and adds the remaining material archives. The packs are made for the browser. Keep them out of the game folder you use on the desktop.
-
-**From source** — Use the following from the project directory.
-
-```sh
-npm run hd -- starter
-npm run hd -- status
-node server.js
-```
-
-Replace `starter` with `core` or `full` for the larger releases. Use `--to "path/to/HD"` to choose a folder on a different drive. The default lives in `.swg-web-client` under your user profile. The small `hd-library.json` file beside the gateway stores this selection. To use separate client installations, set `SWG_HD_LIBRARY` to the same absolute settings filename for the installer and gateway.
-
-**Upgrading an existing library?** Close the gateway. Choose the new pack in **Install HD.cmd** and press A to keep using the current folder. On the command line, pass the same folder with `--to`. The installer verifies existing archives and downloads only missing ones. Core to Full adds 19.56 GiB. Starter is a separate 376 MiB sampler with selected material maps, so it cannot replace a Core archive. Changing tiers leaves earlier files in place. On drives without hard links, allow up to 2 GiB extra for temporary copies. If the download stops, rerun the same choice. Your previous selection stays active until verification succeeds.
-
-**Already downloaded the files?** Put every TRE for your selection in one directory. In **Install HD.cmd** choose the tier, then **U**. Alternatively, run `npm run hd -- starter --use "path/to/HD"`. This verifies existing files without downloading, extracting or copying them.
-
-**Changing or repairing the library**
-
-* Close the gateway and any open client tabs first. Repeating the install resumes partial downloads where supported, validates each archive with SHA-256 and activates the selection only after all required files pass. Move a damaged archive aside before retrying. Retained `.bad-*` files are diagnostic copies.
-* `npm run hd -- verify` rereads every selected archive and updates the local settings. Use **V** on Windows. Restart the gateway and open a fresh browser tab after changing the pack. For a moved folder, use **U** or `--use` again.
-* `npm run hd -- detach` or **D** removes the selection and keeps the archives. To reclaim space, detach and remove only your dedicated download folder.
-* Operators may supply `--mirror https://example.org/packs/` or `--links private.json` containing filename-to-HTTPS-URL pairs. Keep signed links private. The pinned sizes and digests are identical for all sources.
-
-### HD packs built on your computer (not released yet)
-
-Behind `SWG_HD_RECIPES=1`, and only once a release publishes recipes, `/native/` first shows a page listing the HD
-packs that are not built yet, the download size and the disk space needed (packs plus recipes plus 1 GB). Nothing is
-downloaded until you press **Download and build**. Small recipe files come from this project's GitHub release and are
-checked against pinned SHA-256 digests; each pack is then built from your own game files.
-
-**Your game installation is not changed.** Your game files are only read. The packs, the recipes and the list of
-built packs (`registered.json`) are kept in this client's own folders: `runtime/hd-packs/` and `runtime/hd-recipes/`
-(or `SWG_HD_PACK_DIR` and `SWG_HD_RECIPE_DIR`, which must not be inside the game installation). Only a pack that
-passed its final check is listed. The native client mounts listed packs from there at the mount priority the release
-gives them, in the same order as today's packs; a built pack with the name of an installed one is used instead of it,
-and the installed file stays where it is. If a listed pack is later deleted or changed, the game starts without it,
-says so, and the HD packs page offers to build it again. If the disk fills up while a pack is being written, the page
-says so plainly; the work so far is kept, and Start continues it once there is space.
-
-**Graphics settings with HD.** The client comes with the remaster's graphics settings (`hd/remaster_gfx.cfg`) and uses
+The client comes with the remaster's graphics settings (`hd/remaster_gfx.cfg`) and uses
 them whenever the game runs with HD and your game folder has no `remaster_gfx.cfg` of its own. Later in this list wins:
 the game's built-in values, our file, your own settings files (`client.cfg`, `custom.cfg` and the files they include),
 what you saved in the options. **Default** in the options gives the values of the settings files, so ours unless your
 files say otherwise. The original edition does not use our file, also after you switch back. The game folder is not
-written to. When the release includes them, Start also downloads the remaster's graphics
-settings (`remaster_gfx.cfg`, a few KB, checked against its pinned SHA-256) into the HD pack folder, and the game is
-given them from there as `remaster_gfx.cfg`, the name its start line already uses. If your game folder already has a
-`remaster_gfx.cfg`, yours is used, unchanged, and ours is not downloaded. Without screen size settings the window size
+written to. Without screen size settings the window size
 is fitted against the remaster's 3840x2160 at interface scale 2.0.
-
-**How a pack is checked.** A complete pack must match the released archive's SHA-256 byte for byte. If an original
-game file is missing or modified in your game folder, only the files that need it are left out; the rest of the pack is
-built. Such a pack cannot match the released checksum, so it is checked instead file by file: every file in it matches
-its own SHA-256 from the recipe, and the list of files left out (and of the originals they need) is written to
-`<pack>.partial.json` beside the pack, with the pack's own SHA-256. The page names up to five of them. After you repair
-your game folder, press **Try again**: the kept recipe is used again, and the pack is rebuilt only when one of the
-originals it lacked has appeared or changed. With the right originals it becomes the complete, released pack.
 
 ## Checks
 

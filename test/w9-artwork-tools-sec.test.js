@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { downloadSpace, install } from '../tools/hd-library.mjs';
+import { install } from '../tools/hd-library.mjs';
 import { exportArtwork } from '../tools/export-native-artwork.mjs';
 import { stageArtwork } from '../tools/native-artwork.mjs';
 import { release } from '../lib/hd-release.js';
@@ -247,49 +247,12 @@ test('W9 generate-native-pins eliminates cross-open TOCTOU, enforces nlink===1n 
   assert.match(src, /err instanceof SyntaxError \? 'Invalid JSON input\.'/);
 });
 
-test('W9 hd-library enforces nlink===1n, parent realpathSync, safe COPYFILE_EXCL cleanup, activate close guard, and BigInt downloadSpace sum', async t => {
+test('W9 hd-library enforces nlink===1n and the activate close guard', async t => {
   const work = makeTmp(t, 'w9-hd-');
   const libDir = join(work, 'lib');
   const extraDir = join(work, 'extra');
   mkdirSync(libDir);
   mkdirSync(extraDir);
-
-  // downloadSpace sums with BigInt(0n) without losing precision past MAX_SAFE_INTEGER.
-  const big = downloadSpace(
-    [{ bytes: Number.MAX_SAFE_INTEGER, offset: 0 }, { bytes: 10, offset: 0 }],
-    4096n,
-  );
-  assert.equal(big.download, BigInt(Number.MAX_SAFE_INTEGER) + 10n);
-  assert.equal(typeof big.growth, 'bigint');
-  assert.equal(typeof big.peak, 'bigint');
-  // Normal totals retain Number type for existing callers.
-  assert.deepEqual(downloadSpace([{ bytes: 100, offset: 25 }], 1n), { download: 75, growth: 75n, peak: 175n });
-
-  // Symlinked parent directory for --links is rejected cleanly.
-  const realDir = join(work, 'real-links-dir');
-  mkdirSync(realDir);
-  const symDir = join(work, 'sym-links-dir');
-  symlinkSync(realDir, symDir, 'dir');
-  writeFileSync(join(realDir, 'links.json'), '{}');
-  const symLinksRes = spawnSync(
-    process.execPath,
-    [TOOL('hd-library.mjs'), 'starter', '--to', libDir, '--links', join(symDir, 'links.json')],
-    { encoding: 'utf8', env: { ...CPU_ENV, SWG_HD_LIBRARY: join(work, 'settings.json') }, timeout: 10000 },
-  );
-  assert.equal(symLinksRes.status, 1);
-  assert.match(symLinksRes.stderr, /Invalid links file/);
-
-  // Hard-linked --links file is rejected cleanly.
-  const linksPath = join(realDir, 'hard-links.json');
-  writeFileSync(linksPath, '{}');
-  linkSync(linksPath, join(extraDir, 'hard-links-copy.json'));
-  const hardLinksRes = spawnSync(
-    process.execPath,
-    [TOOL('hd-library.mjs'), 'starter', '--to', libDir, '--links', linksPath],
-    { encoding: 'utf8', env: { ...CPU_ENV, SWG_HD_LIBRARY: join(work, 'settings.json') }, timeout: 10000 },
-  );
-  assert.equal(hardLinksRes.status, 1);
-  assert.match(hardLinksRes.stderr, /Invalid links file/);
 
   // Hard-linked existing archive is rejected by install() via regular() nlink===1n check.
   const firstRow = release.starter[0];
@@ -297,20 +260,14 @@ test('W9 hd-library enforces nlink===1n, parent realpathSync, safe COPYFILE_EXCL
   writeFileSync(archPath, Buffer.alloc(firstRow.bytes));
   linkSync(archPath, join(extraDir, 'arch-hardlink.tre'));
   await assert.rejects(
-    () => install({ tier: 'starter', root: libDir, file: join(work, 'hd.json'), local: true, log: () => {} }),
-    /Unexpected archive/,
+    () => install({ tier: 'starter', root: libDir, file: join(work, 'hd.json'), log: () => {} }),
+    /Incorrect local file/,
   );
 
-  // Source guards for nlink, copyFile fallback, activate finally handle.close(), and BigInt download sum.
+  // Source guards for nlink and activate finally handle.close().
   const src = readFileSync(TOOL('hd-library.mjs'), 'utf8');
   assert.match(src, /const regular = \(s, max\) => s\?\.isFile\(\) && s\.nlink === 1n && s\.size <= BigInt\(max\);/);
-  assert.match(src, /final\.nlink !== 1n/);
-  assert.match(src, /const postCreateCopyError = code => \['ENOSPC','EDQUOT','EIO','EFBIG','EPIPE','EREMOTEIO'\]\.includes\(code\);/);
-  assert.match(src, /if \(!beforeCopy && postCreateCopyError\(copyError\?\.code\)\)/);
-  assert.match(src, /if \(assertRealParent\(path, 'Unexpected file at archive path\.'\)\)/);
-  assert.match(src, /if \(regular\(partial,row\.bytes\) && partial\.size < BigInt\(row\.bytes\)\) await unlink\(path\);/);
   assert.match(src, /let closeError;\s*if \(handle\) \{\s*try \{ await handle\.close\(\); \}\s*catch \(error\) \{ closeError = error; \}\s*\}/);
-  assert.match(src, /let download = 0n,/);
 });
 
 test('W9 all 6 tools redact destination/apostrophe paths in linear time and use symlink-safe isMain guards', t => {

@@ -114,9 +114,9 @@ foreach ($name in @(
     'server.js','package.json','README.md','docs/PLAYING.md','THIRD-PARTY-NOTICES.txt','COPYING.LGPLv2.1','check.js','WebClient.ps1','ChooseGameFolder.ps1','Start Web Client.cmd',
     'Start Web Client Direct.cmd',
     'Stop Web Client.cmd','Set Game Folder.cmd','Check Server.cmd',
-    'Install HD.cmd','tools/launcher.mjs','tools/hd-library.mjs','tools/generate-native-pins.mjs',
+    'tools/launcher.mjs','tools/generate-native-pins.mjs',
     'tools/check-native-presentation.mjs',
-    'hd/list.bin','hd/list-recipes.bin','hd/options.inc','hd/remaster_gfx.cfg','hd/akilleez_hd_web_effects_01.recipe'
+    'hd/list-recipes.bin','hd/options.inc','hd/remaster_gfx.cfg'
 )) {
     $files[$name] = Assert-ConfinedPath $root (Join-Path $root $name) $name
 }

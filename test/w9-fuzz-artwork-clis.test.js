@@ -23,7 +23,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { exportArtwork } from '../tools/export-native-artwork.mjs';
 import { stageArtwork } from '../tools/native-artwork.mjs';
-import { downloadSpace, install } from '../tools/hd-library.mjs';
+import { install } from '../tools/hd-library.mjs';
 import { release } from '../lib/hd-release.js';
 import { looseProgramSizes, looseRootSizes, parsePins, validateLoose } from '../lib/native-app.js';
 
@@ -151,24 +151,15 @@ async function loadExportInternals(t) {
   return import(pathToFileURL(modPath).href);
 }
 
-// Load hd-library internals with configurable fs/promises link/copyFile hooks (never touches tools/).
-async function loadHdInternals(t, hookVarName = '__w9HdHook') {
+// Load hd-library internals (never touches tools/).
+async function loadHdInternals(t) {
   const dir = makeTmp(t, 'w9-fuzz-mod-hd-');
   let src = readFileSync(TOOL('hd-library.mjs'), 'utf8');
   src = src
     .replace("'../lib/hd-release.js'", JSON.stringify(pathToFileURL(LIB('hd-release.js')).href))
     .replace("'../lib/hd-library.js'", JSON.stringify(pathToFileURL(LIB('hd-library.js')).href))
-    .replace("'../lib/native-artwork.js'", JSON.stringify(pathToFileURL(LIB('native-artwork.js')).href))
-    .replace(
-      "import { copyFile, link, lstat, mkdir, open, realpath, rename, statfs, unlink, writeFile } from 'node:fs/promises';",
-      [
-        "import { copyFile as _copyFile, link as _link, lstat, mkdir, open, realpath, rename, statfs, unlink as _unlink, writeFile } from 'node:fs/promises';",
-        `const link = (...a) => globalThis.${hookVarName}?.link ? globalThis.${hookVarName}.link(_link, ...a) : _link(...a);`,
-        `const copyFile = (...a) => globalThis.${hookVarName}?.copyFile ? globalThis.${hookVarName}.copyFile(_copyFile, ...a) : _copyFile(...a);`,
-        `const unlink = (...a) => globalThis.${hookVarName}?.unlink ? globalThis.${hookVarName}.unlink(_unlink, ...a) : _unlink(...a);`,
-      ].join('\n'),
-    );
-  src += '\nexport { acquire, receive, readRegularFile, readSettings };\n';
+    .replace("'../lib/native-artwork.js'", JSON.stringify(pathToFileURL(LIB('native-artwork.js')).href));
+  src += '\nexport { readRegularFile, readSettings };\n';
   const modPath = join(dir, 'hd-internals.mjs');
   writeFileSync(modPath, src, 'utf8');
   return import(pathToFileURL(modPath).href);
@@ -988,83 +979,6 @@ test('fuzz generate-native-pins: malformed JSON SyntaxError masking and duplicat
 // Section C: tools/hd-library.mjs
 // ---------------------------------------------------------------------------
 
-test('fuzz hd-library: BigInt downloadSpace precision past Number.MAX_SAFE_INTEGER and invalid bounds', t => {
-  const rng = makeRng(0xd0110ad1);
-  const blockSizes = [1n, 512n, 4096n, 65536n, 1048576n, 131071n, 4093n];
-
-  // Exact boundary: MAX_SAFE_INTEGER (Number) vs MAX_SAFE_INTEGER + 1 (BigInt).
-  const atMax = downloadSpace([{ bytes: Number.MAX_SAFE_INTEGER, offset: 0 }], 4096n);
-  assert.equal(typeof atMax.download, 'number');
-  assert.equal(atMax.download, Number.MAX_SAFE_INTEGER);
-  const pastMax = downloadSpace([{ bytes: Number.MAX_SAFE_INTEGER, offset: 0 }, { bytes: 1, offset: 0 }], 4096n);
-  assert.equal(typeof pastMax.download, 'bigint');
-  assert.equal(pastMax.download, BigInt(Number.MAX_SAFE_INTEGER) + 1n);
-
-  // Empty pending list.
-  assert.deepEqual(downloadSpace([], 4096n), { download: 0, growth: 0n, peak: 0n });
-
-  // 400 randomized BigInt oracle trials including sums well beyond 2^53.
-  for (let i = 0; i < 400; i++) {
-    const block = pick(rng, blockSizes);
-    const forceBig = i % 3 === 0;
-    const count = randInt(rng, 1, 8);
-    const pending = [];
-    for (let j = 0; j < count; j++) {
-      if (forceBig && j === 0) {
-        const bytes = Number.MAX_SAFE_INTEGER - randInt(rng, 0, 1024);
-        const offset = randInt(rng, 0, 512);
-        pending.push({ bytes, offset });
-      } else if (forceBig && j === 1) {
-        const bytes = randInt(rng, 2048, 10_000_000);
-        const offset = randInt(rng, 0, bytes);
-        pending.push({ bytes, offset });
-      } else {
-        const bytes = randInt(rng, 0, 50_000_000);
-        const offset = randInt(rng, 0, bytes);
-        pending.push({ bytes, offset });
-      }
-    }
-    const blocks = n => (BigInt(n) + block - 1n) / block;
-    let expDownload = 0n;
-    let expGrowth = 0n;
-    let expPeak = 0n;
-    for (const { bytes, offset } of pending) {
-      expDownload += BigInt(bytes) - BigInt(offset);
-      expGrowth += blocks(bytes) - blocks(offset);
-      const copying = expGrowth + blocks(bytes);
-      if (copying > expPeak) expPeak = copying;
-    }
-    const actual = downloadSpace(pending, block);
-    if (expDownload <= BigInt(Number.MAX_SAFE_INTEGER)) {
-      assert.equal(typeof actual.download, 'number', `i=${i}`);
-      assert.equal(actual.download, Number(expDownload), `i=${i}`);
-    } else {
-      assert.equal(typeof actual.download, 'bigint', `i=${i}`);
-      assert.equal(actual.download, expDownload, `i=${i}`);
-    }
-    assert.equal(actual.growth, expGrowth * block, `i=${i} growth`);
-    assert.equal(actual.peak, expPeak * block, `i=${i} peak`);
-  }
-
-  // Invalid block sizes and entries must throw.
-  for (const badBlock of [0n, -1n, -4096n, 4096, 0, NaN, '4096', null, undefined]) {
-    assert.throws(() => downloadSpace([{ bytes: 10, offset: 0 }], badBlock), /Invalid filesystem block size/);
-  }
-  for (const badEntry of [
-    { bytes: -1, offset: 0 },
-    { bytes: 10, offset: -1 },
-    { bytes: 10, offset: 11 },
-    { bytes: Number.MAX_SAFE_INTEGER + 1, offset: 0 },
-    { bytes: 10.5, offset: 0 },
-    { bytes: 10, offset: 0.5 },
-    { bytes: 10n, offset: 0 },
-    { bytes: NaN, offset: 0 },
-    { bytes: Infinity, offset: 0 },
-  ]) {
-    assert.throws(() => downloadSpace([badEntry], 4096n), /Invalid download space entry/);
-  }
-});
-
 test('fuzz hd-library: nlink > 1n and parent-dir / grandparent-dir symlink rejection', async t => {
   const rng = makeRng(0x57a11c01);
   const work = makeTmp(t, 'w9-fuzz-hd-paths-');
@@ -1094,19 +1008,6 @@ test('fuzz hd-library: nlink > 1n and parent-dir / grandparent-dir symlink rejec
       `i=${i} nested=${useNested} exists=${exists}`,
     );
   }
-
-  // Hardlinked --links file and symlinked parent for --links / SWG_HD_LIBRARY via CLI.
-  const secretLinks = `linkSec_${randToken(rng, 18)}`;
-  const validLinksReal = join(realNested, 'links.json');
-  writeFileSync(validLinksReal, `{"x":"${secretLinks}"`, 'utf8'); // malformed too, but symlink check happens first
-  const rSymGrand = spawnSync(
-    process.execPath,
-    [TOOL('hd-library.mjs'), 'starter', '--to', libDir, '--links', join(symParent, 'nested', 'links.json')],
-    { encoding: 'utf8', env: { ...CPU_ENV, SWG_HD_LIBRARY: join(work, 'settings.json') }, timeout: 10000 },
-  );
-  assert.equal(rSymGrand.status, 1);
-  assert.match(rSymGrand.stderr, /Invalid links file/);
-  assert.ok(!rSymGrand.stderr.includes(secretLinks));
 
   // Hardlinked settings file (SWG_HD_LIBRARY) is rejected.
   const settings = join(work, 'hd-settings.json');
@@ -1140,15 +1041,13 @@ test('fuzz hd-library: nlink > 1n and parent-dir / grandparent-dir symlink rejec
   assert.equal(rSymSettingsMissing.status, 1);
   assert.match(rSymSettingsMissing.stderr, /Unexpected file at HD settings path/);
 
-  // Hardlinked .part file in install() is rejected.
-  const row = release.starter[0];
-  const partName = `.swg-hd-${row.sha256}.part`;
-  const partPath = join(libDir, partName);
-  writeFileSync(partPath, Buffer.alloc(64, 1));
-  linkSync(partPath, join(extra, 'part-link'));
+  // Hardlinked archive in install() is rejected.
+  const row = release.starter[0], archive = join(libDir, row.name);
+  writeFileSync(archive, Buffer.alloc(64, 1));
+  linkSync(archive, join(extra, 'archive-link'));
   await assert.rejects(
-    () => install({ tier: 'starter', root: libDir, file: join(work, 'ok-settings.json'), mirror: 'https://example.invalid/hd/', log: () => {} }),
-    /Check partial download/,
+    () => install({ tier: 'starter', root: libDir, file: join(work, 'ok-settings.json'), log: () => {} }),
+    /Incorrect local file/,
   );
 
   // readRegularFile exact max boundary (max vs max + 1) and invalid UTF-8 rejection.
@@ -1159,158 +1058,4 @@ test('fuzz hd-library: nlink > 1n and parent-dir / grandparent-dir symlink rejec
   const badUtf8 = join(realRoot, 'bad-utf8.json');
   writeFileSync(badUtf8, Buffer.concat([Buffer.from('{"a":"'), makeMalformedUtf8(rng), Buffer.from('"}')]));
   await assert.rejects(() => mod.readRegularFile(badUtf8, 128, 'Bad utf8.'), /Bad utf8/);
-});
-
-test('fuzz hd-library: copyFile non-EEXIST non-unlink safety and ENOENT race characterization', async t => {
-  const rng = makeRng(0xc097f11e);
-  const hookVar = '__w9HdHook';
-  const mod = await loadHdInternals(t, hookVar);
-  const work = makeTmp(t, 'w9-fuzz-copy-');
-
-  // Build a minimal valid TRE5 buffer (36 bytes) so verifyArchive passes on temp.
-  const treBuf = makeTre5(1, 0);
-  const row = {
-    name: 'akilleez_hd_web_starter.tre',
-    bytes: treBuf.length,
-    files: 1,
-    sha256: sha256Hex(treBuf),
-  };
-  // Build a minimal valid uncompressed TRE5 with 1 member so verifyArchive() succeeds 100%!
-  function makeValidSingleFileTre5(memberPath, payload) {
-    const headerSize = 36;
-    const dataOffset = headerSize;
-    const nameBuf = Buffer.from(memberPath + '\0', 'latin1');
-    const recordOffset = dataOffset + payload.length;
-    const record = Buffer.alloc(24);
-    record.writeUInt32LE(0x12345678, 0); // crc
-    record.writeUInt32LE(payload.length, 4); // length
-    record.writeUInt32LE(dataOffset, 8); // offset
-    record.writeUInt32LE(0, 12); // method = uncompressed
-    record.writeUInt32LE(payload.length, 16); // packed
-    record.writeUInt32LE(0, 20); // name offset
-    const total = recordOffset + record.length + nameBuf.length;
-    const buf = Buffer.alloc(total);
-    buf.write('EERT5000', 0, 'latin1');
-    buf.writeUInt32LE(1, 8); // fileCount
-    buf.writeUInt32LE(recordOffset, 12); // tocOffset
-    buf.writeUInt32LE(0, 16); // tocComp
-    buf.writeUInt32LE(record.length, 20); // tocSize
-    buf.writeUInt32LE(0, 24); // nameComp
-    buf.writeUInt32LE(nameBuf.length, 28); // nameSize
-    buf.writeUInt32LE(nameBuf.length, 32); // expanded nameSize
-    payload.copy(buf, dataOffset);
-    record.copy(buf, recordOffset);
-    nameBuf.copy(buf, recordOffset + record.length);
-    return buf;
-  }
-
-  const validTre = makeValidSingleFileTre5('texture/fuzz_test.dds', Buffer.alloc(16, 0x42));
-  const validRow = {
-    name: 'akilleez_hd_web_starter.tre',
-    bytes: validTre.length,
-    files: 1,
-    sha256: sha256Hex(validTre),
-  };
-  void row;
-
-  const protectedCodes = ['EEXIST', 'EACCES', 'EPERM', 'EROFS', 'EISDIR'];
-  const cleanupCodes = ['ENOSPC', 'EIO'];
-  const allCodes = [...protectedCodes, ...cleanupCodes];
-
-  for (let i = 0; i < 60; i++) {
-    const dir = join(work, `case-${i}`);
-    mkdirSync(dir);
-    const partPath = join(dir, `.swg-hd-${validRow.sha256}.part`);
-    const destPath = join(dir, validRow.name);
-    writeFileSync(partPath, validTre);
-
-    const code = pick(rng, allCodes);
-    const raceCreatesDest = protectedCodes.includes(code) || rng() < 0.5;
-    let unlinkedDest = false;
-    globalThis[hookVar] = {
-      link: async () => {
-        const err = new Error('EXDEV');
-        err.code = pick(rng, ['EXDEV', 'EPERM', 'ENOTSUP']);
-        throw err;
-      },
-      copyFile: async () => {
-        // Simulate concurrent creator or partial creation during copyFile.
-        if (raceCreatesDest) writeFileSync(destPath, 'concurrent-winner');
-        const err = new Error(`mock ${code}`);
-        err.code = code;
-        throw err;
-      },
-      unlink: async (orig, p) => {
-        if (p === destPath) unlinkedDest = true;
-        return orig(p);
-      },
-    };
-    try {
-      await assert.rejects(
-        () => mod.acquire(dir, validRow, {
-          local: false,
-          mirror: 'https://example.invalid/hd/',
-          fetcher: async () => { throw new Error('should resume full part without fetch'); },
-          log: () => {},
-          retry: async () => {},
-        }, new Set()),
-        err => err?.code === code,
-      );
-    } finally {
-      delete globalThis[hookVar];
-    }
-
-    if (protectedCodes.includes(code)) {
-      assert.equal(unlinkedDest, false, `i=${i} code=${code} must NOT unlink destPath`);
-      assert.equal(existsSync(destPath), true, `i=${i} code=${code} must preserve existing destPath`);
-    } else {
-      // Partial-write failure codes (ENOSPC/EIO) when beforeCopy was falsy unlink destPath
-      // only if a strictly partial regular file actually exists at destPath (Wave 10b-3 / 10c-2c).
-      assert.equal(unlinkedDest, raceCreatesDest, `i=${i} code=${code} unlinks only partial destPath when present`);
-    }
-  }
-
-  // Hardened (Wave 10b-3 / 10c-2c):
-  // On Linux libuv, copyFile(missingSrc, existingDst, COPYFILE_EXCL) checks src first and throws ENOENT.
-  // Because acquire() only unlinks on postCreateCopyError() codes (ENOSPC/EDQUOT/EIO/EFBIG/EPIPE/EREMOTEIO),
-  // ENOENT now preserves the concurrent winner at raceDest.
-  const raceDir = join(work, 'enoent-race');
-  mkdirSync(raceDir);
-  const racePart = join(raceDir, `.swg-hd-${validRow.sha256}.part`);
-  const raceDest = join(raceDir, validRow.name);
-  writeFileSync(racePart, validTre);
-  let raceUnlinked = false;
-  globalThis[hookVar] = {
-    link: async () => {
-      const err = new Error('EXDEV');
-      err.code = 'EXDEV';
-      throw err;
-    },
-    copyFile: async (origCopy, src, dst, mode) => {
-      // Simulate: temp removed & concurrent process created dst right before copyFile runs.
-      rmSync(src);
-      writeFileSync(dst, 'other-installer-file');
-      return origCopy(src, dst, mode);
-    },
-    unlink: async (orig, p) => {
-      if (p === raceDest) raceUnlinked = true;
-      return orig(p);
-    },
-  };
-  try {
-    await assert.rejects(
-      () => mod.acquire(raceDir, validRow, {
-        local: false,
-        mirror: 'https://example.invalid/hd/',
-        fetcher: async () => { throw new Error('should not fetch'); },
-        log: () => {},
-        retry: async () => {},
-      }, new Set()),
-      err => err?.code === 'ENOENT',
-    );
-  } finally {
-    delete globalThis[hookVar];
-  }
-  assert.equal(raceUnlinked, false, 'ENOENT race must NOT unlink concurrent dest (postCreateCopyError guard)');
-  assert.equal(existsSync(raceDest), true, 'concurrent dest preserved on ENOENT from COPYFILE_EXCL');
 });

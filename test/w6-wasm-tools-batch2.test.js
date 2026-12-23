@@ -103,26 +103,10 @@ test('export-native-artwork recovers stale dead-PID locks and cleans leftover to
   assert.match(src, /let hasError = false;[\s\S]*if \(hasError\) console\.warn\(/);
 });
 
-test('hd-library rejects duplicate JSON keys in links and settings and handles empty SWG_HD_LIBRARY in menu', t => {
+test('hd-library rejects duplicate JSON keys in settings', t => {
   const work = makeTmp(t, 'w6-hd-');
-  const settingsPath = join(work, 'settings.json');
   const libDir = join(work, 'lib');
   mkdirSync(libDir);
-
-  // Duplicate key in --links JSON is rejected with Invalid links file.
-  const dupLinks = join(work, 'dup-links.json');
-  writeFileSync(
-    dupLinks,
-    '{"akilleez_hd_web_starter.tre":"https://a.example/1","akilleez_hd_web_starter.tre":"https://b.example/2"}',
-  );
-  const linksRes = spawnSync(
-    process.execPath,
-    [TOOL('hd-library.mjs'), 'starter', '--to', libDir, '--links', dupLinks],
-    { encoding: 'utf8', env: { ...CPU_ENV, SWG_HD_LIBRARY: settingsPath }, timeout: 10000 },
-  );
-  assert.equal(linksRes.status, 1);
-  assert.match(linksRes.stderr, /Invalid links file/);
-  assert.doesNotMatch(linksRes.stderr, /a\.example|b\.example/);
 
   // Duplicate key in settings JSON is rejected cleanly.
   const dupSettings = join(work, 'dup-settings.json');
@@ -144,20 +128,11 @@ test('hd-library rejects duplicate JSON keys in links and settings and handles e
   assert.equal(settingsRes.status, 1);
   assert.match(settingsRes.stderr, /Not an HD settings file/);
 
-  // Interactive menu treats SWG_HD_LIBRARY='' as disabled (matching lib/hd-library.js:152).
-  const menuRes = spawnSync(
-    process.execPath,
-    [TOOL('hd-library.mjs'), '--menu'],
-    { encoding: 'utf8', input: '1\n', env: { ...CPU_ENV, SWG_HD_LIBRARY: '' }, timeout: 10000 },
-  );
-  assert.equal(menuRes.status, 0, menuRes.stderr);
-  assert.match(menuRes.stdout, /HD library is disabled/);
-
-  // Verify parseUniqueJson is used in both locations and handle.close() cannot mask download errors.
+  // Verify parseUniqueJson is used and handle.close() cannot mask an earlier error.
   const src = readFileSync(TOOL('hd-library.mjs'), 'utf8');
   assert.match(src, /import \{ parseUniqueJson \} from '\.\.\/lib\/native-artwork\.js'/);
   assert.equal((src.match(/JSON\.parse\(/g) ?? []).length, 0);
-  assert.equal((src.match(/parseUniqueJson\(/g) ?? []).length, 2);
+  assert.equal((src.match(/parseUniqueJson\(/g) ?? []).length, 1);
   assert.match(src, /if \(closeError && !hasError\) throw closeError;/);
 });
 

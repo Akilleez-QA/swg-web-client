@@ -16,7 +16,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 
-import { install, remoteFor } from '../tools/hd-library.mjs';
+import { install } from '../tools/hd-library.mjs';
 import {
   parseOwnRoutes,
   scanDocs,
@@ -97,64 +97,8 @@ function tinyTre(name, data = Buffer.from('pixels')) {
   ]);
 }
 
-test('hd-library.mjs: remoteFor blocks path traversal, scheme downgrade, origin escape, credentials, query, and fragment in name', () => {
-  const base = { mirror: 'https://cdn.example/files' };
-  assert.equal(remoteFor(base, 'one.tre').href, 'https://cdn.example/files/one.tre');
-  assert.equal(
-    remoteFor(base, 'rori-riverbank-v1.bin.gz').href,
-    'https://cdn.example/files/rori-riverbank-v1.bin.gz',
-  );
-
-  const attacks = [
-    '',
-    '.',
-    '..',
-    '../secret.tre',
-    'sub/file.tre',
-    '//evil.example/a.tre',
-    '\\\\evil.example\\a.tre',
-    'http://evil.example/a.tre',
-    'file:///etc/passwd',
-    'https://user:pass@evil.example/a.tre',
-    'a.tre?token=leak',
-    'a.tre#fragment',
-    'a%2f..%2fsecret.tre',
-    'a.tre\n',
-  ];
-  for (const name of attacks) {
-    assert.throws(
-      () => remoteFor(base, name),
-      /Invalid archive name/,
-      `remoteFor should reject ${JSON.stringify(name)}`,
-    );
-  }
-});
-
-test('hd-library.mjs: CLI rejects symlinked --links, symlinked SWG_HD_LIBRARY, prototype tier, and redacts corrupt JSON', async (t) => {
+test('hd-library.mjs: CLI rejects symlinked SWG_HD_LIBRARY and prototype tier', async (t) => {
   const work = makeTempDir(t, 'swg-hd-adv-');
-  const targetLinks = writeRel(work, 'real-links.json', '{"one.tre":"https://cdn.example/a?token=canary-secret"}');
-  const symlinkLinks = join(work, 'sym-links.json');
-  symlinkSync(targetLinks, symlinkLinks);
-
-  const symLinksRes = runCli(
-    TOOLS.hd,
-    ['starter', '--to', join(work, 'dest'), '--links', symlinkLinks],
-    { ...CPU_ENV, SWG_HD_LIBRARY: join(work, 'settings.json') },
-  );
-  assert.equal(symLinksRes.status, 1);
-  assert.match(symLinksRes.stderr, /Invalid links file/);
-  assert.equal(symLinksRes.stderr.includes('canary-secret'), false);
-
-  const badJsonLinks = writeRel(work, 'bad-links.json', '{"one.tre":"https://cdn.example/?token=canary-secret');
-  const badJsonRes = runCli(
-    TOOLS.hd,
-    ['starter', '--to', join(work, 'dest'), '--links', badJsonLinks],
-    { ...CPU_ENV, SWG_HD_LIBRARY: join(work, 'settings.json') },
-  );
-  assert.equal(badJsonRes.status, 1);
-  assert.match(badJsonRes.stderr, /Invalid JSON input/);
-  assert.equal(badJsonRes.stderr.includes('canary-secret'), false);
-
   const realSettings = writeRel(work, 'real-settings.json', '{}');
   const symSettings = join(work, 'sym-settings.json');
   symlinkSync(realSettings, symSettings);
@@ -177,7 +121,7 @@ test('hd-library.mjs: CLI rejects symlinked --links, symlinked SWG_HD_LIBRARY, p
   writeRel(root, archive.name, tre);
   const settingsFile = join(work, 'ok-settings.json');
   const catalog = { tag: 't', starterTag: 's', starter: [archive], core: [archive], materials: [] };
-  const status = await install({ tier: 'starter', root, file: settingsFile, local: true, catalog, log: () => {} });
+  const status = await install({ tier: 'starter', root, file: settingsFile, catalog, log: () => {} });
   assert.equal(status.project, 1);
   assert.equal(JSON.parse(readFileSync(settingsFile, 'utf8')).tier, 'starter');
 });

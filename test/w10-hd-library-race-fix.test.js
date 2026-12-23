@@ -4,7 +4,6 @@ import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -13,7 +12,6 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const TOOL = name => join(REPO_ROOT, 'tools', name);
@@ -31,142 +29,6 @@ function makeTmp(t, prefix = 'w10-hd-race-') {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
-
-function loadAcquireHarness(deps) {
-  const src = readFileSync(TOOL('hd-library.mjs'), 'utf8');
-  const lines = src.split('\n');
-  const extract = (prefix) => {
-    const start = lines.findIndex(line => line.startsWith(prefix));
-    assert.ok(start >= 0, `missing ${prefix}`);
-    if (prefix.startsWith('const ')) return lines[start];
-    let depth = 0;
-    const out = [];
-    for (let i = start; i < lines.length; i++) {
-      for (const ch of lines[i]) {
-        if (ch === '{') depth++;
-        if (ch === '}') depth--;
-      }
-      out.push(lines[i]);
-      if (depth === 0 && i >= start) break;
-    }
-    return out.join('\n');
-  };
-  const snippet = [
-    extract('const regular = '),
-    extract('const noLink = '),
-    extract('const postCreateCopyError = '),
-    extract('async function acquire('),
-    'acquire',
-  ].join('\n');
-  return vm.runInNewContext(snippet, deps, { filename: 'hd-library-acquire-harness.mjs' });
-}
-
-test('W10 hd-library acquire COPYFILE_EXCL cleanup uses post-create error allowlist and regular nlink===1n guard', async () => {
-  const row = { name: 'sample.tre', bytes: 100, sha256: 'a'.repeat(64) };
-  const makeFileStat = (size = 42n, nlink = 1n, isFile = true) => ({
-    size,
-    nlink,
-    isFile: () => isFile,
-  });
-
-  const runAcquire = async ({ beforeCopy, copyErrorCode, afterStat, assertRealParent = () => true }) => {
-    let unlinked = 0;
-    let statCalls = 0;
-    const targetPath = join('/lib', row.name);
-    const tempPath = join('/lib', '.swg-hd-' + row.sha256 + '.part');
-    const acquire = loadAcquireHarness({
-      join: (...parts) => parts.join('/'),
-      basename: p => p.split('/').pop(),
-      fs: { COPYFILE_EXCL: 1 },
-      randomUUID: () => '00000000-0000-0000-0000-000000000000',
-      remoteFor: () => new URL('https://example.invalid/sample.tre'),
-      receive: async () => {},
-      verifyArchive: () => '1:2:3:4:5',
-      rename: async () => {},
-      stamp: () => '1:2:3:4:5',
-      assertRealParent,
-      stat: async (p) => {
-        if (p === tempPath) return makeFileStat(BigInt(row.bytes), 1n, true);
-        if (p === targetPath) {
-          statCalls++;
-          if (statCalls === 1) return undefined; // initial check
-          if (statCalls === 2) return beforeCopy; // beforeCopy
-          return afterStat; // post-failure stat
-        }
-        return undefined;
-      },
-      link: async () => { throw Object.assign(new Error('no link'), { code: 'EXDEV' }); },
-      copyFile: async () => { throw Object.assign(new Error('copy failed'), { code: copyErrorCode }); },
-      unlink: async (p) => { if (p === targetPath) unlinked++; },
-    });
-    await assert.rejects(
-      () => acquire('/lib', row, { local: false, log: () => {}, retry: async () => {} }, new Set()),
-      err => err.code === copyErrorCode,
-    );
-    return unlinked;
-  };
-
-  // Non-allowlisted and pre-create codes must never unlink even when a regular file exists afterwards.
-  for (const code of ['EEXIST', 'EACCES', 'EPERM', 'EROFS', 'EISDIR', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'EMFILE', 'ENFILE', 'ENOENT', 'UNKNOWN', undefined]) {
-    const unlinked = await runAcquire({
-      beforeCopy: undefined,
-      copyErrorCode: code,
-      afterStat: makeFileStat(42n, 1n, true),
-    });
-    assert.equal(unlinked, 0, `expected no unlink for ${String(code)}`);
-  }
-
-  // Allowlisted post-create write errors unlink only a freshly created strictly partial regular file (nlink===1n, size<row.bytes).
-  for (const code of ['ENOSPC', 'EDQUOT', 'EIO', 'EFBIG', 'EPIPE', 'EREMOTEIO']) {
-    const unlinked = await runAcquire({
-      beforeCopy: undefined,
-      copyErrorCode: code,
-      afterStat: makeFileStat(42n, 1n, true),
-    });
-    assert.equal(unlinked, 1, `expected unlink for ${code}`);
-  }
-
-  // Full-size file (size===row.bytes) is preserved to avoid unlinking a concurrently published archive (Wave 10c-2c).
-  assert.equal(
-    await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: makeFileStat(BigInt(row.bytes), 1n, true) }),
-    0,
-  );
-
-  // Guard refuses to unlink pre-existing, hardlinked, non-regular, oversized, or non-real-parent entries.
-  assert.equal(
-    await runAcquire({ beforeCopy: makeFileStat(10n, 1n, true), copyErrorCode: 'ENOSPC', afterStat: makeFileStat(10n, 1n, true) }),
-    0,
-  );
-  assert.equal(
-    await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: makeFileStat(42n, 2n, true) }),
-    0,
-  );
-  assert.equal(
-    await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: makeFileStat(42n, 1n, false) }),
-    0,
-  );
-  assert.equal(
-    await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: makeFileStat(BigInt(row.bytes + 1), 1n, true) }),
-    0,
-  );
-  assert.equal(
-    await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: undefined }),
-    0,
-  );
-  assert.equal(
-    await runAcquire({
-      beforeCopy: undefined,
-      copyErrorCode: 'ENOSPC',
-      afterStat: makeFileStat(42n, 1n, true),
-      assertRealParent: () => { throw new Error('Unexpected file at archive path.'); },
-    }),
-    0,
-  );
-  assert.equal(
-    await runAcquire({ beforeCopy: undefined, copyErrorCode: 'ENOSPC', afterStat: makeFileStat(42n, 1n, true), assertRealParent: () => false }),
-    0,
-  );
-});
 
 test('W10 hd-library status and detach reject symlinked parent/grandparent dirs even when SWG_HD_LIBRARY does not exist', t => {
   const work = makeTmp(t, 'w10-hd-parent-');
