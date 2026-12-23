@@ -1,0 +1,11 @@
+{
+  "name": "SWG Web Client",
+  "short_name": "SWG",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090f16",
+  "theme_color": "#090f16",
+  "icons": [{ "src": "/mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

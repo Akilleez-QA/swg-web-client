@@ -214,15 +214,15 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
 
 ## Browser-safe native modules (`public/native/*.mjs`)
 
-All **15** `.mjs` modules under `public/native/` are zero-dependency, pure ES modules that import
+All **16** `.mjs` modules under `public/native/` are zero-dependency, pure ES modules that import
 cleanly in both modern browsers and Node.js (`>=24`) without DOM, WebGL, or Node-only APIs. Each
-is registered in the `OWN` map of `lib/native-app.js` alongside `native.css` (16 `OWN` entries
+is registered in the `OWN` map of `lib/native-app.js` alongside `native.css` (17 `OWN` entries
 total) and audited by `npm run native:modules`.
 
 | Source file | Route | Size | Exports | Role & wiring |
 | --- | --- | ---: | ---: | --- |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | 13,321 B | 6 | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver (standalone helper). |
-| `public/native/boot.mjs` | `/native/native-boot.mjs` | 112,794 B | 14 | Boot orchestrator, Memory64 `bigint` pointer support & pre-start `memory64` browser check, archive binding, profile mount that skips removed HD startup files, `savedLayoutSize()` (`PERF-02`), `SWG_UDP_ALLOW` mirror (`NET-01`), `SWG_UDP_RESOLVE` hook (`R2-NET-01`), `terminateAllThreads()` on crash (`R2-NET-06`), `JSPI` notice & non-awaited `callMain()` promise error handling, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot`, parallel cfg fetches & overlapped module loads, `openFilesPanel()` (`#files`), `SWG_FULLSCREEN: ':root'` focus restore, KLID layout detection (`BH-09`/`INP-19`), and player-friendly manifest errors (loaded by `public/native/index.html`). |
+| `public/native/boot.mjs` | `/native/native-boot.mjs` | 122,780 B | 14 | Boot orchestrator, Memory64 `bigint` pointer support & pre-start `memory64` browser check, archive binding, profile mount that skips removed HD startup files, `savedLayoutSize()` (`PERF-02`), `SWG_UDP_ALLOW` mirror (`NET-01`), `SWG_UDP_RESOLVE` hook (`R2-NET-01`), `terminateAllThreads()` on crash (`R2-NET-06`), `JSPI` notice & non-awaited `callMain()` promise error handling, `artworkNotice`, streaming `1 KiB` cap for optional HD profiles, allow-listed `globalThis.__swgBootTelemetry`, passive frozen `screenSnapshot` / `globalThis.__swgScreenSnapshot`, parallel cfg fetches & overlapped module loads, `openFilesPanel()` (`#files`), `SWG_FULLSCREEN: ':root'` focus restore, KLID layout detection (`BH-09`/`INP-19`), and player-friendly manifest errors (loaded by `public/native/index.html`). |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | 55,724 B | 39 | Float64 WebGL2 frustum culling, conservative `HiZPyramid`, and 64-bit `BigInt` sort keys (standalone helper). |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | 11,167 B | 2 | Web Gamepad `dual-rumble` controller attached to `Module.SWGHAPTICS` before `callMain()` (imported by `boot.mjs`). |
 | `public/native/hd-files.mjs` | `/native/native-hd-files.mjs` | 2,689 B | 2 | HD files on demand: passes the client's requests to the gateway and marks finished files. |
@@ -234,6 +234,7 @@ total) and audited by `npm run native:modules`.
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 29,008 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 91,754 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 94,503 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
+| `public/native/report.mjs` | `/native/native-report.mjs` | 14,296 B | 5 | Problem report: one text file saved on the player's computer; nothing is sent. |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 11,835 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
 | `public/native/user-files.mjs` | `/native/native-user-files.mjs` | 38,335 B | 21 | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (dynamically imported by `boot.mjs` on `#files`). |
 
@@ -340,7 +341,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | `npm run pins` | `node tools/generate-native-pins.mjs` | Writes sidecars | Generate and validate `indices.json` and `loose.json` matching `parsePins()` / `validateLoose()`. |
 | `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` with strict loopback URL checks. |
 | `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark status, UDP stats, and `512 KiB` archive range reads. |
-| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `15` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()` / `validateGraphV4()`. |
+| `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `16` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()` / `validateGraphV4()`. |
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
 | `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only | Report counts across `public/native/*.mjs`, `test/*.test.js`, `docs/*.md`, `tools/*.mjs`, mirror pairs, and `OWN` routes. |
 

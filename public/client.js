@@ -307,6 +307,8 @@ async function openNative() {
       return;
     }
   }
+  // Opening the game ends full screen; the game page goes back to it (this tab only).
+  try { document.fullscreenElement ? sessionStorage.setItem('swg-full-screen', '1') : sessionStorage.removeItem('swg-full-screen'); } catch {}
   window.location.assign(preset.native + (username ? '#sign-in' : ''));
 }
 
@@ -648,6 +650,30 @@ function setupFocus() {
   target?.focus({ preventScroll:true });
 }
 window.addEventListener('pagehide', reset);
+
+// Under an error message only: a problem report, saved on this computer Nothing is sent.
+if (typeof MutationObserver === 'function') {
+  const notice = $('notice'), save = element('button', 'Save problem report');
+  save.type = 'button';
+  save.className = 'link';
+  save.onclick = async () => {
+    save.disabled = true;
+    try {
+      const at = preset.native, r = await import(at + 'native-report.mjs'), p = await import(at + 'native-perf.mjs').catch(() => null);
+      await r.saveProblemReport(async () => {
+        const log = r.createReportLog();
+        log.error(notice.firstChild?.textContent);
+        return { log, doc: document, words: await r.reportWords({ program: at + 'SwgClient.wasm', scripts: ['/client.js'] }),
+          facts: { state: 'failed', browser: p?.browserVersion?.(), renderer: p?.rendererString?.() },
+          secrets: [account.value, $('password').value, host.value] };
+      });
+      save.textContent = 'Saved as swg-problem-report.txt';
+    } catch { save.textContent = 'The report could not be saved'; }
+    save.disabled = false;
+  };
+  new MutationObserver(() => { if (preset?.native && !notice.hidden && !notice.contains(save)) { save.textContent = 'Save problem report'; notice.append(' ', save); } })
+    .observe(notice, { attributes: true, attributeFilter: ['hidden'], childList: true });
+}
 $('credentials').onsubmit = event => {
   event.preventDefault();
   return openNative();

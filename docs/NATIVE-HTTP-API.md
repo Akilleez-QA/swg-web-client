@@ -118,6 +118,7 @@ Served by [server.js](../server.js) with `Content-Security-Policy: default-src '
 | `/native/native-render-graph-slots.mjs` | [render-graph-slots.mjs](../public/native/render-graph-slots.mjs) | `text/javascript` |
 | `/native/native-render-graph-v3.mjs` | [render-graph-v3.mjs](../public/native/render-graph-v3.mjs) | `text/javascript` |
 | `/native/native-render-graph-v4.mjs` | [render-graph-v4.mjs](../public/native/render-graph-v4.mjs) | `text/javascript` |
+| `/native/native-report.mjs` | [report.mjs](../public/native/report.mjs) | `text/javascript` |
 | `/native/native-screenshots.mjs` | [screenshots.mjs](../public/native/screenshots.mjs) | `text/javascript` |
 | `/native/native-stock.mjs` | [stock.mjs](../public/native/stock.mjs) | `text/javascript` |
 | `/native/native-user-files.mjs` | [user-files.mjs](../public/native/user-files.mjs) | `text/javascript` |

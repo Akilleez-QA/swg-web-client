@@ -123,7 +123,7 @@ or the installation currently selected by `GameFiles`.
 
 ### `OWN` built-in route map (`lib/native-app.js`)
 
-The `OWN` map reserves 16 routes served exclusively from `public/native/`:
+The `OWN` map reserves 17 routes served exclusively from `public/native/`:
 
 | Route | Backing file | `Content-Type` |
 | --- | --- | --- |
@@ -139,6 +139,7 @@ The `OWN` map reserves 16 routes served exclusively from `public/native/`:
 | `/native/native-render-graph-slots.mjs` | `public/native/render-graph-slots.mjs` | `text/javascript` |
 | `/native/native-render-graph-v3.mjs` | `public/native/render-graph-v3.mjs` | `text/javascript` |
 | `/native/native-render-graph-v4.mjs` | `public/native/render-graph-v4.mjs` | `text/javascript` |
+| `/native/native-report.mjs` | `public/native/report.mjs` | `text/javascript` |
 | `/native/native-screenshots.mjs` | `public/native/screenshots.mjs` | `text/javascript` |
 | `/native/native-stock.mjs` | `public/native/stock.mjs` | `text/javascript` |
 | `/native/native-user-files.mjs` | `public/native/user-files.mjs` | `text/javascript` |

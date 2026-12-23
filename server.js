@@ -39,6 +39,7 @@ const files = new Map([
   ['/client.js', ['client.js', 'text/javascript']],
   ['/endpoint.js', ['endpoint.js', 'text/javascript']],
   ['/mark.svg', ['mark.svg', 'image/svg+xml']],
+  ['/app.webmanifest', ['app.webmanifest', 'application/manifest+json']],
   ['/spaceport.png', ['spaceport.png', 'image/png']],
 ]);
 
@@ -342,7 +343,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         ...native,
         game,
         udpAllow: udpAllowList,
-        udpStats: () => relay?.stats?.() ?? null,
+        udpStats: Object.assign(() => relay?.stats?.() ?? null, { health: () => relay?.health?.() ?? null }),
         resolveHost: native.resolveHost ?? resolveHost,
         selectedServer: () => selectedServer,
         relayAllow: effectiveRelayAllow,

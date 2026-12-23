@@ -12,6 +12,13 @@ const BOOT_PATH = join(NATIVE_DIR, 'boot.mjs');
 // Keys are strictly sorted (Object.keys(mod).sort()); values record exact JS
 // typeof ('function' vs constant 'number' | 'object' | 'string').
 const EXPECTED_HELPER_APIS = Object.freeze({
+  'report': Object.freeze({
+    cleanLine: 'function',
+    createProblemReport: 'function',
+    createReportLog: 'function',
+    reportWords: 'function',
+    saveProblemReport: 'function',
+  }),
   'stock': Object.freeze({
     filterStockConfig: 'function',
     mapStockRestore: 'function',
@@ -241,6 +248,7 @@ const ALLOWED_BOOT_DYNAMIC_IMPORTS = Object.freeze([
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-profile-import.mjs' : './profile-import.mjs'",
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-user-files.mjs' : './user-files.mjs'",
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-perf.mjs' : './perf.mjs'",
+  "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-report.mjs' : './report.mjs'",
   'BASE + config.entry',
   "BASE + 'native-screenshots.mjs'",
   "import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-haptics.mjs' : './haptics.mjs'",

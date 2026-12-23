@@ -12,6 +12,7 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | Web Gamepad dual-rumble bridge (`Module.SWGHAPTICS`) | Imported by `boot.mjs` before `callMain()` | `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` |
 | `public/native/hd-files.mjs` | `/native/native-hd-files.mjs` | HD files on demand | Dynamically imported by `boot.mjs` after archive bind when the manifest lists `hd` packs; the gateway sends that list only in tests | `test/hd-files-page.test.js` |
 | `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | Resumable local archive copies | Dynamically imported by `boot.mjs` after archive bind when `?opfs=1\|import\|fit` is set, OPFS exports exist, and a catalog file has `sha256` | `test/native-pins-to-boot-e2e.test.js` |
+| `public/native/report.mjs` | `/native/native-report.mjs` | Problem report, saved on the player's computer | Dynamically imported by `boot.mjs` at the start | `test/problem-report.test.js` |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` | Dynamically imported by `boot.mjs` (with `revokeDelayMs: 60_000`); attached when `SWGUSERFS.attach` exists | `test/native-screenshots.test.js` |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
 | `public/native/stock.mjs` | `/native/native-stock.mjs` | Shared Historical settings policy (`stockLines`, `filterStockConfig`, `mapStockRestore`) | Imported by `lib/native-historical.js` and `public/native/boot.mjs` (when `mapRestoredFile` exists) | `test/native-profile-reserved.test.js`, `test/native-stock-mjs-contract.test.js` |
@@ -84,6 +85,12 @@ browser preferences. This feature never writes into the installed game directory
 - **Exports (2):**
   - Functions: `attachArchiveCache`, `importArchives`
 - **Tests:** `test/native-pins-to-boot-e2e.test.js`
+
+### `public/native/report.mjs` — `/native/native-report.mjs`
+
+- **Exports (5):** `cleanLine`, `createProblemReport`, `createReportLog`, `reportWords`, `saveProblemReport`
+- Writes one text file on the player's computer: build, browser, graphics card, picture size, changed settings, last messages. Nothing is sent. Client messages are kept only where they are the program's own text.
+- **Tests:** `test/problem-report.test.js`
 
 ### `public/native/screenshots.mjs` — `/native/native-screenshots.mjs`
 

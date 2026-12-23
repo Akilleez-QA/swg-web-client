@@ -56,7 +56,7 @@ function parseStaticFilesMap() {
     entries.push({ route: m[1], file: m[2], type: m[3] });
   }
   assert.deepEqual(entries.map(e => e.route).sort(),
-    ['/', '/client.js', '/endpoint.js', '/mark.svg', '/spaceport.png', '/style.css'], 'the start page and nothing else');
+    ['/', '/app.webmanifest', '/client.js', '/endpoint.js', '/mark.svg', '/spaceport.png', '/style.css'], 'the start page and nothing else');
   return entries;
 }
 
@@ -232,6 +232,7 @@ test('core legacy static routes and every files-map entry serve exact bytes, MIM
     ['/style.css', 'style.css', 'text/css'],
     ['/mark.svg', 'mark.svg', 'image/svg+xml'],
     ['/spaceport.png', 'spaceport.png', 'image/png'],
+    ['/app.webmanifest', 'app.webmanifest', 'application/manifest+json'],
   ]) {
     const entry = byRoute.get(route);
     assert.ok(entry, `server.js static map must include ${route}`);

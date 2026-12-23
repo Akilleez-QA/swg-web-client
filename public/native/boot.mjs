@@ -1386,6 +1386,8 @@ async function openFilesPanel(doc, module, config, outerSignal = null) {
   const host = doc.getElementById('user-files-host');
   const doneBtn = doc.getElementById('files-continue');
   if (!panel || !fileInput || !importBtn || !note || !host || !doneBtn) return false;
+  const report = doc.getElementById('problem-report');
+  if (report && typeof boot.saveReport === 'function') reportButton(doc, boot.saveReport, report);
   const hasUserFs = Boolean(module.SWGUSERFS && typeof module.SWGUSERFS.attach === 'function' && config.profileNamespace);
   fileInput.value = '';
   fileInput.disabled = false;
@@ -1793,7 +1795,7 @@ async function startPerfRecorder(Module, doc, { config, fit, terrain, jspi }) {
   try { search = String(globalThis.location?.search ?? ''); } catch {}
   if (new URLSearchParams(search).get('perf') !== '1') return null;
   try {
-    const m = await import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-perf.mjs' : './perf.mjs');
+    const m = await loadPerf();
     const scr = globalThis.screen;
     const id = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
     const session = {
@@ -1815,6 +1817,110 @@ async function startPerfRecorder(Module, doc, { config, fit, terrain, jspi }) {
     return null;
   }
 }
+
+// The client keeps every key from the browser and asks before the tab closes. A client that stopped must not: F5 and
+// Ctrl+W work again and nothing asks. Registered before the client's own listeners, so it can go first.
+let ownedTarget, clientEnded = false;
+const KEPT_EVENTS = ['keydown', 'keyup', 'beforeunload'];
+const whenEnded = e => { if (clientEnded) e.stopImmediatePropagation?.(); };
+function watchEnded(target = globalThis) {
+  clientEnded = false;
+  for (const type of KEPT_EVENTS) {
+    try { ownedTarget?.removeEventListener?.(type, whenEnded, true); } catch {}
+    try { target.addEventListener?.(type, whenEnded, true); } catch {}
+  }
+  ownedTarget = target;
+}
+// Beside the last message: what a player can do now.
+function offerWayOn(doc, status, saveReport) {
+  if (typeof doc?.createElement !== 'function' || typeof status?.append !== 'function') return;
+  const again = doc.createElement('button'), home = doc.createElement('a');
+  again.type = 'button';
+  again.textContent = 'Reload the page';
+  again.onclick = () => globalThis.location?.reload?.();
+  home.href = '/';
+  home.textContent = 'Start page';
+  status.append(' ', again, ' ', home);
+  if (typeof saveReport === 'function') status.append(' ', reportButton(doc, saveReport));
+  try { doc.exitPointerLock?.(); } catch {}
+}
+
+// Full screen. Natively the client owns the screen and Alt then Enter changes to a window and back (KeyboardDevice,
+// DirectInput.cpp). The renderer always draws into the page, so the page does it: the same two keys, and the choice made
+// on the start page, which a change of page ends, at the first key or click. In full screen the browser gives its own
+// shortcuts to the page. Only Escape has to be asked for: locking all keys would also take Alt+Tab.
+const FULL_KEY = 'swg-full-screen';
+const fullChoice = {
+  get wanted() { try { return globalThis.sessionStorage?.getItem(FULL_KEY) === '1'; } catch { return false; } },
+  set wanted(on) { try { on ? globalThis.sessionStorage?.setItem(FULL_KEY, '1') : globalThis.sessionStorage?.removeItem(FULL_KEY); } catch {} },
+};
+// "Save problem report" (report.mjs): a text file on this computer; nothing is sent.
+function reportButton(doc, saveReport, button = doc.createElement('button')) {
+  button.type = 'button';
+  button.textContent = 'Save problem report';
+  button.onclick = async () => {
+    button.disabled = true;
+    try { await saveReport(); button.textContent = 'Saved as swg-problem-report.txt'; }
+    catch (error) { button.textContent = 'The report could not be saved'; console.warn('native client: problem report:', safeErrorText(error)); }
+    button.disabled = false;
+  };
+  return button;
+}
+const loadPerf = () => import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-perf.mjs' : './perf.mjs');
+const loadReport = () => import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-report.mjs' : './report.mjs');
+// Only "local" or "other" of a server address ever goes into the report.
+function serverPlace(host) {
+  const h = String(host ?? '').trim().toLowerCase();
+  if (!h) return 'unknown';
+  return /^(?:localhost|\[?::1\]?|127\.[\d.]+|10\.[\d.]+|192\.168\.[\d.]+|172\.(?:1[6-9]|2\d|3[01])\.[\d.]+|[\w-]+\.local)$/.test(h) ? 'local' : 'other';
+}
+// What the player's own files hold and a report must not: sign-in, profile folder names (account, galaxy, character
+// numbers) and server addresses. Read when a report is made, never kept.
+function privateValues(FS, inputs, config) {
+  const out = [], text = bytes => { try { return new TextDecoder('latin1').decode(bytes); } catch { return ''; } };
+  const values = t => { for (const m of t.matchAll(/^\s*(?:loginClient(?:ID|Password)|loginServerAddress\d*)\s*=\s*"?([^"\r\n]*)"?/gim)) out.push(m[1]); };
+  try { values(text(FS.readFile('/swg/' + ACCOUNT_CFG))); } catch {}
+  for (const bytes of Object.values(inputs ?? {})) values(text(bytes));
+  const walk = (dir, depth) => {
+    let names = [];
+    try { names = FS.readdir(dir); } catch {}
+    for (const name of names) if (name !== '.' && name !== '..') { out.push(name.replace(/\.\w{2,4}$/, '')); if (depth < 2) walk(dir + '/' + name, depth + 1); }
+  };
+  walk('/swg/profiles', 0);
+  for (const v of Object.values(config?.selectedServer ?? {})) if (typeof v === 'string') out.push(v);
+  return out;
+}
+function watchFullScreen(doc, target = globalThis) {
+  const root = doc?.documentElement;
+  if (typeof root?.requestFullscreen !== 'function' || typeof target.addEventListener !== 'function' || typeof doc.addEventListener !== 'function') return () => {};
+  let alt = false, resume = fullChoice.wanted, tries = 0, leaving = false;
+  const enter = () => {
+    if (doc.fullscreenElement || doc.fullscreenEnabled === false) return;
+    Promise.resolve().then(() => root.requestFullscreen({ navigationUI: 'hide' })).then(() => { resume = false; }, () => { if (++tries > 3) resume = false; });
+  };
+  const leave = () => { try { doc.exitFullscreen?.()?.catch?.(() => {}); } catch {} };
+  const onKey = e => {
+    if (e.repeat) return;
+    if (e.code === 'AltLeft' || e.code === 'AltRight') { alt = !e.ctrlKey; return; }   // AltGr counts as Ctrl+Alt
+    const both = alt && e.code === 'Enter';
+    alt = false;
+    if (both) { resume = false; doc.fullscreenElement ? leave() : enter(); } else if (resume && e.code !== 'Escape') enter();
+  };
+  const onKeyUp = e => { if (e.code === 'AltLeft' || e.code === 'AltRight') alt = false; };
+  const onDown = () => { if (resume) enter(); };
+  const onChange = () => {
+    const on = Boolean(doc.fullscreenElement);
+    if (!leaving) fullChoice.wanted = on;
+    // After the client's own listener, which gives the keys back because this full screen is not its own.
+    if (on) setTimeout(() => { try { if (doc.fullscreenElement) globalThis.navigator?.keyboard?.lock?.(['Escape'])?.catch?.(() => {}); } catch {} }, 0);
+  };
+  const list = [[target, 'keydown', onKey], [target, 'keyup', onKeyUp], [target, 'mousedown', onDown], [doc, 'fullscreenchange', onChange],
+    [target, 'pagehide', () => { leaving = true; }]];
+  for (const [on, type, fn] of list) on.addEventListener(type, fn, true);
+  return () => { for (const [on, type, fn] of list) on.removeEventListener?.(type, fn, true); };
+}
+boot.page = Object.freeze({ watchEnded, offerWayOn, watchFullScreen, fullChoice, end() { clientEnded = true; }, privateValues, serverPlace });
+let activeFullScreenKeys;
 
 let activeFrameDetach;
 let activeFullscreenDetach;
@@ -1854,6 +1960,8 @@ export async function boot(doc = document) {
     activeFullscreenDetach();
     activeFullscreenDetach = undefined;
   }
+  activeFullScreenKeys?.();
+  activeFullScreenKeys = undefined;
   if (activeCrashDetach) {
     activeCrashDetach();
     activeCrashDetach = undefined;
@@ -1878,6 +1986,7 @@ export async function boot(doc = document) {
     doc.title = title;
     if (doc && typeof doc === 'object') bootSetTitles.set(doc, title);
   };
+  watchEnded();
   const telemetry = createBootTelemetry();
   let published = false;
   const publishTelemetry = () => {
@@ -1904,18 +2013,47 @@ export async function boot(doc = document) {
     threadsEnded = true;
     try { mod.PThread?.terminateAllThreads?.(); } catch (error) { console.warn('native client: thread stop failed:', safeErrorText(error)); }
   };
+  // For a problem report: the last messages, raw and in memory only; they are cleaned when a report is made.
+  const kept = [], began = Date.now(), known = { state: 'starting' };
+  const keep = (kind, text) => { kept.push([kind, safeErrorText(text).slice(0, 4000), Date.now()]); if (kept.length > 400) kept.splice(0, 100); };
+  const reportModule = loadReport(), perfModule = loadPerf();
+  reportModule.catch(() => {}); perfModule.catch(() => {});   // loaded now: a stopped gateway cannot serve them later
+  const saveReport = async () => {
+    const r = await reportModule, p = await perfModule.catch(() => null), m = known.module, FS = m?.FS;
+    return r.saveProblemReport(async () => {
+      const log = r.createReportLog(undefined, began);
+      for (const [kind, text, at] of kept) { log.line(text, at); if (kind === 'error') log.error(text, at); }
+      const entry = typeof known.config?.entry === 'string' ? known.config.entry : 'SwgClient.mjs';
+      const words = await r.reportWords({ program: BASE + entry.replace(/\.m?js$/, '.wasm'), scripts: [BASE + entry, BASE + 'native-boot.mjs'] });
+      const shipped = {}, current = {}, text = bytes => new TextDecoder('latin1').decode(bytes);
+      for (const name of ['options.cfg', 'user.cfg', 'custom.cfg', 'remaster_gfx.cfg', 'nextgen.cfg']) {
+        try { shipped[name] = known.inputs?.[name] ? text(known.inputs[name]) : ''; current[name] = text(FS.readFile('/swg/' + name)); } catch {}
+      }
+      const block = p?.perfBlock?.(m), n = block ? Math.min(block.header[3] >>> 0, block.cap) : 0;
+      const login = known.inputs?.[LOGIN_CFG] ? /^\s*loginServerAddress0?\s*=\s*"?([^"\s]+)/im.exec(text(known.inputs[LOGIN_CFG]))?.[1] : '';
+      const gateway = await getJson(BASE + 'udp-health.json').catch(() => null) ?? {}, stats = await getJson(BASE + 'udp-stats.json').catch(() => null) ?? {};
+      return { log, words, config: known.config, module: m, doc, shipped, current, stages: globalThis.__swgBootTelemetry?.stages,
+        gateway: { ...stats, ...gateway }, frames: n ? p.frameStats(block.frameMs, n) : null,
+        facts: { state: known.state, server: serverPlace(known.config?.selectedServer?.ip ?? login), browser: p?.browserVersion?.(), renderer: p?.rendererString?.() },
+        secrets: privateValues(FS, known.inputs, known.config) };
+    }, { doc });
+  };
+  if (isCurrent()) boot.saveReport = globalThis.swgProblemReport = saveReport;   // also for the console while the game runs
   try {
   if (!isCurrent()) return null;
   activeBootAbort = bootAbort;
   const status = doc.getElementById('status');
   let notice = '', gameFiles = { start: '', stop: '' };
   const say = (text, state) => {
+    if (state === 'error') keep('error', text);
+    if (state === 'running') known.state = 'running';
     if (isCurrent()) setNativeStatus(status, text + notice, state);
   };
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated. Open it at the address the web client prints when it starts, in Chrome or Edge.');
   const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json', {}, undefined, bootSignal)
     .catch(error => { throw configError(error); }));
   assertCurrent();
+  known.config = config;
   if (!config?.ready) throw Error('Choose a game folder in the web client first.');
   checkLaunch(config);
   if (typeof config.entry !== 'string' || !SAFE_ENTRY.test(config.entry) || config.entry.includes('..'))
@@ -1985,7 +2123,11 @@ export async function boot(doc = document) {
   assertCurrent();
   status.hidden = true;
   // Measured once the status bar is hidden and the stage has its full 100vh.
-  let fit = renderSize(config, doc.getElementById('stage'));
+  // A game that goes to full screen at the first click is drawn at the size of the screen from the start.
+  const wantsFull = fullChoice.wanted, scr = globalThis.screen;
+  let fit = renderSize(config, wantsFull && scr?.width > 0 && scr.height > 0
+    ? { getBoundingClientRect: () => ({ width: scr.width, height: scr.height }) } : doc.getElementById('stage'));
+  activeFullScreenKeys = watchFullScreen(doc);
   input.focus({ preventScroll: true });
   let userProfile, haptics, frameDetach;
   const onFullscreenChange = () => {
@@ -2032,6 +2174,8 @@ export async function boot(doc = document) {
       save();
     }
     say('The native client stopped: ' + stopReason(what, fatal) + (gameFiles.stop ? ' ' + gameFiles.stop : ''), 'error');
+    known.state = 'stopped';
+    if (isCurrent()) { clientEnded = true; offerWayOn(doc, status, saveReport); }
   };
   const klid = await klidPromise;
   assertCurrent();
@@ -2048,18 +2192,20 @@ export async function boot(doc = document) {
     SWG_UDP_RESOLVE: resolveHostName,
     thisProgram: '/swg/SwgClient_r.exe',
     locateFile: f => BASE + f,
-    print: t => console.log(t),
-    printErr: t => { fatal = fatalLine(t) || fatal; console.error(t); },
+    print: t => { keep('line', t); console.log(t); },
+    printErr: t => { keep('line', t); fatal = fatalLine(t) || fatal; console.error(t); },
     onExit: code => {
       perf?.stop();
       unwatchCrash();
       stopHaptics();
       save();
       say('The native client exited (' + safeText(code) + ').');
+      known.state = 'ended';
+      if (isCurrent()) { clientEnded = true; offerWayOn(doc, status, saveReport); }
     },
     onAbort: what => crash(crashedModule, what),
   }));
-  crashedModule = Module;
+  crashedModule = known.module = Module;
   if (crashed) endThreads(Module);
   assertCurrent();
   // With signature conversions the JS allocator may return a Number even
@@ -2072,7 +2218,7 @@ export async function boot(doc = document) {
     throw Error('The native archive adapter is incomplete. Use a matching client build.');
   const FS = Module.FS;
   FS.mkdir('/swg');
-  const inputs = {};
+  const inputs = known.inputs = {};
   await telemetry.measure('cfgsMs', async () => {
     if (terrain) {
       if (!adapter) throw Error('Remastered terrain needs the native archive adapter.');
@@ -2312,6 +2458,7 @@ export async function boot(doc = document) {
             stopHaptics();
             save();
             say('The graphics context was lost (graphics card reset). Reload the page.', 'error');
+            offerWayOn(doc, status, saveReport);
           },
           () => {
             if (!isCurrent() || crashed || runtimeEnded) return;
@@ -2359,6 +2506,8 @@ export async function boot(doc = document) {
     unwatchFullscreen();
     if (crashedModule) endThreads(crashedModule);
     if (err === SUPERSEDED || (!isCurrent() && bootSignal?.aborted)) return null;
+    known.state = 'failed';
+    keep('error', err);
     throw err;
   } finally {
     if (activeBootAbort === bootAbort) activeBootAbort = undefined;
@@ -2369,6 +2518,10 @@ export async function boot(doc = document) {
 if (globalThis.document?.getElementById('status')) {
   boot().catch(error => {
     const status = document.getElementById('status');
-    if (status) setNativeStatus(status, safeErrorText(error), 'error');
+    if (status) {
+      setNativeStatus(status, safeErrorText(error), 'error');
+      clientEnded = true;
+      offerWayOn(document, status, boot.saveReport);
+    }
   });
 }
