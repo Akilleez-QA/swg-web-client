@@ -33,7 +33,7 @@ This page brings together two things: why the original game was built the way it
 | Network | Modem, about 4 KB a second up | Gone | Gone, but the server still expects the old rhythm |
 | Card programs | Shipped ready to run | The driver finishes them | They must be built on the player's computer, which causes pauses |
 
-The 315 calls come from a talk by the original technical director in March 2004. About 50 of them were ground; at Rori we draw 2,466 ground pieces. HD shows far more ground in detail, so this is not a like-for-like comparison, but it shows how far we are from what the engine was built for.
+The 315 calls come from a talk by the original technical director in March 2004. About 50 of them were ground; at Rori we draw 2,466 ground pieces. HD draws ground out to 8 km instead of 2, in more detail and at another place, so this is not a like-for-like comparison. Counted as the 2004 talk counts, in groups with the same settings, ours would be 962 against 50.
 
 ## Trade-offs one by one
 
@@ -56,7 +56,7 @@ The 315 calls come from a talk by the original technical director in March 2004.
 
 - **Then:** the original built about 2,000 pieces of ground when entering a world. Plants ended at 64 m by default.
 - **Today:** HD builds about 51,000 pieces, and the loading screen waits for them, about 9 seconds.
-- **The trade-off now:** not memory but order. If a version as good as the original is built everywhere first, that takes about 0.4 seconds in a simulation instead of 10.8. The rest can sharpen around the player. Entering earlier is Akilleez's choice.
+- **The trade-off now:** not memory but order. Today the ground is as good as the original everywhere only after 34 to 97 % of the work, depending on the frame rate. Building that version first needs about 2,100 to 6,400 pieces (simulated). The rest can sharpen around the player. It only helps if the loading screen also ends earlier, and the ground near the player has to be final by then. Entering earlier is Akilleez's choice.
 
 ### Characters
 
@@ -149,7 +149,7 @@ Its worlds convince because their makers check the picture closely. The same car
 
 ### Cesium
 
-A map engine asks what is most needed *now*. Our ground did not: today it looks at least as good as the original everywhere only after about 98 % of the work. The new order needs about 2,000 of 51,000 pieces.
+A map engine asks what is most needed *now*. Our ground did not. The new order needs about 2,100 to 6,400 of 51,000 pieces before it looks at least as good as the original everywhere.
 
 ### Filament
 

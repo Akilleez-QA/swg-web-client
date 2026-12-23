@@ -2,7 +2,7 @@
 
 [Back to the overview](README.md) · [Updates](updates.md)
 
-**Finished HD work is sitting unused, and the likely cause is a missing connection, not useless files.** The biggest case is 18,468 material maps (21.0 GB) that no part of the game reads. This page lists what we know, what is still a guess and what happens next. First version, 22 December 2026.
+**Finished HD work is sitting unused, and the likely cause is a missing connection, not useless files.** The biggest case is 18,468 material maps (21.0 GB). The older JavaScript client read them. We removed that code on 22 December and did not carry it over to the present client. This page lists what we know, what is still a guess and what happens next. First version, 22 December 2026.
 
 **The rule from now on:** "nothing uses it" is a question, not a reason to delete. Before anything we made is dropped, someone has to show what it was for and what replaced it.
 
@@ -29,12 +29,17 @@ About three quarters of the unused part is the material maps.
 - We made 18,468 of them. The same packs hold 152 files for eyes.
 - The HD source contains a shader that reads such maps (`box_cubemap_pbr_ps30`) and a function that hands them over (`bindBoxCubemapPbr`). **Nothing calls that function**, in either version of the source we checked.
 - The newer renderer in the source has a place for a material map too, but fills it with the older shine texture.
-- No game file or pack names the maps. The installed native HD client does not load these packs either, so this gap is not only in the browser.
+- **They had a reader.** The older JavaScript client used them for four mossy rocks, matching solid surfaces, room walls, Mandalorian armour, one table and three Rori grounds. It was removed from this repository without a replacement.
+- No game file has to name the maps: each belongs to the base texture with the same name. The native HD client never read them.
+- **They are only partly good.** Roughness is nearly flat in 7,129 maps, metal is sometimes wrong, and 2,989 were made from relief textures and make no sense. About 6,200 carry useful detail. Twenty were looked at, the rest was counted.
+- **They can be much smaller.** Roughness and metal at a quarter of the size need about 55 MiB for the outdoor objects of Mos Eisley, instead of 873 MiB (calculated).
 - These packs were on a list of files to delete. That list is on hold.
 
 ### Distance models
 
-- 8,713 HD models are named by no game file. 8,627 of them are simpler versions for a distance, in three steps. 7 are full-detail versions, and 80 have no step in their name.
+- About 8,700 HD models are named by no game file. Nearly all are simpler versions for a distance, in three steps, made for every remastered model above 4,000 triangles.
+- **The step that names them was never built.** The tool only adds levels to lists that already exist, and most of these models have none.
+- **They cannot simply be switched on.** Most of those checked were made from older versions of the models: 1,606 have more triangles than today's full model, and a few miss whole parts. They are being made again from today's models.
 - The game therefore has no way to switch to them and draws the full model at every distance.
 - An earlier finding proposed leaving them out of the download. That is withdrawn.
 
@@ -43,7 +48,8 @@ About three quarters of the unused part is the material maps.
 | What | Count | What happens today |
 | --- | ---: | --- |
 | Middle detail levels | 12,103 models, 2.9 GB | Never shown, because HD always uses the finest level. This is a setting, not a fault |
-| HD models that only the native HD client has | 54 fixed (46 of them rooms), 91 animated | The browser shows the original |
+| HD models that only the native HD client has | 236: 146 fixed, 90 animated | The browser shows the original. Our packing tool leaves out files that still hold longer pieces of original data |
+| Finer room parts of version 1 | 1,606 | Replaced by simpler ones with bevelled edges. No written reason found |
 | Shaders that are not drawn | 193 | A fix exists and is being reviewed |
 | See-through models without their drawing order | 676 | Parts may overlap wrongly. Not yet seen in the game |
 | Parts of large ships and stations | 12 | Coarser than the original up close |
@@ -55,16 +61,13 @@ About three quarters of the unused part is the material maps.
 
 ## Not known yet
 
-- **Are the material maps good enough to use?** Nobody has compared them with their surfaces since they were made.
-- **What would they cost?** They need memory on the graphics card and time for every pixel. Neither has been measured.
-- **Were the distance models meant to be connected?** It looks like a forgotten step. The scripts and notes from that time are being checked.
+- **What would the material maps cost?** About 0.1 to 0.4 ms per frame at 4K by estimate. Not measured.
 - **Would distance models make the game faster?** Within loading range, Mos Eisley has up to 7.06 million triangles in placed objects, and Rori has 0.52 million. The time this costs has not been measured.
-- **4,465 HD textures** are named in no file. The game can put names together while it runs, so this does not prove they are unused.
-- **Why the native-only models are missing** from the browser edition.
+- **869 HD textures** (1.17 GB) are named in no file. An earlier version of this page said 4,465; that count was wrong. The game can put names together while it runs, so this does not prove they are unused.
 
 ## What happens next
 
-1. **Two checks are running.** One covers every HD file, the other every HD feature in the code: what it was made for, whether it reaches the player, and what is missing.
+1. **The check of all files is done, the check of all HD features in the code is still running.** Work on the missing connections has started, metal and armour first.
 2. **Connect what is missing, one thing at a time.** Each change gets a switch, a picture comparison and a time measurement.
 3. **Akilleez decides wherever the look changes.** Material maps will change how surfaces look, and the original look is the reference. There will be pictures side by side first.
 4. **A check for every build** should list HD files and finished fixes that nothing can reach, so this does not happen again.
