@@ -74,7 +74,7 @@ The 315 calls come from a talk by the original technical director in March 2004.
 
 - **Then:** disks were slow and memory small, so files were read late and thrown away early. The technical director said in 2004 that loading in the background came late, and that players cannot tell a late object from a late server message.
 - **Today:** one thread unpacks all HD files. For about 20 seconds of an HD start, everything else waits for it.
-- **What we do:** unpack on three threads, start fetching at the login screen, load the street before the rooms, and load the nearest things first. Estimate: from 29 to about 10 to 14 seconds.
+- **What we do:** unpack on three threads, start fetching at the login screen, load the street before the rooms, and load the nearest things first. Estimate: from 29 to about 17 to 19 seconds. A first estimate of 10 to 14 did not hold up in the independent check, because building the ground becomes the next limit.
 
 ### Counting frames instead of time
 
@@ -131,7 +131,7 @@ Babylon is not an extension of three.js. They are separate engines.
 
 ### Colyseus
 
-Nothing in it makes a frame faster. The comparison did show a weakness of ours: after a short break between page and gateway, the server may keep sending to an old address and drop the player. This was read in the code and not yet reproduced.
+Nothing in it makes a frame faster. The comparison did show a weakness of ours: after a short break between page and gateway, the server may keep sending to an old address and drop the player. A test with our real gateway code confirmed the changed address: after a short break, a player standing still lost 155 of 204 packets, 149 of them after the line was back. That the server then drops the player was only read in the code.
 
 ### Unity, Godot and other large C++ games
 
@@ -183,7 +183,8 @@ A steady 60 needs even the slowest frames within 16.7 ms. The table shows the ma
 
 All at 4K, except Rori running, which was recorded at 3120 x 1755.
 
-- **Towns** can reach a steady 60 while standing, Theed only just.
+- **This is the best case.** An independent check rebuilt the sums and got close to them, except Theed's slowest frames: 21 ms instead of 17. It considers these typical times realistic: 9 to 22 ms in towns, 19 to 38 standing at Rori and 27 to 46 running there.
+- **Towns** may reach a steady 60 while standing. Theed has no margin.
 - **Crowds** probably cannot yet: 50 people would cost about 22 to 28 ms by estimate, more than a whole frame. Nobody has recorded a real crowd.
 - **Open country** does not get there with what we know today. Standing at Rori lacks about 7 ms. For running across Rori we know no complete way yet.
 - **An open contradiction:** Mos Eisley took 47 ms in the 4K recording, but 8 to 19 ms in newer builds, logged in at 1080p. Size and build explain only part of that, so the town figures have to be measured again.
