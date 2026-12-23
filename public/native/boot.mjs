@@ -1190,7 +1190,10 @@ export function savedLayoutSize(FS, root = '/swg/profiles', { backup = true } = 
   return best ? { width: best.width, height: best.height, source: 'layout' } : null;
 }
 export function displayFitCfg(size) {
+  // gameResolutionTier 1-4 replaces screenWidth/screenHeight with a fixed 1280x720 to 3840x2160 (Graphics::install),
+  // and settings files from earlier HD releases have tier 4. 0 means "use the configured size"; a size saved in the options menu still wins.
   return new TextEncoder().encode('[ClientGraphics]\n\tscreenWidth=' + size.width + '\n\tscreenHeight=' + size.height + '\n' +
+    '[NextGen/PostProcessing]\n\tgameResolutionTier=0\n' +
     (size.uiScale === undefined ? '' : '[ClientUserInterface]\n\tuiScalingFactor=' + size.uiScale.toFixed(3) + '\n'));
 }
 const MAX_CFG = 1024 * 1024;
