@@ -4,11 +4,8 @@ import { createHash } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { registerHooks } from 'node:module';
 import { connect } from 'node:net';
 import { performance } from 'node:perf_hooks';
-import { fileURLToPath } from 'node:url';
-import * as THREE from 'three';
 
 import {
   attachUdpRelay,
@@ -28,9 +25,6 @@ import {
   sanitizeDownloadName,
   screenshotMimeType,
 } from '../public/native/screenshots.mjs';
-import {   fallbackChase } from '../public/visual-profile.js';
-
-const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
 function makeMaskedFrame(payload, opcode = 2, mask = [0x37, 0xfa, 0x21, 0x3d], fin = true) {
   const n = payload.length;
@@ -48,34 +42,6 @@ function makeMaskedFrame(payload, opcode = 2, mask = [0x37, 0xfa, 0x21, 0x3d], f
   const masked = Buffer.allocUnsafe(n);
   for (let i = 0; i < n; i++) masked[i] = payload[i] ^ mask[i & 3];
   return Buffer.concat([head, Buffer.from(mask), masked]);
-}
-
-function makeDomElement(id, tag = 'div', { width = 1280, height = 720, ctx2d = null, webgl = null } = {}) {
-  return {
-    id,
-    tagName: tag.toUpperCase(),
-    dataset: {},
-    clientWidth: width,
-    clientHeight: height,
-    textContent: '',
-    hidden: false,
-    tabIndex: 0,
-    value: '',
-    valueAsNumber: NaN,
-    setAttribute() {},
-    toggleAttribute() {},
-    replaceChildren() {},
-    addEventListener() {},
-    removeEventListener() {},
-    querySelector: () => makeDomElement(`${id}-child`),
-    querySelectorAll: () => [],
-    focus() {},
-    getContext(kind) {
-      if (kind === '2d') return ctx2d;
-      if (kind === 'webgl2') return webgl;
-      return null;
-    },
-  };
 }
 
 test('F5-751: udp-relay encodeFrame and FrameReader match RFC 6455 exactly with zero aliasing', () => {
@@ -462,219 +428,6 @@ test('F5-751: screenshots.mjs uses prefix fast-reject, single regex capture, las
   assert.equal(exporter.getHistory()[0].filename, 'hero_01.tga');
   assert.equal(exporter.getHistory()[0].mimeType, 'image/x-tga');
   detach();
-});
-
-test('F5-751: viewport.js deduplicates resize(), caches hot DOM/dynamic flags, and preserves chase boom math', async () => {
-  const src = readFileSync(new URL('../public/viewport.js', import.meta.url), 'utf8');
-  // No sync DOM layout reads inside render(now).
-  const renderMatch = /function render\(now\)\{[\s\S]*?\n  \}\n  frame=requestAnimationFrame/.exec(src);
-  assert.ok(renderMatch, 'expected render(now) function');
-  assert.doesNotMatch(renderMatch[0], /getBoundingClientRect|offsetWidth|offsetHeight|clientWidth|clientHeight/);
-  assert.doesNotMatch(renderMatch[0], /rooms\.some\(/);
-  assert.doesNotMatch(renderMatch[0], /objects\.some\(/);
-  assert.doesNotMatch(renderMatch[0], /\$\('radar'\)/);
-  // Preserves F5-471 abort radar clearRect contract.
-  assert.match(src, /\$\('radar'\)\.getContext\('2d'\)\?\.clearRect/);
-  // Context restore forces resize(true).
-  assert.match(src, /resize\(true\);/);
-
-  // Runtime test via module hooks mirroring f5-596.
-  const origDoc = globalThis.document;
-  const origWin = globalThis.window;
-  const origRO = globalThis.ResizeObserver;
-  const origRAF = globalThis.requestAnimationFrame;
-  const origCAF = globalThis.cancelAnimationFrame;
-  const origDPR = globalThis.devicePixelRatio;
-  const origRenderer = globalThis.__F5_751_RENDERER;
-
-  const setSizeCalls = [];
-  let renderFn = null;
-  let resizeObserverCb = null;
-  const windowListeners = new Map();
-  let radarCtxCalls = 0;
-  let radarDraws = 0;
-  let coordsWrites = 0;
-  let currentCamera = null;
-
-  const stage = makeDomElement('stage', 'div', { width: 1280, height: 720 });
-  const radarCanvas = makeDomElement('radar', 'canvas');
-  radarCanvas.getContext = kind => {
-    if (kind !== '2d') return null;
-    radarCtxCalls++;
-    return {
-      clearRect() {},
-      save() {},
-      restore() {},
-      translate() {},
-      rotate() {},
-      scale() {},
-      beginPath() {},
-      arc() { radarDraws++; },
-      clip() {},
-      fill() {},
-      stroke() {},
-      moveTo() {},
-      lineTo() {},
-      closePath() {},
-      rect() {},
-      fillText() {},
-    };
-  };
-  let coordsText = '';
-  const coordinatesEl = makeDomElement('coordinates', 'span');
-  Object.defineProperty(coordinatesEl, 'textContent', {
-    get: () => coordsText,
-    set: v => { coordsWrites++; coordsText = v; },
-  });
-
-  const elements = new Map([
-    ['stage', stage],
-    ['radar', radarCanvas],
-    ['coordinates', coordinatesEl],
-    ['scene-notice', makeDomElement('scene-notice')],
-    ['camera-mode', makeDomElement('camera-mode', 'button')],
-    ['room-name', makeDomElement('room-name', 'span')],
-    ['stop-moving', makeDomElement('stop-moving', 'button')],
-    ['sun-time', makeDomElement('sun-time', 'span')],
-  ]);
-
-  class FakeRenderer {
-    constructor() {
-      this.capabilities = { maxTextureSize: 4096, getMaxAnisotropy: () => 1 };
-    }
-    setPixelRatio() {}
-    setSize(w, h, u) { setSizeCalls.push([w, h, u]); }
-    setDrawingBufferSize() {}
-    render(_scene, cam) { currentCamera = cam; }
-    dispose() {}
-    forceContextLoss() {}
-  }
-
-  let hook;
-  const ac = new AbortController();
-  try {
-    globalThis.document = {
-      documentElement: { dataset: { edition: 'historical' } },
-      addEventListener() {},
-      removeEventListener() {},
-      exitPointerLock() {},
-      getElementById: id => elements.get(id) ?? makeDomElement(id),
-      createElement: tag => makeDomElement('', tag, { webgl: { isContextLost: () => false } }),
-    };
-    globalThis.window = {
-      addEventListener: (ev, fn) => windowListeners.set(ev, fn),
-      removeEventListener: ev => windowListeners.delete(ev),
-    };
-    globalThis.ResizeObserver = class {
-      constructor(cb) { resizeObserverCb = cb; }
-      observe() {}
-      disconnect() {}
-    };
-    globalThis.requestAnimationFrame = fn => { renderFn = fn; return 1; };
-    globalThis.cancelAnimationFrame = () => {};
-    globalThis.devicePixelRatio = 1;
-    globalThis.__F5_751_RENDERER = FakeRenderer;
-
-    hook = registerHooks({
-      resolve(specifier, context, nextResolve) {
-        if (specifier === './three.module.js' && context.parentURL?.includes('/public/')) {
-          if (/\/public\/viewport\.js(?:\?|$)/.test(context.parentURL)) {
-            return { url: 'f5-751:three-stub', shortCircuit: true };
-          }
-          return { url: import.meta.resolve('three'), shortCircuit: true };
-        }
-        return nextResolve(specifier, context);
-      },
-      load(url, context, nextLoad) {
-        if (url === 'f5-751:three-stub') {
-          const names = Object.keys(THREE).filter(
-            k => k !== 'WebGLRenderer' && k !== 'default' && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k),
-          );
-          return {
-            format: 'module',
-            shortCircuit: true,
-            source: `import * as T from ${JSON.stringify(import.meta.resolve('three'))}; export const WebGLRenderer = globalThis.__F5_751_RENDERER; export const { ${names.join(', ')} } = T;`,
-          };
-        }
-        return nextLoad(url, context);
-      },
-    });
-
-    const { viewport } = await import(`../public/viewport.js?f5_751=${REPO_ROOT.length}`);
-    const vp = viewport({
-      signal: ac.signal,
-      preview: true,
-      action: async () => ({}),
-      interact() {},
-      bubbles() {},
-      errors: { noFloor: '', clock: '' },
-    });
-
-    // Initial resize runs once.
-    assert.equal(setSizeCalls.length, 1);
-    assert.deepEqual(setSizeCalls[0], [1280, 720, false]);
-
-    // Redundant ResizeObserver + window.resize calls with identical size/dpr are deduplicated.
-    resizeObserverCb();
-    windowListeners.get('resize')?.();
-    assert.equal(setSizeCalls.length, 1);
-
-    // Changing dimensions triggers resize.
-    stage.clientWidth = 1920;
-    stage.clientHeight = 1080;
-    resizeObserverCb();
-    assert.equal(setSizeCalls.length, 2);
-    assert.deepEqual(setSizeCalls[1], [1920, 1080, false]);
-
-    // Historical (no pixelLimit) ignores DPR-only change when CSS size/lock are unchanged.
-    globalThis.devicePixelRatio = 2;
-    windowListeners.get('resize')?.();
-    assert.equal(setSizeCalls.length, 2);
-
-    // Duplicate pose formatting skips redundant coordinates DOM writes.
-    const floorTri = [-10, 0, -10, 10, 0, -10, 10, 0, 10, -10, 0, 10];
-    vp.receive({
-      type: 'view',
-      area: 'TestRoom',
-      pose: { room: 0, position: [0, 0, 0], yaw: 0.4, speed: 0 },
-      rooms: [{
-        index: 0,
-        name: 'TestRoom',
-        triangles: [
-          floorTri.slice(0, 9),
-          [floorTri[0], floorTri[1], floorTri[2], floorTri[6], floorTri[7], floorTri[8], floorTri[9], floorTri[10], floorTri[11]],
-        ],
-      }],
-      objects: [],
-    });
-    const writesAfterView = coordsWrites;
-    vp.receive({ type: 'pose', pose: { room: 0, position: [0, 0, 0], yaw: 0.4, speed: 0 } });
-    assert.equal(coordsWrites, writesAfterView);
-
-    // Radar context is fetched once across repeated radar redraws.
-    assert.equal(typeof renderFn, 'function');
-    renderFn(100);
-    renderFn(200);
-    renderFn(300);
-    assert.equal(radarCtxCalls, 1);
-    assert.ok(radarDraws > 0);
-
-    // Historical camera position matches chasePoint math (with no player.body, camera stays at anchor height).
-    assert.ok(currentCamera);
-    assert.equal(currentCamera.position.y, fallbackChase.anchor[1]);
-    await new Promise(resolve => setImmediate(resolve));
-  } finally {
-    ac.abort();
-    hook?.deregister();
-    globalThis.document = origDoc;
-    globalThis.window = origWin;
-    globalThis.ResizeObserver = origRO;
-    globalThis.requestAnimationFrame = origRAF;
-    globalThis.cancelAnimationFrame = origCAF;
-    globalThis.devicePixelRatio = origDPR;
-    if (origRenderer === undefined) delete globalThis.__F5_751_RENDERER;
-    else globalThis.__F5_751_RENDERER = origRenderer;
-  }
 });
 
 test('F5-751: docs/ARCHITECTURE-64BIT.md matches exact byte sizes of modified public/native/*.mjs files', () => {

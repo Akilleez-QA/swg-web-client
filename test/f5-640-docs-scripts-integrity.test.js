@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,6 @@ import { parseArgs as parseSummaryArgs } from '../tools/flywheel-summary.mjs';
 import { parseArgs as parseBenchArgs } from '../tools/native-bench.mjs';
 import { parseArgs as parseGraphArgs } from '../tools/native-render-graph-summary.mjs';
 import { parseArgs as parseDiagArgs } from '../tools/native-diag.mjs';
-import { getParityCoverageSummary } from '../lib/parity/index.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const CPU_ENV = {
@@ -30,35 +29,6 @@ function runTool(relPath, args, cwd = REPO_ROOT) {
   if (res.error) throw res.error;
   return res;
 }
-
-test('docs/PARITY.md matches actual lib/parity/*.js file count, test suite count, and helper file list', () => {
-  const parityDoc = readFileSync(join(REPO_ROOT, 'docs/PARITY.md'), 'utf8');
-  const parityFiles = readdirSync(join(REPO_ROOT, 'lib/parity'))
-    .filter((f) => f.endsWith('.js'))
-    .sort();
-  const parityTests = readdirSync(join(REPO_ROOT, 'test'))
-    .filter((f) => f.startsWith('parity-') && f.endsWith('.test.js'))
-    .sort();
-  const cov = getParityCoverageSummary();
-
-  assert.match(
-    parityDoc,
-    new RegExp(`\\(${parityFiles.length} JS files, unified dispatcher \`lib/parity/index\\.js\`\\) with ${parityTests.length} corresponding unit test suites`),
-  );
-
-  // Subsystem row must list protocol-simulator.js and world-bridge.js and total 14 files.
-  const subRow = /^\| Subsystem stores, domain helpers & Tier-0 math \| (\d+) \| — \| (.+) \|$/m.exec(parityDoc);
-  assert.ok(subRow, 'Expected Subsystem stores row in docs/PARITY.md');
-  const listedHelpers = [...subRow[2].matchAll(/`([^`]+\.js)`/g)].map((m) => m[1]);
-  assert.equal(Number(subRow[1]), listedHelpers.length, 'Subsystem count must match listed helper files');
-  assert.ok(listedHelpers.includes('protocol-simulator.js'), 'docs/PARITY.md must list protocol-simulator.js');
-  assert.ok(listedHelpers.includes('world-bridge.js'), 'docs/PARITY.md must list world-bridge.js');
-
-  assert.match(parityDoc, new RegExp(`\\| ${cov.wireMessages} unique opcodes \\|`));
-  assert.match(parityDoc, new RegExp(`\\| ${cov.controllerCodecs} unique \`CM_\\*\` codes \\|`));
-  assert.match(parityDoc, new RegExp(`\\| ${cov.objectTags} object tags \\|`));
-  assert.match(parityDoc, new RegExp(`\\| ${cov.uiMediatorModels} models \\|`));
-});
 
 test('native-repo-summary --check contract mentions OWN routes in USAGE and docs', () => {
   const help = runTool('tools/native-repo-summary.mjs', ['--help']);

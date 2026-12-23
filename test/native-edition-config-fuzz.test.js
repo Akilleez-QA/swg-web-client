@@ -234,7 +234,6 @@ async function startGateway(t, { appDir, present = 'canvas', folder, edition = '
   let editionApiCalls = 0;
   const game = {
     status: async () => ({ ready: state.ready, folder: state.folder, edition: state.edition }),
-    requireAssets: async () => ({ edition: state.edition }),
     selectEdition: async next => {
       editionApiCalls += 1;
       state.edition = next;

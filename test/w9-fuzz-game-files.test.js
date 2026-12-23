@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { Assets, indexToc } from '../lib/assets.js';
+import { indexToc, originalVersions, readOriginal } from '../lib/assets.js';
 import { destination } from '../lib/destination.js';
 import { GameFiles, installationFolder, listFolders } from '../lib/game-files.js';
 import { historicalFiles } from '../lib/native-historical.js';
@@ -86,6 +86,7 @@ function makeInstall(dir, pixel = 33, archiveName = 'demo.tre') {
   writeFileSync(join(dir, 'sku0_client.toc'), cat(' COT1000', word(0), word(names.length),
     Buffer.alloc(16), word(archive.length), archive, ...records, ...names));
   writeFileSync(join(dir, archiveName), cat(...payloads));
+  writeFileSync(join(dir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n');
   return dir;
 }
 
@@ -242,7 +243,8 @@ test('W9 fuzz: installationFolder rejects traversal, dots, reserved names, contr
     '"  C:\\Games\\SWG  "',
     '""C:\\Games\\SWG""',
     '\\Games\\SWG',
-    '//server/share/SWG',
+    '//server',
+    '//server/share/..',
     'C:Games\\SWG',
     'C:\\Games\\SWG\\.',
     'C:\\Games\\SWG\\..\\other',
@@ -252,6 +254,9 @@ test('W9 fuzz: installationFolder rejects traversal, dots, reserved names, contr
   ]) {
     assert.equal(installationFolder(bad), undefined, `expected undefined for ${String(bad)}`);
   }
+
+  // A Windows share is a full folder path too.
+  assert.equal(installationFolder('//server/share/SWG'), '\\\\server\\share\\SWG');
 
   // Valid quoted path with sku0_client.toc and trailing slashes.
   assert.equal(installationFolder('  "C:/Games/SWG/sku0_client.toc/"  '), 'C:\\Games\\SWG');
@@ -343,7 +348,6 @@ test('W9 fuzz: GameFiles settings hardening (hardlink, symlink, duplicate keys, 
     `{"client":"${escapedClient}","__proto__":1,"__proto__":2}`,
     `{"client":"${escapedClient}","extra":1e309}`,
     `{"client":123}`,
-    `{"clientdata":false}`,
     `{"edition":"ultra"}`,
     `[]`,
     `"${escapedClient}"`,
@@ -360,6 +364,13 @@ test('W9 fuzz: GameFiles settings hardening (hardlink, symlink, duplicate keys, 
     t.after(() => gf.close());
     assert.equal((await gf.reload()).issue, 'settings', `bad settings #${i} should fail`);
   }
+
+  // Older settings files may still name an unpacked folder. It is ignored, whatever it holds.
+  const older = join(root, 'older-settings.json');
+  writeFileSync(older, JSON.stringify({ client: clientA, clientdata: false }));
+  const gfOlder = new GameFiles({ file: older, client: '' });
+  t.after(() => gfOlder.close());
+  assert.equal((await gfOlder.reload()).ready, true);
 
   // Symlinked settings file rejected.
   const targetSettings = join(root, 'target-settings.json');
@@ -804,7 +815,7 @@ test('W9 fuzz: fromArchive / indexToc / readTree bounds and hardlink rejection',
   const root = makeTemp(t);
   const maxFile = 32 * 1024 * 1024;
 
-  // 1) Fuzz 100 malformed TOC records fed through indexToc -> Assets.file() (fromArchive).
+  // 1) Fuzz 100 malformed TOC records fed through indexToc and originalVersions -> readOriginal (fromArchive).
   const badArchiveNames = [
     '../evil.tre', 'sub/evil.tre', 'sub\\evil.tre', '.hidden.tre',
     ' lead.tre', 'a..b.tre', 'not_a_tre.txt', 'demo.tre ', '.tre', '',
@@ -851,12 +862,15 @@ test('W9 fuzz: fromArchive / indexToc / readTree bounds and hardlink rejection',
     const toc = makeToc({ archives: [archiveName], entries: [entry] });
     writeFileSync(join(dir, 'sku0_client.toc'), toc);
 
-    const assets = new Assets(undefined, dir, 'historical');
-    assert.equal(assets.file('texture/a.dds'), undefined, `fromArchive fuzz #${i} must not return bytes`);
-
-    // Also test indexToc directly rejects bad archive names / bounds / methods.
+    // Whatever either reader lets through, no bytes may come back.
     const map = new Map();
     indexToc(toc, map, 0, true);
+    for (const found of [...map.values(), ...(originalVersions(dir, ['texture/a.dds']).versions.get('texture/a.dds') ?? [])]) {
+      assert.equal(readOriginal(dir, found), undefined, `fromArchive fuzz #${i} must not return bytes`);
+    }
+    if (mode <= 1 || mode >= 5) assert.equal(map.size, 1, `fuzz #${i} must reach the archive read`);
+
+    // indexToc itself rejects bad archive names / bounds / methods.
     if (mode >= 2 && mode <= 4) {
       assert.equal(map.size, 0, `indexToc mode=${mode} #${i} should reject entry`);
     }

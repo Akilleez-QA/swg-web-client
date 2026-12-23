@@ -222,7 +222,7 @@ function makeFixture(t, { withPins = true, withLoose = false } = {}) {
 
 async function startGateway(t, f, { ready = true, edition = 'historical', present = 'canvas' } = {}) {
   const state = { ready, folder: f.game, edition };
-  const game = { requireAssets: async () => ({ edition: state.edition }), status: async () => state };
+  const game = { status: async () => state };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native: { appDir: f.app, present } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

@@ -561,7 +561,6 @@ async function runGateNativeProbe() {
 
     let edition = 'hd';
     const gameApi = {
-      requireAssets: async () => ({ edition }),
       status: async () => ({ ready: true, folder: game, edition }),
     };
     if (interruptedSignal) return { ok: false, checks: {} };

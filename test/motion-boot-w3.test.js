@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { MotionTrack } from '../public/motion.js';
 import { attachUserProfile, boot } from '../public/native/boot.mjs';
 
 // These tests boot a stub client without archives; the page refuses that unless a test asks for it.
@@ -125,118 +124,6 @@ function makeFakeModule(state, { userFs = null, withArchives = false, withOpfs =
 // ---------------------------------------------------------------------------
 // public/motion.js edge cases
 // ---------------------------------------------------------------------------
-
-test('MotionTrack isolates caller position/rotation arrays from mutation', () => {
-  const track = new MotionTrack();
-  const pos1 = [1, 2, 3];
-  const rot1 = [0, 0, 0, -2];
-  track.push({ position: pos1, rotation: rot1, sampleAt: 100, speed: 2 }, 120);
-
-  pos1[0] = 999;
-  rot1[3] = 999;
-
-  assert.deepEqual(track.position, [1, 2, 3]);
-  assert.deepEqual(track.rotation, [0, 0, 0, -1]);
-  assert.deepEqual(track.samples[0].position, [1, 2, 3]);
-  assert.deepEqual(track.samples[0].rotation, [0, 0, 0, -1]);
-  assert.notEqual(track.position, track.samples[0].position);
-  assert.notEqual(track.rotation, track.samples[0].rotation);
-
-  const pos2 = [2, 2, 3];
-  const rot2 = [0, 3, 0, 4];
-  track.push({ position: pos2, rotation: rot2, sampleAt: 300, speed: 2 }, 320);
-  pos2[0] = -999;
-  rot2[1] = -999;
-
-  assert.deepEqual(track.samples[1].position, [2, 2, 3]);
-  assert.ok(Math.abs(track.samples[1].rotation[1] - 0.6) < 1e-12);
-  assert.ok(Math.abs(track.samples[1].rotation[3] - 0.8) < 1e-12);
-
-  // Antipodal unit quaternion stays verbatim without sign flip.
-  const antipodal = new MotionTrack();
-  antipodal.push({ position: [0, 0, 0], rotation: [0, 0, 0, -1], sampleAt: 0, speed: 1 }, 0);
-  assert.deepEqual(antipodal.rotation, [0, 0, 0, -1]);
-  assert.deepEqual(antipodal.samples[0].rotation, [0, 0, 0, -1]);
-});
-
-test('MotionTrack rejects zero-norm and huge/non-finite-norm quaternions without corrupting state', () => {
-  const track = new MotionTrack();
-  for (const bad of [
-    [0, 0, 0, 0],
-    [1e308, 1e308, 1e308, 1e308],
-    [Infinity, 0, 0, 0],
-    [NaN, 0, 0, 1],
-  ]) {
-    track.push({ position: [1, 2, 3], rotation: bad, sampleAt: 100, speed: 2 }, 100);
-  }
-  assert.equal(track.samples.length, 0);
-  assert.equal(track.position, undefined);
-
-  track.push({ position: [4, 5, 6], rotation: [0, 0, 0, 1], sampleAt: 200, speed: 2 }, 200);
-  track.push({ position: [5, 5, 6], rotation: [0, 0, 0, 0], sampleAt: 300, speed: 2 }, 300);
-  track.push({ position: [5, 5, 6], rotation: [1e308, 1e308, 1e308, 1e308], sampleAt: 310, speed: 2 }, 310);
-  assert.equal(track.samples.length, 1);
-  assert.deepEqual(track.position, [4, 5, 6]);
-  assert.deepEqual(track.rotation, [0, 0, 0, 1]);
-});
-
-test('MotionTrack sanitizes NaN, Infinity, and negative speeds', () => {
-  const track = new MotionTrack();
-  for (const [i, badSpeed] of [NaN, Infinity, -Infinity, -5, undefined].entries()) {
-    track.push({ position: [i * 0.5, 0, 0], sampleAt: i * 100, speed: badSpeed }, i * 100 + 20);
-  }
-  assert.equal(track.samples.length, 5);
-  for (const s of track.samples) assert.equal(s.speed, 0);
-  assert.ok(Number.isFinite(track.rate));
-  track.sample(600, 1 / 60);
-  assert.ok(Number.isFinite(track.speed));
-  assert.ok(track.position.every(Number.isFinite));
-});
-
-test('MotionTrack guards non-finite offsets and huge/Infinity timestamps', () => {
-  const track = new MotionTrack();
-  // Non-finite now / sampleAt rejected.
-  track.push({ position: [0, 0, 0], sampleAt: Infinity, speed: 1 }, 100);
-  track.push({ position: [0, 0, 0], sampleAt: -Infinity, speed: 1 }, 100);
-  track.push({ position: [0, 0, 0], sampleAt: NaN, speed: 1 }, 100);
-  track.push({ position: [0, 0, 0], sampleAt: 100, speed: 1 }, Infinity);
-  assert.equal(track.samples.length, 0);
-
-  // Huge finite values where now - at overflows to +Infinity must not latch Infinity offset.
-  track.push({ position: [0, 0, 0], sampleAt: -1e308, speed: 2 }, 1e308);
-  assert.equal(track.offset, 0);
-  assert.ok(Number.isFinite(track.offset));
-
-  // Follow-up push with huge timestamp gap (b.at - a.at === Infinity) and non-finite now - at.
-  track.push({ position: [1, 0, 0], sampleAt: 1e308, speed: 2 }, -1e308);
-  assert.ok(Number.isFinite(track.offset));
-  assert.ok(Number.isFinite(track.rate));
-
-  // Sampling with huge/non-finite timestamps never produces NaN or Infinity.
-  track.sample(Infinity, 1 / 60);
-  track.sample(1e308, 1 / 60);
-  track.sample(0, 1 / 60);
-  track.sample(-1e308, 1 / 60);
-  assert.ok(track.position.every(Number.isFinite));
-  assert.ok(track.rotation.every(Number.isFinite));
-  assert.ok(Number.isFinite(track.speed));
-});
-
-test('MotionTrack guards remaining * alpha against Infinity * 0 === NaN', () => {
-  const track = new MotionTrack();
-  track.push({ position: [-1e308, 0, 0], sampleAt: 0, speed: 2 }, 0);
-  track.push({ position: [1e308, 0, 0], sampleAt: 200, speed: 2 }, 200);
-  // Force a huge separation between current position and interpolated target in sample().
-  track.position = [-1e308, 0, 0];
-  track.samples = [
-    { position: [1e308, 0, 0], rotation: [0, 0, 0, 1], at: 0, speed: 2 },
-    { position: [1e308, 0, 0], rotation: [0, 0, 0, 1], at: 200, speed: 2 },
-  ];
-  track.sample(500, 1 / 60);
-  assert.deepEqual(track.position, [-1e308, 0, 0]);
-  assert.ok(Number.isFinite(track.speed));
-  assert.equal(Number.isNaN(track.speed), false);
-});
 
 // ---------------------------------------------------------------------------
 // public/native/boot.mjs RT-12-09 & RT-12-11

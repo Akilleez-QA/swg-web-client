@@ -106,7 +106,7 @@ function makeNativeFixture(t, { withPins = true } = {}) {
 test('F5-513/1: /native/* JSON errors, outer guards, Allow, Content-Length, Content-Type, and nosniff agree', async t => {
   const f = makeNativeFixture(t, { withPins: false });
   const state = { ready: true, folder: f.gameDir, edition: 'historical' };
-  const game = { status: async () => state, requireAssets: async () => ({ edition: state.edition }) };
+  const game = { status: async () => state };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native: { appDir: f.appDir } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

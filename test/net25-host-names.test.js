@@ -46,7 +46,7 @@ test('NET-25: the gateway resolves a typed host name before the login exchange',
   const r = await fetch(origin + '/api/check', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin, 'Sec-Fetch-Site': 'same-origin' },
-    body: JSON.stringify({ server: { host: 'login.example.org', port: 44453 } }),
+    body: JSON.stringify({ target: { host: 'login.example.org', port: 44453 } }),
   });
   assert.equal(r.status, 400);
   assert.deepEqual(await r.json(), { error: 'invalidServer' });

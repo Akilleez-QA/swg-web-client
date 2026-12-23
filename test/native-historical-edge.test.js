@@ -58,7 +58,7 @@ function makeNativeFixture(t, { symlinkArchive = false, dirArchive = false } = {
 
 async function startServer(t, appDir, folder, edition = 'historical') {
   const state = { ready: true, folder, edition };
-  const game = { requireAssets: async () => ({ edition }), status: async () => state };
+  const game = { status: async () => state };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native: { appDir } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

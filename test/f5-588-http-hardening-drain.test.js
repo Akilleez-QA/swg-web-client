@@ -65,7 +65,6 @@ function makeGame(folder, { statusHook } = {}) {
       if (statusHook) await statusHook();
       return { ready: true, folder, edition: 'historical' };
     },
-    requireAssets: async () => ({ edition: 'historical' }),
     assets: { resource: async () => null },
   };
 }

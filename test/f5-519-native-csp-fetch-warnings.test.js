@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { boot } from '../public/native/boot.mjs';
-import { visualLoader, priority } from '../public/visual-loader.js';
 import { nativeHeaders } from '../lib/native-app.js';
 
 // These tests boot a stub client without archives; the page refuses that unless a test asks for it.
@@ -278,44 +277,6 @@ test('boot.mjs terrain.cfg, materials.cfg, and cfg/* enforce AbortSignal, Conten
   }
 });
 
-test('visual-loader enforces same-origin fetch hygiene, status === 200, MIME check, and body cancel on error', async () => {
-  const seen = [];
-  const errResp = makeCancelableResponse('missing', { status: 404, headers: { 'content-type': 'text/plain' } });
-  const partialResp = makeCancelableResponse('{"partial":true}', { status: 206, headers: { 'content-type': 'application/json' } });
-  const htmlModelResp = makeCancelableResponse('<html>err</html>', { status: 200, headers: { 'content-type': 'text/html' } });
-  const okModelResp = Response.json({ mesh: 'ok' });
-
-  const responses = new Map([
-    ['err', errResp.res],
-    ['partial', partialResp.res],
-    ['html', htmlModelResp.res],
-    ['ok', okModelResp],
-  ]);
-
-  const load = visualLoader(new AbortController().signal, async (url, init) => {
-    seen.push({ url, init });
-    const { key } = JSON.parse(init.body);
-    return responses.get(key);
-  });
-
-  await assert.rejects(() => load('err', 'model', priority.prop), /Asset unavailable/);
-  await assert.rejects(() => load('partial', 'model', priority.prop), /Asset unavailable/);
-  await assert.rejects(() => load('html', 'model', priority.prop), /Asset unavailable/);
-  assert.deepEqual(await load('ok', 'model', priority.prop), { mesh: 'ok' });
-
-  for (const { url, init } of seen) {
-    assert.equal(url, '/api/visual');
-    assert.equal(init.mode, 'same-origin');
-    assert.equal(init.credentials, 'same-origin');
-    assert.equal(init.cache, 'no-store');
-    assert.equal(init.redirect, 'error');
-    assert.ok(init.signal instanceof AbortSignal);
-  }
-  assert.equal(errResp.cancelled, true, '404 body must be cancelled');
-  assert.equal(partialResp.cancelled, true, '206 body must be cancelled');
-  assert.equal(htmlModelResp.cancelled, true, 'non-JSON model body must be cancelled');
-});
-
 test('client.js api() executes with same-origin hygiene, status === 200, MIME check, cancel, and object-only check', async t => {
   t.after(() => { delete globalThis.__f5519ClientFetch; });
   const src = READ('public/client.js');
@@ -352,42 +313,6 @@ test('client.js api() executes with same-origin hygiene, status === 200, MIME ch
   globalThis.__f5519ClientFetch = async () => Response.json({ ready: true });
   assert.deepEqual(await api('target'), { ready: true });
   delete globalThis.__f5519ClientFetch;
-});
-
-test('world.js post() and viewport.js preview fetch enforce timeout, same-origin hygiene, status, MIME, and cancel', async t => {
-  t.after(() => { delete globalThis.__f5519WorldFetch; });
-  const worldSrc = READ('public/world.js');
-  const postMatch = worldSrc.match(/async function post\(path, data, signal, key\)\s*\{[\s\S]*?\n\}/);
-  assert.ok(postMatch, 'post() must exist in public/world.js');
-  const docStub = { documentElement: { dataset: { edition: 'hd' } } };
-  const post = new Function('fetch', 'document', `return (${postMatch[0]});`)(
-    async (url, init) => globalThis.__f5519WorldFetch(url, init),
-    docStub,
-  );
-
-  let seenInit = null;
-  const htmlErr = makeCancelableResponse('<html>err</html>', { status: 500, headers: { 'content-type': 'text/html' } });
-  globalThis.__f5519WorldFetch = async (_url, init) => { seenInit = init; return htmlErr.res; };
-  await assert.rejects(() => post('preview', {}, new AbortController().signal), /^Error: internal$/);
-  assert.equal(seenInit?.mode, 'same-origin');
-  assert.equal(seenInit?.credentials, 'same-origin');
-  assert.equal(seenInit?.cache, 'no-store');
-  assert.equal(seenInit?.redirect, 'error');
-  assert.equal(htmlErr.cancelled, true);
-
-  const wrongStream = makeCancelableResponse('<html>nope</html>', { status: 200, headers: { 'content-type': 'text/html' } });
-  globalThis.__f5519WorldFetch = async () => wrongStream.res;
-  await assert.rejects(() => post('enter', {}, new AbortController().signal), /^Error: invalidStream$/);
-  assert.equal(wrongStream.cancelled, true);
-
-  delete globalThis.__f5519WorldFetch;
-
-  assert.match(worldSrc, /post\('preview', \{\}, AbortSignal\.any\(\[signal, AbortSignal\.timeout\(15000\)\]\)\)/);
-
-  const vpSrc = READ('public/viewport.js');
-  assert.match(vpSrc, /fetch\('\/api\/preview',\{[\s\S]*?mode:'same-origin'[\s\S]*?credentials:'same-origin'[\s\S]*?cache:'no-store'[\s\S]*?redirect:'error'[\s\S]*?AbortSignal\.timeout\(15000\)/);
-  assert.match(vpSrc, /res\.status!==200/);
-  assert.match(vpSrc, /res\.body\?\.cancel\?\.\(\)/);
 });
 
 test('HTML, headers, links, and public JS obey CSP / noopener / no-unsafe-sink hygiene', () => {

@@ -45,7 +45,6 @@ function makeValidPins(name = 'base.tre') {
 function makeGame({ ready = false, folder = null, edition = 'historical' } = {}) {
   return {
     status: async () => ({ ready, folder, edition }),
-    requireAssets: async () => ({ edition }),
     close: () => {},
   };
 }

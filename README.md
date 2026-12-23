@@ -2,10 +2,7 @@
 
 Play Star Wars Galaxies in a web browser with your own copy of the game. A small program on your computer, the gateway, reads your game files and talks to the game server. The browser draws the game.
 
-There are two clients, started by the same gateway:
-
-- **The original game client**, the C++ client compiled to WebAssembly so that it runs in a browser. Its source is in [native/](native/README.md).
-- **The web client**, a new client in JavaScript, started by Cekis. It covers a small part of the game so far: signing in, walking around, talking to characters, items, chat and mail. Combat, quests and crafting are missing.
+It is the original game client: the C++ program, compiled to WebAssembly so that it runs in a browser. Its source is in [native/](native/README.md).
 
 This is an early test version.
 
@@ -13,37 +10,31 @@ This is an early test version.
 
 - **Your own game folder**, the one your game starts from. No game files are included, and yours are only read.
 - **[Node.js](https://nodejs.org/) 24 or newer.** The Windows package brings its own.
-- **A browser.** The original client needs Chrome or Edge 133 or newer; Safari cannot run it and Firefox is untested. The web client needs WebGL 2.
+- **A browser.** Chrome or Edge 133 or newer; 137 or newer is recommended. Safari cannot run the game and Firefox is untested.
+- **The built game**, the files `SwgClient.mjs` and `SwgClient.wasm`. No release contains them yet; [native/](native/README.md) describes how to build them.
 - **A server** that lets you play with this client. It may run on your own computer or in your home network.
 
 ## Start
 
-**Windows package:** download it from [Releases](https://github.com/Akilleez-QA/swg-web-client/releases), extract all of it to a folder you can write to, and run **Start Web Client.cmd**. Use **Stop Web Client.cmd** to stop. If Windows blocks the start file of `akilleez-hd-web-preview.2`, open a Command Prompt in that folder, run `runtime\node.exe server.js` and open the address it prints.
+**Windows package:** download it from [Releases](https://github.com/Akilleez-QA/swg-web-client/releases), extract all of it to a folder you can write to, and run **Start Web Client.cmd**. Use **Stop Web Client.cmd** to stop.
 
-**From source,** on Windows, Mac or Linux: clone or download this repository, then in its folder:
+**From source,** on Windows, Mac or Linux: clone or download this repository. There is nothing to install besides Node.js. In its folder:
 
 ```sh
-npm ci --ignore-scripts
 node server.js
 ```
 
 Open the address it prints, normally `http://127.0.0.1:8787/`. Press Ctrl+C to stop.
 
-**With the original client:** its built files belong in a folder named `native-app` next to `server.js`. The Windows start file finds that folder by itself. From source, start with:
-
-```sh
-node server.js --native-app native-app
-```
-
-No release contains the built files yet. Without them you get the web client.
+Put the built game in a folder named `native-app` next to `server.js`; the gateway finds it there. To use another folder, start with `node server.js --native-app <folder>`. Without the built game, the start page opens and says what is missing, and you cannot sign in.
 
 ## Play
 
 1. Select **Choose client folder**, open your game folder and select **Use folder**. Wait for **Game files ready**.
-2. Enter the server address and login port. With the original client you can leave both empty; it then uses the server in your game folder's `login.cfg`.
-3. Enter your account name and password and select **Sign in**. The original client opens and signs you in, so you do this only once. The web client shows your characters instead; it works only with accounts that have no password.
+2. Enter the server address and login port. You can leave both empty; the game then uses the server in your game folder's `login.cfg`.
+3. Enter your account name and password and select **Sign in**. The game opens and signs you in, so you do this only once.
 
-The game folder can be any folder the original client can start from. No archive is required by name: the client uses the ones your game's own settings files list, and separate files in the folder too. The web client is stricter: it needs `sku0_client.toc` and the archives it names.
+The game folder can be any folder the game can start from. No archive is required by name: the client uses the ones your game's own settings files list, and separate files in the folder too.
 
 ## HD packs (optional)
 
@@ -51,9 +42,8 @@ You can play without them. Stop the gateway, run **Install HD.cmd** or `npm run 
 
 ## Guides
 
-- [Playing and settings](docs/PLAYING.md): controls, servers, HD packs, settings and troubleshooting
-- [Original client in the browser](docs/NATIVE.md) and its [C++ source](native/README.md)
-- [What the web client still lacks](docs/PARITY.md) and its [early plan](IMPLEMENTATION-PLAN.md)
+- [Playing and settings](docs/PLAYING.md): servers, HD packs, settings and troubleshooting
+- [The game in the browser](docs/NATIVE.md) and its [C++ source](native/README.md)
 - [How it fits together](docs/ARCHITECTURE-64BIT.md), [security](docs/SECURITY-ISOLATION.md) and [tests](docs/TESTING-AND-BENCH.md)
 - [Why the game was built this way](docs/design-decisions/README.md)
 
@@ -61,7 +51,6 @@ Run `npm test` before you send a change. The tests need no game files and no ser
 
 ## Third-party licenses and notices
 
-- [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) lists third-party copyrights, licenses, and modification notices for components used by this repository and the optional native WebAssembly client (FFmpeg, libxml2, PCRE, modified STLport, Emscripten runtime, zlib, and Three.js).
+- [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) lists third-party copyrights, licenses, and modification notices for components used by this repository and the native WebAssembly client (FFmpeg, libxml2, PCRE, modified STLport, Emscripten runtime, and zlib).
 - [COPYING.LGPLv2.1](COPYING.LGPLv2.1) contains the full verbatim GNU Lesser General Public License v2.1 text applicable to FFmpeg.
-- `node_modules/three/LICENSE` contains the Three.js MIT license (installed by `npm ci` and included in the Windows portable package).
 - `runtime/LICENSE` contains the bundled Node.js license inside the Windows portable package.

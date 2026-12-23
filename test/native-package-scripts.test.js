@@ -346,10 +346,8 @@ function validatePackageScripts(rootDir, pkg) {
 
 function collectDocumentationTexts(rootDir) {
   const docs = [];
-  for (const name of ['README.md', 'IMPLEMENTATION-PLAN.md']) {
-    const file = join(rootDir, name);
-    if (existsSync(file)) docs.push({ path: name, text: utf8Fatal.decode(readFileSync(file)) });
-  }
+  const readme = join(rootDir, 'README.md');
+  if (existsSync(readme)) docs.push({ path: 'README.md', text: utf8Fatal.decode(readFileSync(readme)) });
   const docsDir = join(rootDir, 'docs');
   if (existsSync(docsDir) && statSync(docsDir).isDirectory()) {
     for (const entry of readdirSync(docsDir).sort()) {

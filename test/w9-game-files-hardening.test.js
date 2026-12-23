@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { Assets } from '../lib/assets.js';
+import { originalVersions, readOriginal } from '../lib/assets.js';
 import { destination } from '../lib/destination.js';
 import { GameFiles, installationFolder, listFolders } from '../lib/game-files.js';
 import { artworkReader } from '../lib/native-artwork.js';
@@ -73,6 +73,7 @@ function makeInstall(dir, pixel = 33) {
   writeFileSync(join(dir, 'sku0_client.toc'), cat(' COT1000', word(0), word(names.length),
     Buffer.alloc(16), word(archive.length), archive, ...records, ...names));
   writeFileSync(join(dir, 'demo.tre'), cat(...payloads));
+  writeFileSync(join(dir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n');
   return dir;
 }
 
@@ -82,47 +83,21 @@ function makeTemp(t, prefix = 'w9-gf-') {
   return dir;
 }
 
-test('W9: Assets rejects hardlinked TOC index, archive, and loose files', t => {
+test('W9: the original artwork is not read from a hardlinked index or archive', t => {
   const root = makeTemp(t);
   const client = makeInstall(join(root, 'client'));
-  const tocPath = join(client, 'sku0_client.toc');
-  const trePath = join(client, 'demo.tre');
+  const find = () => originalVersions(client, ['texture/demo.dds']).versions.get('texture/demo.dds')?.[0];
+  const entry = find();
+  assert.deepEqual(readOriginal(client, entry), makeDds(33));
 
-  // Baseline valid install passes.
-  const okAssets = new Assets(undefined, client, 'historical');
-  assert.equal(okAssets.verifyInstallation().count, 5);
-  assert.equal(okAssets.checkFiles(false), undefined);
-  assert.equal(okAssets.checkFiles(true), undefined);
-
-  // Hardlinked archive is rejected by checkFiles(false), checkFiles(true), and fromArchive/verifyInstallation.
   const treLink = join(root, 'demo-hardlink.tre');
-  linkSync(trePath, treLink);
-  assert.deepEqual(okAssets.checkFiles(false), { issue: 'archive', detail: 'demo.tre' });
-  assert.deepEqual(okAssets.checkFiles(true), { issue: 'archive', detail: 'demo.tre' });
-  assert.equal(okAssets.file('texture/demo.dds'), undefined);
+  linkSync(join(client, 'demo.tre'), treLink);
+  assert.equal(readOriginal(client, entry), undefined);
   rmSync(treLink);
-  assert.equal(okAssets.checkFiles(true), undefined);
-  assert.ok(okAssets.file('texture/demo.dds'));
+  assert.ok(readOriginal(client, entry));
 
-  // Hardlinked TOC is rejected by checkFiles and Assets constructor read().
-  const tocLink = join(root, 'sku0-hardlink.toc');
-  linkSync(tocPath, tocLink);
-  assert.deepEqual(okAssets.checkFiles(false), { issue: 'index', detail: 'sku0_client.toc' });
-  const badTocAssets = new Assets(undefined, client, 'historical');
-  assert.equal(badTocAssets.archiveReady, false);
-  assert.deepEqual(badTocAssets.verifyInstallation(), { issue: 'index', detail: 'sku0_client.toc' });
-  rmSync(tocLink);
-
-  // Hardlinked loose HD developer file is rejected by read().
-  const dataDir = join(root, 'devdata');
-  mkdirSync(join(dataDir, 'texture'), { recursive: true });
-  const loosePath = join(dataDir, 'texture', 'loose.dds');
-  writeFileSync(loosePath, makeDds(77));
-  const hdAssets = new Assets(dataDir, undefined, 'hd');
-  assert.equal(hdAssets.file('texture/loose.dds')?.[128], 77);
-  const looseLink = join(root, 'loose-hardlink.dds');
-  linkSync(loosePath, looseLink);
-  assert.equal(hdAssets.file('texture/loose.dds'), undefined);
+  linkSync(join(client, 'sku0_client.toc'), join(root, 'sku0-hardlink.toc'));
+  assert.equal(find(), undefined);
 });
 
 test('W9: VisualMounts rejects hardlinked config/files and uses O_DIRECTORY/O_NOFOLLOW in hasLooseArt', t => {
@@ -218,35 +193,24 @@ test('W9: GameFiles hardlink, duplicate JSON, mode 0o600, linked root, installat
   }
 });
 
-test('W9: GameFiles generation race does not clobber retry state when superseded', async t => {
+test('W9: a superseded GameFiles choice does not clobber the retry state', async t => {
   const root = makeTemp(t);
   const saveFile = join(root, 'game-folders.json');
-  const clientA = makeInstall(join(root, 'clientA'), 11);
-  const badB = join(root, 'missingB');
+  const good = makeInstall(join(root, 'good'), 11);
+  const bad = join(root, 'missing');
 
   const game = new GameFiles({ file: saveFile, client: '' });
   t.after(() => game.close());
-
-  // Seed #state so subsequent choose() calls enter #open on the next microtask.
   assert.equal((await game.status()).issue, 'missing');
 
-  // Start choose(clientA) so it enters #open and suspends awaiting candidate.prepare().
-  const racingA = game.choose(undefined, clientA);
-  await Promise.resolve();
+  // Two choices at once: the first one fails, the second one works and counts.
+  const [first, second] = await Promise.all([game.choose(undefined, bad), game.choose(undefined, good)]);
+  assert.equal(first.issue, 'folder');
+  assert.equal(second.folder, good);
 
-  // Supersede with a failing choose(badB) that sets #retry = badB.
-  const failB = await game.choose(undefined, badB);
-  assert.equal(failB.ready, false);
-  assert.equal(failB.issue, 'folder');
-
-  // Wait for superseded racingA to finish; it must NOT clobber #retry from badB to clientA.
-  await racingA;
-
-  // Repair badB into a valid install and confirm recheck() retries badB, not clientA.
-  makeInstall(badB, 22);
-  const retried = await game.recheck();
-  assert.equal(retried.ready, true);
-  assert.equal(retried.folder, badB);
+  // The superseded failure is not what Check again retries, even once that folder works.
+  makeInstall(bad, 22);
+  assert.equal((await game.recheck()).folder, good);
 });
 
 test('W9: historical displayFile rejects mixed files containing ^// lines', () => {

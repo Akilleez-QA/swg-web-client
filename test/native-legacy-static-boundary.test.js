@@ -55,7 +55,8 @@ function parseStaticFilesMap() {
   for (const m of match[1].matchAll(entryRe)) {
     entries.push({ route: m[1], file: m[2], type: m[3] });
   }
-  assert.ok(entries.length >= 40, `expected at least 40 static route entries, got ${entries.length}`);
+  assert.deepEqual(entries.map(e => e.route).sort(),
+    ['/', '/client.js', '/endpoint.js', '/mark.svg', '/spaceport.png', '/style.css'], 'the start page and nothing else');
   return entries;
 }
 
@@ -122,7 +123,6 @@ function makeFixture(t) {
 function makeGame(folder, edition = 'historical', ready = true) {
   return {
     status: async () => ({ ready, folder, edition }),
-    requireAssets: async () => ({ edition }),
     assets: { resource: async () => null },
   };
 }
@@ -232,8 +232,6 @@ test('core legacy static routes and every files-map entry serve exact bytes, MIM
     ['/style.css', 'style.css', 'text/css'],
     ['/mark.svg', 'mark.svg', 'image/svg+xml'],
     ['/spaceport.png', 'spaceport.png', 'image/png'],
-    ['/three.module.js', '../node_modules/three/build/three.module.js', 'text/javascript'],
-    ['/three.core.js', '../node_modules/three/build/three.core.js', 'text/javascript'],
   ]) {
     const entry = byRoute.get(route);
     assert.ok(entry, `server.js static map must include ${route}`);
@@ -337,19 +335,18 @@ test('unknown legacy routes and unexposed repo files return 404 JSON without lea
     '/package.json',
     '/package-lock.json',
     '/README.md',
-    '/IMPLEMENTATION-PLAN.md',
+    '/world.js',
+    '/three.module.js',
     '/.gitignore',
     '/lib/native-app.js',
     '/lib/game-files.js',
     '/lib/udp-relay.js',
     '/test/native-legacy-static-boundary.test.js',
-    '/node_modules/three/package.json',
     '/public/index.html',
     '/public/client.js',
     '/public/style.css',
     '/public/mark.svg',
     '/public/spaceport.png',
-    '/three.module.js.map',
     '/favicon.ico',
     '/robots.txt',
     '/native-status',
@@ -388,7 +385,7 @@ test('path traversal, double-encoding, backslashes, null bytes, and prefix confu
     '/../../etc/passwd',
     '/client.js/../server.js',
     '/style.css/../../package.json',
-    '/three.module.js/../../../../etc/passwd',
+    '/client.js/../../../../etc/passwd',
     '/public/../server.js',
     '/public/index.html',
     '/api/../style.css',
@@ -505,7 +502,7 @@ test('raw TCP probes with literal backslashes and NUL bytes fail safely without 
   assertLegacyHeaders(ok.headers, 'post-probe GET /');
 });
 
-test('all public/native/*.mjs modules and native assets never leak through legacy paths or /api/visual', async t => {
+test('all public/native/*.mjs modules and native assets never leak through legacy paths', async t => {
   const f = makeFixture(t);
   const { port, origin } = await startGateway(t, {
     game: makeGame(f.game),
@@ -558,24 +555,6 @@ test('all public/native/*.mjs modules and native assets never leak through legac
     assert.equal(trapped.status, 404, `/native/../public/native/${file}`);
     assertNativeIsolationHeaders(trapped.headers, `/native/../public/native/${file}`);
     assert.equal(trapped.body.toString('utf8').includes(sig), false);
-
-    // /api/visual must never expose public/native/* assets.
-    for (const key of [
-      `public/native/${file}`,
-      `../public/native/${file}`,
-      `..\\native\\${file}`,
-      `${file}%00`,
-      ownedName || file,
-    ]) {
-      const res = await rawHttp(port, '/api/visual', {
-        method: 'POST',
-        headers: { Origin: origin, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key }),
-      });
-      assert.equal(res.status, 404, `POST /api/visual ${key}`);
-      assertLegacyHeaders(res.headers, `POST /api/visual ${key}`);
-      assert.equal(res.body.toString('utf8').includes(sig), false, `POST /api/visual ${key} must not leak ${file}`);
-    }
   }
 });
 

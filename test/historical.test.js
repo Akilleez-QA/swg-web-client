@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
-import {Assets} from '../lib/assets.js';
+import {indexToc} from '../lib/assets.js';
 
 const names=['texture/test.dds','appearance/mesh/entry.msh','shader/test.sht','palette/test.pal',
   'terrain/rori.trn','clientdata/test.cdf','object/test.iff','interiorlayout/test.ilf','snapshot/test.ws',
@@ -33,48 +33,25 @@ function archive(dir,sku,filename,marker,paths=names) {
   put(dir,'sku'+sku+'_client.toc',Buffer.concat([header,file,...rows,table]));
   put(dir,filename,Buffer.concat([Buffer.alloc(1),...data]));
 }
-function fixture(t) {
-  const root=mkdtempSync(join(tmpdir(),'historical-assets-'));
-  t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const install=join(root,'client'),data=join(root,'dev');
+test('the original index leaves out known replacement packs a later SKU names and keeps the earlier copy',t=>{
+  const install=mkdtempSync(join(tmpdir(),'historical-index-'));
+  t.after(()=>rmSync(install,{recursive:true,force:true}));
+  const index=()=>{
+    const entries=new Map();
+    for (const sku of [0,1]) assert.ok(indexToc(readFileSync(join(install,'sku'+sku+'_client.toc')),entries,sku,true));
+    return entries;
+  };
   archive(install,0,'older_patch_00.tre','stock ');
-  put(install,'custom.cfg','[SharedFile]\nsearchPath_00_99=mods\n');
-  for (const path of [...names,external]) {
-    put(data,path,'extracted');put(install,path,'local');put(join(install,'mods'),path,'mod');
-  }
-  return {install,data};
-}
-test('Historical accepts only archival scene data and artwork, including on missing files',t=>{
-  const {install,data}=fixture(t);
-  const a=new Assets(data,install);
-  assert.equal(a.edition,'historical');
-  for (const path of names) {
-    assert.equal(a.file(path).toString(),'stock '+path);
-    assert.equal(a.sourceInfo(path).archive,'older_patch_00.tre');
-  }
-  assert.equal(a.file(external),undefined);
-  assert.equal(a.sourceInfo(external),undefined);
-  rmSync(join(install,'older_patch_00.tre'));
-  assert.equal(a.file(names[0]),undefined);
-  assert.equal(a.file('clientdata/test.cdf'),undefined);
-  assert.equal(new Assets(data,null).file(names[0]),undefined);
-  assert.equal(new Assets(data,null,'hd').file(names[0]).toString(),'extracted');
-});
-test('A later SKU cannot inject known replacement packs into Historical',t=>{
-  const {install,data}=fixture(t);
   for (const filename of ['Akilleez_HD_core_tex_15.tre','akilleez_hd_wave2_geom_05.tre',
     'AKILLEEZ_hd_compat_source.TRE','akhd_ps_hemi97.tre','AKHD_miner_continuity_v2.tre',
     'ILM_visuals.tre','disable_wayfar_dearic_snow.tre','swgsource_30.tre']) {
     archive(install,1,filename,'replacement ',[...names,external]);
-    const a=new Assets(data,install);
-    for (const path of names) {
-      assert.equal(a.file(path).toString(),'stock '+path);
-      assert.equal(a.sourceInfo(path).archive,'older_patch_00.tre');
-    }
-    assert.equal(a.file(external),undefined);
+    const entries=index();
+    for (const path of names) assert.equal(entries.get(path).archive,'older_patch_00.tre',path);
+    assert.equal(entries.has(external),false);
   }
   archive(install,1,'previous_revision_03.tre','later ',[...names,external]);
-  const b=new Assets(data,install);
-  assert.equal(b.file(external).toString(),'later '+external);
-  assert.equal(b.sourceInfo(names[0]).archive,'previous_revision_03.tre');
+  const later=index();
+  assert.equal(later.get(external).archive,'previous_revision_03.tre');
+  assert.equal(later.get(names[0]).archive,'previous_revision_03.tre');
 });

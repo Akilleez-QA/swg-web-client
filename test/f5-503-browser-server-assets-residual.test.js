@@ -2,20 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { performance } from 'node:perf_hooks';
 import { gateway } from '../server.js';
-import { Assets, crcNames, indexToc, portalCells } from '../lib/assets.js';
+import { indexToc, originalVersions, readOriginal } from '../lib/assets.js';
 import { GameFiles, installationFolder } from '../lib/game-files.js';
 import { controller } from '../tools/native-browser.mjs';
 
@@ -38,13 +31,6 @@ function makeMockChild() {
   const outPipe = new PassThrough();
   child.stdio = [null, null, null, inPipe, outPipe];
   return { child, inPipe, outPipe };
-}
-
-function iffChunk(tag, body) {
-  const header = Buffer.alloc(8);
-  header.write(tag, 0, 4, 'ascii');
-  header.writeUInt32BE(body.length, 4);
-  return Buffer.concat([header, body]);
 }
 
 function buildToc({ archives, entries }) {
@@ -157,16 +143,14 @@ test('tools/native-browser.mjs discards oversized frame tail through NUL delimit
 });
 
 test('server.js closes connection on oversized Content-Length/chunked body and rejects CL+TE smuggling', async t => {
-  const visualEntered = Promise.withResolvers();
-  const visualGate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  let slow = false;
   const game = {
-    status: async () => ({ ready: false }),
-    requireAssets: async () => ({ edition: 'historical' }),
-    assets: {
-      resource: () => {
-        visualEntered.resolve();
-        return visualGate.promise;
-      },
+    status: () => {
+      if (!slow) return { ready: false };
+      entered.resolve();
+      return gate.promise;
     },
   };
   const server = gateway({ host: '', port: '' }, game);
@@ -217,17 +201,18 @@ test('server.js closes connection on oversized Content-Length/chunked body and r
   );
   assert.match(dupCt, /^HTTP\/1\.1 400 Bad Request\r\n/);
 
-  // Client disconnecting mid-/api/visual must not crash or throw headers-sent errors.
+  // Client disconnecting mid-request must not crash or throw headers-sent errors.
+  slow = true;
   const sock = net.connect(port, '127.0.0.1');
-  const body = JSON.stringify({ key: 'slow' });
+  const body = JSON.stringify({ action: 'status' });
   sock.write(
-    `POST /api/visual HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
+    `POST /api/game-files HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
   );
-  await visualEntered.promise;
+  await entered.promise;
   const closed = once(sock, 'close');
   sock.destroy();
   await closed;
-  visualGate.resolve({ type: 'application/octet-stream', bytes: Buffer.from('late') });
+  gate.resolve({ ready: false });
   await new Promise(r => setImmediate(r));
   const health = await sendRawTcp(
     port,
@@ -236,41 +221,8 @@ test('server.js closes connection on oversized Content-Length/chunked body and r
   assert.match(health, /^HTTP\/1\.1 200 OK\r\n/);
 });
 
-test('lib/assets.js bounds crcNames amplification, indexToc traversal/caps, and rejects FIFO/symlink escapes', t => {
-  // 1. crcNames amplification bomb (100 KB non-NUL STNG x 5000 refs) is skipped cleanly.
-  const n = 5000;
-  const crct = Buffer.alloc(n * 4);
-  const strt = Buffer.alloc(n * 4);
-  for (let i = 0; i < n; i++) {
-    crct.writeUInt32LE(i, i * 4);
-    strt.writeUInt32LE(0, i * 4);
-  }
-  const stngBomb = Buffer.alloc(100000, 0x61);
-  const bombFile = Buffer.concat([iffChunk('CRCT', crct), iffChunk('STRT', strt), iffChunk('STNG', stngBomb)]);
-  const t0 = performance.now();
-  const bombNames = crcNames(bombFile);
-  assert.equal(bombNames.size, 0);
-  assert.ok(performance.now() - t0 < 500, 'crcNames amplification should remain fast');
-
-  // Valid short strings (NUL-terminated and final EOF <= 512 bytes) still parse.
-  const validCrct = Buffer.alloc(8);
-  validCrct.writeUInt32LE(101, 0);
-  validCrct.writeUInt32LE(202, 4);
-  const s1 = 'object/tangible/a.iff\0';
-  const s2 = 'object/tangible/b.iff';
-  const validStrt = Buffer.alloc(8);
-  validStrt.writeUInt32LE(0, 0);
-  validStrt.writeUInt32LE(s1.length, 4);
-  const validFile = Buffer.concat([
-    iffChunk('CRCT', validCrct),
-    iffChunk('STRT', validStrt),
-    iffChunk('STNG', Buffer.from(s1 + s2, 'latin1')),
-  ]);
-  const validNames = crcNames(validFile);
-  assert.equal(validNames.get(101), 'object/tangible/a.iff');
-  assert.equal(validNames.get(202), 'object/tangible/b.iff');
-
-  // 2. indexToc rejects oversized manifest counts, skips >250-byte names and traversal keys, keeps valid entries.
+test('lib/assets.js bounds indexToc traversal and caps, and never hangs on a FIFO', t => {
+  // 1. indexToc rejects oversized manifest counts, skips >250-byte names and traversal keys, keeps valid entries.
   const hugeCountHdr = Buffer.alloc(36);
   hugeCountHdr.write(' COT1000', 0, 8, 'latin1');
   hugeCountHdr.writeUInt32LE(0, 8);
@@ -292,45 +244,12 @@ test('lib/assets.js bounds crcNames amplification, indexToc traversal/caps, and 
   assert.equal(indexToc(mixedToc, entries, 0, true), true);
   assert.deepEqual([...entries.keys()], ['appearance/valid_box.msh']);
 
-  // 3. Assets constructor & checkFiles(true) handle FIFO TOC/archive without hanging (O_NONBLOCK).
-  const root = makeTempDir(t, 'f5-503-assets-');
-  const clientDir = join(root, 'client');
-  mkdirSync(clientDir);
+  // 2. A FIFO in place of an index or archive is refused without hanging (O_NONBLOCK).
+  const clientDir = makeTempDir(t, 'f5-503-assets-');
   makeFifo(join(clientDir, 'sku0_client.toc'));
-  const fifoAssets = new Assets(undefined, clientDir, 'historical');
-  assert.equal(fifoAssets.archiveReady, false);
-
-  const clientDir2 = join(root, 'client2');
-  mkdirSync(clientDir2);
-  const validToc = buildToc({
-    archives: ['patch_00.tre'],
-    entries: [{ name: 'appearance/box.msh', offset: 0, length: 64, packed: 64 }],
-  });
-  writeFileSync(join(clientDir2, 'sku0_client.toc'), validToc);
-  makeFifo(join(clientDir2, 'patch_00.tre'));
-  const fifoArchAssets = new Assets(undefined, clientDir2, 'historical');
-  assert.equal(fifoArchAssets.archiveReady, true);
-  assert.deepEqual(fifoArchAssets.verifyInstallation(), { issue: 'archive', detail: 'patch_00.tre' });
-
-  // 4. Intermediate directory symlink escape inside data root is blocked in HD mode.
-  const dataDir = join(root, 'data');
-  const outsideDir = join(root, 'outside');
-  mkdirSync(dataDir);
-  mkdirSync(outsideDir);
-  writeFileSync(join(outsideDir, 'secret.iff'), Buffer.from('SECRET'));
-  symlinkSync(outsideDir, join(dataDir, 'object'));
-  const hdAssets = new Assets(dataDir, undefined, 'hd');
-  assert.equal(hdAssets.file('object/secret.iff'), undefined);
-
-  // 5. Residual ReDoS check in portalCells.
-  const cellBody = Buffer.concat([
-    Buffer.from([0, 0, 0, 0, 0]),
-    Buffer.from('room\0appearance/' + 'a'.repeat(100000) + '!', 'latin1'),
-  ]);
-  const pob = iffChunk('FORM', Buffer.concat([Buffer.from('CELL', 'ascii'), iffChunk('DATA', cellBody)]));
-  const r0 = performance.now();
-  assert.equal(portalCells(pob).length, 1);
-  assert.ok(performance.now() - r0 < 200, 'portalCells regex should remain linear');
+  makeFifo(join(clientDir, 'patch_00.tre'));
+  assert.equal(originalVersions(clientDir, ['appearance/box.msh']).versions.size, 0);
+  assert.equal(readOriginal(clientDir, { archive: 'patch_00.tre', method: 0, offset: 0, length: 64, packed: 64 }), undefined);
 });
 
 test('lib/game-files.js hardens settings reload (symlink/FIFO/oversized/UTF-8), DEL char, and close race', async t => {
@@ -381,5 +300,6 @@ test('lib/game-files.js hardens settings reload (symlink/FIFO/oversized/UTF-8), 
   const pending = gfClose.reload();
   gfClose.close();
   await pending;
-  assert.equal(gfClose.assets, undefined);
+  writeFileSync(missingSettings, '[]');
+  assert.equal((await gfClose.status()).issue, 'settings');
 });

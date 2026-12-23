@@ -93,7 +93,6 @@ function makeFixture(t) {
 function makeGame(folder, edition = 'historical', ready = true) {
   return {
     status: async () => ({ ready, folder, edition }),
-    requireAssets: async () => ({ edition }),
     assets: { resource: async () => null },
   };
 }
@@ -195,32 +194,25 @@ test('COOP and COEP headers appear strictly on /native and /native/*, never on l
     { path: '/native-preview', expected: 404 },
     { path: '/nonexistent', expected: 404 },
     {
-      path: '/api/preview',
-      method: 'POST',
-      headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scene: 'unknown' }),
-      expected: 400,
-    },
-    {
-      path: '/api/enter',
+      path: '/api/check',
       method: 'POST',
       headers: { Origin: 'http://evil.example', 'Content-Type': 'application/json' },
       body: '{}',
       expected: 403,
     },
     {
-      path: '/api/enter',
+      path: '/api/check',
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
       body: '{invalid-json',
       expected: 400,
     },
     {
-      path: '/api/enter',
+      path: '/api/check',
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'bad-id', galaxyId: 1 }),
-      expected: 403,
+      body: JSON.stringify({ target: { host: '127.0.0.1', port: 0 } }),
+      expected: 400,
     },
     {
       path: '/api/game-files',
@@ -270,22 +262,6 @@ test('legacy routes never leak SWG_NATIVE_APP files, indices.json, loose.json, o
   assert.equal(previewGet.status, 404);
   assertNoSentinels(previewGet.body.toString('utf8'), f.app, 'GET /preview');
 
-  const previewPost = await rawHttp(port, '/api/preview', {
-    method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scene: 'unknown' }),
-  });
-  assert.equal(previewPost.status, 400);
-  assertNoSentinels(previewPost.body.toString('utf8'), f.app, 'POST /api/preview');
-
-  const enterPost = await rawHttp(port, '/api/enter', {
-    method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: 'invalid', galaxyId: 1 }),
-  });
-  assert.equal(enterPost.status, 403);
-  assertNoSentinels(enterPost.body.toString('utf8'), f.app, 'POST /api/enter');
-
   // Direct legacy paths and traversal probes must never expose appDir files or sidecars.
   const blockedLegacyPaths = [
     '/SwgClient.mjs',
@@ -318,18 +294,6 @@ test('legacy routes never leak SWG_NATIVE_APP files, indices.json, loose.json, o
     assert.equal(res.status, 404, path);
     assertNativeIsolationHeaders(res.headers, path);
     assertNoSentinels(res.body.toString('utf8'), f.app, path, ['41002']);
-  }
-
-  // /api/visual must not expose SWG_NATIVE_APP files or indices.json.
-  for (const key of ['indices.json', 'loose.json', 'SwgClient.mjs', '../indices.json', 'config.json']) {
-    const res = await rawHttp(port, '/api/visual', {
-      method: 'POST',
-      headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key }),
-    });
-    assert.equal(res.status, 404, `POST /api/visual ${key}`);
-    assertLegacyHeaders(res.headers, `POST /api/visual ${key}`);
-    assertNoSentinels(res.body.toString('utf8'), f.app, `POST /api/visual ${key}`);
   }
 
   // The gateway enables /udp relay for loopback datagrams.

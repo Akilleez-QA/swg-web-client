@@ -1,0 +1,298 @@
+// The start page in a small stand-in for the browser: folder window, sign-in and the missing game.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// Minimal DOM harness for the start page.
+function createDomHarness() {
+  const elements = new Map();
+  const windowListeners = new Map();
+  const makeEl = (id = '', tag = 'div') => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const classes = new Set();
+    const el = {
+      id,
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      disabled: false,
+      readOnly: false,
+      required: false,
+      open: false,
+      inert: false,
+      value: '',
+      valueAsNumber: 1080,
+      textContent: '',
+      title: '',
+      placeholder: '',
+      className: '',
+      type: '',
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 0,
+      dataset: {},
+      children: [],
+      style: {},
+      get childElementCount() { return el.children.length; },
+      get firstElementChild() { return el.children[0] ?? null; },
+      classList: {
+        add: (...xs) => xs.forEach((x) => classes.add(x)),
+        remove: (...xs) => xs.forEach((x) => classes.delete(x)),
+        toggle: (x, force) => {
+          const on = force === undefined ? !classes.has(x) : Boolean(force);
+          if (on) classes.add(x); else classes.delete(x);
+          return on;
+        },
+        contains: (x) => classes.has(x),
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      setCustomValidity() {},
+      reportValidity() { return true; },
+      append(...nodes) { el.children.push(...nodes); },
+      replaceChildren(...nodes) { el.children = [...nodes]; },
+      remove() {},
+      reset() { el.value = ''; },
+      focus() { doc.activeElement = el; },
+      select() {},
+      click() { el.onclick?.({ preventDefault() {} }); },
+      showModal() { el.open = true; },
+      getContext() { return null; },
+      contains() { return false; },
+      close() {
+        const wasOpen = el.open;
+        el.open = false;
+        if (wasOpen) el.onclose?.();
+      },
+      querySelector(sel) {
+        if (!el._childrenBySel) el._childrenBySel = new Map();
+        if (!el._childrenBySel.has(sel)) el._childrenBySel.set(sel, makeEl(id + ':' + sel));
+        return el._childrenBySel.get(sel);
+      },
+      querySelectorAll() { return []; },
+      addEventListener(type, fn, opts) {
+        if (opts?.signal?.aborted) return;
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+        opts?.signal?.addEventListener('abort', () => {
+          const arr = listeners.get(type);
+          if (arr) {
+            const idx = arr.indexOf(fn);
+            if (idx >= 0) arr.splice(idx, 1);
+          }
+        }, { once: true });
+      },
+      dispatchEvent(type, event = {}) {
+        for (const fn of [...(listeners.get(type) || [])]) fn(event);
+      },
+    };
+    return el;
+  };
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, makeEl(id));
+    return elements.get(id);
+  };
+  const doc = {
+    documentElement: makeEl('html'),
+    body: makeEl('body'),
+    activeElement: null,
+    fullscreenEnabled: false,
+    fullscreenElement: null,
+    getElementById: get,
+    querySelector: (sel) => get(sel),
+    createElement: (tag) => makeEl('', tag),
+    createElementNS: (_ns, tag) => makeEl('', tag),
+    createDocumentFragment: () => {
+      const nodes = [];
+      return {
+        append(...items) { nodes.push(...items); },
+        childNodes: nodes,
+      };
+    },
+  };
+  doc.activeElement = doc.body;
+  const win = {
+    innerWidth: 0,
+    innerHeight: 0,
+    devicePixelRatio: NaN,
+    scrollTo() {},
+    addEventListener(type, fn, opts) {
+      if (opts?.signal?.aborted) return;
+      if (!windowListeners.has(type)) windowListeners.set(type, []);
+      windowListeners.get(type).push(fn);
+      opts?.signal?.addEventListener('abort', () => {
+        const arr = windowListeners.get(type);
+        if (arr) {
+          const idx = arr.indexOf(fn);
+          if (idx >= 0) arr.splice(idx, 1);
+        }
+      }, { once: true });
+    },
+    dispatchEvent(type, event = {}) {
+      for (const fn of [...(windowListeners.get(type) || [])]) fn(event);
+    },
+  };
+  return { doc, win, get, windowListeners };
+}
+
+for (const system of ['posix', 'win32']) {
+  test('the folder dialog offers what the gateway supports on ' + system, async () => {
+    const { doc, win, get } = createDomHarness();
+    const posix = system === 'posix';
+    const root = posix ? '/' : 'C:\\', game = posix ? '/Games' : 'C:\\Games';
+    const sent = [];
+    const savedGlobals = ['document', 'window', 'location', 'history', 'fetch']
+      .map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.location = { hash: '', pathname: '/' };
+    globalThis.history = { replaceState() {} };
+    const reply = (body, status = 200) => new Response(JSON.stringify(body), {
+      status, headers: { 'Content-Type': 'application/json' },
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (url === '/api/target') return reply({ host: '', port: '' });
+      if (url !== '/api/game-files') return reply({ error: 'internal' }, 500);
+      if (body.action === 'status') return reply({ ready: false, issue: 'missing' });
+      sent.push([body.action, body.folder]);
+      if (body.folder === '') return posix ? reply({ error: 'invalid' }, 400) : reply({ folder: '', folders: [root] });
+      if (body.folder === root) return reply({ folder: root, parent: '', folders: ['Games'], index: false });
+      if (body.folder === game) return reply({ folder: game, parent: root, folders: ['SWG'], index: false });
+      return reply({ error: 'invalid' }, 400);
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 10));
+    try {
+      await import('../public/client.js?folder-' + system);
+      await settle();
+      get('choose-folder').click();
+      await settle();
+      assert.equal(get('folder-home').hidden, posix);
+      if (posix) {
+        assert.match(get('folder-feedback').textContent, /Paste the full folder path.*Use folder/);
+        assert.equal(get('folder-feedback').className, '');
+        assert.doesNotMatch(get('folder-list').children[0].textContent, /This PC|drives/);
+      } else assert.match(get('folder-feedback').textContent, /^Choose a drive/);
+
+      // Rows and the parent button follow the separator of the listed path.
+      get('installation').value = root;
+      get('browse-folder').click();
+      await settle();
+      assert.equal(get('folder-up').disabled, posix, 'only Windows has a drive list above the root');
+      get('folder-list').children[0].childNodes[0].click();
+      await settle();
+      assert.deepEqual(sent.at(-1), ['browse', game]);
+      assert.equal(get('folder-up').disabled, false);
+      get('folder-list').children[0].childNodes[0].click();
+      await settle();
+      assert.deepEqual(sent.at(-1), ['browse', game + (posix ? '/' : '\\') + 'SWG']);
+
+      get('installation').value = 'SWG';
+      get('folder-form').onsubmit({ preventDefault() {} });
+      await settle();
+      assert.deepEqual(sent.at(-1), ['use', 'SWG']);
+      assert.match(get('folder-feedback').textContent, /not a full folder path/);
+    } finally {
+      for (const [k, desc] of savedGlobals) {
+        if (desc) Object.defineProperty(globalThis, k, desc);
+        else delete globalThis[k];
+      }
+    }
+  });
+}
+
+for (const accepted of [true, false]) {
+  test('Sign in opens the game' + (accepted ? '' : ' only once the server is accepted'), async () => {
+    const { doc, win, get } = createDomHarness();
+    const opened = [], selects = [];
+    const savedGlobals = ['document', 'window', 'location', 'history', 'fetch']
+      .map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    const signIns = [];
+    globalThis.document = doc;
+    globalThis.window = win;
+    win.location = { hash: '', pathname: '/', assign: (url) => opened.push(url) };
+    globalThis.location = win.location;
+    globalThis.history = { replaceState() {} };
+    const reply = (body, status = 200) => new Response(JSON.stringify(body), {
+      status, headers: { 'Content-Type': 'application/json' },
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      if (url === '/api/target') return reply({ host: '', port: '', native: '/native/' });
+      if (url === '/api/game-files') return reply({ ready: true, folder: '/Games/SWG', archives: 2, edition: 'historical' });
+      if (url === '/api/select-server' && init.method === 'POST') {
+        selects.push(JSON.parse(init.body));
+        return accepted ? reply({ selected: { ip: '203.0.113.5', port: 44453 } }) : reply({ error: 'invalidServer' }, 400);
+      }
+      if (url === '/api/select-server') return reply({ selected: null });
+      if (url === '/api/native-sign-in') { signIns.push(JSON.parse(init.body)); return reply({ ok: true }); }
+      assert.fail('unexpected request: ' + url);
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    try {
+      await import('../public/client.js?sign-in-' + accepted);
+      await settle();
+      assert.ok(!get('submit').disabled);
+      if (accepted) {
+        // No address: the client uses login.cfg from the game folder.
+        get('credentials').onsubmit({ preventDefault() {} });
+        await settle();
+        assert.deepEqual(opened.splice(0), ['/native/']);
+        assert.equal(selects.length, 0);
+      }
+      get('login-host').value = '203.0.113.5';
+      get('login-port').value = '44453';
+      get('account').value = ' Pilot ';
+      get('password').value = 'a b';
+      get('credentials').onsubmit({ preventDefault() {} });
+      await settle();
+      assert.equal(selects.length, 1);
+      assert.deepEqual(opened, accepted ? ['/native/#sign-in'] : []);
+      assert.deepEqual(signIns, accepted ? [{ username: 'Pilot', password: 'a b' }] : []);
+    } finally {
+      win.dispatchEvent('pagehide');
+      for (const [k, desc] of savedGlobals) {
+        if (desc) Object.defineProperty(globalThis, k, desc);
+        else delete globalThis[k];
+      }
+    }
+  });
+}
+
+test('without the built game the page says so, asks for a game folder all the same and never signs in', async () => {
+  const { doc, win, get } = createDomHarness();
+  const requests = [];
+  const savedGlobals = ['document', 'window', 'location', 'history', 'fetch']
+    .map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  globalThis.document = doc;
+  globalThis.window = win;
+  win.location = { hash: '', pathname: '/', assign: () => assert.fail('nothing to open') };
+  globalThis.location = win.location;
+  globalThis.history = { replaceState() {} };
+  get('no-game').hidden = true;
+  globalThis.fetch = async (url) => {
+    requests.push(url);
+    const body = url === '/api/target' ? { host: '203.0.113.5', port: '44453' }
+      : url === '/api/game-files' ? { ready: true, folder: '/Games/SWG', archives: 2, edition: 'historical' } : { selected: null };
+    return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  try {
+    await import('../public/client.js?no-game');
+    await settle();
+    assert.equal(get('no-game').hidden, false);
+    assert.equal(get('submit').disabled, true);
+    get('account').value = 'Pilot';
+    get('credentials').onsubmit({ preventDefault() {} });
+    await settle();
+    assert.ok(!requests.includes('/api/native-sign-in'));
+    assert.match(readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'),
+      /<p id="no-game" role="alert" hidden>The game itself is missing here, .*native-app.*server\.js/);
+  } finally {
+    win.dispatchEvent('pagehide');
+    for (const [k, desc] of savedGlobals) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  }
+});

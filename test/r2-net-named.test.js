@@ -115,7 +115,7 @@ async function startGateway(t, options = {}) {
   mkdirSync(join(root, 'game'));
   writeFileSync(join(root, 'app', 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
   writeFileSync(join(root, 'game', 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n');
-  const game = { status: async () => ({ ready: true, folder: join(root, 'game'), edition: 'historical' }), requireAssets: async () => ({ edition: 'historical' }) };
+  const game = { status: async () => ({ ready: true, folder: join(root, 'game'), edition: 'historical' }) };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native: { appDir: join(root, 'app') }, ...options });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

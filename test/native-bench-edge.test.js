@@ -495,7 +495,6 @@ test('gateway() refuses non-loopback Host headers and handles disabled/404 nativ
   const fixture = createMinimalNativeFixture();
   const state = { ready: true, folder: fixture.gameDir, edition: 'historical' };
   const game = {
-    requireAssets: async () => ({ edition: state.edition }),
     status: async () => state,
   };
   const servers = [

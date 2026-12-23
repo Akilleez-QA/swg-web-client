@@ -230,7 +230,7 @@ function makeFakeReq({ url = '/api/target', method = 'GET', headers = {}, remote
   return req;
 }
 
-test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.(), closeIdleConnections(), and game.close?.(), staying backward compatible with undefined or { close }', async () => {
+test('W10 fix 1: server.close() calls relay?.close?.(), closeIdleConnections(), and game.close?.(), staying backward compatible with undefined or { close }', async () => {
   const script = `
     import assert from 'node:assert/strict';
     import { registerHooks } from 'node:module';
@@ -239,7 +239,6 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
     let relayMode = 'undefined';
     let relayCloseCount = 0;
     let capturedUdpStats = null;
-    let worldCloseCount = 0;
 
     registerHooks({
       resolve(specifier, context, nextResolve) {
@@ -248,12 +247,6 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
         }
         if (specifier.endsWith('/lib/native-app.js') || specifier === './lib/native-app.js') {
           return { url: 'mock:native-app', shortCircuit: true };
-        }
-        if (specifier.endsWith('/lib/world.js') || specifier === './lib/world.js') {
-          return { url: 'mock:world', shortCircuit: true };
-        }
-        if (specifier.endsWith('/lib/exchange.js') || specifier === './lib/exchange.js') {
-          return { url: 'mock:exchange', shortCircuit: true };
         }
         return nextResolve(specifier, context);
       },
@@ -291,35 +284,6 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
             \`,
           };
         }
-        if (url === 'mock:world') {
-          return {
-            format: 'module',
-            shortCircuit: true,
-            source: \`
-              export class World {
-                constructor(_ticket, _emit, onEnd) { this._onEnd = onEnd; this._closed = false; }
-                start() {}
-                close() {
-                  if (this._closed) return;
-                  this._closed = true;
-                  globalThis.__w10WorldClose();
-                  this._onEnd?.('closed');
-                }
-              }
-            \`,
-          };
-        }
-        if (url === 'mock:exchange') {
-          return {
-            format: 'module',
-            shortCircuit: true,
-            source: \`
-              export async function exchange() {
-                return { token: Buffer.from('tok'), gamePort: 44453, character: { id: '1', galaxyId: 1 } };
-              }
-            \`,
-          };
-        }
         return nextLoad(url, context);
       },
     });
@@ -332,7 +296,6 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
         close() { relayCloseCount += 1; },
       };
     };
-    globalThis.__w10WorldClose = () => { worldCloseCount += 1; };
 
     const { gateway } = await import(${JSON.stringify(SERVER_URL)});
 
@@ -343,7 +306,7 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
       let idleClosed = 0;
       const srv = gateway(
         { host: '', port: '' },
-        { close() { gameClosed += 1; }, status: async () => ({}), requireAssets: async () => ({ edition: 'historical' }) },
+        { close() { gameClosed += 1; }, status: async () => ({}) },
         { native: { appDir: '/nonexistent' } },
       );
       capturedUdpStats = globalThis.__w10NativeOpts.udpStats;
@@ -366,7 +329,7 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
       let idleClosed = 0;
       const srv = gateway(
         { host: '', port: '' },
-        { close() { gameClosed += 1; }, status: async () => ({}), requireAssets: async () => ({ edition: 'historical' }) },
+        { close() { gameClosed += 1; }, status: async () => ({}) },
         { native: { appDir: '/nonexistent' } },
       );
       assert.equal(globalThis.__w10NativeOpts.udpStats(), null);
@@ -383,16 +346,15 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
       assert.ok(gameClosed >= 1); // Node 26 emits 'close' once per synchronous server.close() call
     }
 
-    // 3. attachUdpRelay() returns { stats, close } with an open active.world
+    // 3. attachUdpRelay() returns { stats, close }
     {
       relayMode = 'both';
       relayCloseCount = 0;
-      worldCloseCount = 0;
       let gameClosed = 0;
       let idleClosed = 0;
       const srv = gateway(
         { host: '127.0.0.1', port: 44453, gamePort: 44463 },
-        { close() { gameClosed += 1; }, status: async () => ({}), requireAssets: async () => ({ edition: 'historical' }) },
+        { close() { gameClosed += 1; }, status: async () => ({}) },
         { native: { appDir: '/nonexistent' } },
       );
       assert.deepEqual(globalThis.__w10NativeOpts.udpStats(), { activeSessions: 2 });
@@ -400,32 +362,9 @@ test('W10 fix 1: server.close() calls relay?.close?.(), active?.world?.close?.()
       srv.closeIdleConnections = () => { idleClosed += 1; return origIdle(); };
       srv.listen(0, '127.0.0.1');
       await once(srv, 'listening');
-      const port = srv.address().port;
-      const { request } = await import('node:http');
-      const entered = new Promise((resolve, reject) => {
-        const req = request({
-          host: '127.0.0.1',
-          port,
-          path: '/api/enter',
-          method: 'POST',
-          headers: {
-            Host: '127.0.0.1:' + port,
-            Origin: 'http://127.0.0.1:' + port,
-            'Content-Type': 'application/json',
-          },
-        }, res => {
-          assert.equal(res.statusCode, 200);
-          res.resume();
-          resolve(res);
-        });
-        req.on('error', reject);
-        req.end(JSON.stringify({ id: '42', galaxyId: 1 }));
-      });
-      await entered;
       srv.close();
       await once(srv, 'close');
       assert.equal(relayCloseCount, 1);
-      assert.equal(worldCloseCount, 1);
       assert.ok(idleClosed >= 1);
       assert.equal(gameClosed, 1);
     }
@@ -667,7 +606,7 @@ test('W10 fix 5: readBody() client abort does not return 500 internal while over
 
   // 1. Mid-body abort (req.aborted = true, res.destroyed = false) must NOT write 500 internal.
   const abortedReq = makeFakeReq({
-    url: '/api/login',
+    url: '/api/check',
     method: 'POST',
     headers: { host: `127.0.0.1:${port}`, origin, 'content-type': 'application/json', 'content-length': '64' },
     localPort: port,
@@ -690,7 +629,7 @@ test('W10 fix 5: readBody() client abort does not return 500 internal while over
 
   // 2. Oversized body without abort still returns 400 { error: 'invalid' } with Connection: close.
   const bigReq = makeFakeReq({
-    url: '/api/login',
+    url: '/api/check',
     method: 'POST',
     headers: { host: `127.0.0.1:${port}`, origin, 'content-type': 'application/json' },
     localPort: port,
@@ -708,7 +647,7 @@ test('W10 fix 5: readBody() client abort does not return 500 internal while over
   await new Promise((resolve, reject) => {
     const sock = tcpConnect(port, '127.0.0.1', () => {
       sock.write(
-        `POST /api/login HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\n` +
+        `POST /api/check HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\n` +
         `Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{"partial":`
       );
       setTimeout(() => {

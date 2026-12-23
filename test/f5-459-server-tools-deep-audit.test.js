@@ -100,17 +100,8 @@ test('destination() rejects arrays, non-objects, and prototype-inherited host/po
   assert.equal(({}).polluted, undefined);
 });
 
-test('server.js rejects invalid UTF-8 JSON bodies and uses byteLength for /api/visual', async t => {
-  const viewBacking = new Uint8Array([99, 98, 97, 65, 66, 67, 68, 90]);
-  const view = new Uint8Array(viewBacking.buffer, 3, 4); // "ABCD"
-  const game = {
-    status: async () => ({ ready: false }),
-    requireAssets: async () => ({ edition: 'historical' }),
-    assets: {
-      resource: async key =>
-        key === 'view' ? { type: 'application/octet-stream', bytes: view } : null,
-    },
-  };
+test('server.js rejects invalid UTF-8 JSON bodies', async t => {
+  const game = { status: async () => ({ ready: false }) };
   const server = gateway({ host: '', port: '' }, game);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -133,15 +124,6 @@ test('server.js rejects invalid UTF-8 JSON bodies and uses byteLength for /api/v
   });
   assert.equal(badRes.status, 400);
   assert.deepEqual(JSON.parse(badRes.body.toString('utf8')), { error: 'invalid' });
-
-  const visualRes = await rawHttp(port, '/api/visual', {
-    method: 'POST',
-    headers: baseHeaders,
-    body: JSON.stringify({ key: 'view' }),
-  });
-  assert.equal(visualRes.status, 200);
-  assert.equal(visualRes.headers['content-length'], '4');
-  assert.deepEqual(visualRes.body, Buffer.from('ABCD'));
 });
 
 test('lib/native-app.js parsePins rejects arrays, loadPins rejects invalid UTF-8, nativeRoute handles missing url, and app stream rejects FIFO without hanging', async t => {
@@ -186,7 +168,6 @@ test('lib/native-app.js parsePins rejects arrays, loadPins rejects invalid UTF-8
 
   const game = {
     status: async () => ({ ready: true, folder: gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
   };
   const route = createNativeApp({ appDir, game });
 

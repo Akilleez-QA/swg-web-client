@@ -9,7 +9,7 @@ There is no ready-made build to download yet. This page is for people who have b
 
 ## Turning it on
 
-The route is off unless an app directory is configured:
+Put the app in a folder named `native-app` next to `server.js` and start `node server.js`. For another folder:
 
 ```sh
 SWG_NATIVE_APP=/path/to/app node server.js
@@ -18,8 +18,8 @@ node server.js --native-app /path/to/app
 ```
 
 The app directory holds the Emscripten output (`SwgClient.mjs`, `SwgClient.wasm` and any other `.mjs`/`.js`/`.wasm`
-files it loads) and the archive pin list `indices.json`, which you [create from your game folder](#create-the-archive-list). Without the
-variable or flag, `/native` returns the gateway's normal 404 and nothing else changes. Duplicate `--native-app` flags are rejected at startup. `SWG_NATIVE_PRESENT` selects the display contract:
+files it loads) and the archive pin list `indices.json`, which you [create from your game folder](#create-the-archive-list). Without an
+app, `/native` returns the gateway's normal 404 and the start page says that the game is missing. Duplicate `--native-app` flags are rejected at startup. `SWG_NATIVE_PRESENT` selects the display contract:
 
 - `canvas`, as in the boot harness: Module `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is set.
 - `draw` (default), for the present bridge (explicit draw-canvas display contract). The shipped graphics

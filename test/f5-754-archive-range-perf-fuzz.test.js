@@ -113,7 +113,6 @@ async function startServer(t, f, { edition = 'historical', coverage = undefined 
   const state = { ready: true, folder: f.gameDir, edition };
   const game = {
     status: async () => state,
-    requireAssets: async () => ({ edition: state.edition }),
   };
   const server = gateway(
     { host: '127.0.0.1', port: 41002 },

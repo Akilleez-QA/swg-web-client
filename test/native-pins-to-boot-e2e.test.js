@@ -181,7 +181,6 @@ function runPinGenerator(f) {
 async function startGateway(t, f, { edition = 'hd', present = 'draw' } = {}) {
   const state = { ready: true, folder: f.gameDir, edition };
   const game = {
-    requireAssets: async () => ({ edition: state.edition }),
     status: async () => state,
   };
   const server = gateway(

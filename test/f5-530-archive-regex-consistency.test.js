@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { Assets, indexToc } from '../lib/assets.js';
+import { indexToc, readOriginal } from '../lib/assets.js';
 import { createNativeApp, parsePins } from '../lib/native-app.js';
 import { archiveKey, VisualMounts } from '../lib/visual-mounts.js';
 
@@ -127,7 +127,7 @@ test('F5-530 indexToc and fromArchive agree on dotted archive names and reject m
     assert.equal(entries.has('texture/panel.dds'), false, `expected indexToc to reject ${JSON.stringify(archive)}`);
   }
 
-  // Round-trip: Assets.file() reads both dotted archive name and allowlisted stock double-dot key,
+  // Round-trip: readOriginal() reads both dotted archive name and allowlisted stock double-dot key,
   // while still rejecting non-allowlisted double-dot keys.
   const dir = makeTempDir(t, 'f5-530-assets-');
   const dds = makeFakeDds('Z');
@@ -142,12 +142,13 @@ test('F5-530 indexToc and fromArchive agree on dotted archive names and reject m
       { name: 'Texture\\Case_Test.DDS', offset: 0, length: dds.length, packed: dds.length },
     ],
   });
-  writeFileSync(join(dir, 'sku0_client.toc'), toc);
-  const assets = new Assets(undefined, dir, 'historical');
-  assert.deepEqual(assets.file('TEXTURE\\ECHO_BASE_SIGNS..DDS'), dds);
-  assert.deepEqual(assets.file('texture/frn_all_painting_256x256_temple_blue_leaf..dds'), dds);
-  assert.deepEqual(assets.file('texture/case_test.dds'), dds);
-  assert.equal(assets.file('texture/evil..dds'), undefined);
+  const entries = new Map();
+  assert.equal(indexToc(toc, entries, 0, true), true);
+  const file = name => readOriginal(dir, entries.get(name));
+  assert.deepEqual(file('texture/echo_base_signs..dds'), dds);
+  assert.deepEqual(file('texture/frn_all_painting_256x256_temple_blue_leaf..dds'), dds);
+  assert.deepEqual(file('texture/case_test.dds'), dds);
+  assert.equal(file('texture/evil..dds'), undefined);
 });
 
 test('F5-530 replacementArchive leading-space bypass is blocked in historical indexToc', () => {
@@ -162,31 +163,6 @@ test('F5-530 replacementArchive leading-space bypass is blocked in historical in
   indexToc(toc, entries, 0, true);
   assert.equal(entries.has('texture/a.dds'), false);
   assert.equal(entries.has('texture/b.dds'), false);
-});
-
-test('F5-530 Assets.resource handles uppercase APPEARANCE\\ mesh/lod references without double prefix', t => {
-  const dir = makeTempDir(t, 'f5-530-apt-');
-  const apt = Buffer.from('FORM0000APTC\x00APPEARANCE\\mesh\\box.msh\x00', 'latin1');
-  const mesh = Buffer.alloc(12);
-  mesh.write('FORM', 0, 4, 'ascii');
-  mesh.writeUInt32BE(4, 4);
-  mesh.write('MESH', 8, 4, 'ascii');
-  const combined = Buffer.concat([apt, mesh]);
-  const toc = buildToc({
-    archives: ['patch.1.tre'],
-    entries: [
-      { name: 'appearance/box.apt', offset: 0, length: apt.length, packed: apt.length },
-      { name: 'appearance/mesh/box.msh', offset: apt.length, length: mesh.length, packed: mesh.length },
-    ],
-  });
-  writeFileSync(join(dir, 'patch.1.tre'), combined);
-  writeFileSync(join(dir, 'sku0_client.toc'), toc);
-  const assets = new Assets(undefined, dir, 'historical');
-  const key = assets.register('APPEARANCE/BOX.APT');
-  // Without the fix, resolved becomes 'appearance/appearance/mesh/box.msh' and never loads box.msh.
-  // Verify resource() returns a gzipped JSON payload without throwing.
-  const res = assets.resource(key);
-  assert.ok(res && res.type === 'application/json' && Buffer.isBuffer(res.bytes));
 });
 
 test('F5-530 VisualMounts.resolve normalizes case/slashes and enforces archiveKey', t => {

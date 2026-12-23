@@ -3,27 +3,6 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  PARITY_CM_CODEC_CODES,
-  PARITY_CM_OVERLAPS,
-  PARITY_OBJECT_TAGS,
-  PARITY_WIRE_MESSAGE_NAMES,
-  PARITY_WIRE_OVERLAPS,
-  UI_MEDIATOR_MODEL_NAMES,
-  getParityCoverageSummary,
-  getParityWireOwner,
-} from '../lib/parity/index.js';
-import {
-  buildAllScenarios,
-  buildTradeScenario,
-  runScenarioRoundTrip,
-} from '../lib/parity/protocol-simulator.js';
-import {
-  BRIDGE_STORE_NAMES,
-  BRIDGE_SUPPORTED_MESSAGE_NAMES,
-  BRIDGE_SUPPORTED_OPCODES,
-  ParityWorldSession,
-} from '../lib/parity/world-bridge.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const readUtf8 = (rel) => readFileSync(join(REPO_ROOT, rel), 'utf8');
@@ -82,7 +61,7 @@ test('host/PackageClient.ps1 explicit list and folder sweep cover all static run
   }
 
   const packagedSet = new Set(explicitFiles);
-  const packagedDirs = new Set(['lib', 'lib/parity', 'lib/terrain', 'public', 'public/native']);
+  const packagedDirs = new Set(['lib', 'public', 'public/native']);
   const allowedExts = new Set(['.js', '.mjs', '.css', '.html', '.png', '.svg']);
   const isPackaged = (rel) => {
     if (packagedSet.has(rel)) return true;
@@ -102,87 +81,15 @@ test('host/PackageClient.ps1 explicit list and folder sweep cover all static run
       const target = resolve(dirname(abs), m[1]);
       const relTarget = relative(REPO_ROOT, target).replaceAll('\\', '/');
       if (!isPackaged(relTarget)) missing.push(`${rel} -> ${relTarget}`);
-      if (!relTarget.startsWith('node_modules/')) walk(relTarget);
+      walk(relTarget);
     }
   };
 
-  for (const entry of ['server.js', 'check.js', 'tools/hd-library.mjs']) {
+  assert.doesNotMatch(ps1, /node_modules/);
+  for (const entry of ['server.js', 'check.js', 'tools/hd-library.mjs', 'tools/launcher.mjs']) {
     walk(entry);
   }
   assert.deepEqual(missing, [], `Unpackaged static runtime imports: ${JSON.stringify(missing)}`);
-});
-
-test('lib/parity/index.js header counts and exports stay synced with docs/PARITY.md', async () => {
-  const indexSrc = readUtf8('lib/parity/index.js');
-  const parityDoc = readUtf8('docs/PARITY.md');
-  const cov = getParityCoverageSummary();
-
-  assert.equal(cov.wireMessages, PARITY_WIRE_MESSAGE_NAMES.length);
-  assert.equal(cov.wireOverlapsResolved, PARITY_WIRE_OVERLAPS.length);
-  assert.equal(cov.controllerCodecs, PARITY_CM_CODEC_CODES.length);
-  assert.equal(cov.controllerOverlapsResolved, PARITY_CM_OVERLAPS.length);
-  assert.equal(cov.objectTags, PARITY_OBJECT_TAGS.length);
-  assert.equal(cov.uiMediatorModels, UI_MEDIATOR_MODEL_NAMES.length);
-
-  assert.match(indexSrc, new RegExp(`${cov.wireMessages} unique opcodes, ${cov.wireOverlapsResolved} resolved overlaps`));
-  assert.match(indexSrc, new RegExp(`${cov.controllerCodecs} unique CM_\\* codes, ${cov.controllerOverlapsResolved} resolved overlaps`));
-  assert.match(indexSrc, new RegExp(`${cov.objectTags} implemented object tags`));
-  assert.match(indexSrc, new RegExp(`${cov.uiMediatorModels} SwgCui\\* state models`));
-
-  assert.match(parityDoc, new RegExp(`${cov.wireOverlapsResolved} resolved module overlaps`));
-  assert.match(parityDoc, new RegExp(`${cov.controllerOverlapsResolved} resolved overlaps`));
-
-  // Every exported UI mediator class matches UI_MEDIATOR_MODEL_NAMES.
-  const uiClasses = [];
-  for (const rel of [
-    '../lib/parity/ui-mediators.js',
-    '../lib/parity/ui-mediators-wave2.js',
-    '../lib/parity/ui-mediators-space-custom.js',
-    '../lib/parity/ui-mediators-tier6.js',
-  ]) {
-    const mod = await import(rel);
-    for (const [name, val] of Object.entries(mod)) {
-      if (typeof val === 'function' && /^class\s/.test(Function.prototype.toString.call(val))) {
-        uiClasses.push(name);
-      }
-    }
-  }
-  assert.deepEqual([...uiClasses].sort(), [...UI_MEDIATOR_MODEL_NAMES].sort());
-
-  // BuffBuilder* are explicitly skipped from standalone wire dispatch.
-  assert.equal(getParityWireOwner('BuffBuilderStartMessage'), null);
-  assert.equal(getParityWireOwner('BuffBuilderChangeMessage'), null);
-});
-
-test('protocol-simulator and world-bridge cross-contracts stay aligned', () => {
-  const wireSet = new Set(PARITY_WIRE_MESSAGE_NAMES);
-  const nonWireAllowed = new Set(['BaselinesMessage', 'DeltasMessage', 'ObjControllerMessage']);
-
-  for (const name of BRIDGE_SUPPORTED_MESSAGE_NAMES) {
-    assert.ok(wireSet.has(name) || nonWireAllowed.has(name), `world-bridge references unknown wire message: ${name}`);
-  }
-  assert.equal(BRIDGE_SUPPORTED_OPCODES.length, BRIDGE_SUPPORTED_MESSAGE_NAMES.length);
-  assert.equal(BRIDGE_STORE_NAMES.length, 15);
-
-  const scenarios = [...buildAllScenarios(), buildTradeScenario({ abort: true })];
-  for (const scenario of scenarios) {
-    const rt = runScenarioRoundTrip(scenario);
-    assert.equal(rt.failed, 0, `${scenario.name} round-trip failed: ${JSON.stringify(rt.errors)}`);
-
-    const session = new ParityWorldSession({
-      trade: { selfId: '3000001' },
-      combatSpam: { playerId: '4000001' },
-    });
-    for (const pkt of scenario.packets) {
-      const res = session.ingestRaw(pkt.bytes);
-      assert.equal(typeof res.ok, 'boolean');
-      // Only the mixed-direction trade commit trace omits a second AcceptTransactionMessage.
-      if (scenario.name !== 'trade') {
-        assert.equal(res.ok, true, `${scenario.name}:${pkt.name} errored: ${res.error}`);
-      }
-    }
-    assert.equal(Object.keys(session.getSnapshot().stores).length, BRIDGE_STORE_NAMES.length);
-  }
 });
 
 test('docs/*.md internal anchors, npm run scripts, and tools matrix stay consistent', () => {

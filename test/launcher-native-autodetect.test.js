@@ -1,5 +1,5 @@
 // Verify WebClient.ps1 safely auto-detects a bundled native-app/SwgClient.mjs
-// and host/Portable.txt documents /native/ without host paths, emails, or tokens.
+// and host/Portable.txt documents that folder without host paths, emails, or tokens.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,11 +17,10 @@ test('WebClient.ps1 auto-detects confined native-app/SwgClient.mjs with shared p
   assert.match(src, /Start-Process -FilePath \$node -ArgumentList \$serverArgs/);
 });
 
-test('host/Portable.txt documents optional native WASM client cleanly', () => {
+test('host/Portable.txt says where the game itself is', () => {
   const text = readFileSync('host/Portable.txt', 'utf8');
-  assert.match(text, /Optional native WASM client:/);
   assert.match(text, /native-app/);
-  assert.match(text, /\/native\//);
+  assert.match(text, /If that folder is missing, the start\s+page says so/);
   assert.doesNotMatch(text, /\/home\/|\/mnt\/|\/Users\/|\/tmp\//);
   assert.doesNotMatch(text, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   assert.doesNotMatch(text, /ghp_|github_pat_|sk-|AKIA/);
@@ -53,7 +52,7 @@ test('THIRD-PARTY-NOTICES.txt covers required components and stays hygiene-clean
   const notices = readFileSync('THIRD-PARTY-NOTICES.txt', 'utf8');
   for (const name of [
     'FFmpeg', 'libxml2', 'PCRE', 'STLport', 'Emscripten', 'musl', 'libc++',
-    'compiler-rt', 'zlib', 'Three.js', 'miniaudio', 'dr_wav', 'dr_mp3',
+    'compiler-rt', 'zlib', 'miniaudio', 'dr_wav', 'dr_mp3',
     'Boost', 'config.hpp', 'smart_ptr.hpp', 'static_assert.hpp', 'utility.hpp',
     'Crypto++', 'Wei Dai', 'Colin Plumb', 'Blat', 'gensock', 'Heron',
     'SWG-Source/client-tools', 'https://github.com/Akilleez-QA/swg-web-client',

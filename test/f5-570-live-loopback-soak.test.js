@@ -67,7 +67,6 @@ function makeFixture(t) {
 function makeMockGame(folder) {
   return {
     status: async () => ({ ready: true, folder, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
     assets: { resource: async () => null },
     close: () => {},
   };

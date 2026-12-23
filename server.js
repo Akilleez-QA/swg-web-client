@@ -2,15 +2,14 @@ import manifest from './package.json' with { type: 'json' };
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { clientTarget } from './lib/deployment.js';
-import { connectionHost, destination, resolveDestination } from './lib/destination.js';
+import { destination, resolveDestination } from './lib/destination.js';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { validHost, validPort, validServerName } from './public/endpoint.js';
 import { fileURLToPath } from 'node:url';
 import { LoginError } from './lib/login.js';
-import { exchange } from './lib/exchange.js';
-import { World } from './lib/world.js';
+import { checkLoginServer } from './lib/login-check.js';
 import { attachUdpRelay, parseRelayAllowList, relayPolicy } from './lib/udp-relay.js';
 import { createServerNamed } from './lib/server-named.js';
 import { DEFAULT_NATIVE_PRESENT, createNativeApp, loadArchiveIdSecret, hasDuplicateHost, nativeHeaders, readConfinedFile } from './lib/native-app.js';
@@ -19,19 +18,15 @@ import { recipes as recipeCatalog } from './lib/hd-release.js';
 import { libraryRoot } from './lib/hd-library.js';
 import { createHdPacks } from './lib/hd-recipe-packs.js';
 import { createHd } from './lib/hd-setup.js';
-import { previewScene } from './lib/scene.js';
 
 const ROOT_DIR = fileURLToPath(new URL('./', import.meta.url));
 const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
-const THREE_PREFIX = '../node_modules/three/build/';
-const THREE_DIR = fileURLToPath(new URL('./node_modules/three/build/', import.meta.url));
 const ROOT_NOTICES = new Map([
   ['/THIRD-PARTY-NOTICES.txt', 'THIRD-PARTY-NOTICES.txt'],
   ['/COPYING.LGPLv2.1', 'COPYING.LGPLv2.1'],
 ]);
 const POST_ROUTES = new Set([
-  '/api/game-files', '/api/check', '/api/login', '/api/enter', '/api/action',
-  '/api/visual', '/api/preview', '/api/select-server', '/api/allow-server', '/api/native-sign-in',
+  '/api/game-files', '/api/check', '/api/select-server', '/api/allow-server', '/api/native-sign-in',
 ]);
 // One sign-in from the start page waits here, in memory only, until the native client takes it.
 const SIGN_IN_WAIT_MS = 300000;
@@ -42,86 +37,25 @@ const files = new Map([
   ['/style.css', ['style.css', 'text/css']],
   ['/client.js', ['client.js', 'text/javascript']],
   ['/endpoint.js', ['endpoint.js', 'text/javascript']],
-  ['/world.js', ['world.js', 'text/javascript']],
-  ['/world.css', ['world.css', 'text/css']],
-  ['/inventory.css', ['inventory.css', 'text/css']],
-  ['/inventory.js', ['inventory.js', 'text/javascript']],
-  ['/packing.js', ['packing.js', 'text/javascript']],
-  ['/portrait.js', ['portrait.js', 'text/javascript']],
-  ['/panels.js', ['panels.js', 'text/javascript']],
-  ['/conversation.js', ['conversation.js', 'text/javascript']],
-  ['/preview-dialogues.js', ['preview-dialogues.js', 'text/javascript']],
-  ['/panels.css', ['panels.css', 'text/css']],
-  ['/targeting.js', ['targeting.js', 'text/javascript']],
-  ['/examine.js', ['examine.js', 'text/javascript']],
-  ['/controls.js', ['controls.js', 'text/javascript']],
-  ['/radial.js', ['radial.js', 'text/javascript']],
-  ['/placement.js', ['placement.js', 'text/javascript']],
-  ['/interactions.css', ['interactions.css', 'text/css']],
-  ['/visual-profile.js', ['visual-profile.js', 'text/javascript']],
-  ['/terrain-blend.js', ['terrain-blend.js', 'text/javascript']],
-  ['/world-sky.js', ['world-sky.js', 'text/javascript']],
-  ['/world-landscape.js', ['world-landscape.js', 'text/javascript']],
-  ['/original-wall.js', ['original-wall.js', 'text/javascript']],
-  ['/hd-actor.js', ['hd-actor.js','text/javascript']],
-  ['/original-actor.js', ['original-actor.js', 'text/javascript']],
-  ['/cell-lights.js', ['cell-lights.js', 'text/javascript']],
-  ['/viewport.js', ['viewport.js', 'text/javascript']],
-  ['/rig.js', ['rig.js', 'text/javascript']],
-  ['/motion.js', ['motion.js', 'text/javascript']],
-  ['/navigation.js', ['navigation.js', 'text/javascript']],
-  ['/visual-loader.js', ['visual-loader.js', 'text/javascript']],
-  ['/materials.js', ['materials.js', 'text/javascript']],
-  ['/dds.js', ['dds.js', 'text/javascript']],
-  ['/three.module.js', ['../node_modules/three/build/three.module.js', 'text/javascript']],
-  ['/three.core.js', ['../node_modules/three/build/three.core.js', 'text/javascript']],
   ['/mark.svg', ['mark.svg', 'image/svg+xml']],
   ['/spaceport.png', ['spaceport.png', 'image/png']],
-  ['/parity-character.js', ['parity-character.js', 'text/javascript']],
-  ['/parity-combat.js', ['parity-combat.js', 'text/javascript']],
-  ['/parity-economy.js', ['parity-economy.js', 'text/javascript']],
-  ['/parity-galaxy.js', ['parity-galaxy.js', 'text/javascript']],
-  ['/parity-hud.js', ['parity-hud.js', 'text/javascript']],
-  ['/parity-interaction.js', ['parity-interaction.js', 'text/javascript']],
-  ['/parity-mount.js', ['parity-mount.js', 'text/javascript']],
-  ['/parity-shell.js', ['parity-shell.js', 'text/javascript']],
-  ['/parity-shortcuts.js', ['parity-shortcuts.js', 'text/javascript']],
-  ['/parity-space.js', ['parity-space.js', 'text/javascript']],
-  ['/parity-world-env.js', ['parity-world-env.js', 'text/javascript']],
 ]);
 
-const PARITY_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const PARITY_FORBIDDEN_ACTIONS = new Set([
-  'applyMessage',
-  'applyPacket',
-  'reset',
-  'subscribe',
-  'getSnapshot',
-  'ingestMessage',
-  'ingestPacket',
-  'tick',
-  'dispose',
-  'destroy',
-]);
-const PARITY_TIERS = new Set(['worldEnv', 'hud', 'interaction', 'combat', 'character', 'economy', 'galaxy', 'space']);
-const PARITY_RATE_WINDOW_MS = 1000;
-const PARITY_RATE_MAX = 30;
-const parityRates = new Map();
-
-function hasForbiddenParityKey(value, seen = new Set()) {
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function hasForbiddenKey(value, seen = new Set()) {
   if (!value || typeof value !== 'object') return false;
   if (seen.has(value)) return false;
   seen.add(value);
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
-      if (hasForbiddenParityKey(value[i], seen)) return true;
+      if (hasForbiddenKey(value[i], seen)) return true;
     }
     return false;
   }
   const names = Object.getOwnPropertyNames(value);
   for (let i = 0; i < names.length; i += 1) {
-    if (PARITY_FORBIDDEN_KEYS.has(names[i])) return true;
-    if (hasForbiddenParityKey(value[names[i]], seen)) return true;
+    if (FORBIDDEN_KEYS.has(names[i])) return true;
+    if (hasForbiddenKey(value[names[i]], seen)) return true;
   }
   return false;
 }
@@ -263,45 +197,6 @@ function injectSelectToken(htmlBuf, token) {
   return Buffer.from(html.slice(0, idx) + meta + html.slice(idx), 'utf8');
 }
 
-const PARITY_RATE_MAX_KEYS = 64;
-
-function allowParityRequest(sessionKey) {
-  const now = performance.now();
-  let bucket = parityRates.get(sessionKey);
-  if (!bucket || now - bucket.start >= PARITY_RATE_WINDOW_MS) {
-    bucket = { start: now, count: 0 };
-    parityRates.delete(sessionKey);
-    if (parityRates.size >= PARITY_RATE_MAX_KEYS) {
-      for (const [k, v] of parityRates) {
-        if (now - v.start >= PARITY_RATE_WINDOW_MS) parityRates.delete(k);
-      }
-      while (parityRates.size >= PARITY_RATE_MAX_KEYS) {
-        parityRates.delete(parityRates.keys().next().value);
-      }
-    }
-    parityRates.set(sessionKey, bucket);
-  }
-  bucket.count += 1;
-  return bucket.count <= PARITY_RATE_MAX;
-}
-
-const parityJsonReplacer = (_, v) => (typeof v === 'bigint' ? v.toString() : v);
-
-function jsonParity(res, status, value, req) {
-  if (res.destroyed || res.headersSent || res.writableEnded) return;
-  if (status >= 400 && req && !req.complete &&
-      (req.headers['transfer-encoding'] !== undefined ||
-       (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0'))) {
-    res.setHeader('Connection', 'close');
-  }
-  const body = Buffer.from(JSON.stringify(value, parityJsonReplacer));
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': body.length,
-  });
-  res.end(body);
-}
-
 async function readBody(req, limit, signal) {
   const declared = req.headers['content-length'];
   if (declared !== undefined) {
@@ -361,78 +256,8 @@ async function readBody(req, limit, signal) {
   }
 }
 
-// One world event per line. A building's view carries the floor triangles of the visible cells:
-// the largest stock case (cave cell r6 with its three links) is 0.77 MB for the floors alone,
-// before props, nearby objects and inventory, so 1 MiB could end a valid session. 8 MiB is far above
-// any real view and still bounds memory; the 1 MiB check on the queued buffer is unchanged.
-const STREAM_MAX_LINE_BYTES = 8 * 1024 * 1024;
-const STREAM_MAX_BUFFER_BYTES = 1024 * 1024;
-
-function streamWorld(res, ticket, target, release, assets) {
-  if (res.destroyed || res.headersSent || res.writableEnded) {
-    ticket.token.fill(0);
-    release();
-    return;
-  }
-  const key = randomUUID();
-  let heartbeat;
-  let closed = false;
-  let headersWritten = false;
-  let onClose;
-  function emit(event) {
-    if (!headersWritten || res.destroyed || res.writableEnded) return;
-    if (res.writableLength > STREAM_MAX_BUFFER_BYTES) return res.destroy();
-    let line;
-    try { line = JSON.stringify(event, parityJsonReplacer) + '\n'; }
-    catch { return res.destroy(); }
-    if (Buffer.byteLength(line, 'utf8') > STREAM_MAX_LINE_BYTES) return res.destroy();
-    try { res.write(line); }
-    catch { res.destroy(); }
-  }
-  const world = new World(ticket, emit, reason => {
-    closed = true;
-    clearInterval(heartbeat);
-    parityRates.delete(key);
-    if (onClose) res.off?.('close', onClose);
-    release(key);
-    if (headersWritten) {
-      emit({ type: 'end', reason });
-      if (!res.destroyed && !res.writableEnded) res.end();
-    }
-  }, assets);
-  onClose = () => world.close();
-  res.once('close', onClose);
-  try {
-    res.writeHead(200, {
-      'Content-Type': 'application/x-ndjson; charset=utf-8',
-      'X-World-Session': key,
-      'X-Accel-Buffering': 'no',
-    });
-    headersWritten = true;
-  } catch {
-    res.off?.('close', onClose);
-    world.close();
-    return;
-  }
-  if (res.destroyed || res.writableEnded) {
-    res.off?.('close', onClose);
-    world.close();
-    return;
-  }
-  heartbeat = setInterval(() => emit({ type: 'heartbeat' }), 10000);
-  heartbeat.unref?.();
-  try { world.start(target); }
-  catch { world.close('gameOffline'); return; }
-  return closed ? undefined : { key, world };
-}
-
 const ERROR_STATUS = new Map([
-  ['gameFiles', 409], ['noScene', 400], ['invalid', 400], ['invalidServer', 400],
-  ['invalidMessage', 400], ['recipient', 400], ['letter', 400], ['notReady', 409],
-  ['target', 409], ['invalidResponse', 400], ['range', 409], ['expired', 409],
-  ['cooldown', 409], ['direction', 400], ['clock', 409], ['noFloor', 409],
-  ['busy', 409], ['character', 403], ['rejected', 401],
-  ['offline', 504], ['incomplete', 504], ['internal', 500],
+  ['invalid', 400], ['invalidServer', 400], ['offline', 504], ['internal', 500],
 ]);
 
 export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { native, udpAllow, relayLog, resolveHost = dnsLookup, namedGraceMs } = {}) {
@@ -505,12 +330,11 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     }
     return serverNamed.has(ip);
   };
-  // The native WebAssembly client is opt-in (SWG_NATIVE_APP).
   const activeRelaySessions = () => {
     const n = relay?.stats?.()?.activeSessions;
     return Number.isSafeInteger(n) && n > 0 ? n : 0;
   };
-  const inGame = () => Boolean(active || activeRelaySessions() > 0);
+  const inGame = () => activeRelaySessions() > 0;
   let nativeSignIn;
   const nativeRoute = native
     ? createNativeApp({
@@ -526,7 +350,6 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     : null;
   let pending;
   let choosing = false;
-  let active;
   let cachedPort = -1, cachedLocal = '', cachedOrigin = '', cachedNativeEntries = null;
   let closing = false;
   const requestTimeout = 15000;
@@ -601,9 +424,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
       const staticEntry = req.method === 'GET' ? files.get(req.url) : undefined;
       if (staticEntry) {
         const [file, type] = staticEntry;
-        let data = file.startsWith(THREE_PREFIX)
-          ? await readConfinedFile(THREE_DIR, file.slice(THREE_PREFIX.length))
-          : await readConfinedFile(PUBLIC_DIR, file);
+        let data = await readConfinedFile(PUBLIC_DIR, file);
         if (res.destroyed || res.headersSent || res.writableEnded) return;
         if (req.url === '/' && isRootDocumentNavigation(req, origin)) {
           data = injectSelectToken(data, mintSelectToken());
@@ -638,63 +459,6 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           ...(selectedServer && (lastRefused || serverNamed.refused()) && { refused: { ...(lastRefused ?? serverNamed.refused()) } }),
         });
       }
-      if (req.url === '/api/parity') {
-        if (req.method !== 'GET' && req.method !== 'POST') return json(404, { error: 'missing' });
-        if (hasDuplicateHeader(req, 'x-world-session') || hasDuplicateHeader(req, 'content-type')) return json(400, { error: 'invalid' });
-        const site = req.headers['sec-fetch-site'];
-        if (site !== undefined && site !== 'same-origin') return json(403, { error: 'origin' });
-        if (req.method === 'POST') {
-          if (req.headers.origin !== origin ||
-              typeof req.headers['content-type'] !== 'string' ||
-              req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json') {
-            return json(403, { error: 'origin' });
-          }
-        }
-        if (!active || req.headers['x-world-session'] !== active.key) return json(403, { error: 'session' });
-        const sessionKey = active.key;
-        if (!allowParityRequest(sessionKey)) return json(429, { error: 'busy' });
-        if (req.method === 'GET') {
-          return jsonParity(res, 200, active.world.parityBridgeSnapshot(), req);
-        }
-        const data = await readBody(req, 2048, controller.signal);
-        if (!active || active.key !== sessionKey) return json(403, { error: 'session' });
-        if (!data || typeof data !== 'object' || Array.isArray(data) || hasForbiddenParityKey(data)) {
-          throw new LoginError('invalid');
-        }
-        if (data.kind === 'snapshot') {
-          for (const k of Object.keys(data)) {
-            if (k !== 'kind' && k !== 'tier') throw new LoginError('invalid');
-          }
-          if (data.tier !== undefined && data.tier !== 'session' && !PARITY_TIERS.has(data.tier)) {
-            throw new LoginError('invalid');
-          }
-          const snap = active.world.parityBridgeSnapshot();
-          if (data.tier === 'session') return jsonParity(res, 200, { session: snap.session }, req);
-          if (data.tier) return jsonParity(res, 200, { tier: data.tier, state: snap.tiers?.[data.tier] ?? null }, req);
-          return jsonParity(res, 200, snap, req);
-        }
-        if (data.kind === 'reset') {
-          if (Object.keys(data).length !== 1) throw new LoginError('invalid');
-          active.world.resetParity();
-          return jsonParity(res, 200, active.world.parityBridgeSnapshot(), req);
-        }
-        if (data.kind === 'dispatch') {
-          for (const k of Object.keys(data)) {
-            if (k !== 'kind' && k !== 'tier' && k !== 'action' && k !== 'args') throw new LoginError('invalid');
-          }
-          if (!PARITY_TIERS.has(data.tier) || typeof data.action !== 'string' || !/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(data.action) || PARITY_FORBIDDEN_KEYS.has(data.action) || PARITY_FORBIDDEN_ACTIONS.has(data.action)) {
-            throw new LoginError('invalid');
-          }
-          const args = data.args === undefined ? [] : data.args;
-          if (!Array.isArray(args) || args.length > 8) throw new LoginError('invalid');
-          const result = active.world.parityAction(data.tier, data.action, args);
-          const safeResult = result && typeof result === 'object' && 'error' in result && result.error != null
-            ? { ...result, error: 'actionFailed' }
-            : result;
-          return jsonParity(res, 200, { ok: Boolean(result?.ok), result: safeResult }, req);
-        }
-        throw new LoginError('invalid');
-      }
       if (req.method !== 'POST' || !POST_ROUTES.has(req.url)) {
         return json(404, { error: 'missing' });
       }
@@ -706,12 +470,12 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           req.headers['content-type'].split(';')[0] !== 'application/json') {
         return json(403, { error: 'origin' });
       }
-      const data = await readBody(req, req.url === '/api/action' ? 12288 : 2048, controller.signal);
+      const data = await readBody(req, 2048, controller.signal);
       if (req.url === '/api/select-server' || req.url === '/api/allow-server') {
         if (hasDuplicateHeader(req, 'origin') || hasDuplicateHeader(req, 'sec-fetch-site')) {
           return json(403, { error: 'origin' });
         }
-        if (hasForbiddenParityKey(data) || !consumeSelectToken(data.token)) {
+        if (hasForbiddenKey(data) || !consumeSelectToken(data.token)) {
           return json(403, { error: 'token', message: 'Invalid or expired page token. Reload the page.' });
         }
         const nextToken = () => mintSelectToken();
@@ -837,7 +601,7 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             throw new LoginError('invalid');
         } else if (data.action === 'use' || data.action === 'browse') {
           const drives = data.action === 'browse' && data.folder === '';
-          folder = drives ? '' : installationFolder(data.folder, process.platform, Boolean(native));
+          folder = drives ? '' : installationFolder(data.folder, process.platform);
           // Only Windows has a drive list to start from.
           if (folder === undefined || Object.keys(data).length !== 2 || (drives && process.platform !== 'win32')) {
             throw new LoginError('invalid');
@@ -845,11 +609,10 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
         } else if (Object.keys(data).length !== 1 || !['status', 'choose', 'recheck'].includes(data.action)) {
           throw new LoginError('invalid');
         }
-        if (data.action === 'status') return json(200, await game.status(!active && !pending));
-        if (active) return json(409, { error: 'inWorld' });
+        if (data.action === 'status') return json(200, await game.status(!pending));
         if (choosing || (pending && pending !== '/api/check')) return json(409, { error: 'busy' });
         if (data.action === 'browse') {
-          const listing = await listFolders(folder, controller.signal, Boolean(native));
+          const listing = await listFolders(folder, controller.signal);
           if (!res.destroyed) json(200, listing);
           return;
         }
@@ -863,70 +626,14 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
           return;
         } finally { choosing = false; }
       }
-      const sceneAssets = async () => {
-        const assets = await game.requireAssets();
-        const mode = req.headers['x-visual-edition'];
-        if (mode != null && mode !== (assets.edition ?? 'historical')) throw new LoginError('gameFiles');
-        return assets;
-      };
-      if (req.url === '/api/preview') {
-        if (active) return json(409, { error: 'inWorld' });
-        if (choosing || (pending && pending !== '/api/check')) return json(409, { error: 'busy' });
-        const assets=await sceneAssets();
-        if (data.scene !== undefined) return json(400, { error:'noScene' });
-        return json(200, previewScene(assets, data.room));
-      }
-      if (req.url === '/api/visual') {
-        const resource = await game.assets?.resource(data.key);
-        if (res.destroyed || res.headersSent || res.writableEnded) return;
-        if (!resource) return json(404, { error: 'missing' });
-        if (resource.encoding) res.setHeader('Content-Encoding', resource.encoding);
-        res.writeHead(200, { 'Content-Type': resource.type, 'Content-Length': resource.bytes.byteLength });
-        return res.end(resource.bytes);
-      }
-      if (req.url === '/api/action') {
-        if (!active || req.headers['x-world-session'] !== active.key) return json(403, { error: 'session' });
-        return json(200, await active.world.action(data));
-      }
-      if (active && req.url !== '/api/check') return json(409, { error: 'inWorld' });
-      if (pending || (choosing && req.url !== '/api/check')) return json(409, { error: 'busy' });
-      // Support the packaged client's "server" field and the original "target" API.
-      const { server: selected, target: original, ...payload } = data;
-      if (selected !== undefined && original !== undefined) throw new LoginError('invalidServer');
-      const named = destination(defaults, selected === undefined ? original : selected);
-      if (req.url === '/api/check' && Object.keys(payload).length) throw new LoginError('invalid');
+      // POST /api/check
+      if (pending) return json(409, { error: 'busy' });
+      if (Object.keys(data).some(key => key !== 'target')) throw new LoginError('invalid');
+      const named = destination(defaults, data.target);
       pending = req.url;
       try {
         const target = await resolveDestination(named, resolveHost);
-        let assets = req.url === '/api/check' ? undefined : await sceneAssets();
-        if (req.url === '/api/enter') {
-          const { id, galaxyId, ...credentials } = payload;
-          if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) || !Number.isInteger(galaxyId)) {
-            throw new LoginError('character');
-          }
-          const ticket = await exchange(target, credentials, { signal: controller.signal, selection: { id, galaxyId } });
-          if (controller.signal.aborted || res.destroyed) return ticket.token.fill(0);
-          if (closing) {
-            ticket.token.fill(0);
-            if (!res.headersSent && !res.writableEnded) res.setHeader('Connection', 'close');
-            return json(503, { error: 'offline' });
-          }
-          try { assets = await sceneAssets(); }
-          catch (error) { ticket.token.fill(0); throw error; }
-          if (controller.signal.aborted || res.destroyed) return ticket.token.fill(0);
-          if (closing) {
-            ticket.token.fill(0);
-            if (!res.headersSent && !res.writableEnded) res.setHeader('Connection', 'close');
-            return json(503, { error: 'offline' });
-          }
-          active = streamWorld(res, ticket, { ...target, host: connectionHost(target.host, ticket.gameAddress, udpAllowList), gamePort: ticket.gamePort }, key => {
-            if (active?.key === key) active = undefined;
-          }, assets);
-          return;
-        }
-        const result = await exchange(target, req.url === '/api/login' ? payload : null,
-          { signal: controller.signal });
-        json(200, result);
+        json(200, await checkLoginServer(target, { signal: controller.signal }));
       } finally {
         pending = undefined;
       }
@@ -952,7 +659,6 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
     if (!closing) {
       closing = true;
       try { relay?.close?.(); } catch {}
-      try { active?.world?.close?.(); } catch {}
       try { nativeRoute?.close?.()?.catch?.(() => {}); } catch {}
       server.closeIdleConnections?.();
     }
@@ -981,17 +687,16 @@ if (isMain) {
   const target = await clientTarget();
   const webPort = Number(process.env.SWG_WEB_PORT || manifest.config.webPort);
   if (!validPort(webPort)) throw new Error('Invalid SWG_WEB_PORT.');
-  // Without Three.js the start page loads, but its script cannot run and no button works.
-  if (!['three.module.js', 'three.core.js'].every(name => existsSync(join(THREE_DIR, name))))
-    throw new Error('Three.js is missing. Run this command in the client folder, then start again: npm ci --ignore-scripts\n' +
-      'If you use the Windows package, extract the whole archive again.');
-  game = new GameFiles({ native: Boolean(process.argv.includes('--native-app') || process.env.SWG_NATIVE_APP) });
-  // Native WebAssembly client: --native-app <dir> or SWG_NATIVE_APP. Unset leaves /native off.
+  game = new GameFiles();
+  // The built game: --native-app <dir>, SWG_NATIVE_APP, or the folder native-app next to this file.
+  // Without it only the start page works, and it says what is missing.
   const flag = process.argv.indexOf('--native-app');
   if (flag > 0 && flag !== process.argv.lastIndexOf('--native-app')) {
     throw Error('Duplicate --native-app flag. Give it only once.');
   }
-  const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP;
+  const ownApp = join(ROOT_DIR, 'native-app');
+  const nativeApp = flag > 0 ? process.argv[flag + 1] : process.env.SWG_NATIVE_APP ||
+    (['SwgClient.mjs', 'SwgClient.wasm'].every(name => existsSync(join(ownApp, name))) ? ownApp : undefined);
   if (nativeApp) {
     let resolvedApp;
     try {
@@ -1077,6 +782,7 @@ if (isMain) {
     if (native) console.log('Native client   http://127.0.0.1:%d/native/', webPort);
     if (target.host) console.log('LoginServer      %s:%d   (UDP)', target.host, target.port);
     if (target.gamePort) console.log('ConnectionServer %s:%d   (UDP)', target.host, target.gamePort);
+    if (!native) console.error('The built game is missing. Put it in a folder named native-app next to server.js, then start again.');
     console.log('Press Ctrl+C to stop.');
   });
   } catch (error) {

@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { Assets, crcNames, floorTriangles, indexToc, meshParts, portalCells } from '../lib/assets.js';
+import { indexToc } from '../lib/assets.js';
 import { isOrmSheet, openLibrary, selection, verifyArchive } from '../lib/hd-library.js';
 import { release } from '../lib/hd-release.js';
 import { artworkReader, checkArtwork, parseArtwork, parseUniqueJson } from '../lib/native-artwork.js';
@@ -64,15 +64,6 @@ const u32le = (...values) => {
   return buf;
 };
 
-const iffChunk = (tag, body) => {
-  const hdr = Buffer.alloc(8);
-  hdr.write(tag, 0, 4, 'latin1');
-  hdr.writeUInt32BE(body.length, 4);
-  return Buffer.concat([hdr, body]);
-};
-
-const iffForm = (tag, ...parts) =>
-  iffChunk('FORM', Buffer.concat([Buffer.from(tag, 'ascii'), ...parts]));
 
 function makeDds(tint = 1, extra = 0) {
   const buf = Buffer.alloc(136 + extra);
@@ -152,7 +143,7 @@ function writeLooseRoots(dir) {
   }
 }
 
-test('F5-723 indexToc normalizes method=0 packed to length and Assets.register guards non-string inputs', () => {
+test('F5-723 indexToc normalizes method=0 packed to length and survives random bytes', () => {
   const map = new Map();
   const toc = buildToc([
     { name: 'texture/good.dds', method: 0, offset: 8, length: 100, packed: 0 },
@@ -166,21 +157,6 @@ test('F5-723 indexToc normalizes method=0 packed to length and Assets.register g
   assert.equal(map.get('texture/good.dds').offset, 24);
   assert.equal(map.get('texture/comp_zero.dds').packed, 100);
 
-  // Assets API must reject non-string/prototype keys cleanly without throwing TypeError.
-  const assets = new Assets(undefined, undefined, 'historical');
-  for (const key of ['__proto__', 'constructor', 'toString', '', null, undefined, 123, {}, []]) {
-    assert.doesNotThrow(() => assets.register(key));
-    assert.doesNotThrow(() => assets.file(key));
-    assert.doesNotThrow(() => assets.sourceInfo(key));
-    assert.doesNotThrow(() => assets.environmentTable(key));
-    assert.doesNotThrow(() => assets.template(key));
-    assert.doesNotThrow(() => assets.resource(key));
-  }
-  assert.equal(assets.register(123), undefined);
-  assert.equal(assets.register({}), undefined);
-  assert.equal(assets.register(''), undefined);
-
-  // Deterministic mutation fuzzing across crcNames, indexToc, floorTriangles, portalCells, meshParts.
   const rng = makePrng(0x723f001);
   const randBuf = n => {
     const b = Buffer.alloc(n);
@@ -188,53 +164,13 @@ test('F5-723 indexToc normalizes method=0 packed to length and Assets.register g
     return b;
   };
   for (let i = 0; i < 400; i++) {
-    const c = randBuf(Math.floor(rng() * 180));
-    if (i % 2 === 0 && c.length >= 12) {
-      c.write('FORM', 0);
-      c.writeUInt32BE(c.length - 8, 4);
-      c.write('CSTB', 8);
-    }
-    crcNames(c);
-
     const tbuf = randBuf(36 + Math.floor(rng() * 200));
     tbuf.write(' COT1000', 0);
     tbuf.writeUInt32LE(0, 8);
     tbuf.writeUInt32LE(Math.floor(rng() * 16), 12);
     tbuf.writeUInt32LE(Math.floor(rng() * 64), 32);
     indexToc(tbuf, new Map(), Math.floor(rng() * 4), rng() < 0.5);
-
-    floorTriangles(iffForm('FLR ', iffChunk('VERT', randBuf(64)), iffChunk('TRIS', randBuf(64))));
-    portalCells(iffForm('PRTO', iffForm('CELL', iffChunk('DATA', randBuf(64)), iffForm('PRTL', iffChunk('0004', randBuf(20))))));
-    meshParts(
-      iffForm('MESH', iffForm('SPS ', iffForm('0000',
-        iffChunk('NAME', Buffer.from('shader/f.sht\0')),
-        iffForm('VTXA', iffForm('0003', iffChunk('INFO', u32le(rng() < 0.5 ? 1 : 8, 3)), iffChunk('DATA', randBuf(60)))),
-        iffChunk('INDX', randBuf(48)),
-      ))),
-      () => 'tex',
-    );
   }
-
-  // Adversarial regex scan stays linear in portalCells.
-  const t0 = performance.now();
-  const nasty = Buffer.concat([Buffer.alloc(5), Buffer.from('appearance/'.repeat(4000) + 'a'.repeat(30000) + '!')]);
-  portalCells(iffForm('CELL', iffChunk('DATA', nasty)));
-  assert.ok(performance.now() - t0 < 250, 'portalCells exceeded linear budget');
-
-  // Legacy SPS 0000 accepts index 65535 and rejects 65536 or truncated COLOR0 stride.
-  const verts = Buffer.alloc(65536 * 12);
-  const okLegacy = iffForm('MESH', iffForm('0005', iffForm('SPS ', iffForm('0000',
-    iffChunk('NAME', Buffer.from('shader/a.sht\0')),
-    iffForm('VTXA', iffForm('0003', iffChunk('INFO', u32le(1, 65536)), iffChunk('DATA', verts))),
-    iffChunk('INDX', Buffer.concat([u32le(3), u32le(0, 1, 65535)])),
-  ))));
-  const badLegacy = iffForm('MESH', iffForm('0005', iffForm('SPS ', iffForm('0000',
-    iffChunk('NAME', Buffer.from('shader/a.sht\0')),
-    iffForm('VTXA', iffForm('0003', iffChunk('INFO', u32le(1, 65536)), iffChunk('DATA', verts))),
-    iffChunk('INDX', Buffer.concat([u32le(3), u32le(0, 1, 65536)])),
-  ))));
-  assert.equal(meshParts(okLegacy, () => 't').length, 1);
-  assert.equal(meshParts(badLegacy, () => 't').length, 0);
 });
 
 test('F5-723 native-artwork, store, feed, and release-artwork enforce NUL, bare-#, duplicate-key, and abort invariants', async t => {

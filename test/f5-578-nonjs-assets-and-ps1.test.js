@@ -40,11 +40,11 @@ test('WebClient.ps1 validates -ClientPath as a directory and disables HTTP redir
   assert.doesNotMatch(src, /\bInvoke-Expression\b|\biex\b/i);
 });
 
-test('host/PackageClient.ps1 packages lib/terrain, public/native, and .mjs files needed at startup', () => {
+test('host/PackageClient.ps1 packages lib, public/native, and .mjs files needed at startup', () => {
   const src = readUtf8('host/PackageClient.ps1');
   const folderMatch = /foreach\s*\(\s*\$folder\s+in\s+([^)]+)\)/.exec(src);
   assert.ok(folderMatch, 'expected folder loop in PackageClient.ps1');
-  for (const required of ["'lib'", "'lib/terrain'", "'public'", "'public/hd-packs'", "'public/native'"]) {
+  for (const required of ["'lib'", "'public'", "'public/hd-packs'", "'public/native'"]) {
     assert.ok(folderMatch[1].includes(required), `PackageClient.ps1 missing folder ${required}`);
   }
   assert.match(src, /\$item\.Extension\s+-c?in\s+[^\n]*'\.mjs'/);
@@ -55,7 +55,7 @@ test('host/PackageClient.ps1 packages lib/terrain, public/native, and .mjs files
   assert.doesNotMatch(src, /\bInvoke-Expression\b|\biex\b/i);
 
   // Confirm all static subdir imports from top-level server/lib/public files are covered.
-  const packagedDirs = new Set(['lib', 'lib/parity', 'lib/terrain', 'public', 'public/hd-packs', 'public/native']);
+  const packagedDirs = new Set(['lib', 'public', 'public/hd-packs', 'public/native']);
   const topFiles = [
     'server.js',
     'check.js',
@@ -69,7 +69,7 @@ test('host/PackageClient.ps1 packages lib/terrain, public/native, and .mjs files
     for (const m of code.matchAll(/(?:from|import\s*\()\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
       const target = resolve(dirname(abs), m[1]);
       const relTarget = relative(repoRoot, target).replaceAll('\\', '/');
-      if (relTarget.startsWith('node_modules/') || relTarget === 'package.json') continue;
+      if (relTarget === 'package.json') continue;
       const dir = dirname(relTarget).replaceAll('\\', '/');
       if (dir !== '.' && !packagedDirs.has(dir)) {
         uncovered.push(`${rel} -> ${relTarget}`);
@@ -117,10 +117,6 @@ test('public HTML assets have unique IDs, valid SVG/ARIA/label refs, and zero ex
 test('public CSS stylesheets have balanced braces, no unsafe directives, and valid same-origin asset URLs', () => {
   const cssFiles = [
     'public/style.css',
-    'public/world.css',
-    'public/interactions.css',
-    'public/panels.css',
-    'public/inventory.css',
     'public/native/native.css',
   ];
   for (const rel of cssFiles) {
@@ -202,15 +198,10 @@ test('all audited non-JS repo assets contain zero host paths, emails, or credent
     'package.json',
     'examples/theed/active.json',
     'README.md',
-    'IMPLEMENTATION-PLAN.md',
     'public/index.html',
     'public/native/index.html',
     'public/mark.svg',
     'public/style.css',
-    'public/world.css',
-    'public/interactions.css',
-    'public/panels.css',
-    'public/inventory.css',
     'public/native/native.css',
     ...readdirSync(join(repoRoot, 'docs')).filter((f) => f.endsWith('.md')).sort().map((f) => `docs/${f}`),
   ];

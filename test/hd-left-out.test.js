@@ -41,7 +41,7 @@ async function setup(t) {
   async function gateway({ build = buildFromRecipe } = {}) {
     const { hdStream } = createHd({ dir: join(d, 'list'), cacheDir: join(d, 'cache'), base: host.base, trustedHosts: new Set(['127.0.0.1']), allowHttp: true, freeBytes: () => 1e12,
       warn: m => said.push(m), build: o => build({ ...o, freeBytes: () => 2 ** 40 }) });
-    const app = createNativeApp({ appDir: join(d, 'app'), followGame: true, hdStream, game: new GameFiles({ file: join(d, 'settings.json'), client: folder, native: true }) });
+    const app = createNativeApp({ appDir: join(d, 'app'), followGame: true, hdStream, game: new GameFiles({ file: join(d, 'settings.json'), client: folder }) });
     const srv = createServer(async (q, r) => { if (!await app(q, r)) { r.writeHead(404); r.end(); } });
     await new Promise(f => srv.listen(0, '127.0.0.1', f));
     const close = () => { hdStream.stop(); srv.closeAllConnections(); srv.close(); }, at = 'http://127.0.0.1:' + srv.address().port; stops.push(close);

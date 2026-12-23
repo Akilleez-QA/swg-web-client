@@ -105,7 +105,7 @@ async function start(t, opts) {
   writeFileSync(join(d.app, 'SwgClient.mjs'), 'export default async function SwgClient(){}\n');
   writeFileSync(join(d.app, 'indices.json'), JSON.stringify(rows));
   const state = { ready: true, folder: d.game, edition: 'hd' };
-  const srv = gateway({ host: '127.0.0.1', port: 41002 }, { status: async () => state, requireAssets: async () => ({ edition: 'hd' }) },
+  const srv = gateway({ host: '127.0.0.1', port: 41002 }, { status: async () => state },
     { native: { appDir: d.app, present: 'canvas', hdLibrary: () => d.library } });
   srv.listen(0, '127.0.0.1');
   await once(srv, 'listening');

@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $picker = New-Object System.Windows.Forms.FolderBrowserDialog
-$picker.Description = 'Choose the installed SWG client folder containing sku0_client.toc and the .tre archives.'
+$picker.Description = 'Choose the folder your game starts from. It holds client.cfg and the .tre archives.'
 $picker.ShowNewFolderButton = $false
 $owner = New-Object System.Windows.Forms.Form
 # Give the shell dialog a named, centered owner that is reachable from

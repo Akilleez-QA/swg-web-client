@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listenerPid, nativeAppArgs, startUrls, taskImage, webPort } from '../tools/launcher.mjs';
+import { listenerPid, nativeAppArgs, startUrl, taskImage, webPort } from '../tools/launcher.mjs';
 import { PICKER_COMMAND } from '../lib/game-files.js';
 
 test('listenerPid finds the owner of the loopback listener only', () => {
@@ -75,17 +75,10 @@ test('a native app without indices.json is refused at packaging and named at gat
   assert.match(server, /has no indices\.json\. The game starts without HD packs/);
 });
 
-test('start opens /native/ with a valid native-app folder, / otherwise, and names both', t => {
-  assert.deepEqual(startUrls(8787, []), { web: 'http://127.0.0.1:8787/', native: null, open: 'http://127.0.0.1:8787/' });
-  const root = mkdtempSync(join(tmpdir(), 'swg-launcher-open-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, 'native-app'));
-  writeFileSync(join(root, 'native-app', 'SwgClient.mjs'), '');
-  writeFileSync(join(root, 'native-app', 'SwgClient.wasm'), '');
-  assert.deepEqual(startUrls(8787, nativeAppArgs(root)),
-    { web: 'http://127.0.0.1:8787/', native: 'http://127.0.0.1:8787/native/', open: 'http://127.0.0.1:8787/native/' });
+test('start opens the start page and says when the game is missing', () => {
+  assert.equal(startUrl(8787), 'http://127.0.0.1:8787/');
   const src = readFileSync('tools/launcher.mjs', 'utf8');
-  assert.match(src, /console\.log\('SWG Web Client  %s', urls\.web\)/);
-  assert.match(src, /console\.log\('Native client   %s', urls\.native\)/);
-  assert.match(src, /openBrowser\(urls\.open\)/);
+  assert.match(src, /console\.log\('SWG Web Client  %s', url\)/);
+  assert.match(src, /if \(!args\.length\) console\.log\('The game itself is missing/);
+  assert.match(src, /openBrowser\(url\)/);
 });

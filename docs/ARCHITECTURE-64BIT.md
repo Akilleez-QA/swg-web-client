@@ -10,7 +10,6 @@ Memory64 WebAssembly execution). It complements the focused reference docs:
 - [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md) — security boundaries, COOP/COEP/CSP headers, UDP confinement, and push safety.
 - [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md) — test suites, CLI flags, exit codes, and benchmark baselines.
 - [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) — CLI flags, exit codes, and mutation guarantees for `tools/*.mjs`.
-- [PARITY.md](PARITY.md) — native x64 client parity tracking against the browser client.
 - [../native/README.md](../native/README.md) — `native/` Emscripten Memory64 overlay and build pipeline.
 - [../native/HELD.md](../native/HELD.md) — inventory of upstream-derived files held outside this repository.
 - [../README.md](../README.md) — what this is and how to start; [PLAYING.md](PLAYING.md) has the details for players.
@@ -46,13 +45,16 @@ and the game installation selected via `GameFiles`.
 
 ---
 
-## Browser client gateway
+## Gateway
 
 The HTTP gateway lives in `server.js` and mounts `createNativeApp()` from `lib/native-app.js`
 alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 
-- **Opt-in enablement:** `/native/` is disabled (returns `404`) unless `--native-app <dir>` or
-  `SWG_NATIVE_APP` is set.
+- **The built game:** `server.js` uses `--native-app <dir>`, else `SWG_NATIVE_APP`, else a folder
+  `native-app` beside `server.js` that holds `SwgClient.mjs` and `SwgClient.wasm`. Without any of them
+  `/native/` returns `404` and the start page says that the game is missing.
+- **Start page (`/`):** game folder, server and sign-in. Six static files from `public/`; everything else
+  the browser loads comes from `/native/`.
 - **Optional archive coverage check:** `--native-coverage <watch.json>` enables `lib/native-coverage.js`
   to summarize whether watched virtual keys transferred as `bounded`, `overlap`, `partial`,
   `none`, `unobserved`, or `unindexed` on process exit without adding browser endpoints or UDP fields.

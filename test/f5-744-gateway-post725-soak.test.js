@@ -7,11 +7,8 @@ import { EventEmitter, once } from 'node:events';
 import { readdirSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { connect as netConnect } from 'node:net';
-import { crc32, deflateSync } from 'node:zlib';
 import { gateway } from '../server.js';
-import { exchange } from '../lib/exchange.js';
-import { LoginError, LoginSnapshot, Reader, loginMessage, opcode } from '../lib/login.js';
-import { LoginChannel, OP, ReliableSender, confirmation, decode, encode } from '../lib/udp.js';
+import { LoginError, opcode } from '../lib/login.js';
 import { FrameReader, attachUdpRelay, encodeFrame, relayAllowed } from '../lib/udp-relay.js';
 
 const WS_KEY = Buffer.alloc(16, 0x37).toString('base64');
@@ -20,16 +17,6 @@ const WS_ACCEPT = createHash('sha1').update(WS_KEY + WS_GUID).digest('base64');
 const MASK_A = Buffer.from([0x12, 0x34, 0x56, 0x78]);
 const MAX_DATAGRAM = 65507;
 
-const cat = (...parts) => Buffer.concat(parts);
-const u16le = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
-const u32le = (...vals) => {
-  const b = Buffer.alloc(4 * vals.length);
-  vals.forEach((v, i) => b.writeUInt32LE(v >>> 0, 4 * i));
-  return b;
-};
-const i64le = (n) => { const b = Buffer.alloc(8); b.writeBigInt64LE(BigInt(n)); return b; };
-const str = (s) => cat(u16le(Buffer.byteLength(s)), Buffer.from(s));
-const wide = (s) => cat(u32le(s.length), Buffer.from(s, 'utf16le'));
 
 function tryFdCount() {
   try {
@@ -39,11 +26,9 @@ function tryFdCount() {
   }
 }
 
-function makeGameStub(stateRef, { onRequireAssets, onResource } = {}) {
+function makeGameStub(stateRef, { onStatus } = {}) {
   return {
-    status: async () => stateRef,
-    requireAssets: async () => (onRequireAssets ? onRequireAssets() : { edition: stateRef.edition }),
-    assets: { resource: async (key) => (onResource ? onResource(key) : null) },
+    status: async () => (onStatus ? onStatus() : stateRef),
   };
 }
 
@@ -260,43 +245,13 @@ function makeFakeSocket() {
   return { sock, written };
 }
 
-function makeSession({ seed = 0x12345678, crcBytes = 2, compressed = true, mtu = 496 } = {}) {
-  const prefix = Buffer.alloc(4);
-  prefix.writeUInt32LE(seed >>> 0);
-  return { seed, crcBytes, initialCrc: crc32(prefix), compressed, mtu };
-}
-
-function encodeServerPacket(body, session, { compress = false, rawPayload = null } = {}) {
-  const skip = body[0] === 0 ? 2 : 1;
-  let plain;
-  if (session.compressed) {
-    const inner = rawPayload !== null ? rawPayload : (compress ? deflateSync(body.subarray(skip)) : body.subarray(skip));
-    plain = Buffer.concat([body.subarray(0, skip), inner, Buffer.of(compress || rawPayload !== null ? 1 : 0)]);
-    let seed = session.seed;
-    let pos = skip;
-    while (pos + 4 <= plain.length) {
-      const inp = plain.readUInt32LE(pos);
-      const out = (inp ^ seed) >>> 0;
-      plain.writeUInt32LE(out, pos);
-      seed = out;
-      pos += 4;
-    }
-    while (pos < plain.length) plain[pos++] ^= seed & 0xff;
-  } else {
-    plain = Buffer.from(body);
-  }
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(plain, session.initialCrc));
-  return Buffer.concat([plain, crc.subarray(4 - session.crcBytes)]);
-}
-
 test('F5-744: F5-725 ERROR_STATUS Map, server.js address.port bounds, and Sec-Fetch-Site matrix', async (t) => {
   // 1. Prototype-key LoginError codes return 502 without leaking internals; known codes keep exact statuses.
   let nextCode = 'constructor';
   const game = makeGameStub(
     { ready: true, folder: '', edition: 'historical' },
     {
-      onResource: async () => {
+      onStatus: async () => {
         const err = new LoginError(typeof nextCode === 'symbol' ? 'invalid' : nextCode);
         err.code = nextCode;
         err.message = `CANARY_744_${String(nextCode)}`;
@@ -314,21 +269,17 @@ test('F5-744: F5-725 ERROR_STATUS Map, server.js address.port bounds, and Sec-Fe
     ['toLocaleString', 502],
     ['isPrototypeOf', 502],
     ['nonexistent', 502],
-    ['gameFiles', 409],
     ['invalid', 400],
-    ['character', 403],
-    ['rejected', 401],
     ['offline', 504],
-    ['incomplete', 504],
     ['internal', 500],
   ];
   for (const [code, expected] of statusMatrix) {
     nextCode = code;
     const res = await httpCall(port, {
       method: 'POST',
-      path: '/api/visual',
+      path: '/api/game-files',
       headers: { Origin: origin, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
-      body: JSON.stringify({ key: 'k' }),
+      body: JSON.stringify({ action: 'status' }),
     });
     assert.equal(res.status, expected, `unexpected status for LoginError(${code})`);
     const text = res.body.toString('utf8');
@@ -338,9 +289,9 @@ test('F5-744: F5-725 ERROR_STATUS Map, server.js address.port bounds, and Sec-Fe
   nextCode = Symbol('proto');
   const symRes = await httpCall(port, {
     method: 'POST',
-    path: '/api/visual',
+    path: '/api/game-files',
     headers: { Origin: origin, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
-    body: JSON.stringify({ key: 'sym' }),
+    body: JSON.stringify({ action: 'status' }),
   });
   assert.equal(symRes.status, 502);
 
@@ -786,11 +737,7 @@ test('F5-744: malformed WS frames, duplicate headers, unread-body errors, and JS
     ['/api/game-files', '{"action":"status","__proto__":{"polluted744":true}}', 400],
     ['/api/game-files', '{"action":"edition","edition":"__proto__"}', 400],
     ['/api/check', '{"__proto__":{"polluted744":true}}', 400],
-    ['/api/check', '{"server":{"host":"127.0.0.1","port":41002,"__proto__":{"polluted744":true}}}', 400],
-    ['/api/login', '{"server":{"host":"127.0.0.1","port":41002},"username":"pilot","__proto__":{"polluted744":true}}', 400],
-    ['/api/preview', '{"scene":"__proto__"}', 400],
-    ['/api/visual', '{"key":"__proto__"}', 404],
-    ['/api/visual', '{"key":"constructor"}', 404],
+    ['/api/check', '{"target":{"host":"127.0.0.1","port":41002,"__proto__":{"polluted744":true}}}', 400],
   ]) {
     const res = await httpCall(port, {
       method: 'POST',
@@ -803,95 +750,3 @@ test('F5-744: malformed WS frames, duplicate headers, unread-body errors, and JS
   assert.equal(({}).polluted744, undefined);
 });
 
-test('F5-744: UDP/login protocol fuzzing and exchange cleanup under malformed responses and abort', async (t) => {
-  // Login message prototype keys and validation.
-  assert.throws(() => loginMessage(JSON.parse('{"username":"pilot","__proto__":{"x":1}}')), (e) => e instanceof LoginError && e.code === 'invalid');
-  assert.throws(() => loginMessage({ username: '   ' }), (e) => e instanceof LoginError && e.code === 'invalid');
-  assert.throws(() => loginMessage({ username: 'bad\x00name' }), (e) => e instanceof LoginError && e.code === 'invalid');
-  assert.throws(() => loginMessage({ username: 'é'.repeat(33) }), (e) => e instanceof LoginError && e.code === 'invalid');
-  for (const name of ['__proto__', 'constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
-    assert.ok(loginMessage({ username: name }).length > 6);
-  }
-
-  // Reader boundary checks.
-  const nanBuf = Buffer.alloc(4);
-  nanBuf.writeFloatLE(NaN);
-  assert.throws(() => new Reader(nanBuf).float(), (e) => e instanceof LoginError && e.code === 'protocol');
-  const infBuf = Buffer.alloc(4);
-  infBuf.writeFloatLE(Infinity);
-  assert.throws(() => new Reader(infBuf).float(), (e) => e instanceof LoginError && e.code === 'protocol');
-  const bigArr = Buffer.alloc(4);
-  bigArr.writeUInt32LE(1025);
-  assert.throws(() => new Reader(bigArr).array(() => 1), (e) => e instanceof LoginError && e.code === 'protocol');
-  assert.throws(() => new Reader(Buffer.alloc(0)).take(-1), (e) => e instanceof LoginError && e.code === 'protocol');
-  assert.throws(() => new Reader(Buffer.alloc(0)).take(1.5), (e) => e instanceof LoginError && e.code === 'protocol');
-
-  // LoginSnapshot rejects malformed packets, duplicate tokens, bad handoffs, and clears token safely.
-  const makeMsg = (name, ...fields) => cat(u16le(fields.length + 1), u32le(opcode(name)), ...fields);
-  const snap = new LoginSnapshot();
-  assert.throws(() => snap.receive(makeMsg('LoginClientToken', cat(u32le(0)), u32le(1), str('Pilot'))), (e) => e instanceof LoginError && e.code === 'protocol');
-  assert.throws(() => snap.receive(cat(makeMsg('LoginClientToken', cat(u32le(4), Buffer.from('abcd')), u32le(1), str('Pilot')), Buffer.of(0xff))), (e) => e instanceof LoginError && e.code === 'protocol');
-  snap.receive(makeMsg('LoginClientToken', cat(u32le(6), Buffer.from('secret')), u32le(1), str('Pilot')));
-  assert.throws(() => snap.receive(makeMsg('LoginClientToken', cat(u32le(6), Buffer.from('second')), u32le(1), str('Pilot'))), (e) => e instanceof LoginError && e.code === 'protocol');
-  snap.receive(makeMsg('LoginEnumCluster', cat(u32le(1), u32le(7), str('__proto__'), u32le(0)), u32le(8)));
-  snap.receive(makeMsg('LoginClusterStatus', cat(
-    u32le(1), u32le(7), str('example.invalid'), u16le(49154), u16le(49153),
-    u32le(0xffffffff), u32le(0), u32le(8), u32le(0), u32le(2), Buffer.of(0), u32le(100), u32le(10),
-  )));
-  snap.receive(makeMsg('EnumerateCharacterId', cat(u32le(1), wide('constructor'), u32le(0x060e51d5), i64le(42n), u32le(7), u32le(1))));
-  assert.throws(() => snap.handoff({ id: '__proto__', galaxyId: 7 }, 49154), (e) => e instanceof LoginError && e.code === 'character');
-  assert.throws(() => snap.handoff({ id: '42', galaxyId: 7 }, 49999), (e) => e instanceof LoginError && e.code === 'galaxy');
-  const handoff = snap.handoff({ id: '42', galaxyId: 7 }, 49154);
-  assert.equal(handoff.character.name, 'constructor');
-  assert.throws(() => snap.handoff({ id: '42', galaxyId: 7 }, 49154), (e) => e instanceof LoginError && e.code === 'character');
-  snap.clear();
-
-  // UDP confirmation, encode/decode, ReliableSender, and LoginChannel malformed frames.
-  assert.equal(confirmation(Buffer.alloc(16), 1), undefined);
-  assert.throws(() => confirmation('bad', 1), (e) => e instanceof LoginError && e.code === 'protocol');
-  const session = makeSession();
-  assert.equal(decode(Buffer.from([0, 1]), session), undefined);
-  const shortCompressed = encodeServerPacket(Buffer.from([0, OP.data]), session, { rawPayload: Buffer.alloc(0) });
-  assert.throws(() => decode(shortCompressed, session), (e) => e instanceof LoginError && e.code === 'protocol');
-  const bombWire = encodeServerPacket(Buffer.from([0, OP.data, 0, 0]), session, { rawPayload: deflateSync(Buffer.alloc(64 * 1024, 0)) });
-  assert.throws(() => decode(bombWire, session), (e) => e instanceof LoginError && e.code === 'protocol');
-  assert.throws(() => encode(Buffer.alloc(600), session), (e) => e instanceof LoginError && e.code === 'protocol');
-  const badSender = new ReliableSender(makeSession({ mtu: 8, crcBytes: 4, compressed: true }), () => {});
-  assert.throws(() => badSender.write(Buffer.from('hi'), 0), (e) => e instanceof LoginError && e.code === 'protocol');
-  const okSender = new ReliableSender(makeSession({ compressed: false }), () => {});
-  assert.throws(() => okSender.write(Buffer.from('hi'), NaN), (e) => e instanceof LoginError && e.code === 'protocol');
-
-  // LoginChannel nesting, group overflow, fragment bounds, terminate, truncated ack.
-  let nested = Buffer.from([0, OP.ack, 0, 0]);
-  for (let i = 0; i < 6; i++) nested = Buffer.concat([Buffer.from([0, OP.multi, nested.length]), nested]);
-  assert.throws(() => new LoginChannel(() => {}, () => {}).process(nested), (e) => e instanceof LoginError && e.code === 'protocol');
-  assert.throws(() => new LoginChannel(() => {}, () => {}).process(Buffer.from([0, OP.group, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])), (e) => e instanceof LoginError && e.code === 'protocol');
-  assert.throws(() => new LoginChannel(() => {}, () => {}).process(Buffer.from([0, OP.fragment, 0, 0, 0, 0, 0, 0])), (e) => e instanceof LoginError && e.code === 'protocol');
-  assert.throws(() => new LoginChannel(() => {}, () => {}).process(Buffer.from([0, OP.ack, 0])), (e) => e instanceof LoginError && e.code === 'protocol');
-  assert.throws(() => new LoginChannel(() => {}, () => {}).process(Buffer.from([0, OP.terminate, 0, 0, 0, 0, 0, 6])), (e) => e instanceof LoginError && e.code === 'closed');
-  const ch = new LoginChannel(() => {}, () => {});
-  ch.process(Buffer.from([0, OP.data, 0x01, 0x90, 1, 2])); // seq 400 ignored silently
-
-  // exchange() guards invalid inputs and cleans up after malformed UDP response + abort.
-  await assert.rejects(() => exchange({ host: '127.0.0.1', port: 41002 }, null, []), (e) => e instanceof LoginError && e.code === 'invalidMessage');
-  await assert.rejects(() => exchange({ host: '127.0.0.1', port: 41002 }, null, { timeoutMs: 0 }), (e) => e instanceof LoginError && e.code === 'invalidMessage');
-  await assert.rejects(() => exchange({ host: '169.254.169.254', port: 41002 }, null), (e) => e instanceof LoginError && e.code === 'offline');
-  const preAborted = new AbortController();
-  preAborted.abort();
-  await assert.rejects(() => exchange({ host: '127.0.0.1', port: 41002 }, null, { signal: preAborted.signal }), (e) => e instanceof LoginError && e.code === 'cancelled');
-
-  const fakeLogin = createSocket('udp4');
-  fakeLogin.bind(0, '127.0.0.1');
-  await once(fakeLogin, 'listening');
-  t.after(() => fakeLogin.close());
-  const loginPort = fakeLogin.address().port;
-  const ac = new AbortController();
-  fakeLogin.on('message', (_msg, rinfo) => {
-    fakeLogin.send(Buffer.from([0, 2, 0, 1]), rinfo.port, rinfo.address); // truncated confirm packet
-    setTimeout(() => ac.abort(), 15);
-  });
-  await assert.rejects(
-    () => exchange({ host: '127.0.0.1', port: loginPort }, null, { signal: ac.signal, timeoutMs: 500 }),
-    (e) => e instanceof LoginError && e.code === 'cancelled',
-  );
-});

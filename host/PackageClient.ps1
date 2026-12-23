@@ -116,12 +116,11 @@ foreach ($name in @(
     'Stop Web Client.cmd','Set Game Folder.cmd','Check Server.cmd',
     'Install HD.cmd','tools/launcher.mjs','tools/hd-library.mjs','tools/generate-native-pins.mjs',
     'tools/check-native-presentation.mjs',
-    'hd/list.bin','hd/list-recipes.bin','hd/options.inc','hd/remaster_gfx.cfg','hd/akilleez_hd_web_effects_01.recipe',
-    'node_modules/three/LICENSE','node_modules/three/build/three.core.js','node_modules/three/build/three.module.js'
+    'hd/list.bin','hd/list-recipes.bin','hd/options.inc','hd/remaster_gfx.cfg','hd/akilleez_hd_web_effects_01.recipe'
 )) {
     $files[$name] = Assert-ConfinedPath $root (Join-Path $root $name) $name
 }
-foreach ($folder in 'lib','lib/parity','lib/terrain','public','public/hd-packs','public/native') {
+foreach ($folder in 'lib','public','public/hd-packs','public/native') {
     $folderPath = Assert-ConfinedPath $root (Join-Path $root $folder) $folder
     foreach ($item in (Get-ChildItem -LiteralPath $folderPath -File | Sort-Object -Property Name)) {
         if ($item.Extension -cin '.js','.mjs','.css','.html','.png','.svg') {

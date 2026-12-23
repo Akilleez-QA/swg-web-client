@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { FrameReader, attachUdpRelay } from '../lib/udp-relay.js';
 import { LoginError } from '../lib/login.js';
-import { LoginChannel, OP, ReliableSender, confirmation } from '../lib/udp.js';
+import { LoginChannel, OP } from '../lib/udp.js';
 import { controller } from '../tools/native-browser.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,17 +43,6 @@ function addrHeader(ip, port) {
   ip.split('.').forEach((n, i) => { b[i] = Number(n); });
   b.writeUInt16BE(port, 4);
   return b;
-}
-
-function confirmSession({ seed = 0x01020304, crcBytes = 2, compressed = false, mtu = 496 } = {}) {
-  const pkt = Buffer.alloc(17);
-  pkt.writeUInt16BE(OP.confirm, 0);
-  pkt.writeUInt32BE(0x55aa, 2);
-  pkt.writeUInt32BE(seed, 6);
-  pkt[10] = crcBytes;
-  pkt.writeUInt16BE(compressed ? 0x0104 : 0, 11);
-  pkt.writeUInt32BE(mtu, 13);
-  return confirmation(pkt, 0x55aa);
 }
 
 function seqPacket(op, id, body = Buffer.alloc(0)) {
@@ -482,55 +471,6 @@ test('F5-576: 50 rapid concurrent sessions (clean close, FIN half-open, RST, bad
   assert.equal(stats.bytesIn, stats.packetsIn);
 });
 
-// ---------------------------------------------------------------------------
-// 6. lib/udp.js — ReliableSender atomicity + cumulative ACK + fragment/wraparound
-// ---------------------------------------------------------------------------
-test('F5-576: ReliableSender.write() preserves #pending and #next after fragment 0 hits the wire, and rolls back when send() throws before any send', () => {
-  const session = confirmSession({ mtu: 100, crcBytes: 2, compressed: false });
-  let attempts = 0;
-  const sent = [];
-  const sender = new ReliableSender(session, pkt => {
-    attempts++;
-    if (attempts === 2) throw Error('EAGAIN');
-    sent.push(pkt);
-  });
-
-  // 250B message at mtu=100 splits into 3 fragments; throw on fragment 2 after fragment 0 hit the wire.
-  const payload = Buffer.alloc(250, 0xaa);
-  assert.throws(() => sender.write(payload, 100), /EAGAIN/);
-  assert.equal(sent.length, 1);
-
-  // Because fragment 0 already left the sender, #pending and #next must be preserved so sequences are not reused.
-  const retx = [];
-  sender.send = pkt => retx.push(pkt);
-  sender.tick(5000);
-  assert.deepEqual(
-    retx.map(p => p.readUInt16BE(2)),
-    [0, 1, 2],
-    'expected all 3 fragments to remain pending and retransmit after partial send',
-  );
-
-  // Next write must advance to sequence 3 rather than reusing sequence 0.
-  const ok = [];
-  sender.send = pkt => ok.push(pkt);
-  sender.write(Buffer.from('next3'), 200);
-  assert.equal(ok.length, 1);
-  assert.equal(ok[0].readUInt16BE(2), 3, 'expected #next to be preserved past partial send batch');
-
-  // If send() throws on the very first fragment before anything hits the wire, roll back cleanly.
-  const rollbackSender = new ReliableSender(session, () => { throw Error('EAGAIN'); });
-  assert.throws(() => rollbackSender.write(payload, 100), /EAGAIN/);
-  const rbRetx = [];
-  rollbackSender.send = pkt => rbRetx.push(pkt);
-  rollbackSender.tick(5000);
-  assert.equal(rbRetx.length, 0, 'expected zero pending fragments when fragment 0 never sent');
-  const rbOk = [];
-  rollbackSender.send = pkt => rbOk.push(pkt);
-  rollbackSender.write(Buffer.from('retry0'), 200);
-  assert.equal(rbOk.length, 1);
-  assert.equal(rbOk[0].readUInt16BE(2), 0, 'expected #next to roll back to 0 when fragment 0 failed');
-});
-
 test('F5-576: LoginChannel handles OP.ackAll(1..0x7fff) vs OP.ack(1)/OP.ackAll(0xffff), fragment edge cases, and 0xffff->0x0000 wraparound', () => {
   // OP.ack(1) does NOT mark seq 0 acknowledged; OP.ackAll(0xffff) does NOT mark seq 0 acknowledged.
   const ch1 = new LoginChannel(() => {}, () => {});
@@ -573,15 +513,11 @@ test('F5-576: LoginChannel handles OP.ackAll(1..0x7fff) vs OP.ack(1)/OP.ackAll(0
   assert.equal(receivedMax.length, 1);
   assert.deepEqual(receivedMax[0], fullMax);
 
-  // Full 0xffff -> 0x0000 wraparound spanning a fragmented message + ReliableSender ACK window.
-  const session = confirmSession({ mtu: 496, crcBytes: 2, compressed: false });
+  // Full 0xffff -> 0x0000 wraparound spanning a fragmented message.
   const acks = [];
   const received = [];
   const chWrap = new LoginChannel(p => acks.push({ op: p[1], seq: p.readUInt16BE(2) }), m => received.push(m));
-  const sender = new ReliableSender(session, () => {});
   for (let i = 0; i < 65534; i++) {
-    sender.write(Buffer.of(0x77, 0x01), i);
-    sender.ack(i, false);
     chWrap.process(seqPacket(OP.data, i, Buffer.of(0x77, 0x01)));
   }
   acks.length = 0;
@@ -597,19 +533,6 @@ test('F5-576: LoginChannel handles OP.ackAll(1..0x7fff) vs OP.ack(1)/OP.ackAll(0
   assert.equal(received.length, 1);
   assert.equal(received[0].toString(), 'AAABBBCCCDDD');
   assert.deepEqual(acks.at(-1), { op: OP.ackAll, seq: 1 });
-
-  // ReliableSender wraparound cumulative ACK: seq 65534..1 pending, ackAll(0xffff) clears 65534..65535 only.
-  for (let i = 65534; i <= 65537; i++) sender.write(Buffer.of(i & 0xff), i);
-  sender.ack(0xffff, true);
-  const retxAfterWrapAck = [];
-  sender.send = pkt => retxAfterWrapAck.push(pkt.readUInt16BE(2));
-  sender.tick(70000);
-  assert.deepEqual(retxAfterWrapAck, [0, 1]);
-  // ackAll(0x0001) clears remaining wrapped packets 0 and 1.
-  sender.ack(1, true);
-  retxAfterWrapAck.length = 0;
-  sender.tick(75000);
-  assert.deepEqual(retxAfterWrapAck, []);
 
   // Far-future window boundary: 0x7fff dropped silently; stale 0x8000 before seq 0 suppresses bogus ackAll(0xffff) (F5-657).
   const winAcks = [];

@@ -54,7 +54,7 @@ async function start(t, files = usual(), { edition = 'historical', savedEdition,
     return { name, role: packs[name] ? 'hd' : name === USUAL ? 'source' : 'stock', priority: packs[name] ? 61 : null, bytes: b.length, head: size, sha256: sha(b.subarray(0, size)) };
   })));
   const state = { ready: true, folder, edition, ...(savedEdition && { savedEdition }) };
-  const srv = gateway({ host: '127.0.0.1', port: 41002 }, { status: async () => state, requireAssets: async () => ({ edition }) },
+  const srv = gateway({ host: '127.0.0.1', port: 41002 }, { status: async () => state },
     { native: { appDir: app, present: 'canvas', followGame: true, hdLibrary: () => library } });
   srv.listen(0, '127.0.0.1');
   await once(srv, 'listening');
@@ -221,7 +221,7 @@ test('linked archives and settings files are used; a link to nothing is an absen
   }
 });
 
-const files = (t, root) => { const g = new GameFiles({ file: join(root, 'settings.json'), client: '', native: true }); t.after(() => g.close()); return g; };
+const files = (t, root) => { const g = new GameFiles({ file: join(root, 'settings.json'), client: '' }); t.after(() => g.close()); return g; };
 
 const put = (folder, list) => { for (const [name, data] of Object.entries(list)) { mkdirSync(join(folder, name, '..'), { recursive: true }); writeFileSync(join(folder, name), data); } };
 
@@ -282,7 +282,6 @@ test('with the native client, any folder it can start from is accepted, also thr
     assert.equal(state.ready, true);
     assert.equal(state.folder, realpathSync.native(folder));
     assert.equal(state.issue, undefined);
-    assert.equal(state.note, 'index');   // only the browser view would need sku0_client.toc
   }
   const listed = await listFolders(root);
   assert.deepEqual(listed.folders, ['app', 'game', 'library', 'link']);

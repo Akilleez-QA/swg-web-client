@@ -131,7 +131,7 @@ function makeArchiveFixture(t) {
 
 async function startGateway(t, { appDir, folder, edition = 'historical', ready = true, createApp = null }) {
   const state = { ready, folder, edition };
-  const game = { requireAssets: async () => ({ edition: state.edition }), status: async () => state };
+  const game = { status: async () => state };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native: { appDir } });
   if (createApp) {
     // Route directly when testing hooked module imports.

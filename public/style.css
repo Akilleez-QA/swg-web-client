@@ -48,9 +48,9 @@ button {
   transition: background .2s, color .2s, border-color .2s, filter .2s;
 }
 button:disabled { opacity: .65; cursor: wait }
-button:focus-visible, summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 5px }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: 5px }
 button:hover { color: var(--ivory) }
-header, footer, nav, .brand, .location, .field, .kicker, .row, summary { display: flex; align-items: center }
+header, footer, nav, .brand, .location, .field, .kicker { display: flex; align-items: center }
 header, footer { justify-content: space-between; padding: clamp(22px, 4vh, 44px) var(--gutter) }
 .brand, .edition, .kicker, .location, .eyebrow, .primary, label {
   text-transform: uppercase;
@@ -145,7 +145,7 @@ input::placeholder { color: #93a3b4 }
   border-top-color: var(--gold); border-radius: 50%; animation: reading-files .9s linear infinite;
 }
 @keyframes reading-files { to { transform: rotate(360deg) } }
-#notice { font-size: 14px; color: #ffceb6; background: #472824bd; border-left: 2px solid #f2936a; padding: 12px 16px; margin-bottom: 20px }
+#notice, #no-game { font-size: 14px; color: #ffceb6; background: #472824bd; border-left: 2px solid #f2936a; padding: 12px 16px; margin-bottom: 20px }
 footer { padding-top: 0; padding-bottom: clamp(18px, 3.2vh, 38px) }
 #about { color: #b5c2d1; font-size: 13px }
 #about:hover { color: white }
@@ -155,29 +155,10 @@ footer { padding-top: 0; padding-bottom: clamp(18px, 3.2vh, 38px) }
 .location span { color: #d5d8d8; font-weight: 500 }
 .eyebrow { color: var(--gold); font-size: 12px; margin-bottom: 8px; overflow-wrap: anywhere }
 h2 { margin: 0; font-weight: 500; font-size: clamp(27px, 2.7vw, 40px); line-height: 1.2; color: var(--ivory); overflow-wrap: anywhere }
-#roster { width: min(520px, 48vw); align-self: center }
-#roster:focus, h2:focus { outline: 0 }
-body:has(#roster:not([hidden]))::after { background: linear-gradient(90deg, #040b14f7, #06111edb 36%, transparent 73%), linear-gradient(0deg, #030b14dc, transparent 25%) }
-#summary { color: #c8d0da; margin: 11px 0 26px }
-details { background: #0a1727e6; border: 1px solid var(--line); border-radius: 8px; margin: 0 0 14px; backdrop-filter: blur(12px) }
-summary, .row { gap: 15px; padding: 15px 20px; width: 100%; text-align: left; cursor: pointer }
-summary { list-style: none; background: #c7deff09; border-radius: 8px }
-summary::-webkit-details-marker { display: none }
-summary > svg:first-child { color: var(--gold); width: 25px; height: 25px }
-.group-title { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600 }
-small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 2px }
-.state { color: var(--gold); font-size: 13px; font-weight: 500; display: inline-flex; gap: 8px; align-items: center }
-.state::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50% }
-.state.online, #status.online { color: #8de8bd }
-.state.offline, #status.offline { color: #ffb89e }
-.chevron { color: #b1c2cf; width: 17px }
-details[open] summary .chevron { transform: rotate(90deg) }
-.row { justify-content: flex-start; border-top: 1px solid #aac2dd24; font-size: 16px }
-.row:hover, summary:hover { background: #a0c1db12 }
-.avatar { border: 1px solid #eaba7955; color: #ffda9f; background: #fbc56f0d; border-radius: 50%; width: 39px; height: 39px; display: grid; place-items: center; font-weight: 500; font-size: 14px }
-.empty { margin: 0; padding: 19px 22px; color: #c4ced8; font-size: 14px }
+h2:focus { outline: 0 }
+#status.online { color: #8de8bd }
+#status.offline { color: #ffb89e }
 .actions { display: flex; justify-content: space-between; align-items: center }
-.back { transform: rotate(180deg) }
 dialog { width: min(430px, 90vw); padding: 34px; background: #0d1926; color: #cedbe7; border: 1px solid #8eaac361; border-radius: 12px; box-shadow: 0 24px 84px #0009 }
 dialog::backdrop { background: #020810aa; backdrop-filter: blur(6px) }
 #panel form { position: absolute; right: 11px; top: 11px }
@@ -219,18 +200,13 @@ dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
 }
 @media (max-width: 900px) {
   main { padding-left: 6vw }
-  #roster { width: min(520px, 78vw) }
   .edition { display: none }
 }
 @media (min-width: 681px) and (max-height: 840px) and (min-aspect-ratio: 4/5) {
-  body:has(#roster:not([hidden])) main { padding-block: 8px 14px }
-  body:has(#roster:not([hidden])) header { padding-block: 19px }
-  .row, summary { padding-block: 11px }
-  #summary { margin-block: 7px 19px }
 }
 @media (max-width: 680px), (max-aspect-ratio: 4/5) {
   body::before { background-size: auto max(47svh, 76vw); background-position: 87% top }
-  body::after, body:has(#roster:not([hidden]))::after {
+  body::after {
     background: linear-gradient(180deg, #080f1759, transparent 14%, transparent 22%, #080f17c9 37%, #080f17 47%);
   }
   header { padding: 18px 5vw }
@@ -239,18 +215,13 @@ dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
   #server { height: 37px; padding: 0 11px; font-size: 13px; gap: 7px }
   #fullscreen, .location { display: none }
   main { justify-content: center; align-items: flex-end; padding: max(23svh, 100px) 6.5vw 18px }
-  #login, #roster { width: min(440px, 100%); margin: auto 0 0 }
-  body:has(#roster:not([hidden])) main { padding-top: max(16svh, 60px) }
-  #roster { background: #07101add; border-radius: 12px; padding: 20px 13px 8px }
+  #login { width: min(440px, 100%); margin: auto 0 0 }
   h1 { margin: 0 0 30px }
   .kicker { margin-bottom: 12px }
   .hint { font-size: 12px; margin-bottom: 21px }
   .field { height: 51px }
   .primary { min-height: 50px }
   footer { justify-content: center; padding-bottom: 13px }
-  .row, summary { padding: 13px 10px; gap: 9px; font-size: 14px }
-  .avatar { width: 31px; height: 31px; font-size: 12px }
-  .state, small { font-size: 12px }
   dialog { padding: 28px 21px }
 }
 @media (max-width: 400px) {
@@ -260,7 +231,6 @@ dd { margin: 0; text-align: right; color: #eef3f5; overflow-wrap: anywhere }
 @media (max-width: 365px) {
   .brand { font-size: 11px }
   #server { font-size: 12px }
-  summary > svg:first-child { display: none }
 }
 @media (min-width: 681px) and (max-height: 800px) and (min-aspect-ratio: 4/5) {
   body:has(#login:not([hidden])) main { padding-block: 12px 16px }

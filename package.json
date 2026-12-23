@@ -22,8 +22,5 @@
     "native:graph": "node tools/native-render-graph-summary.mjs --check",
     "native:summary": "node tools/native-repo-summary.mjs --check",
     "test": "node --test --import ./test/real-tmpdir.mjs --test-isolation=process --test-concurrency=6 test/*.test.js"
-  },
-  "dependencies": {
-    "three": "0.180.0"
   }
 }

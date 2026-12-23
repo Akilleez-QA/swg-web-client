@@ -35,7 +35,7 @@ flowchart TD
     NMethod -- "No" --> E405["405 { error: 'method' }"]
     NMethod -- "Yes" --> NRoute["/native 308 | /native/ HTML | OWN map<br/>meta JSON | resolve | POST perf<br/>scanApp O_NOFOLLOW | cfg/ | archive/"]
 
-    Dispatch -- "No" --> LegPost["GET static / /api/target / /api/select-server,<br/>GET/POST /api/parity, or POST /api/* (Origin + JSON)<br/>Body limit (2 KiB; 12 KiB /api/action);<br/>/api/select-server &amp; /api/allow-server require page token"]
+    Dispatch -- "No" --> LegPost["GET static / /api/target / /api/select-server,<br/>or POST /api/* (Origin + JSON)<br/>Body limit 2 KiB;<br/>/api/select-server &amp; /api/allow-server require page token"]
 
     WS["HTTP Upgrade"] --> WSPath{"pathname === /udp?"}
     WSPath -- "No" --> WSRej404["404"]
@@ -99,19 +99,16 @@ always takes precedence over `405`).
 | DNS-rebinding `Host` | `server.js`, `lib/native-app.js`, `lib/udp-relay.js` | Exact `'127.0.0.1:' + port` | `evil.example:<port>`, `127.0.0.1.evil.example:<port>`, `127.0.0.1:<port>.evil.example`, `localhost:<port>`, `[::1]:<port>`, bare `127.0.0.1`, wrong port, trailing whitespace, missing `Host` | `403 { error: 'origin' }` (missing `Host` may return HTTP `400` from parser or `403`) |
 | `Origin` (`/native*`) | `lib/native-app.js` | Absent, or exact `'http://127.0.0.1:' + port` | `https://127.0.0.1:<port>`, `http://localhost:<port>`, wrong port, suffix spoof, `'null'`, `''`, foreign origin | `403 { error: 'origin' }` |
 | `Origin` (legacy `POST /api/*`) | `server.js` | **Required**; exact `'http://127.0.0.1:' + port` plus `Content-Type: application/json` (media type before `;`) | Missing, foreign, non-JSON content type | `403 { error: 'origin' }` |
-| `GET/POST /api/parity` headers & rate | `server.js` | Exact `X-World-Session` matching active session, no duplicate `X-World-Session` or `Content-Type`, `Sec-Fetch-Site` absent or `'same-origin'`, `Origin` + `Content-Type: application/json` on `POST`, `<= 30` req/`1000 ms` per session | Duplicate header (`400`), foreign `Sec-Fetch-Site` / bad `POST` `Origin` or `Content-Type` (`403`), missing/stale `X-World-Session` (`403`), over rate limit (`429`) | `400 { error: 'invalid' }`, `403 { error: 'origin' \| 'session' }`, or `429 { error: 'busy' }` |
 | `Origin` & `Sec-Fetch-Site` (`/udp` WS upgrade) | `lib/udp-relay.js` | **Required** exact `Origin: http://127.0.0.1:<port>`, `Sec-Fetch-Site` absent or `'same-origin'`, `GET` HTTP/1.1+, `Connection: upgrade`, `sec-websocket-version: 13` | Missing/mismatched origin or foreign `Sec-Fetch-Site` (`403`), bad handshake (`400`), `activeSessions >= 64` (`503`) | `403` (increments `rejectedOrigins`), `400`, or `503` |
 | `Sec-Fetch-Site` (`/native*`) | `lib/native-app.js` | Absent (non-browser CLI probes), `'same-origin'` on any `/native*` route, or `'none'` **solely** on `/native/` HTML page | `'cross-site'`, `'same-site'`, `''`, unknown values, whitespace-padded values (exact untrimmed compare), `'none'` on `/native` or any subresource | `403 { error: 'origin' }` |
 | HTTP method (`405`) | `lib/native-app.js` | `GET` on `/native` and `/native/*`, except `POST` only on `/native/perf` (when `perfDir` is active; requires `Content-Type: application/json`) | Wrong method on any `/native*` route (`405`); non-JSON `Content-Type` on `POST /native/perf` (`415`) | `405 { error: 'method' }` with `nativeHeaders(port)` and `Allow: GET` (or `Allow: POST` on `/native/perf`); `415 { error: 'type' }` |
 | Server choice token (`/api/select-server`, `/api/allow-server`) | `server.js` | One-time 48-hex token (`SELECT_TOKEN_TTL_MS = 10 min`, `SELECT_TOKEN_MAX = 64`, `timingSafeEqual`) injected only on root `GET /` document navigations (non-`/native` `Referer`); no duplicate `Origin`/`Sec-Fetch-Site`/`Content-Type`; no prototype keys | Missing/reused/expired token (`403 { error: 'token' }`), duplicate headers (`403`), in-game change (`409 { error: 'inWorld' }`), blocked/non-public IP (`403 { error: 'blockedAddress' }`) | `400`, `403`, or `409` JSON (rotates `nextToken` on valid token) |
 
 Additional legacy API guards in `server.js` and `lib/destination.js`:
-- Body limits: `2048` bytes default for `POST /api/*` (including `POST /api/parity`); `12288` bytes for `POST /api/action`.
+- Body limit: `2048` bytes for `POST /api/*`.
 - Malformed or non-object JSON bodies return `400 { error: 'invalid' }`.
-- `POST /api/action` requires an active world session matching `X-World-Session` (`403 { error: 'session' }`).
-- `GET/POST /api/parity` additionally rejects non-`GET`/`POST` methods (`404 { error: 'missing' }`), duplicate `X-World-Session` / `Content-Type` headers (`400 { error: 'invalid' }`), foreign `Sec-Fetch-Site` values (`403 { error: 'origin' }`), forbidden prototype keys (`__proto__`, `constructor`, `prototype`) recursively via `hasForbiddenParityKey()`, unknown `kind` / `tier` values (`kind` in `snapshot`/`reset`/`dispatch`; `tier` in `PARITY_TIERS`), invalid action names (must match `/^[a-zA-Z][a-zA-Z0-9]{0,63}$/`), and `args` arrays longer than `8` entries. Rate-limited per session (`30` requests per `1000 ms`, else `429 { error: 'busy' }`).
 - Single-target server selection (`POST /api/select-server`, `POST /api/allow-server`): pins one resolved login IPv4 (and optionally one explicitly approved blocked game-server IPv4 `connectionIp`), applies an in-memory `login.cfg` / `client.cfg` override via `applyLoginTarget()` without modifying disk files, invalidates the active `/native/` launch packet, and narrows `/udp` and `/native/resolve` exclusively to those pinned IP(s).
-- Scene endpoints validate `X-Visual-Edition` against the active installation edition (`409 { error: 'gameFiles' }`).
+- `POST /api/check` accepts only a `target`; an account name or password in it is refused (`400 { error: 'invalid' }`).
 - `destination()` and `validHost()` (`public/endpoint.js`) accept a single numeric IPv4 destination (`1..223`, excluding `169.254.*` and `.255`) and integer port `1..65535`; galaxy-advertised hosts are never trusted.
 
 ---
@@ -241,7 +238,7 @@ strictly validated display overrides, and strips from stock cfgs:
 
 ## 6. Legacy Route Boundary
 
-Legacy routes (`/`, `/client.js`, `/api/target`, `/api/visual`, and `404` responses) never leak
+Legacy routes (the start page `/`, `/client.js`, `/api/*`, and `404` responses) never leak
 `SWG_NATIVE_APP` files, `indices.json`, `loose.json`, `bootId`, `profileNamespace`, or local paths.
 
 ---

@@ -289,7 +289,6 @@ function makeArchiveFixture(t, { withLoose = true, tocBytes = MAX_RANGE + 8192, 
 function makeGameController(folder, initialEdition = 'historical') {
   let edition = initialEdition;
   let switches = 0;
-  const visualBytes = Buffer.from('visual-soak-payload-705');
   return {
     get edition() {
       return edition;
@@ -311,11 +310,6 @@ function makeGameController(folder, initialEdition = 'historical') {
       },
       recheck: async () => ({ ready: true, folder, edition }),
       choose: async () => ({ ready: true, folder, edition }),
-      requireAssets: async () => ({ edition }),
-      assets: {
-        resource: async (key) =>
-          key === 'soak-ok' ? { type: 'application/octet-stream', bytes: visualBytes } : null,
-      },
       close() {},
     },
   };
@@ -613,30 +607,10 @@ test('F5-705: a gateway without the native client keeps /native/* off, checks re
   assert.equal(statusRes.status, 200);
   assert.equal(JSON.parse(statusRes.body.toString('utf8')).ready, true);
 
-  const visualOk = await postJson(srv.port, '/api/visual', { key: 'soak-ok' });
-  assert.equal(visualOk.status, 200);
-  assert.equal(visualOk.body.toString('utf8'), 'visual-soak-payload-705');
-
-  const visualMiss = await postJson(srv.port, '/api/visual', { key: 'missing-key' });
-  assert.equal(visualMiss.status, 404);
-
-  // Edition switch works and enforces x-visual-edition mismatch.
+  // Edition switch works.
   const toHd = await postJson(srv.port, '/api/game-files', { action: 'edition', edition: 'hd' });
   assert.equal(toHd.status, 200);
   assert.equal(JSON.parse(toHd.body.toString('utf8')).edition, 'hd');
-
-  const editionMismatch = await postJson(
-    srv.port,
-    '/api/preview',
-    {},
-    { 'X-Visual-Edition': 'historical' },
-  );
-  assert.equal(editionMismatch.status, 409);
-  assert.deepEqual(JSON.parse(editionMismatch.body.toString('utf8')), { error: 'gameFiles' });
-
-  const noScene = await postJson(srv.port, '/api/preview', { scene: 'survey' });
-  assert.equal(noScene.status, 400);
-  assert.deepEqual(JSON.parse(noScene.body.toString('utf8')), { error: 'noScene' });
 
   const protoAttempt = await postJson(srv.port, '/api/game-files', '{"action":"edition","edition":"historical","__proto__":{}}');
   assert.equal(protoAttempt.status, 400);

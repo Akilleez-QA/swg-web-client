@@ -6,24 +6,13 @@ import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { crc32 } from 'node:zlib';
 import { gateway } from '../server.js';
-import { LoginError, LoginSnapshot, loginMessage, opcode } from '../lib/login.js';
-import { exchange } from '../lib/exchange.js';
+import { LoginError, opcode } from '../lib/login.js';
 import { LoginChannel, OP, confirmation, encode } from '../lib/udp.js';
 import { FrameReader, attachUdpRelay, encodeFrame } from '../lib/udp-relay.js';
 
 const MAX_FRAME_BYTES = 65507 + 6;
 const WS_KEY = Buffer.alloc(16, 0x42).toString('base64');
 
-const le32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
-const le16 = n => { const b = Buffer.alloc(2); b.writeUInt16LE(n & 0xffff); return b; };
-const archiveText = s => {
-  const raw = Buffer.from(s, 'utf8');
-  return Buffer.concat([le16(raw.length), raw]);
-};
-const archiveWide = s => {
-  const raw = Buffer.from(s, 'utf16le');
-  return Buffer.concat([le32(s.length), raw]);
-};
 const seqHdr = (op, id) => {
   const b = Buffer.of(0, op, 0, 0);
   b.writeUInt16BE(id & 0xffff, 2);
@@ -39,64 +28,6 @@ function makeLoginConfirm(code, seed = 0x10203040, crcBytes = 2, compressed = fa
   p.writeUInt16BE(compressed ? 0x0104 : 0, 11);
   p.writeUInt32BE(mtu, 13);
   return p;
-}
-
-function makeLoginToken(tokenBytes = Buffer.from('tok-secret'), stationId = 999999, user = 'tester@example.com') {
-  return Buffer.concat([
-    le16(4),
-    le32(opcode('LoginClientToken')),
-    le32(tokenBytes.length),
-    tokenBytes,
-    le32(stationId),
-    archiveText(user),
-  ]);
-}
-
-function makeLoginClusters(galaxyId = 7, name = 'LabGalaxy') {
-  return Buffer.concat([
-    le16(3),
-    le32(opcode('LoginEnumCluster')),
-    le32(1),
-    le32(galaxyId),
-    archiveText(name),
-    le32(0),
-    le32(10),
-  ]);
-}
-
-function makeLoginStatus(galaxyId = 7, gamePort = 44463, status = 2, advertisedHost = 'gateway.example.invalid') {
-  return Buffer.concat([
-    le16(2),
-    le32(opcode('LoginClusterStatus')),
-    le32(1),
-    le32(galaxyId),
-    archiveText(advertisedHost),
-    le16(gamePort),
-    le16(44462),
-    le32(1),
-    le32(0),
-    le32(8),
-    le32(0),
-    le32(status),
-    Buffer.of(0),
-    le32(1000),
-    le32(100),
-  ]);
-}
-
-function makeLoginCharacters(id = 9007199254740993n, galaxyId = 7, name = 'Pilot') {
-  const idBuf = Buffer.alloc(8);
-  idBuf.writeBigInt64LE(id);
-  return Buffer.concat([
-    le16(2),
-    le32(opcode('EnumerateCharacterId')),
-    le32(1),
-    archiveWide(name),
-    le32(opcode('object/creature/player/human_male.iff')),
-    idBuf,
-    le32(galaxyId),
-    le32(1),
-  ]);
 }
 
 function makeClientFrame(payload, { opcode: op = 2, fin = true, masked = true, mask = Buffer.from([0x13, 0x57, 0x9b, 0xdf]) } = {}) {
@@ -119,7 +50,7 @@ function addrHeader(ip, port) {
   return head;
 }
 
-function makeSyntheticReqRes({ method = 'POST', url = '/api/login', headers = {}, remoteAddress = '127.0.0.1', body = '' } = {}) {
+function makeSyntheticReqRes({ method = 'POST', url = '/api/check', headers = {}, remoteAddress = '127.0.0.1', body = '' } = {}) {
   const req = new EventEmitter();
   req.method = method;
   req.url = url;
@@ -256,7 +187,6 @@ async function openRawWs(port) {
 function makeFakeGame() {
   return {
     async status() { return { ready: true }; },
-    async requireAssets() { return { edition: 'historical', template: () => undefined, file: () => undefined }; },
     close() {},
   };
 }
@@ -310,114 +240,24 @@ test('server.js rejects non-digit Content-Length, null req.socket, non-string Co
     assert.equal(result().statusCode, 403);
   }
 
-  // Password field on /api/login must be rejected without echoing it back.
+  // Account details on /api/check must be rejected without echoing it back.
   const secretValue = 'DO_NOT_ECHO_EXAMPLE_VALUE';
-  const loginRes = await fetch(`http://${local}/api/login`, {
+  const checkRes = await fetch(`http://${local}/api/check`, {
     method: 'POST',
     headers: {
       Origin: `http://${local}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      server: { host: '127.0.0.1', port: 1 },
+      target: { host: '127.0.0.1', port: 1 },
       username: 'pilot',
       password: secretValue,
     }),
   });
-  assert.equal(loginRes.status, 400);
-  const text = await loginRes.text();
+  assert.equal(checkRes.status, 400);
+  const text = await checkRes.text();
   assert.equal(text.includes(secretValue), false);
   assert.deepEqual(JSON.parse(text), { error: 'invalid' });
-});
-
-test('server.js streamWorld guards throwing writeHead/write and releases active session cleanly', async t => {
-  const loginSock = createSocket('udp4');
-  await new Promise(resolve => loginSock.bind(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => { try { loginSock.close(resolve); } catch { resolve(); } }));
-  const loginPort = loginSock.address().port;
-
-  loginSock.on('message', (msg, rinfo) => {
-    if (msg.length < 2) return;
-    const op = msg.readUInt16BE(0);
-    if (op === OP.connect) {
-      const code = msg.readUInt32BE(2 + 4);
-      const confirm = makeLoginConfirm(code, 0x11223344, 2, false, 496);
-      loginSock.send(confirm, rinfo.port, rinfo.address);
-      const session = confirmation(confirm, code);
-      const sendReliable = (id, payload) => {
-        loginSock.send(encode(Buffer.concat([seqHdr(OP.data, id), payload]), session), rinfo.port, rinfo.address);
-      };
-      // Wait for LoginClientId before responding.
-      loginSock.once('message', reqMsg => {
-        if (reqMsg.length < 4) return;
-        sendReliable(0, makeLoginToken());
-        sendReliable(1, makeLoginClusters());
-        sendReliable(2, makeLoginStatus(7, 44463, 2, 'hidden.example.invalid'));
-        sendReliable(3, makeLoginCharacters());
-      });
-    }
-  });
-
-  const server = gateway({ host: '127.0.0.1', port: loginPort, gamePort: 44463 }, makeFakeGame());
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const port = server.address().port;
-  const local = `127.0.0.1:${port}`;
-  const [handler] = server.listeners('request');
-
-  // Inject a response whose writeHead throws synchronously during /api/enter.
-  const { req, res } = makeSyntheticReqRes({
-    url: '/api/enter',
-    headers: {
-      host: local,
-      origin: `http://${local}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({ username: 'pilot', id: '9007199254740993', galaxyId: 7 }),
-  });
-  res.writeHead = () => { throw new Error('simulated writeHead failure'); };
-  await handler(req, res);
-
-  // Because release() ran on writeHead failure, a subsequent /api/check is not blocked and /api/login is not 409 inWorld.
-  const checkRes = await fetch(`http://${local}/api/check`, {
-    method: 'POST',
-    headers: { Origin: `http://${local}`, 'Content-Type': 'application/json' },
-    body: '{}',
-  });
-  assert.equal(checkRes.status, 200);
-});
-
-test('lib/login.js rejects DEL control char, defers token copy past trailing-byte check, and enforces single-use handoff', () => {
-  assert.throws(() => loginMessage({ username: 'bad\x7fuser' }), err => err instanceof LoginError && err.code === 'invalid');
-  assert.throws(() => loginMessage({ username: 'ok', password: 'secret' }), err => err instanceof LoginError && err.code === 'invalid');
-  assert.throws(() => loginMessage(['pilot']), err => err instanceof LoginError && err.code === 'invalid');
-  assert.throws(() => loginMessage(null), err => err instanceof LoginError && err.code === 'invalid');
-
-  // Trailing-byte token packet must throw and must not arm snapshot.
-  const snap = new LoginSnapshot();
-  const secretBytes = Buffer.from('deferred-secret-token');
-  const badToken = Buffer.concat([makeLoginToken(secretBytes), Buffer.of(0xaa)]);
-  assert.throws(() => snap.receive(badToken), err => err instanceof LoginError && err.code === 'protocol');
-  snap.receive(makeLoginClusters());
-  snap.receive(makeLoginStatus());
-  snap.receive(makeLoginCharacters());
-  assert.equal(snap.result(), undefined);
-
-  // Valid token arms, redacts stationId/address from result(), hands off once, and wipes on clear().
-  snap.receive(makeLoginToken(secretBytes, 555123, 'alice@example.org'));
-  const view = snap.result();
-  const serialized = JSON.stringify(view);
-  assert.equal(serialized.includes('deferred-secret-token'), false);
-  assert.equal(serialized.includes('555123'), false);
-  assert.equal(serialized.includes('gateway.example.invalid'), false);
-  assert.equal(serialized.includes('alice@example.org'), false);
-
-  const ticket = snap.handoff({ id: '9007199254740993', galaxyId: 7 }, 44463);
-  assert.deepEqual(ticket.token, secretBytes);
-  assert.throws(() => snap.handoff({ id: '9007199254740993', galaxyId: 7 }, 44463), err => err instanceof LoginError && err.code === 'character');
-  ticket.token.fill(0);
-  snap.clear();
-  assert.equal(snap.result(), undefined);
 });
 
 test('lib/udp.js encode validates byte inputs, LoginChannel handles cumulative ackAll and suppresses bogus ackAll(0xffff)', () => {
@@ -459,73 +299,6 @@ test('lib/udp.js encode validates byte inputs, LoginChannel handles cumulative a
   assert.equal(sent.length, 2);
   assert.equal(sent[1].readUInt16BE(0), OP.ackAll);
   assert.equal(sent[1].readUInt16BE(2), 0);
-});
-
-test('lib/exchange.js stops retransmitting on cumulative ackAll(1), redacts secrets, and aborts cleanly', async t => {
-  const serverSock = createSocket('udp4');
-  await new Promise(resolve => serverSock.bind(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => { try { serverSock.close(resolve); } catch { resolve(); } }));
-  const port = serverSock.address().port;
-
-  let clientRequests = 0;
-  let session = null;
-  let sentInitial = false;
-  serverSock.on('message', (msg, rinfo) => {
-    if (msg.length < 2) return;
-    if (msg.readUInt16BE(0) === OP.connect) {
-      const code = msg.readUInt32BE(6);
-      const confirm = makeLoginConfirm(code, 0x22334455, 2, false, 496);
-      session = confirmation(confirm, code);
-      serverSock.send(confirm, rinfo.port, rinfo.address);
-      return;
-    }
-    if (!session) return;
-    clientRequests++;
-    if (sentInitial) return;
-    sentInitial = true;
-    // Acknowledge cumulatively with ackAll(1) instead of ack(0), and delay the roster by 1250ms
-    // so a broken ackAll check would trigger a second client retransmit.
-    serverSock.send(encode(seqHdr(OP.ackAll, 1), session), rinfo.port, rinfo.address);
-    const sendRel = (id, payload) => {
-      serverSock.send(encode(Buffer.concat([seqHdr(OP.data, id), payload]), session), rinfo.port, rinfo.address);
-    };
-    const t0 = setTimeout(() => {
-      sendRel(0, makeLoginToken(Buffer.from('opaque-tok'), 777888, 'secret@example.test'));
-      sendRel(1, makeLoginClusters());
-      sendRel(2, makeLoginStatus(7, 44463, 2, 'internal.example.invalid'));
-      sendRel(3, makeLoginCharacters());
-    }, 1250);
-    t0.unref();
-  });
-
-  const res = await exchange({ host: '127.0.0.1', port }, { username: 'pilot' }, { timeoutMs: 4000 });
-  assert.equal(clientRequests, 1, 'ackAll(1) must stop LoginClientId retransmits');
-  const dump = JSON.stringify(res);
-  assert.equal(dump.includes('opaque-tok'), false);
-  assert.equal(dump.includes('777888'), false);
-  assert.equal(dump.includes('internal.example.invalid'), false);
-  assert.equal(dump.includes('secret@example.test'), false);
-
-  // Pre-aborted and mid-flight abort storm.
-  const preAborted = new AbortController();
-  preAborted.abort();
-  await assert.rejects(
-    exchange({ host: '127.0.0.1', port }, { username: 'pilot' }, { signal: preAborted.signal }),
-    err => err instanceof LoginError && err.code === 'cancelled',
-  );
-
-  const blackhole = createSocket('udp4');
-  await new Promise(resolve => blackhole.bind(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => { try { blackhole.close(resolve); } catch { resolve(); } }));
-  const bhPort = blackhole.address().port;
-  const aborts = [];
-  for (let i = 0; i < 12; i++) {
-    const ac = new AbortController();
-    const p = exchange({ host: '127.0.0.1', port: bhPort }, { username: 'pilot' }, { signal: ac.signal, timeoutMs: 5000 });
-    setTimeout(() => ac.abort(), (i % 4) * 5).unref();
-    aborts.push(assert.rejects(p, err => err instanceof LoginError && err.code === 'cancelled'));
-  }
-  await Promise.all(aborts);
 });
 
 test('lib/udp-relay.js FrameReader fails fast on oversized 16-bit lengths and rejects malformed headers', () => {

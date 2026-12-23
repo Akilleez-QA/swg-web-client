@@ -14,21 +14,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { deflateSync, gzipSync } from 'node:zlib';
+import { deflateSync } from 'node:zlib';
 
-import { Assets, indexToc } from '../lib/assets.js';
+import { indexToc } from '../lib/assets.js';
 import { clientTarget, dockerTarget } from '../lib/deployment.js';
-import { dialogueText } from '../lib/dialogue-text.js';
-import { Dialogues } from '../lib/dialogues.js';
-import { exchange } from '../lib/exchange.js';
-import { GamePeer } from '../lib/game-peer.js';
 import { selection, verifyArchive } from '../lib/hd-library.js';
 import { buildCatalog, parsePins, validateLoose } from '../lib/native-app.js';
 import { historicalFiles } from '../lib/native-historical.js';
-import { mergePool, readPool, statusOf } from '../lib/status.js';
-import { Strings } from '../lib/strings.js';
-import { buildPage, pageValues } from '../lib/sui.js';
-import { VisualAssets } from '../lib/visual-assets.js';
 import { filterStockConfig, mapStockRestore, stockLines } from '../public/native/stock.mjs';
 import { activityGraphic } from '../tools/activity-graphic.mjs';
 import { checkConfiguredFeed, checkReleaseArtwork } from '../tools/check-release-artwork.mjs';
@@ -89,14 +81,6 @@ function makeToc(archiveName, paths = ['texture/test.dds'], marker = 'payload ')
     toc: Buffer.concat([header, file, ...rows, table]),
     tre: Buffer.concat([Buffer.alloc(1), ...data]),
   };
-}
-
-function writeSku(dir, sku, archiveName, paths, marker) {
-  const { toc, tre } = makeToc(archiveName, paths, marker);
-  put(dir, `sku${sku}_client.toc`, toc);
-  if (/^[a-z0-9_ .-]+\.tre$/i.test(archiveName) && !archiveName.includes('..')) {
-    put(dir, archiveName, tre);
-  }
 }
 
 test('F5-597 deployment: rejects bad dirs, duplicate LoginServer sections, overridden keys, symlinks, invalid UTF-8, and FIFOs while preserving F5-575 sanitized warn', async t => {
@@ -161,93 +145,6 @@ test('F5-597 deployment: rejects bad dirs, duplicate LoginServer sections, overr
     writeFileSync(join(fifoDir, 'runtime.cfg'), '[LoginServer]\nvalidateStationKey=false\ndoSessionLogin=false\n');
     await assert.rejects(() => dockerTarget(fifoDir));
   }
-});
-
-test('F5-597 game-peer and exchange: validate target, handlers, and timeoutMs without socket leaks', async () => {
-  assert.throws(() => new GamePeer(null, { open() {}, receive() {}, fail() {} }), { code: 'galaxy' });
-  assert.throws(() => new GamePeer({ host: '127.0.0.1', gamePort: 44463 }, null), { code: 'invalidMessage' });
-  assert.throws(() => new GamePeer({ host: '127.0.0.1', gamePort: 44463 }, { open() {} }), { code: 'invalidMessage' });
-
-  await assert.rejects(() => exchange(null), { code: 'offline' });
-  await assert.rejects(() => exchange({ host: 'invalid host!', port: 44453 }), { code: 'offline' });
-  await assert.rejects(() => exchange({ host: '127.0.0.1', port: 44453 }, null, null), { code: 'invalidMessage' });
-  for (const badTimeout of [NaN, Infinity, -Infinity, 0, -5, '100', Symbol('t'), 2_147_483_648]) {
-    await assert.rejects(
-      () => exchange({ host: '127.0.0.1', port: 44453 }, undefined, { timeoutMs: badTimeout }),
-      { code: 'invalidMessage' },
-    );
-  }
-});
-
-test('F5-597 visual-assets: bounds gunzip output in prepare() against decompression bombs', async () => {
-  const fake = Object.create(VisualAssets.prototype);
-  const bomb = gzipSync(Buffer.alloc(17 * 1024 * 1024, 0x41));
-  fake.verifyInstallation = () => ({ model: 'a'.repeat(24) });
-  fake.resource = async () => ({ bytes: bomb });
-  await assert.rejects(() => fake.prepare(), { code: 'ERR_BUFFER_TOO_LARGE' });
-});
-
-test('F5-597 status, dialogue-text, dialogues, and sui: handle null shapes, bad BigInt masks, and NaN waits', () => {
-  for (const bad of [null, undefined, [], 42, 'x', Symbol('actor')]) {
-    const out = statusOf(bad);
-    assert.deepEqual(out.active, []);
-    assert.equal(out.level, undefined);
-  }
-  for (const states of [NaN, Infinity, 1.5, 'not-a-number', Symbol('s'), {}, []]) {
-    const out = statusOf({ states, attributes: { values: 'string' }, maxAttributes: { values: 123 } });
-    assert.deepEqual(out.active, []);
-    assert.equal(out.pools[0].current, undefined);
-    assert.equal(out.pools[0].maximum, undefined);
-  }
-  assert.throws(() => readPool(null, false), /reader/);
-  const cur = { revision: 1, values: [10, 20] };
-  assert.equal(mergePool(cur, null), cur);
-  assert.equal(mergePool(cur, { revision: NaN, count: 1, changes: [] }), cur);
-  assert.equal(mergePool(cur, { revision: 2, count: 1, changes: 'bad' }), cur);
-  assert.equal(mergePool(cur, { revision: 2, count: 1, changes: [null, { at: 0, code: 3, index: 0, values: 'bad' }] }).values, undefined);
-
-  const strings = new Strings();
-  for (const bad of [null, undefined, 123, ['a'], Symbol('text')]) {
-    assert.equal(dialogueText(bad, strings), '');
-  }
-  assert.equal(dialogueText('ok', null), '');
-
-  const events = [];
-  const people = new Map([['7', { id: '7', life: 1, range: 2, name: 'Guide' }]]);
-  const scene = {
-    strings,
-    contact: (id, life) => {
-      const p = people.get(id);
-      if (life == null || life === p?.life) return p;
-    },
-  };
-  const menus = { consume: () => ({ target: people.get('7'), choice: { notify: false, type: 26 } }) };
-  let seq = 0;
-  const manager = new Dialogues({ id: '1', name: 'Tester' }, scene, menus, e => events.push(e), () => {}, () => ++seq);
-  assert.throws(() => manager.action(null), { code: 'invalidResponse' });
-  assert.throws(() => manager.action({ kind: 'converse' }, NaN), { code: 'invalidResponse' });
-  assert.doesNotThrow(() => manager.receive(null));
-  assert.doesNotThrow(() => manager.receive({ type: 'npcStart', id: '7' }, NaN));
-
-  manager.action({ kind: 'converse' }, 10);
-  manager.receive({ type: 'result', kind: 'say', sequence: 1, wait: NaN, result: 0 }, 20);
-  manager.receive({ type: 'npcStart', id: '7' }, 25);
-  manager.receive({ type: 'npcChoices', choices: 'not-an-array' }, 30);
-  manager.receive({ type: 'npcChoices', choices: ['Hello'] }, 35);
-  assert.doesNotThrow(() => manager.action({ kind: 'respond', token: events.at(-1).token, index: 0 }, 40));
-
-  assert.equal(buildPage(null, undefined, s => s).view.layout, 'unsupported');
-  assert.equal(buildPage({ template: Symbol('t'), commands: [] }, undefined, s => s).view.layout, 'unsupported');
-  for (const badState of [null, {}, { view: null }, { view: { buttons: 'x', rows: [] } }]) {
-    assert.throws(() => pageValues(badState, { event: 0 }), { code: 'invalidResponse' });
-  }
-  const page = buildPage(
-    { template: 'Script.messageBox', commands: [{ code: 5, narrow: ['', String.fromCharCode(9), 'cb'], wide: [] }] },
-    undefined,
-    s => s,
-  );
-  assert.throws(() => pageValues(page, null), { code: 'invalidResponse' });
-  assert.throws(() => pageValues(page, []), { code: 'invalidResponse' });
 });
 
 test('F5-597 tools: check-release-artwork, stage-release-artwork, native-artwork, flywheel-activity, and activity-graphic', async t => {
@@ -414,7 +311,7 @@ test('F5-597 stock.mjs: keeps non-/g trimBomEdge and blocks repeated BOM, ZWSP, 
   assert.equal(mapStockRestore('.../client.cfg', dirty), dirty);
 });
 
-test('F5-597 historical end-to-end: indexToc, Assets, historicalFiles, and native-app catalog stay isolated', t => {
+test('F5-597 historical end-to-end: indexToc, historicalFiles, and native-app catalog stay isolated', t => {
   for (const name of ['akilleez.hd_01.tre', 'disable_wayfar_dearic_snow.v2.tre', ' akilleez_hd_01.tre', '\u200bakilleez_hd_01.tre']) {
     const entries = new Map();
     indexToc(makeToc(name).toc, entries, 1, true);
@@ -423,15 +320,6 @@ test('F5-597 historical end-to-end: indexToc, Assets, historicalFiles, and nativ
   const allowedEntries = new Map();
   indexToc(makeToc('Mixed V3.0.tre').toc, allowedEntries, 1, true);
   assert.equal(allowedEntries.get('texture/test.dds')?.archive, 'Mixed V3.0.tre');
-
-  const root = makeTmp(t, 'f5-597-hist-');
-  const client = join(root, 'client');
-  const dev = join(root, 'dev');
-  writeSku(client, 0, 'stock_00.tre', ['texture/test.dds'], 'stock ');
-  writeSku(client, 1, 'akilleez.hd_01.tre', ['texture/test.dds'], 'replacement ');
-  put(dev, 'texture/test.dds', 'dev-override');
-  const assets = new Assets(dev, client, 'historical');
-  assert.equal(assets.file('texture/test.dds').toString(), 'stock texture/test.dds');
 
   const pins = [{ role: 'stock', name: 'sku0_client.toc', priority: 0 }];
   const inputs = new Map([

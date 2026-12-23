@@ -357,7 +357,6 @@ test('F5-696: server.js + native-app.js + native-coverage.js + native-environmen
   let edition = 'hd';
   const game = {
     status: async () => ({ ready: true, folder: fx.gameDir, edition }),
-    requireAssets: async () => ({ edition }),
     close() {},
   };
   const coverage = nativeCoverage(['object/shared/test.iff']);
@@ -586,7 +585,6 @@ test('F5-696: udp-relay WS_KEY_RE, fakeSocket contract, FrameReader views, and s
   const fx = makeFixture(t);
   const game = {
     status: async () => ({ ready: true, folder: fx.gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
     close() {},
   };
   const server = gateway({ host: '', port: '' }, game, { native: { appDir: fx.appDir } });

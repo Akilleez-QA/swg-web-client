@@ -77,11 +77,9 @@ function makeNativeFixture(t) {
   return { root, app, game, outside, toc, pin };
 }
 
-function makeGameStub(stateRef, { onStatus, onRequireAssets, onResource } = {}) {
+function makeGameStub(stateRef, { onStatus } = {}) {
   return {
     status: async () => (onStatus ? onStatus() : stateRef),
-    requireAssets: async () => (onRequireAssets ? onRequireAssets() : { edition: stateRef.edition }),
-    assets: { resource: async (key) => (onResource ? onResource(key) : null) },
   };
 }
 
@@ -251,10 +249,7 @@ test('F5-725: server.js ERROR_STATUS Map handles prototype-key LoginError codes 
     ['hasOwnProperty', 502],
     ['__proto__', 502],
     ['unknownCode', 502],
-    ['gameFiles', 409],
     ['invalid', 400],
-    ['character', 403],
-    ['rejected', 401],
     ['offline', 504],
     ['internal', 500],
   ];
@@ -262,7 +257,7 @@ test('F5-725: server.js ERROR_STATUS Map handles prototype-key LoginError codes 
   const game = makeGameStub(
     { ready: true, folder: '', edition: 'historical' },
     {
-      onResource: async () => {
+      onStatus: async () => {
         const err = new LoginError(typeof nextCode === 'symbol' ? 'invalid' : nextCode);
         err.code = nextCode;
         err.message = `CANARY_SECRET_${String(nextCode)}`;
@@ -276,13 +271,13 @@ test('F5-725: server.js ERROR_STATUS Map handles prototype-key LoginError codes 
     nextCode = code;
     const res = await httpCall(port, {
       method: 'POST',
-      path: '/api/visual',
+      path: '/api/game-files',
       headers: {
         Origin: origin,
         'Content-Type': 'application/json',
         'Sec-Fetch-Site': 'same-origin',
       },
-      body: JSON.stringify({ key: 'any' }),
+      body: JSON.stringify({ action: 'status' }),
     });
     assert.equal(res.status, expectedStatus, `expected ${expectedStatus} for LoginError(${code})`);
     const text = res.body.toString('utf8');
@@ -294,13 +289,13 @@ test('F5-725: server.js ERROR_STATUS Map handles prototype-key LoginError codes 
   nextCode = Symbol('proto_sym');
   const symRes = await httpCall(port, {
     method: 'POST',
-    path: '/api/visual',
+    path: '/api/game-files',
     headers: {
       Origin: origin,
       'Content-Type': 'application/json',
       'Sec-Fetch-Site': 'same-origin',
     },
-    body: JSON.stringify({ key: 'sym' }),
+    body: JSON.stringify({ action: 'status' }),
   });
   assert.equal(symRes.status, 502);
   assert.equal(symRes.body.toString('utf8').includes('CANARY_SECRET_'), false);

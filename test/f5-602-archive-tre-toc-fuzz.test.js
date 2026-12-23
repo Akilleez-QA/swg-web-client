@@ -17,14 +17,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import {
-  Assets,
-  chunks,
-  crcNames,
-  floorTriangles,
   indexToc,
-  meshParts,
-  portalCells,
-} from '../lib/assets.js';
+  } from '../lib/assets.js';
 import { GameFiles, installationFolder } from '../lib/game-files.js';
 import { VisualMounts, archiveKey, readTree } from '../lib/visual-mounts.js';
 import {
@@ -52,22 +46,7 @@ function makeTempDir(t, prefix = 'f5-602-') {
   return dir;
 }
 
-const u32le = n => {
-  const b = Buffer.alloc(4);
-  b.writeUInt32LE(n >>> 0, 0);
-  return b;
-};
-
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
-
-const iffChunk = (tag, body) => {
-  const hdr = Buffer.alloc(8);
-  hdr.write(tag, 0, 4, 'latin1');
-  hdr.writeUInt32BE(body.length, 4);
-  return Buffer.concat([hdr, body]);
-};
-
-const iffForm = (tag, ...parts) => iffChunk('FORM', Buffer.concat([Buffer.from(tag, 'ascii'), ...parts]));
 
 function buildToc({ archives = ['patch_00.tre'], entries = [], terminateLast = true } = {}) {
   const archiveTable = Buffer.from(archives.map(a => a + '\0').join(''), 'latin1');
@@ -165,64 +144,6 @@ test('F5-602 indexToc commits atomically and rejects truncated/traversal/corrupt
       assert.equal(archiveKey(key), true, `fuzz iter ${i} admitted bad key ${JSON.stringify(key)}`);
     }
   }
-});
-
-test('F5-602 Assets detects sku1 dangling/loop symlinks and catches corrupt zlib in verifyInstallation and environmentTable', t => {
-  const root = makeTempDir(t, 'f5-602-assets-');
-  const validCstb = iffForm(
-    'CSTB',
-    iffChunk('CRCT', u32le(1)),
-    iffChunk('STRT', u32le(0)),
-    iffChunk('STNG', Buffer.from('object/a.iff\0')),
-  );
-
-  // 1. Dangling symlink for sku1_client.toc must fail index verification.
-  const dangleDir = join(root, 'dangle');
-  mkdirSync(dangleDir);
-  writeFileSync(join(dangleDir, 'sku0_client.toc'), buildToc({
-    entries: [{ name: 'misc/object_template_crc_string_table.iff', offset: 0, length: validCstb.length, packed: validCstb.length }],
-  }));
-  writeFileSync(join(dangleDir, 'patch_00.tre'), validCstb);
-  symlinkSync(join(dangleDir, 'missing.toc'), join(dangleDir, 'sku1_client.toc'));
-  const dangleAssets = new Assets(undefined, dangleDir, 'historical');
-  assert.deepEqual(dangleAssets.verifyInstallation(), { issue: 'index', detail: 'sku1_client.toc' });
-
-  // 2. Symlink loop for sku1_client.toc must fail index verification.
-  const loopDir = join(root, 'loop');
-  mkdirSync(loopDir);
-  writeFileSync(join(loopDir, 'sku0_client.toc'), buildToc({
-    entries: [{ name: 'misc/object_template_crc_string_table.iff', offset: 0, length: validCstb.length, packed: validCstb.length }],
-  }));
-  writeFileSync(join(loopDir, 'patch_00.tre'), validCstb);
-  symlinkSync(join(loopDir, 'sku1_client.toc'), join(loopDir, 'sku1_client.toc'));
-  const loopAssets = new Assets(undefined, loopDir, 'historical');
-  assert.deepEqual(loopAssets.verifyInstallation(), { issue: 'index', detail: 'sku1_client.toc' });
-
-  // 3. Corrupt zlib template archive entry in HD mode (with valid loose developer table) returns { issue: 'templates' }.
-  const tplDir = join(root, 'tpl-client');
-  const tplData = join(root, 'tpl-data');
-  mkdirSync(tplDir);
-  mkdirSync(join(tplData, 'misc'), { recursive: true });
-  writeFileSync(join(tplData, 'misc/object_template_crc_string_table.iff'), validCstb);
-  writeFileSync(join(tplDir, 'sku0_client.toc'), buildToc({
-    entries: [{ name: 'misc/object_template_crc_string_table.iff', method: 2, offset: 0, length: 128, packed: 16 }],
-  }));
-  writeFileSync(join(tplDir, 'patch_00.tre'), Buffer.alloc(64, 0xff));
-  const tplAssets = new Assets(tplData, tplDir, 'hd');
-  assert.deepEqual(tplAssets.verifyInstallation(), { issue: 'templates' });
-
-  // 4. Corrupt zlib / missing archive for environmentTable() returns undefined instead of throwing.
-  const envDir = join(root, 'env-client');
-  mkdirSync(envDir);
-  writeFileSync(join(envDir, 'sku0_client.toc'), buildToc({
-    entries: [{ name: 'datatables/environment/tatooine.iff', method: 2, offset: 0, length: 64, packed: 16 }],
-  }));
-  writeFileSync(join(envDir, 'patch_00.tre'), Buffer.alloc(64, 0xaa));
-  const envAssets = new Assets(undefined, envDir, 'historical');
-  assert.equal(envAssets.environmentTable('tatooine'), undefined);
-  assert.equal(envAssets.environmentTable('../escape'), undefined);
-  assert.equal(envAssets.file('appearance/../../etc/passwd.msh'), undefined);
-  assert.equal(envAssets.file('/etc/passwd'), undefined);
 });
 
 test('F5-602 readTree and VisualMounts handle sparse ~4GiB/5GiB files, traversal names, symlink loops, and fuzzed headers', t => {
@@ -358,56 +279,10 @@ test('F5-602 readTree and VisualMounts handle sparse ~4GiB/5GiB files, traversal
   assert.equal(vm.status.missing, 1);
 });
 
-test('F5-602 IFF parsers tolerate deterministic binary fuzz, deep nesting, and zero-length FORM traps', () => {
-  // Nesting > 24 throws explicitly.
-  let deep = Buffer.alloc(0);
-  for (let i = 0; i < 28; i++) {
-    const h = Buffer.alloc(12);
-    h.write('FORM', 0, 4, 'latin1');
-    h.writeUInt32BE(4 + deep.length, 4);
-    h.write('AAAA', 8, 4, 'latin1');
-    deep = Buffer.concat([h, deep]);
-  }
-  assert.throws(() => chunks(deep, () => {}), /nesting/i);
-
-  // Zero-length FORM and u32-max chunk length throw cleanly.
-  const zeroForm = Buffer.alloc(8);
-  zeroForm.write('FORM', 0, 4, 'latin1');
-  assert.throws(() => chunks(zeroForm, () => {}), /Missing IFF type/);
-
-  const hugeChunk = Buffer.alloc(8);
-  hugeChunk.write('DATA', 0, 4, 'latin1');
-  hugeChunk.writeUInt32BE(0xffffffff, 4);
-  assert.throws(() => chunks(hugeChunk, () => {}), /Truncated IFF/);
-
-  // Deterministic fuzz across chunks, crcNames, floorTriangles, portalCells, meshParts.
-  const rng = mulberry32(0xf560203);
-  for (let i = 0; i < 400; i++) {
-    const len = Math.floor(rng() * 480);
-    const buf = Buffer.alloc(len);
-    for (let j = 0; j < len; j++) buf[j] = Math.floor(rng() * 256);
-    if (len >= 4 && i % 3 === 0) buf.write('FORM', 0, 4, 'latin1');
-    assert.ok(crcNames(buf) instanceof Map);
-    for (const fn of [
-      () => chunks(buf, () => {}),
-      () => floorTriangles(buf),
-      () => portalCells(buf),
-      () => meshParts(buf, () => null),
-    ]) {
-      try {
-        fn();
-      } catch (err) {
-        assert.equal(err instanceof TypeError, false, `unexpected TypeError at iter ${i}: ${err.message}`);
-        assert.equal(err instanceof RangeError, false, `unexpected RangeError at iter ${i}: ${err.message}`);
-      }
-    }
-  }
-});
-
 test('F5-602 GameFiles and installationFolder reject symlink loops, dangling dirs, sparse settings, and control chars', async t => {
   const root = makeTempDir(t, 'f5-602-gf-');
 
-  for (const bad of ['', 'C:', '\\\\server\\share', 'C:\\con\\swg', 'C:\\SWG.', 'C:\\SWG \\sub', 'C:\\SWG\0x', 'C:\\SWG\x7f', 123, null]) {
+  for (const bad of ['', 'C:', '\\\\server', 'C:\\con\\swg', 'C:\\SWG.', 'C:\\SWG \\sub', 'C:\\SWG\0x', 'C:\\SWG\x7f', 123, null]) {
     assert.equal(installationFolder(bad), undefined, `should reject ${JSON.stringify(bad)}`);
   }
 

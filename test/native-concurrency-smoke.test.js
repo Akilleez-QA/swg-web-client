@@ -121,7 +121,7 @@ function assertNativeHeaders(headers) {
 
 async function startGateway(t, f, { edition = 'historical' } = {}) {
   const state = { ready: true, folder: f.game, edition };
-  const game = { requireAssets: async () => ({ edition: state.edition }), status: async () => state };
+  const game = { status: async () => state };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native: { appDir: f.app } });
   let closed = false;
   server.once('close', () => { closed = true; });

@@ -377,7 +377,7 @@ test('invalid SWG_WEB_PORT, --native-app, and --native-coverage arguments fail f
 
 test('port 0 handling, loopback-only bind, and EADDRINUSE exit code 1', async t => {
   // gateway() itself supports ephemeral port 0 strictly on 127.0.0.1.
-  const game = { status: async () => ({ ready: false }), requireAssets: async () => ({ edition: 'historical' }) };
+  const game = { status: async () => ({ ready: false }) };
   const server = gateway({ host: '', port: '' }, game);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

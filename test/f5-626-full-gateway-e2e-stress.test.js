@@ -1,12 +1,10 @@
 // Full-gateway high-concurrency loopback E2E stress & fuzz suite exercising
 // server.js + lib/native-app.js + lib/udp-relay.js +
-// tools/check-native-presentation.mjs + lib/parity/protocol-simulator.js +
-// lib/parity/world-bridge.js together.
+// tools/check-native-presentation.mjs together.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import {
   mkdirSync,
@@ -25,13 +23,6 @@ import { gateway } from '../server.js';
 import { FrameReader, encodeFrame } from '../lib/udp-relay.js';
 import { MAX_RANGE } from '../lib/native-app.js';
 import { evaluatePresentation } from '../tools/check-native-presentation.mjs';
-import {
-  buildAllScenarios,
-  buildTradeScenario,
-  listScenarios,
-  runScenarioRoundTrip,
-} from '../lib/parity/protocol-simulator.js';
-import { ParityWorldSession } from '../lib/parity/world-bridge.js';
 // MOD-PORT-163: a served client build file (SwgClient.mjs/.wasm, workers) carries a content ETag
 // and 'private, no-cache'; every other /native/ response stays 'private, no-store'.
 const APP_FILE_LABEL = /SwgClient|\.worker\.js|\bwasm\b|\.m?js\b/;
@@ -120,7 +111,6 @@ function makeGameController(folder, initialEdition = 'historical') {
         await new Promise((r) => setImmediate(r));
         return { ready: true, folder, edition };
       },
-      requireAssets: async () => ({ edition }),
       assets: { resource: async () => null },
       close() {},
     },
@@ -461,7 +451,7 @@ async function waitUntil(fn, timeoutMs = 2000) {
   return false;
 }
 
-test('high-concurrency 160-request loopback storm mixes legacy, native, Range, streaming, and error paths cleanly', async (t) => {
+test('high-concurrency 160-request loopback storm mixes start page, native, Range, streaming, and error paths cleanly', async (t) => {
   const f = makeFixture(t);
   const srv = await startGateway(t, f);
   const agent = createAgent(t);
@@ -643,14 +633,14 @@ test('high-concurrency 160-request loopback storm mixes legacy, native, Range, s
       );
     } else {
       tasks.push(
-        httpReq(srv.port, '/api/login', {
+        httpReq(srv.port, '/api/check', {
           method: 'POST',
           agent: useAgent,
           headers: { Origin: 'https://evil.example.test', 'Content-Type': 'application/json' },
           body: '{}',
         }).then((r) => {
           assert.equal(r.status, 403);
-          assertLegacyHeaders(r.headers, '403 login');
+          assertLegacyHeaders(r.headers, '403 check');
           counts.error++;
         }),
       );
@@ -725,120 +715,7 @@ test('unread-body Connection: close on /native/* and duplicate Host rejection on
   assert.equal(drained, true, 'activeSessions must return to 0 after ws close');
 });
 
-test('24 concurrent /udp WS sessions round-trip all 7 protocol-simulator scenarios into ParityWorldSession', async (t) => {
-  const f = makeFixture(t);
-  const srv = await startGateway(t, f);
-
-  const echo = createSocket('udp4');
-  echo.on('message', (msg, rinfo) => {
-    echo.send(msg, rinfo.port, rinfo.address);
-  });
-  echo.bind(0, '127.0.0.1');
-  await once(echo, 'listening');
-  t.after(() => {
-    try { echo.close(); } catch {}
-  });
-  const echoPort = echo.address().port;
-  const targetHead = addrHeader('127.0.0.1', echoPort);
-
-  const scenarios = [...buildAllScenarios(), buildTradeScenario({ abort: true })];
-  assert.equal(listScenarios().length, 7);
-  for (const s of scenarios) {
-    const rt = runScenarioRoundTrip(s);
-    assert.equal(rt.failed, 0, `round-trip failed for ${s.name}: ${JSON.stringify(rt.errors)}`);
-  }
-
-  let expectedPackets = 0;
-  let expectedBytes = 0;
-  let expectedDropped = 0;
-
-  const sessionCount = 24;
-  await Promise.all(
-    Array.from({ length: sessionCount }, async (_, idx) => {
-      const scenario = scenarios[idx % scenarios.length];
-      const ws = await openWsClient(srv.port);
-      const bridge = new ParityWorldSession();
-      try {
-        // Exercise ping/pong frame relay.
-        const pingPayload = Buffer.from(`ping-${idx}`);
-        ws.sendFrame(pingPayload, { opcode: 9 });
-        const pong = await ws.nextFrame();
-        assert.equal(pong.opcode, 10);
-        assert.deepEqual(pong.data, pingPayload);
-
-        // Send blocked/short datagrams to exercise drop accounting without crashing.
-        ws.sendFrame(Buffer.concat([addrHeader('8.8.8.8', 1234), Buffer.from('blocked')]));
-        ws.sendFrame(Buffer.concat([addrHeader('127.0.0.1', 0), Buffer.from('port0')]));
-        ws.sendFrame(Buffer.from([1, 2, 3]));
-        expectedDropped += 3;
-
-        // Round-trip every packet of the scenario over WS -> UDP relay -> UDP echo -> WS -> world-bridge.
-        for (const pkt of scenario.packets) {
-          const payload = Buffer.from(pkt.bytes);
-          expectedPackets += 1;
-          expectedBytes += payload.length;
-          ws.sendFrame(Buffer.concat([targetHead, payload]));
-          const echoed = await ws.nextFrame();
-          assert.equal(echoed.opcode, 2);
-          assert.ok(echoed.data.length >= 6);
-          const srcIp = `${echoed.data[0]}.${echoed.data[1]}.${echoed.data[2]}.${echoed.data[3]}`;
-          const srcPort = echoed.data.readUInt16BE(4);
-          assert.equal(srcIp, '127.0.0.1');
-          assert.equal(srcPort, echoPort);
-          const body = echoed.data.subarray(6);
-          assert.deepEqual(body, payload, `${scenario.name}:${pkt.name} byte mismatch`);
-
-          // Pass a non-zero byteOffset subarray to test world-bridge safety.
-          const padded = new Uint8Array(body.length + 11);
-          padded.fill(0xaa);
-          padded.set(body, 5);
-          const slice = padded.subarray(5, 5 + body.length);
-          const result = bridge.ingestRaw(slice, { nowSec: 1000 + idx, nowMs: (1000 + idx) * 1000 });
-          if (scenario.name !== 'trade') {
-            assert.equal(result.ok, true, `${scenario.name}:${pkt.name} unexpected bridge error: ${result.error}`);
-          }
-        }
-
-        const snap = bridge.getSnapshot();
-        assert.equal(snap.stats.received, scenario.packets.length);
-        assert.equal(
-          snap.stats.handled + snap.stats.unhandled + snap.stats.errors,
-          snap.stats.received,
-          `${scenario.name} stats invariant`,
-        );
-        if (scenario.name === 'trade') {
-          // Trade scenario includes client-side accept; TradeSession.applyServerMessage rejects server verify without selfAccepted.
-          assert.equal(snap.stats.errors, 3);
-        } else {
-          assert.equal(snap.stats.errors, 0);
-          assert.ok(snap.stats.handled > 0);
-        }
-        // Snapshot must be strictly JSON-serializable.
-        assert.doesNotThrow(() => JSON.stringify(snap));
-        bridge.reset();
-        assert.equal(bridge.getSnapshot().stats.received, 0);
-      } finally {
-        await ws.close();
-      }
-    }),
-  );
-
-  const settled = await waitUntil(async () => {
-    const st = JSON.parse((await httpReq(srv.port, '/native/udp-stats.json')).body.toString('utf8'));
-    return st.activeSessions === 0 && st.droppedPackets >= expectedDropped;
-  });
-  assert.equal(settled, true, 'relay must drain all 24 sessions and record drops');
-
-  const finalStats = JSON.parse((await httpReq(srv.port, '/native/udp-stats.json')).body.toString('utf8'));
-  assert.equal(finalStats.activeSessions, 0);
-  assert.equal(finalStats.packetsIn, expectedPackets);
-  assert.equal(finalStats.packetsOut, expectedPackets);
-  assert.equal(finalStats.bytesIn, expectedBytes);
-  assert.equal(finalStats.bytesOut, expectedBytes);
-  assert.equal(finalStats.droppedPackets, expectedDropped);
-});
-
-test('Mulberry32 fuzzing covers FrameReader, adversarial WS clients, ParityWorldSession, and presentation CLI', async (t) => {
+test('Mulberry32 fuzzing covers FrameReader, adversarial WS clients, and presentation CLI', async (t) => {
   const f = makeFixture(t);
   const srv = await startGateway(t, f);
   const rng = mulberry32(0xf5626001);
@@ -904,41 +781,7 @@ test('Mulberry32 fuzzing covers FrameReader, adversarial WS clients, ParityWorld
   assert.equal(drainedAfterAdv, true, 'activeSessions must return to 0 after adversarial WS storm');
   assert.equal((await httpReq(srv.port, '/api/target')).status, 200);
 
-  // 3. Fuzz ParityWorldSession with 400 mutated/truncated/random packets.
-  const corpus = buildAllScenarios().flatMap((s) => s.packets.map((p) => p.bytes));
-  const fuzzedBridge = new ParityWorldSession();
-  for (let i = 0; i < 400; i++) {
-    const r = rng();
-    let sample;
-    if (r < 0.45) {
-      const base = corpus[Math.floor(rng() * corpus.length)];
-      const cut = Math.floor(rng() * (base.length + 1));
-      sample = base.subarray(0, cut);
-    } else if (r < 0.8) {
-      const base = Uint8Array.from(corpus[Math.floor(rng() * corpus.length)]);
-      const flips = 1 + Math.floor(rng() * 4);
-      for (let k = 0; k < flips && base.length > 0; k++) {
-        const pos = Math.floor(rng() * base.length);
-        base[pos] ^= 1 << Math.floor(rng() * 8);
-      }
-      sample = base;
-    } else {
-      const len = Math.floor(rng() * 64);
-      const noise = new Uint8Array(len);
-      for (let k = 0; k < len; k++) noise[k] = Math.floor(rng() * 256);
-      sample = noise;
-    }
-    const out = fuzzedBridge.ingestRaw(sample, { nowSec: i, nowMs: i * 1000 });
-    assert.equal(typeof out.ok, 'boolean');
-  }
-  const fuzzSnap = fuzzedBridge.getSnapshot();
-  assert.equal(fuzzSnap.stats.received, 400);
-  assert.equal(
-    fuzzSnap.stats.handled + fuzzSnap.stats.unhandled + fuzzSnap.stats.errors,
-    400,
-  );
-
-  // 4. Presentation evaluator invariants + 200 fuzzed inputs.
+  // 3. Presentation evaluator invariants + 200 fuzzed inputs.
   assert.deepEqual(evaluatePresentation(makeSampleWindow(6)), {
     ok: true,
     reason: 'advancing',
@@ -969,7 +812,7 @@ test('Mulberry32 fuzzing covers FrameReader, adversarial WS clients, ParityWorld
     assert.equal(typeof res.reason, 'string');
   }
 
-  // 5. 12 concurrent check-native-presentation.mjs CLI invocations.
+  // 4. 12 concurrent check-native-presentation.mjs CLI invocations.
   const validJson = JSON.stringify(makeSampleWindow(6));
   const stalledJson = JSON.stringify(makeSampleWindow(6, { stallAfter: 1 }));
   const oversizedJson = 'x'.repeat(2 ** 20 + 16);

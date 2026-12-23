@@ -29,7 +29,6 @@ function makeFixture(t, clientCfg = '[SharedFile]\nsearchTOC_00_0=sku0_client.to
   writeFileSync(join(gameDir, 'client.cfg'), clientCfg);
   const game = {
     status: async () => ({ ready: true, folder: gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
   };
   return { root, appDir, gameDir, game };
 }

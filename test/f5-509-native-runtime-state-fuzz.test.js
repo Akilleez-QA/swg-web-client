@@ -12,9 +12,7 @@ import {
 import { createHapticsController } from '../public/native/haptics.mjs';
 import { createScreenshotExporter } from '../public/native/screenshots.mjs';
 import { GameFiles } from '../lib/game-files.js';
-import { GamePeer } from '../lib/game-peer.js';
 import { createNativeApp } from '../lib/native-app.js';
-import { VisualAssets } from '../lib/visual-assets.js';
 
 // These tests boot a stub client without archives; the page refuses that unless a test asks for it.
 globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true;
@@ -317,24 +315,6 @@ test('frustum-hiz-cull.mjs: NaN/zero/negative viewportHeightPx never falsely cul
     // Zero-radius contract preserved.
     assert.equal(estimateSpherePixelDiameter([0, 0, 0], 0, 0, -50, 0, persp), 0);
   }
-});
-
-test('visual-assets.js: source guards worker/main message shapes, postMessage throws, and sync close()', () => {
-  const src = readFileSync(new URL('../lib/visual-assets.js', import.meta.url), 'utf8');
-  assert.match(src, /!msg \|\| typeof msg!=='object'/);
-  assert.match(src, /typeof key!=='string' \|\| !\/\^\[a-f0-9\]\{24\}\$\/\.test\(key\)/);
-  assert.match(src, /close\(\)\s*\{\s*this\.#closed = true;\s*const worker=this\.#worker;\s*this\.#worker=undefined;/);
-  assert.match(src, /catch\s*\{\s*this\.#pending\.delete\(key\);\s*request\.resolve\(\);/);
-  assert.equal(typeof VisualAssets, 'function');
-});
-
-test('game-peer.js: invalid/null target fails with LoginError without leaking UDP socket', () => {
-  for (const bad of [null, undefined, {}, { host: 'not valid', gamePort: 44453 }, { host: '127.0.0.1', gamePort: -1 }]) {
-    assert.throws(() => new GamePeer(bad, {}), err => err.message === 'galaxy');
-  }
-  const src = readFileSync(new URL('../lib/game-peer.js', import.meta.url), 'utf8');
-  assert.match(src, /packet\.length >= 8 && packet\.readUInt16BE\(2\)/);
-  assert.match(src, /const closeSocket = \(\) => \{ try \{ this\.#socket\?\.close\(\); \} catch \{\} \};/);
 });
 
 test('game-files.js: close() during reload prevents resurrection of closed state', async t => {

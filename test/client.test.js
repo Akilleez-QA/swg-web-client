@@ -10,24 +10,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { gateway } from '../server.js';
 import { clientTarget, dockerTarget } from '../lib/deployment.js';
 import { destination } from '../lib/destination.js';
-import { exchange } from '../lib/exchange.js';
-import { LoginSnapshot, loginMessage, opcode } from '../lib/login.js';
+import { checkLoginServer } from '../lib/login-check.js';
 import { LoginChannel, confirmation, connect, decode, encode } from '../lib/udp.js';
 
 const hex = text => Buffer.from(text.replaceAll(' ', ''), 'hex');
 const cat = (...parts) => Buffer.concat(parts);
 const le = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
 const text = s => cat(Buffer.of(Buffer.byteLength(s), 0), Buffer.from(s));
-const pilot = { username: 'Pilot' };
 const loginBytes = hex('0400 961f1341 0500 50696c6f74 0000 0e00 32303130303232352d31373a3433');
-const token = cat(hex('0400 c696b2aa'), le(6), Buffer.from('opaque'), le(1234), text('Pilot'));
-const clusters = cat(hex('0300 b9631cc1'), le(1), le(7), text('Nebula'), le(-8), le(20));
-const status = cat(hex('0200 b6ae3634'), le(1), le(7), text('example.invalid'), hex('02c0 01c0'),
-  le(-1), le(2), le(8), le(-8), le(2), Buffer.of(0), le(3000), le(500));
 const alex = 'Álex 漢字';
 const avatars = cat(hex('0200 7445ea65'), le(1), le(alex.length), Buffer.from(alex, 'utf16le'),
   le(0x060e51d5), hex('0100000000002000'), le(7), le(1));
-const empty = cat(hex('0200 7445ea65'), le(0));
 const reply = hex('0002 12345678 abcd0123 02 0104 000001f0');
 const session = confirmation(reply, 0x12345678);
 const local = '127.0.0.1';
@@ -39,27 +32,10 @@ test('browser controls have unique IDs, distinct from their SVG symbols', async 
   for (const [, id] of html.matchAll(/<use href="#([^"]+)"/g)) {
     assert.ok(html.includes('<symbol id="' + id + '"'), id);
   }
-  for (const file of ['client.js', 'world.js', 'viewport.js', 'inventory.js']) {
+  for (const file of ['client.js']) {
     const js = await readFile(new URL('../public/' + file, import.meta.url), 'utf8');
     for (const [, id] of js.matchAll(/(?:\$|listen)\('([^']+)'[,)]/g)) assert.ok(ids.includes(id), id);
   }
-});
-
-test('world entry requires a fresh matching character, online galaxy and Docker port', () => {
-  const roster = new LoginSnapshot();
-  const selection = { id: '9007199254740993', galaxyId: 7 };
-  const offline = Buffer.from(status);
-  offline.writeInt32LE(0, offline.length - 13);
-  for (const packet of [token, clusters, avatars, offline]) roster.receive(packet);
-  assert.throws(() => roster.handoff(selection, 49154), { code: 'galaxy' });
-  roster.receive(status);
-  assert.throws(() => roster.handoff({ ...selection, id: '9007199254740992' }, 49154), { code: 'character' });
-  assert.throws(() => roster.handoff({ ...selection, galaxyId: 8 }, 49154), { code: 'character' });
-  assert.throws(() => roster.handoff(selection, 49155), { code: 'galaxy' });
-  const ticket = roster.handoff(selection, 49154);
-  assert.equal(ticket.character.name, alex);
-  assert.equal(ticket.token.toString(), 'opaque');
-  assert.throws(() => roster.handoff(selection, 49154), { code: 'character' });
 });
 
 test('only password-free local LoginServer settings enable the Docker preset', async t => {
@@ -108,68 +84,7 @@ test('select a server independently of the local deployment, retaining the local
     assert.deepEqual(destination(localTarget,requested),requested);
     assert.equal(destination(localTarget,requested).gamePort,undefined);
   }
-  const snapshot = new LoginSnapshot();
-  for (const packet of [token, clusters, avatars, status]) snapshot.receive(packet);
-  const ticket=snapshot.handoff({ id:'9007199254740993', galaxyId:7 });
-  assert.equal(ticket.gamePort,49154);
-  assert.doesNotMatch(JSON.stringify(ticket.galaxy),/example.invalid/);
   assert.equal(localTarget.gamePort,49154);
-});
-
-test('LoginClientId has exactly four members and an empty station key', () => {
-  assert.equal(opcode('LoginClientId'), 0x41131f96);
-  assert.deepEqual(loginMessage(pilot), loginBytes);
-  for (const input of [{}, { username: ' ' }, { username: 'a'.repeat(65) },
-    { ...pilot, password: 'not-accepted' }, { ...pilot, host: 'example.invalid' }]) {
-    assert.throws(() => loginMessage(input), { code: 'invalid' });
-  }
-});
-
-test('only a complete roster with a token is returned, including exact IDs and Unicode', () => {
-  const roster = new LoginSnapshot();
-  for (const packet of [avatars, clusters, status]) {
-    roster.receive(packet);
-    assert.equal(roster.result(), undefined);
-  }
-  roster.receive(token);
-  assert.deepEqual(roster.result(), {
-    maxCharacters: 20,
-    galaxies: [{ id: 7, name: 'Nebula', timeZone: -8, status: 'Online', online: null, population: 'Medium', slots: 8 }],
-    characters: [{ name: alex, template: 0x060e51d5, id: '9007199254740993', galaxyId: 7, type: 'Normal', species: 'Human' }],
-  });
-});
-
-test('SWG-Source status flags are consumed per galaxy and custom entry takes the matching port', () => {
-  const roster = new LoginSnapshot();
-  const second = Buffer.from(status.subarray(10));
-  second.writeUInt32LE(8);
-  second.writeUInt16LE(55555, 6 + 'example.invalid'.length);
-  const extended = cat(status.subarray(0, 6), le(2), status.subarray(10), Buffer.of(1, 0), second, Buffer.of(0, 1));
-  const two = cat(clusters.subarray(0, 6), le(2), clusters.subarray(10, -4), le(8), text('Nova'), le(-8), le(20));
-  const character = Buffer.from(avatars);
-  character.writeUInt32LE(8, character.length - 8);
-  for (const packet of [token, two, extended, character]) roster.receive(packet);
-  assert.deepEqual(roster.result().galaxies.map(g => g.status), ['Online', 'Online']);
-  assert.equal(roster.handoff({ id: '9007199254740993', galaxyId: 8 }).gamePort, 55555);
-  assert.throws(() => roster.receive(extended.subarray(0, -1)), { code: 'protocol' });
-  assert.throws(() => roster.receive(cat(status, Buffer.of(2, 1))), { code: 'protocol' });
-});
-
-test('empty rosters and absent galaxy status are valid snapshots', () => {
-  const roster = new LoginSnapshot();
-  for (const packet of [token, clusters, cat(hex('0200 b6ae3634'), le(0)), empty]) roster.receive(packet);
-  assert.equal(roster.result().galaxies[0].status, 'Unknown');
-  assert.deepEqual(roster.result().characters, []);
-});
-
-test('malformed archives and login failures never return partial data', () => {
-  const roster = new LoginSnapshot();
-  for (const bad of [Buffer.alloc(4), status.subarray(0, -1), avatars.subarray(0, -1),
-    cat(hex('0200 7445ea65'), le(5000)), cat(clusters, Buffer.of(0))]) {
-    assert.throws(() => roster.receive(bad), { code: 'protocol' });
-  }
-  assert.throws(() => roster.receive(hex('0300 10e5e720')), { code: 'version' });
-  assert.throws(() => roster.receive(hex('0400 1af9abb5')), { code: 'rejected' });
 });
 
 test('wrong confirmation codes are ignored and unsupported profiles fail closed', () => {
@@ -256,51 +171,17 @@ async function fixture(t) {
 
 async function httpFixture(t, target) {
   // Isolate transport tests from the playing PC's game installation.
-  const server = gateway(target, { requireAssets: () => ({}) });
+  const server = gateway(target, { status: () => ({ ready: true }) });
   server.listen(0, local);
   await once(server, 'listening');
   t.after(() => server.close());
   const base = 'http://127.0.0.1:' + server.address().port;
-  const post = (data, origin = base, path = 'login') => fetch(base + '/api/' + path, {
+  const post = (data, origin = base, path = 'check') => fetch(base + '/api/' + path, {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
   return { base, post };
 }
-
-test('HTTP to UDP login completes after grouped, compressed and reordered replies, then disconnects', async t => {
-  const { peer, target } = await fixture(t);
-  const { post } = await httpFixture(t, target);
-  const seen = [];
-  const stopped = Promise.withResolvers();
-  peer.on('message', (wire, info) => {
-    const send = bytes => peer.send(bytes, info.port, info.address);
-    seen.push(wire);
-    switch (wire[1]) {
-      case 1:
-        send(cat(hex('0002'), wire.subarray(6, 10), reply.subarray(6)));
-        break;
-      case 9: {
-        const group = cat(hex('00090000 0019'), Buffer.of(token.length), token,
-          Buffer.of(clusters.length), clusters, Buffer.of(status.length), status);
-        send(serverPacket(hex('0003 04 00150000')));
-        send(serverPacket(cat(hex('00090001'), avatars)));
-        setTimeout(() => send(serverPacket(group, true)), 30);
-        break;
-      }
-      case 5: stopped.resolve(); break;
-    }
-  });
-  const response = await post(pilot);
-  assert.equal(response.status, 200);
-  const json = await response.json();
-  assert.equal(json.galaxies[0].status, 'Online');
-  assert.equal(json.characters[0].name, alex);
-  assert.doesNotMatch(JSON.stringify(json), /opaque|1234|example\.invalid|Pilot/);
-  await Promise.race([stopped.promise, delay(1000, null, { ref: false })]);
-  assert.deepEqual(seen.map(w => w[1]), [1, 9, 17, 21, 5]);
-  assert.deepEqual(seen[1], serverPacket(cat(hex('00090000'), loginBytes)));
-});
 
 test('connection check sends only a handshake and disconnect, no account', async t => {
   const { peer, target } = await fixture(t);
@@ -311,37 +192,27 @@ test('connection check sends only a handshake and disconnect, no account', async
     if (wire[1] === 1) peer.send(cat(hex('0002'), wire.subarray(6, 10), reply.subarray(6)), info.port, info.address);
     if (wire[1] === 5) stopped.resolve();
   });
-  const response = await exchange(target);
+  const response = await checkLoginServer(target);
   assert.ok(response.latencyMs >= 0);
   await Promise.race([stopped.promise, delay(1000, null, { ref: false })]);
   assert.deepEqual(seen, [1, 5]);
 });
 
-test('custom checks and roster requests stay on the selected UDP service without changing the preset', async t => {
+test('custom checks stay on the selected UDP service without changing the preset', async t => {
   const preset = await fixture(t);
   const { peer, target } = await fixture(t);
   let presetUsed = false;
   preset.peer.on('message', () => { presetUsed = true; });
   const { base, post } = await httpFixture(t, preset.target);
-  let logins = 0;
+  const seen = [];
   peer.on('message', (wire, info) => {
-    const send = bytes => peer.send(bytes, info.port, info.address);
-    if (wire[1] === 1) send(cat(hex('0002'), wire.subarray(6, 10), reply.subarray(6)));
-    if (wire[1] === 9) {
-      logins++;
-      assert.deepEqual(wire, serverPacket(cat(hex('00090000'), loginBytes)));
-      const group = [token, clusters, status, avatars].flatMap(data => [Buffer.of(data.length), data]);
-      send(serverPacket(cat(hex('00090000 0019'), ...group)));
-    }
+    seen.push(wire[1]);
+    if (wire[1] === 1) peer.send(cat(hex('0002'), wire.subarray(6, 10), reply.subarray(6)), info.port, info.address);
   });
-  assert.equal((await post({ target }, base, 'check')).status, 200);
-  assert.equal(logins, 0);
-  for (let i = 0; i < 2; i++) {
-    const response = await post({ ...pilot, target });
-    assert.equal(response.status, 200);
-    assert.equal((await response.json()).characters[0].name, alex);
-  }
-  assert.equal(logins, 2);
+  const response = await post({ target });
+  assert.equal(response.status, 200);
+  assert.ok((await response.json()).latencyMs >= 0);
+  assert.equal(seen[0], 1);
   assert.equal(presetUsed, false);
   assert.deepEqual(await (await fetch(base + '/api/target')).json(), preset.target);
 });
@@ -356,45 +227,39 @@ test('manual mode requires an explicit, valid IPv4 login server for all connecti
     ...[0, -1, 65536, '123', 1.5, null].map(port => ({ host: local, port })),
   ];
   for (const target of invalid) {
-    const response = await post({ ...pilot, target });
+    const response = await post({ target });
     assert.equal(response.status, 400);
     assert.deepEqual(await response.json(), { error: 'invalidServer' });
   }
-  for (const path of ['check', 'enter']) {
-    assert.equal((await post({ target: { host: local, port: 0 } }, base, path)).status, 400);
-  }
 });
 
-test('local API rejects cross-origin requests, excessive data, passwords and invalid server selections', async t => {
+test('local API rejects cross-origin requests, excessive data, account details and invalid server selections', async t => {
   const { peer, target } = await fixture(t);
   let sent = false;
   peer.on('message', () => { sent = true; });
   const { base, post } = await httpFixture(t, target);
-  assert.equal((await post(pilot, 'https://example.invalid')).status, 403);
-  for (const input of [{ username: 'a'.repeat(2100) }, { ...pilot, password: 'unused' }, { ...pilot, port: 1 }]) {
-    assert.equal((await post(input)).status, 400);
+  assert.equal((await post({ target }, 'https://example.invalid')).status, 403);
+  for (const extra of [{ note: 'a'.repeat(2100) }, { password: 'unused' }, { username: 'Pilot' }, { port: 1 }, { server: target }]) {
+    assert.equal((await post({ target, ...extra })).status, 400);
   }
   for (const server of [null, {}, {host:local,port:target.port,gamePort:1},
     ...['localhost','http://127.0.0.1','0.0.0.0','224.0.0.1','169.254.1.1','255.255.255.255','::1'].map(host=>({host,port:49153})),
     ...[0,-1,1.5,65536,'49153'].map(port=>({host:local,port}))]) {
-    assert.equal((await post({server},base,'check')).status,400);
+    assert.equal((await post({target:server})).status,400);
   }
-  assert.equal((await post({server:{host:local,port:target.port}},'https://example.invalid','check')).status,403);
-  assert.equal((await post({ server: target, target }, base, 'check')).status, 400);
-  assert.equal((await post({ server: target, username: 'Pilot' }, base, 'check')).status, 400);
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-  assert.match(await page.text(), /id="password" type="password"[^>]*disabled/);
-  assert.equal((await fetch(base + '/server.js')).status, 404);
+  for (const path of ['/server.js', '/world.js', '/three.module.js']) assert.equal((await fetch(base + path)).status, 404);
+  for (const path of ['login', 'enter', 'action', 'visual', 'preview']) assert.equal((await post({ target }, base, path)).status, 404);
   assert.equal(sent, false);
 });
 
 test('silent peers and cancelled requests release the socket', async t => {
   const { target } = await fixture(t);
-  await assert.rejects(exchange(target, null, { timeoutMs: 80 }), { code: 'offline' });
+  await assert.rejects(checkLoginServer(target, { timeoutMs: 80 }), { code: 'offline' });
   const controller = new AbortController();
-  const operation = exchange(target, pilot, { signal: controller.signal });
+  const operation = checkLoginServer(target, { signal: controller.signal });
   controller.abort();
   await assert.rejects(operation, { code: 'cancelled' });
 });

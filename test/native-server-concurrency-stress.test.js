@@ -78,7 +78,6 @@ function makeFixture(t, { wasmBytes = 64 * 1024 } = {}) {
 function makeGame(folder, edition = 'historical', ready = true) {
   return {
     status: async () => ({ ready, folder, edition }),
-    requireAssets: async () => ({ edition }),
     assets: { resource: async () => null },
   };
 }

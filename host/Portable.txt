@@ -9,33 +9,23 @@ SWG Web Client for Windows x64
 3. Enter the server address and login port you got from the server's operator.
    Check server, then Check connection, shows whether its login service
    answers.
-4. Enter your account name and select Sign in.
+4. Enter your account name, and your password if the server uses one, and
+   select Sign in. The game opens and signs in. If that fails, the game shows
+   its own sign-in screen.
    Run Stop Web Client.cmd when finished.
 
-If this package has a native-app folder, Sign in opens the original game
-client. If not, it opens the web client.
-
-Optional native WASM client:
-This is the original game client, running in your browser on /native/.
-- It is included when this package has a native-app folder. Start Web
-  Client.cmd and Start Web Client Direct.cmd find that folder by themselves.
-  To use another folder, run:
+The game:
+- It is the original game client, running in your browser. Its files are in
+  the native-app folder of this package. If that folder is missing, the start
+  page says so and you cannot sign in. To use another folder, run:
   runtime\node.exe server.js --native-app <folder>
 - It needs Chrome or Edge 133 or newer (137 or newer recommended). Safari
   cannot run it; Firefox is untested.
 - Choose the folder your game starts from. It must have a client.cfg. No
   archive is required by name: the client uses the ones your game's settings
   files list, and separate game files in the folder too.
-- Sign in once, on the start page. Leave the password blank if the server does
-  not use one. If the sign-in fails, the game shows its own sign-in screen.
 - If you leave the server fields empty, it uses login.cfg from your game folder.
   Your files are only read, never changed.
-
-Web client:
-- The game folder must contain sku0_client.toc and the .tre archives it names.
-- It works only with accounts that have no password.
-- Select a character on an online galaxy and choose Enter world. To finish, use
-  Leave world and wait for the logout before closing the tab.
 
 Files from your server:
 - Some servers add their own archives, such as swgsource_3.0.tre. Without them,
@@ -70,10 +60,9 @@ You can play without it.
 
 The installer checks the archives and saves a local selection. Run it
 again to resume a transfer or D to detach and keep the downloaded files.
-Read docs/PLAYING.md for details. Keep this prototype on your own computer.
+Read docs/PLAYING.md for details. Keep the gateway on your own computer.
 
 Third-party licenses and notices:
-- THIRD-PARTY-NOTICES.txt — notices for Three.js and optional /native/ components
+- THIRD-PARTY-NOTICES.txt — notices for the components of the game client
 - COPYING.LGPLv2.1        — GNU Lesser General Public License v2.1 (FFmpeg)
 - runtime/LICENSE         — bundled Node.js runtime license
-- node_modules/three/LICENSE — bundled Three.js MIT license

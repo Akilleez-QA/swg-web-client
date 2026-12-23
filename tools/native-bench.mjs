@@ -418,7 +418,6 @@ export async function runBench(options = {}) {
     if (interruptedSignal) return null;
     const state = { ready: true, folder: fixture.gameDir, edition: 'historical' };
     const game = {
-      requireAssets: async () => ({ edition: state.edition }),
       status: async () => state,
     };
     server = gateway({ host: '127.0.0.1', port: 41002 }, game, {

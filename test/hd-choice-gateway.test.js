@@ -34,7 +34,7 @@ async function setup(t, { game: makeGame, free = () => 1e12, own = false } = {})
   assert.equal(readIndex(list).packs.length, 1); writeFileSync(join(d, 'list/list.bin'), list);
   const host = await serve({ dir: join(d, 'rel'), tag: 'x.1' }); stops.push(() => host.close());
   const snapshot = () => readdirSync(folder).map(f => f + readFileSync(join(folder, f)).toString('hex')).join();
-  const before = snapshot(), game = makeGame?.(folder) ?? new GameFiles({ file: join(d, 'settings.json'), client: folder, native: true });
+  const before = snapshot(), game = makeGame?.(folder) ?? new GameFiles({ file: join(d, 'settings.json'), client: folder });
   async function gateway({ online = true } = {}) {   // online false: the server does not answer, so a download stays unfinished
     const { hdStream } = createHd({ dir: join(d, 'list'), cacheDir: join(d, 'cache'), base: online ? host.base : 'http://127.0.0.1:9/', trustedHosts: new Set(['127.0.0.1']), allowHttp: true, freeBytes: free });
     const app = createNativeApp({ appDir: join(d, 'app'), followGame: true, hdStream, game });

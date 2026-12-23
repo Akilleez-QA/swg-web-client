@@ -311,7 +311,6 @@ function makeFixture(t, tag) {
 function makeGame(gameDir) {
   return {
     status: async () => ({ ready: true, folder: gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
     assets: { resource: async () => null },
   };
 }
@@ -371,8 +370,8 @@ function makeLegacyFuzzCases(port, rng, count = 128) {
     { label: 'encoded-null-static', method: 'GET', target: '/style.css%00' },
     { label: 'double-slash-root', method: 'GET', target: '//index.html' },
     { label: 'dot-slash-style', method: 'GET', target: '/./style.css' },
-    { label: 'three-mod-suffix-trav', method: 'GET', target: '/three.module.js/../server.js' },
-    { label: 'three-mod-query', method: 'GET', target: '/three.module.js?x=1' },
+    { label: 'client-js-suffix-trav', method: 'GET', target: '/client.js/../server.js' },
+    { label: 'client-js-query', method: 'GET', target: '/client.js?x=1' },
     { label: 'abs-uri-loopback', method: 'GET', target: `http://127.0.0.1:${port}/api/target` },
     { label: 'abs-uri-evil', method: 'GET', target: 'http://evil.example/api/target', host: 'evil.example' },
     { label: 'abs-uri-userinfo', method: 'GET', target: `http://127.0.0.1:${port}@evil.example/client.js` },

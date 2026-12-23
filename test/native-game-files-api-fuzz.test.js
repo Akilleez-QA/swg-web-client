@@ -158,11 +158,6 @@ function createStubGame(options = {}) {
         return { ready: true, folder: 'synthetic-install', edition: state.edition, count: 1, archives: 1 };
       });
     },
-    async requireAssets() {
-      const err = new Error('not configured');
-      err.code = 'gameFiles';
-      throw err;
-    },
     close() {
       state.closed = true;
     },

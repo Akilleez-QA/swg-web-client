@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { registerHooks } from 'node:module';
 import {
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,8 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { Assets, indexToc, meshParts } from '../lib/assets.js';
-import { isOrmSheet, openLibrary, selection } from '../lib/hd-library.js';
+import { indexToc } from '../lib/assets.js';
 import { artworkReader, parseArtwork, parseUniqueJson } from '../lib/native-artwork.js';
 import {
   ENVIRONMENT_TAIL,
@@ -47,22 +44,6 @@ function makeTempDir(t, prefix = 'f5-668-') {
   return dir;
 }
 
-const u32le = (...values) => {
-  const buf = Buffer.alloc(values.length * 4);
-  values.forEach((v, i) => buf.writeUInt32LE(v >>> 0, i * 4));
-  return buf;
-};
-
-const iffChunk = (tag, body) => {
-  const hdr = Buffer.alloc(8);
-  hdr.write(tag, 0, 4, 'latin1');
-  hdr.writeUInt32BE(body.length, 4);
-  return Buffer.concat([hdr, body]);
-};
-
-const iffForm = (tag, ...parts) =>
-  iffChunk('FORM', Buffer.concat([Buffer.from(tag, 'ascii'), ...parts]));
-
 function buildToc({ archives = ['patch_00.tre'], entries = [], archiveTrailingNul = true, terminateLast = true } = {}) {
   const archiveTable = Buffer.from(
     archives.join('\0') + (archiveTrailingNul ? '\0' : ''),
@@ -88,29 +69,6 @@ function buildToc({ archives = ['patch_00.tre'], entries = [], archiveTrailingNu
     nameParts.push(Buffer.from(e.name + (addNul ? '\0' : ''), 'latin1'));
   }
   return Buffer.concat([hdr, archiveTable, recs, ...nameParts]);
-}
-
-function makeTre(name, payload = Buffer.from('pixels')) {
-  const body = deflateSync(payload);
-  const filename = Buffer.from(name + '\0');
-  const table = u32le(0, payload.length, 36, 2, body.length, 0);
-  return Buffer.concat([
-    Buffer.from('EERT5000'),
-    u32le(1, 36 + body.length, 0, table.length, 0, filename.length, filename.length),
-    body,
-    table,
-    filename,
-  ]);
-}
-
-function makeBc3Orm() {
-  const buf = Buffer.alloc(128 + 3 * 16);
-  buf.write('DDS ');
-  buf.write('DXT5', 84);
-  for (const [at, val] of [[4, 124], [12, 2], [16, 4], [28, 3], [76, 32], [80, 4]]) {
-    buf.writeUInt32LE(val, at);
-  }
-  return buf;
 }
 
 function invokeRoute(route, { url, port = 8787, headers = {} }) {
@@ -187,185 +145,6 @@ test('F5-668 indexToc preserves { set } coverage contract, guards invalid target
   const t0 = performance.now();
   assert.equal(indexToc(nulToc, new Map(), 0, true), false);
   assert.ok(performance.now() - t0 < 250, 'bounded NUL archive table scan took too long');
-});
-
-test('F5-668 meshParts resets SPS and VTXA state across sibling forms so truncated parts cannot inherit stale metadata', () => {
-  const verts = Buffer.alloc(3 * 12);
-  verts.writeFloatLE(1, 12);
-  verts.writeFloatLE(1, 28);
-  const indx = Buffer.concat([u32le(3), Buffer.from([0, 0, 1, 0, 2, 0])]);
-
-  const goodSps = iffForm('SPS ', iffForm('0001',
-    iffChunk('NAME', Buffer.from('shader/first.sht\0')),
-    iffForm('VTXA', iffForm('0003',
-      iffChunk('INFO', u32le(1, 3)),
-      iffChunk('DATA', verts),
-    )),
-    iffChunk('INDX', indx),
-  ));
-
-  // Second SPS omits NAME and INFO; must not inherit from first SPS.
-  const staleSps = iffForm('SPS ', iffForm('0001',
-    iffForm('VTXA', iffForm('0003',
-      iffChunk('DATA', verts),
-    )),
-    iffChunk('INDX', indx),
-  ));
-
-  // Within one SPS, a second part whose VTXA omits INFO must not inherit flags/count.
-  const multiPartWithTruncatedVtxa = iffForm('SPS ',
-    iffForm('0001',
-      iffChunk('NAME', Buffer.from('shader/ok_a.sht\0')),
-      iffForm('VTXA', iffForm('0003',
-        iffChunk('INFO', u32le(1, 3)),
-        iffChunk('DATA', verts),
-      )),
-      iffChunk('INDX', indx),
-    ),
-    iffForm('0002',
-      iffChunk('NAME', Buffer.from('shader/bad_b.sht\0')),
-      iffForm('VTXA', iffForm('0003',
-        iffChunk('DATA', verts),
-      )),
-      iffChunk('INDX', indx),
-    ),
-  );
-
-  const seen = [];
-  const mesh1 = iffForm('MESH', iffForm('0005', goodSps, staleSps));
-  assert.equal(meshParts(mesh1, n => { seen.push(n); return 'tex:' + n; }).length, 1);
-  assert.deepEqual(seen, ['shader/first.sht']);
-
-  const seen2 = [];
-  const mesh2 = iffForm('MESH', iffForm('0005', multiPartWithTruncatedVtxa));
-  assert.equal(meshParts(mesh2, n => { seen2.push(n); return 'tex:' + n; }).length, 1);
-  assert.deepEqual(seen2, ['shader/ok_a.sht']);
-});
-
-test('F5-668 Assets constructor stamps TOC from verified fd and handles corrupt/malformed HD aliases cleanly', async t => {
-  const root = makeTempDir(t, 'f5-668-assets-');
-  const client = join(root, 'client');
-  mkdirSync(client);
-
-  const validCstb = iffForm(
-    'CSTB',
-    iffChunk('CRCT', u32le(1)),
-    iffChunk('STRT', u32le(0)),
-    iffChunk('STNG', Buffer.from('object/a.iff\0')),
-  );
-  const patch = Buffer.concat([validCstb, Buffer.alloc(64, 0xff)]);
-  writeFileSync(join(client, 'patch_00.tre'), patch);
-  writeFileSync(join(client, 'sku0_client.toc'), buildToc({
-    entries: [
-      { name: 'misc/object_template_crc_string_table.iff', offset: 0, length: validCstb.length, packed: validCstb.length },
-      { name: 'shader/corrupt.sht', method: 2, offset: validCstb.length, length: 128, packed: 32 },
-    ],
-  }));
-
-  const assets = new Assets(undefined, client, 'historical');
-  assert.equal(assets.archiveReady, true);
-  assert.equal(assets.checkFiles(), undefined);
-  assert.equal(assets.file('shader/corrupt.sht'), undefined);
-
-  // Truncating sku0_client.toc after startup is detected immediately by checkFiles().
-  writeFileSync(join(client, 'sku0_client.toc'), Buffer.alloc(12));
-  assert.deepEqual(assets.checkFiles(), { issue: 'index', detail: 'sku0_client.toc' });
-
-  // HD library alias pointing at corrupt zlib or malformed shape must return undefined, not throw.
-  const hdDir = join(root, 'hd');
-  mkdirSync(hdDir);
-  const texTre = makeTre('texture/panel.dds', Buffer.from('pixels'));
-  const ormTre = makeTre('texture/pbr/orm/panel_orm.dds', makeBc3Orm());
-  const rowFor = (name, data) => ({ name, bytes: data.length, files: 1, sha256: sha256(data) });
-  const starterRow = rowFor('akilleez_hd_web_starter.tre', texTre);
-  const matRow = rowFor('akilleez_hd_pbr_orm_01.tre', ormTre);
-  writeFileSync(join(hdDir, starterRow.name), texTre);
-  writeFileSync(join(hdDir, matRow.name), ormTre);
-  const catalog = {
-    tag: 'test',
-    starterTag: 'try',
-    starter: [starterRow],
-    core: [starterRow],
-    materials: [matRow],
-    aliases: {
-      models: {
-        'shader/bad_zlib.sht': { path: 'shader/corrupt.sht', sha256: 'a'.repeat(64) },
-      },
-    },
-  };
-  const badShapeCatalog = { ...catalog, aliases: { models: { 'shader/bad_shape.sht': { path: 123, sha256: null } } } };
-  const nullAliasCatalog = { ...catalog, aliases: { models: { 'shader/null_alias.sht': null } } };
-  assert.throws(() => selection('full', badShapeCatalog), /HD library changed or incomplete/);
-  assert.throws(() => selection('full', nullAliasCatalog), /HD library changed or incomplete/);
-  const libSel = selection('full', catalog);
-  const receiptFile = join(hdDir, 'hd-library.json');
-  const statStamp = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
-  // Restore valid sku0_client.toc for HD Assets load.
-  writeFileSync(join(client, 'sku0_client.toc'), buildToc({
-    entries: [
-      { name: 'misc/object_template_crc_string_table.iff', offset: 0, length: validCstb.length, packed: validCstb.length },
-      { name: 'shader/corrupt.sht', method: 2, offset: validCstb.length, length: 128, packed: 32 },
-    ],
-  }));
-  const opened1 = openLibrary;
-  assert.equal(typeof opened1, 'function');
-  // Use SWG_HD_LIBRARY env temporarily to point Assets at the fixture receipt.
-  const prevEnv = process.env.SWG_HD_LIBRARY;
-  t.after(() => {
-    if (prevEnv === undefined) delete process.env.SWG_HD_LIBRARY;
-    else process.env.SWG_HD_LIBRARY = prevEnv;
-  });
-  const s1 = realpathSync.native(join(hdDir, starterRow.name));
-  const s2 = realpathSync.native(join(hdDir, matRow.name));
-  writeFileSync(receiptFile, JSON.stringify({
-    version: 1,
-    root: hdDir,
-    tier: 'full',
-    id: libSel.id,
-    stamps: [statStamp(lstatSync(s1, { bigint: true })), statStamp(lstatSync(s2, { bigint: true }))],
-  }));
-  // Directly exercise openLibrary with custom catalog and bad ORM.
-  const lib = openLibrary(receiptFile, catalog);
-  assert.equal(lib.hasCompanion('texture/pbr/orm/panel_orm.dds'), true);
-  assert.equal(isOrmSheet(Buffer.alloc(144)), false);
-  // Exercise Assets HD alias fallback directly via module hook for hd-release.js.
-  const hook = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (context.parentURL?.includes('f5668alias=1')) {
-        if (specifier === './hd-library.js') {
-          return { url: new URL('../lib/hd-library.js?f5668alias=1', import.meta.url).href, shortCircuit: true };
-        }
-        if (specifier === './hd-release.js') {
-          return { url: 'data:text/javascript,export const release=' + encodeURIComponent(JSON.stringify(catalog)) + ';', shortCircuit: true };
-        }
-      }
-      return nextResolve(specifier, context);
-    },
-  });
-  t.after(() => hook.deregister());
-  const { Assets: HookedAssets } = await import('../lib/assets.js?f5668alias=1');
-  process.env.SWG_HD_LIBRARY = receiptFile;
-  const hdAssets = new HookedAssets(undefined, client, 'hd');
-  assert.equal(hdAssets.file('shader/bad_zlib.sht'), undefined);
-  // Keep lib/assets.js:569 defense-in-depth coverage for malformed aliases from a mocked library.
-  const badAliasHook = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (context.parentURL?.includes('f5668alias=2') && specifier === './hd-library.js') {
-        return {
-          url: 'data:text/javascript,' + encodeURIComponent(
-            'export function openLibrary() { return { id: "mock", read: () => undefined, alias: name => name === "shader/bad_shape.sht" ? { path: 123, sha256: null } : null }; }',
-          ),
-          shortCircuit: true,
-        };
-      }
-      return nextResolve(specifier, context);
-    },
-  });
-  t.after(() => badAliasHook.deregister());
-  const { Assets: BadAliasAssets } = await import('../lib/assets.js?f5668alias=2');
-  const badAliasAssets = new BadAliasAssets(undefined, client, 'hd');
-  assert.equal(badAliasAssets.file('shader/bad_shape.sht'), undefined);
-  assert.equal(badAliasAssets.file('shader/null_alias.sht'), undefined);
 });
 
 test('F5-668 native-app hardens parsePins, loadLoosePins duplicate keys, readConfinedFile ceilings, and buildCatalog bounds', async t => {

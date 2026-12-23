@@ -102,7 +102,7 @@ function makeFixture(t, { withLoose = false, withSource = false, missingOptional
 
 async function start(t, { appDir, folder, edition = 'historical', ready = true, createApp = null }) {
   const state = { ready, folder, edition };
-  const game = { requireAssets: async () => ({ edition: state.edition }), status: async () => state };
+  const game = { status: async () => state };
   const server = createApp
     ? (() => {
         const route = createApp({ appDir, game });

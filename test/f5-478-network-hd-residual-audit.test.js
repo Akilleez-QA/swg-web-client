@@ -9,26 +9,21 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 import { openLibrary, selection, verifyArchive } from '../lib/hd-library.js';
-import { LoginError, LoginSnapshot, loginMessage, opcode } from '../lib/login.js';
+import { LoginError, opcode } from '../lib/login.js';
 import { createArtworkFeed } from '../lib/native-artwork-feed.js';
 import { artworkReader } from '../lib/native-artwork.js';
 import { statusArtwork } from '../lib/native-artwork-store.js';
 import { parseReleaseIndex, readBody, readReleaseMember } from '../lib/native-release-artwork.js';
-import { LoginChannel, OP, ReliableSender, confirmation, decode, encode } from '../lib/udp.js';
+import { LoginChannel, OP, confirmation, decode, encode } from '../lib/udp.js';
 import { FrameReader } from '../lib/udp-relay.js';
 import { stageReleaseArtwork } from '../tools/stage-release-artwork.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
-const cat = (...parts) => Buffer.concat(parts);
 const u32le = (...vals) => {
   const b = Buffer.alloc(4 * vals.length);
   vals.forEach((v, i) => b.writeUInt32LE(v >>> 0, 4 * i));
   return b;
 };
-const u16le = n => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
-const str = s => cat(u16le(Buffer.byteLength(s)), Buffer.from(s));
-const wide = s => cat(u32le(s.length), Buffer.from(s, 'utf16le'));
-const i64le = n => { const b = Buffer.alloc(8); b.writeBigInt64LE(BigInt(n)); return b; };
 
 function makeClientFrame(payload, { opcode: op = 2, fin = true, mask = Buffer.from([0x12, 0x34, 0x56, 0x78]) } = {}) {
   const data = Buffer.from(payload);
@@ -170,38 +165,6 @@ test('F5-478: udp.decode rejects compression bombs, corrupt zlib, and empty zlib
   assert.deepEqual(decode(validWire, session), valid);
 });
 
-test('F5-478: ReliableSender rejects degenerate MTU, non-Uint8Array, and 16-bit sequence-wrap collision', () => {
-  // Degenerate MTU (room <= 4, here room = -1) would loop forever without guard.
-  const tinySession = makeSession({ mtu: 8, crcBytes: 4, compressed: true });
-  const tinySender = new ReliableSender(tinySession, () => {});
-  assert.throws(() => tinySender.write(Buffer.from('hello'), 0), err => err instanceof LoginError && err.code === 'protocol');
-
-  const okSession = makeSession({ mtu: 496, crcBytes: 2, compressed: false });
-  const sent = [];
-  const sender = new ReliableSender(okSession, pkt => sent.push(pkt));
-  assert.throws(() => sender.write('not-bytes', 0), err => err instanceof LoginError && err.code === 'protocol');
-  assert.throws(() => sender.write(null, 0), err => err instanceof LoginError && err.code === 'protocol');
-
-  // Plain Uint8Array message works.
-  sender.write(new Uint8Array([1, 2, 3, 4]), 0); // seq 0 (intentionally left unacked)
-  assert.equal(sent.length, 1);
-
-  // Advance sequence by 65535 while selectively ACKing seq 1..65535 within timeout window.
-  for (let i = 1; i <= 65535; i++) {
-    sender.write(Buffer.from([i & 0xff]), i);
-    sender.ack(i, false);
-  }
-  // seq 65536 wraps to 0, which is still unacked in #pending; must fail with busy instead of overwriting seq 0.
-  const before = sent.length;
-  assert.throws(() => sender.write(Buffer.from([0xaa]), 65536), err => err instanceof LoginError && err.code === 'busy');
-  assert.equal(sent.length, before);
-
-  // ACKing with unmasked 0x10000 clears seq 0 cleanly, allowing wrap to proceed.
-  sender.ack(0x10000, false);
-  sender.write(Buffer.from([0xbb]), 65537);
-  assert.equal(sent.length, before + 1);
-});
-
 test('F5-478: LoginChannel.process accepts plain offset Uint8Array views and rejects non-Uint8Array with LoginError', () => {
   const received = [];
   const sent = [];
@@ -231,27 +194,6 @@ test('F5-478: LoginChannel.process accepts plain offset Uint8Array views and rej
   for (const bad of [null, undefined, 'abc', 42, {}]) {
     assert.throws(() => channel.process(bad), err => err instanceof LoginError && err.code === 'protocol');
   }
-});
-
-test('F5-478: LoginSnapshot.clear drops token reference and loginMessage rejects null/non-objects cleanly', () => {
-  for (const bad of [null, undefined, 'Pilot', 123, []]) {
-    assert.throws(() => loginMessage(bad), err => err instanceof LoginError && err.code === 'invalid');
-  }
-  const snap = new LoginSnapshot();
-  const makeMsg = (name, ...fields) => cat(u16le(fields.length + 1), u32le(opcode(name)), ...fields);
-  snap.receive(makeMsg('LoginClientToken', cat(u32le(6), Buffer.from('opaque')), u32le(1), str('Pilot')));
-  snap.receive(makeMsg('LoginEnumCluster', cat(u32le(1), u32le(7), str('Nebula'), u32le(0)), u32le(8)));
-  snap.receive(makeMsg('LoginClusterStatus', cat(
-    u32le(1), u32le(7), str('example.invalid'), u16le(49154), u16le(49153),
-    u32le(0xffffffff), u32le(0), u32le(8), u32le(0), u32le(2), Buffer.of(0), u32le(100), u32le(10),
-  )));
-  snap.receive(makeMsg('EnumerateCharacterId', cat(u32le(1), wide('Alex'), u32le(0x060e51d5), i64le(42n), u32le(7), u32le(1))));
-
-  snap.clear();
-  assert.throws(
-    () => snap.handoff({ id: '42', galaxyId: 7 }, 49154),
-    err => err instanceof LoginError && err.code === 'character',
-  );
 });
 
 test('F5-478: hd-library guards throwing tier/alias objects, non-string paths, hardlinks, FIFOs, and invalid UTF-8 receipts', t => {

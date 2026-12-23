@@ -43,7 +43,7 @@ function world(t) {
 
 async function serve(t, w, hdPacks) {
   const state = { ready: true, folder: w.game, edition: 'hd' };
-  const game = { requireAssets: async () => ({ edition: 'hd' }), status: async () => state };
+  const game = { status: async () => state };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native: { appDir: w.app, ...(hdPacks && { hdPacks }) } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

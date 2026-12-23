@@ -439,7 +439,6 @@ function makeFixture(t, tag) {
 async function startServer(t, fx) {
   const game = {
     status: async () => ({ ready: true, folder: fx.gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
     assets: { resource: async () => null },
   };
   const server = gateway(DEFAULT_TARGET, game, { native: { appDir: fx.appDir } });

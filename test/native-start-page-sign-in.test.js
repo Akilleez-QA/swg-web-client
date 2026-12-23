@@ -56,7 +56,7 @@ test('the client signs in by itself only when the settings file can hold the val
   assert.equal(signInCfg({}), null);
 });
 
-test('the browser lets Sign in through with an empty server field only for the native client', () => {
+test('the browser lets Sign in through with both server fields empty, or both filled in', () => {
   const source = readFileSync(new URL('../public/client.js', import.meta.url), 'utf8');
   const body = ['formTarget', 'serverChanged'].map(name => new RegExp(`^function ${name}\\(\\) \\{\\n[^]*?^\\}`, 'm').exec(source)[0]).join('\n');
   const blocked = (preset, address, number) => {
@@ -71,5 +71,4 @@ test('the browser lets Sign in through with an empty server field only for the n
   assert.deepEqual(blocked(native, '127.0.0.3', '44453'), [false, false]);
   assert.deepEqual(blocked(native, '127.0.0.3', ''), [false, true]);
   assert.deepEqual(blocked(native, '', '44453'), [true, false]);
-  assert.deepEqual(blocked({}, '', ''), [true, true]);
 });

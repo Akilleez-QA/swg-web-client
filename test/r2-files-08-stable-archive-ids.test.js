@@ -40,7 +40,7 @@ function fixture(t) {
 
 async function start(t, f, { secret, edition = 'historical', port = 0 } = {}) {
   const state = { ready: true, folder: f.game, edition };
-  const game = { requireAssets: async () => ({ edition: state.edition }), status: async () => state };
+  const game = { status: async () => state };
   const server = gateway({ host: '127.0.0.1', port: 41002 }, game, { native: { appDir: f.app, archiveIdSecret: secret } });
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');

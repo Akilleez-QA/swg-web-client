@@ -183,7 +183,6 @@ async function startServer(t, { appDir, gameDir, edition = 'historical', ready =
   const state = { ready, folder: gameDir, edition };
   let statusCalls = 0;
   const game = {
-    requireAssets: async () => ({ edition: state.edition }),
     status: async () => { statusCalls++; return state; },
   };
   const server = gateway(

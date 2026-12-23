@@ -11,45 +11,15 @@ import { gateway } from '../server.js';
 
 const cat = (...parts) => Buffer.concat(parts.map(p => typeof p === 'string' ? Buffer.from(p) : p));
 const word = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
-function chunk(tag, ...parts) {
-  const data = cat(...parts);
-  return cat(tag, word(data.length).reverse(), data);
-}
-const form = (name, ...parts) => chunk('FORM', name, ...parts);
 
-// Tiny synthetic installation with real TOC offsets, compressed TRE data,
-// a template map, meshes and a single 4x4 DXT1 block.
+// Tiny synthetic installation: its settings file, a real index and one compressed texture.
 async function install(dir, pixel = 33) {
   await mkdir(dir);
-  const dds = Buffer.alloc(136);
-  dds.write('DDS '); dds.writeUInt32LE(4, 12); dds.writeUInt32LE(4, 16);
-  dds.write('DXT1', 84); dds[128] = pixel;
-  const triangle = cat(word(1), word(0), word(1), word(2));
-  const files = {
-    'misc/object_template_crc_string_table.iff': form('CSTB',
-      chunk('CRCT', word(123)), chunk('STRT', word(0)), chunk('STNG', 'object/test.iff\0')),
-    'appearance/mesh/demo.msh': form('MESH', form('SPS ', chunk('NAME', 'shader/test.sht\0'),
-      form('VTXA', chunk('INFO', word(0), word(3)), chunk('DATA', Buffer.alloc(36))),
-      chunk('INDX', word(3), Buffer.of(0,0,1,0,2,0)))),
-    'appearance/mesh/demo.mgn': form('SKMG', form('0004', chunk('POSN', Buffer.alloc(36)),
-      form('PSDT', chunk('NAME', 'shader/test.sht\0'), chunk('PIDX', word(3), word(0), word(1), word(2)),
-        chunk('TCSD', Buffer.alloc(24)), chunk('ITL ', triangle)))),
-    'appearance/collision/demo.flr': form('FLOR', chunk('VERT', word(3), Buffer.alloc(36)), chunk('TRIS', triangle)),
-    'texture/demo.dds': dds,
-  };
-  const records = [], payloads = [], names = [];
-  let offset = 0;
-  for (const [name, bytes] of Object.entries(files)) {
-    const payload = deflateSync(bytes);
-    records.push(cat(word(2), word(0), word(0), word(offset), word(bytes.length), word(payload.length)));
-    payloads.push(payload);
-    names.push(name + '\0');
-    offset += payload.length;
-  }
-  const archive = 'demo.tre\0';
-  await writeFile(join(dir, 'sku0_client.toc'), cat(' COT1000', word(0), word(names.length),
-    Buffer.alloc(16), word(archive.length), archive, ...records, ...names));
-  await writeFile(join(dir, 'demo.tre'), cat(...payloads));
+  const dds = Buffer.alloc(136, pixel), payload = deflateSync(dds), archive = 'demo.tre\0';
+  await writeFile(join(dir, 'sku0_client.toc'), cat(' COT1000', word(0), word(1), Buffer.alloc(16), word(archive.length), archive,
+    word(2), word(0), word(0), word(0), word(dds.length), word(payload.length), 'texture/demo.dds\0'));
+  await writeFile(join(dir, 'demo.tre'), payload);
+  await writeFile(join(dir, 'client.cfg'), '[SharedFile]\nsearchTOC_00_0=sku0_client.toc\n');
   return dir;
 }
 
@@ -64,29 +34,19 @@ async function fixture(t, pick) {
   return { dir, file, game };
 }
 
-test('setup verifies the selected archives, persists the folder, and switches the visual worker without restarting', async t => {
+test('setup verifies the selected archives, persists the folder, and switches to another one without restarting', async t => {
   let next;
   const { dir, file, game } = await fixture(t, () => next);
-  const clientdata = join(dir, 'optional data');
-  await writeFile(file, '\uFEFF' + JSON.stringify({ clientdata }));
+  await writeFile(file, '\uFEFF' + JSON.stringify({ client: join(dir, 'gone') }));
   assert.equal((await game.status()).ready, false);
   next = await install(join(dir, 'SWG A'));
-  const first = await game.choose();
-  assert.deepEqual(first, { ready: true, folder: next, count: 5, archives: 1 });
-  assert.deepEqual(JSON.parse(await readFile(file)), { clientdata, client: next });
-  const pixel = async () => {
-    const assets = await game.requireAssets();
-    return (await assets.resource(assets.register('texture/demo.dds'))).bytes[128];
-  };
-  // Keep the event loop alive while the unreferenced visual worker starts.
-  const guard = setTimeout(() => {}, 10000);
-  t.after(() => clearTimeout(guard));
-  assert.equal(await pixel(), 33);
+  assert.deepEqual(await game.choose(), { ready: true, folder: next, archives: 2, edition: 'historical' });
+  assert.deepEqual(JSON.parse(await readFile(file)), { client: next });
   next = await install(join(dir, 'SWG B'), 91);
-  assert.equal((await game.choose()).ready, true);
-  assert.equal(await pixel(), 91);
+  const second = await game.choose();
+  assert.equal(second.ready, true);
+  assert.equal(second.folder, next);
   assert.equal((await game.reload()).folder, next);
-  assert.equal(await pixel(), 91);
 });
 
 test('retry verifies a repaired selection and saves it only after it passes', async t => {
@@ -109,65 +69,61 @@ test('cancel, invalid replacement, and a missing drive never erase a good select
   next = join(dir, 'incomplete');
   await mkdir(next);
   await writeFile(join(next, 'sku0_client.toc'), ' COT1000');
-  await writeFile(join(next, 'exists.tre'), 'empty');
+  await writeFile(join(next, 'client.cfg'), '[SharedFile]\nsearchTree_00_1=gone.tre\n');
   const invalid = await game.choose();
-  assert.equal(invalid.issue, 'index');
+  assert.equal(invalid.issue, 'startup');
+  assert.equal(invalid.detail, 'gone.tre');
   assert.equal(invalid.folder, working);
   assert.equal((await game.status()).ready, true);
   assert.equal(JSON.parse(await readFile(file)).client, working);
   await rename(working, join(dir, 'disconnected'));
-  await assert.rejects(game.requireAssets(), { code: 'gameFiles' });
-  assert.equal((await game.status()).ready, false);
+  assert.equal((await game.status(true)).ready, false);
   await rename(join(dir, 'disconnected'), working);
   assert.equal((await game.reload()).ready, true);
 });
 
-test('a missing, truncated or unreadable archive fails even with loose files in another folder', async t => {
+test('a folder whose settings file or index is gone is not ready until it is back', async t => {
   const { dir, file, game } = await fixture(t);
   const client = await install(join(dir, 'broken'));
-  await writeFile(file, JSON.stringify({ client, clientdata: dir }));
-  const archive = join(client, 'demo.tre');
-  const raw = await readFile(archive);
-  await rename(archive, join(dir, 'demo.tre'));
-  assert.equal((await game.status()).issue, 'archive');
-  assert.equal((await game.status()).detail, 'demo.tre');
-  await writeFile(archive, raw.subarray(0, -1));
-  assert.equal((await game.reload()).issue, 'archive');
-  await writeFile(archive, Buffer.alloc(raw.length));
-  assert.equal((await game.reload()).ready, false);
-  await writeFile(archive, raw);
+  await writeFile(file, JSON.stringify({ client }));
+  for (const name of ['client.cfg', 'sku0_client.toc']) {
+    assert.equal((await game.reload()).ready, true);
+    await rename(join(client, name), join(dir, name));
+    const state = await game.status(true);
+    assert.equal(state.ready, false);
+    assert.equal(state.issue, 'startup');
+    assert.equal(state.detail, name);
+    await rename(join(dir, name), join(client, name));
+  }
   assert.equal((await game.reload()).ready, true);
-  await writeFile(archive, 'short');
-  await assert.rejects(game.requireAssets(), { code: 'gameFiles' });
 });
 
-test('the native client also takes a game folder in a Windows share', () => {
+test('a game folder in a Windows share is accepted', () => {
   const share = '\\\\Game-PC\\Games\\SWG';
   for (const value of [share, '"' + share + '"', share + '\\', '//Game-PC/Games/SWG', share + '\\sku0_client.toc'])
-    assert.equal(installationFolder(value, 'win32', true), share, value);
+    assert.equal(installationFolder(value, 'win32'), share, value);
   for (const value of ['\\\\?\\C:\\SWG', '\\\\.\\pipe\\SWG', '\\\\Game-PC', '\\\\Game-PC\\', share + '\\..\\x', '\\\\\\Game-PC\\Games'])
-    assert.equal(installationFolder(value, 'win32', true), undefined, value);
-  assert.equal(installationFolder('X:\\SWG', 'win32', true), 'X:\\SWG');
-  assert.equal(gameFiles.allowedRoot(share, 'win32', true), true);
-  assert.equal(gameFiles.allowedRoot(share, 'win32', false), false);
-  assert.equal(gameFiles.allowedRoot('\\\\?\\C:\\SWG', 'win32', true), false);
-  assert.equal(gameFiles.allowedRoot('X:\\SWG', 'win32', false), true);
-  assert.equal(gameFiles.allowedRoot('//server/share', 'linux', true), false);
+    assert.equal(installationFolder(value, 'win32'), undefined, value);
+  assert.equal(installationFolder('X:\\SWG', 'win32'), 'X:\\SWG');
+  assert.equal(gameFiles.allowedRoot(share, 'win32'), true);
+  assert.equal(gameFiles.allowedRoot('\\\\?\\C:\\SWG', 'win32'), false);
+  assert.equal(gameFiles.allowedRoot('X:\\SWG', 'win32'), true);
+  assert.equal(gameFiles.allowedRoot('//server/share', 'linux'), false);
 });
 
-test('paste accepts Explorer paths and rejects relative, UNC, device and stream names', () => {
+test('paste accepts Explorer paths and rejects relative, device and stream names', () => {
   const client = 'X:\\Test Games\\Install 2';
   assert.equal(installationFolder('  "' + client + '"  '), client);
   assert.equal(installationFolder('X:/Test Games/Install 2/'), client);
   assert.equal(installationFolder('"' + client + '\\SKU0_client.toc"'), client);
-  for (const value of [null, {}, [], '', 'SWG', 'X:SWG', '/tmp', '\\\\server\\share', '//server/share',
+  for (const value of [null, {}, [], '', 'SWG', 'X:SWG', '/tmp', '\\\\server', '//server/',
     '\\\\?\\C:\\SWG', '\\\\.\\pipe\\SWG', 'C:\\..\\SWG', 'C:/nul.txt', 'D:/client:meta',
     'C:/Dir\0', 'C:/Dir\n', 'C:/Bad*', 'C:/Bad.', 'C:/' + 'x'.repeat(1024)]) {
     assert.equal(installationFolder(value), undefined, String(value));
   }
 });
 
-test('the local API gates play, rejects extra path fields and serializes native folder picks', async t => {
+test('the local API rejects extra path fields and serializes native folder picks', async t => {
   const selected = Promise.withResolvers(), opened = Promise.withResolvers();
   const { dir, game } = await fixture(t, () => { opened.resolve(); return selected.promise; });
   const client = await install(join(dir, 'verified'));
@@ -183,15 +139,9 @@ test('the local API gates play, rejects extra path fields and serializes native 
   assert.equal((await post('game-files', choose, 'https://example.invalid')).status, 403);
   assert.equal((await post('game-files', { ...choose, path: client })).status, 400);
   assert.equal((await (await post('game-files', { action: 'status' })).json()).ready, false);
-  for (const route of ['login', 'enter', 'preview']) {
-    const res = await post(route, { username: 'Pilot' });
-    assert.equal(res.status, 409);
-    assert.deepEqual(await res.json(), { error: 'gameFiles' });
-  }
   const pending = post('game-files', choose);
   await opened.promise;
   assert.equal((await post('game-files', choose)).status, 409);
-  assert.equal((await post('login', { username: 'Pilot' })).status, 409);
   selected.resolve(client);
   assert.equal((await (await pending).json()).ready, true);
   assert.equal((await (await post('game-files', { action: 'recheck' })).json()).folder, client);
@@ -236,7 +186,7 @@ test('cancelling a legacy picker releases setup and the in-app picker runs witho
   const use = { action: 'use', folder: 'D:\\Games\\SWG' };
   assert.equal((await post(use, undefined, 'https://example.invalid')).status, 403);
   for (const data of [{ ...browse, folder: use.folder }, { ...use, path: 'extra' }, { action: 'use' },
-    { ...use, folder: '../bad' }, { ...use, folder: '\\\\server\\share' }]) {
+    { ...use, folder: '../bad' }, { ...use, folder: '\\\\server' }]) {
     assert.equal((await post(data)).status, 400);
   }
   const controller = new AbortController();
@@ -250,7 +200,7 @@ test('cancelling a legacy picker releases setup and the in-app picker runs witho
   if (process.platform === 'win32') {
     const listing = { action: 'browse', folder: dir };
     assert.equal((await post(listing, undefined, 'https://example.invalid')).status, 403);
-    assert.equal((await post({ ...listing, folder: '//server/share' })).status, 400);
+    assert.equal((await post({ ...listing, folder: '//server' })).status, 400);
     assert.equal((await post({ ...listing, path: dir })).status, 400);
     const drives = await (await post({ ...listing, folder: '' })).json();
     assert.ok(drives.folders.includes(client.slice(0, 3)));
@@ -262,8 +212,9 @@ test('cancelling a legacy picker releases setup and the in-app picker runs witho
     const result = await (await post({ action: 'use', folder })).json();
     assert.equal(result.ready, true);
     assert.equal(result.folder, client);
-    const bad = await (await post({ action: 'use', folder: dir })).json();
-    assert.equal(bad.issue, 'index');
+    await mkdir(join(dir, 'empty', 'deeper'), { recursive: true });
+    const bad = await (await post({ action: 'use', folder: join(dir, 'empty', 'deeper') })).json();
+    assert.equal(bad.issue, 'startup');
     assert.equal(bad.folder, client);
     assert.equal(JSON.parse(await readFile(file)).client, client);
     assert.equal(calls, 1);
@@ -325,7 +276,7 @@ test('the folder API takes the path form of its own platform and only Windows li
     assert.deepEqual(chosen, [saved], platform);
     assert.equal((await post({ action: 'use', folder: good }, 'https://example.invalid')).status, 403);
     for (const action of ['use', 'browse']) {
-      for (const data of [{ action, folder: foreign }, { action, folder: good + '/../x' }, { action, folder: '//server/share' },
+      for (const data of [{ action, folder: foreign }, { action, folder: good + '/../x' }, { action, folder: '//server' },
         { action, folder: good + '\0' }, { action, folder: good, path: 'extra' }, { action }]) {
         const res = await post(data);
         assert.equal(res.status, 400, platform + ' ' + JSON.stringify(data));
@@ -361,8 +312,9 @@ test('a pasted path is browsed, verified and saved on Mac and Linux',
     assert.equal(result.ready, true);
     assert.equal(result.folder, client);
     assert.equal(JSON.parse(await readFile(file)).client, client);
-    const bad = await send({ action: 'use', folder: dir });
-    assert.equal(bad.issue, 'index');
+    await mkdir(join(dir, 'empty', 'deeper'), { recursive: true });
+    const bad = await send({ action: 'use', folder: join(dir, 'empty', 'deeper') });
+    assert.equal(bad.issue, 'startup');
     assert.equal(bad.folder, client);
     assert.equal(JSON.parse(await readFile(file)).client, client);
   });

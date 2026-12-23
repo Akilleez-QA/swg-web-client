@@ -358,16 +358,7 @@ test('flywheel-eval parses contiguous single-stream trailing summary blocks and 
   assert.equal(sc.gates.tests.todo, 0);
 });
 
-test('docs/PARITY.md and docs/TESTING-AND-BENCH.md match current status.js, flywheel-eval, and flywheel-doctor behavior', () => {
-  const parity = readFileSync(join(REPO_ROOT, 'docs', 'PARITY.md'), 'utf8');
-  assert.doesNotMatch(parity, /wounds helper/i);
-  assert.doesNotMatch(parity, /effectiveMaxHam/);
-  assert.match(parity, /ALL_CREATURE_STATES/);
-  assert.match(parity, /decodeAllStates/);
-  assert.match(parity, /all 41 `States\.def` bits/i);
-  assert.match(parity, /Health & Action vital pools only/i);
-  assert.doesNotMatch(parity, /maps 18 creature state bits/i);
-
+test('docs/TESTING-AND-BENCH.md matches current flywheel-eval and flywheel-doctor behavior', () => {
   const bench = readFileSync(join(REPO_ROOT, 'docs', 'TESTING-AND-BENCH.md'), 'utf8');
   assert.match(bench, /--test-isolation=process/);
   assert.match(bench, /`public\/\*\.js`/);

@@ -340,7 +340,6 @@ test('HTTP 400 error responses sanitize malformed inputs across gateway() and ra
   const f = makeFixture(t, { tag: '400' });
   const game = {
     status: async () => ({ ready: true, folder: f.gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
   };
   const { port } = await startGateway(t, { game, native: { appDir: f.appDir } });
 
@@ -352,11 +351,10 @@ test('HTTP 400 error responses sanitize malformed inputs across gateway() and ra
     ['unknown action', '/api/game-files', { action: `${CANARY}/${CANARY_HOST_MNT}` }, 'invalid'],
     ['extra key', '/api/game-files', { action: 'status', leak: CANARY }, 'invalid'],
     ['bad edition', '/api/game-files', { action: 'edition', edition: CANARY }, 'invalid'],
-    ['unknown preview scene', '/api/preview', { scene: `${CANARY}:${CANARY_HOST_HOME}` }, 'noScene'],
     ['extra check payload', '/api/check', { leak: CANARY_HOST_MNT }, 'invalid'],
-    ['server+target conflict', '/api/login', { server: { host: '127.0.0.1', port: 41002 }, target: { host: '127.0.0.1', port: 41002 }, username: CANARY }, 'invalidServer'],
-    ['invalid destination host', '/api/login', { target: { host: `${CANARY}.invalid`, port: 41002 } }, 'invalidServer'],
-    ['invalid destination extra key', '/api/login', { target: { host: '127.0.0.1', port: 41002, secret: CANARY } }, 'invalidServer'],
+    ['account name in a check', '/api/check', { target: { host: '127.0.0.1', port: 41002 }, username: CANARY }, 'invalid'],
+    ['invalid destination host', '/api/check', { target: { host: `${CANARY}.invalid`, port: 41002 } }, 'invalidServer'],
+    ['invalid destination extra key', '/api/check', { target: { host: '127.0.0.1', port: 41002, secret: CANARY } }, 'invalidServer'],
   ];
 
   for (const [label, path, body, expectedCode] of cases) {
@@ -378,7 +376,6 @@ test('HTTP 403 error responses sanitize origin/host/session/archive failures wit
   const f = makeFixture(t, { tag: '403' });
   const game = {
     status: async () => ({ ready: true, folder: f.gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
   };
   const { port } = await startGateway(t, { game, native: { appDir: f.appDir } });
   const { tocId } = await fetchArchiveIds(port);
@@ -399,14 +396,6 @@ test('HTTP 403 error responses sanitize origin/host/session/archive failures wit
     contentType: `text/plain; canary=${CANARY}`,
   });
   assertJsonError(badContentType, 403, 'origin', 'gateway 403 bad Content-Type', { extraSecrets: f.secrets });
-
-  const badSession = await apiPost(port, '/api/action', { type: 'noop' }, {
-    headers: { 'X-World-Session': `${CANARY}-${CANARY_HOST_HOME}` },
-  });
-  assertJsonError(badSession, 403, 'session', 'gateway 403 bad session', { extraSecrets: f.secrets });
-
-  const badChar = await apiPost(port, '/api/enter', { id: CANARY, galaxyId: 'not-an-int' });
-  assertJsonError(badChar, 403, 'character', 'gateway 403 bad character', { extraSecrets: f.secrets });
 
   // /native/* via gateway() -> FULL nativeHeaders(port) on every 403 including Host rejection!
   for (const path of ['/native', '/native/', `/native/status.json?q=${CANARY}`, '/native/archive/manifest']) {
@@ -490,8 +479,6 @@ test('HTTP 404 error responses sanitize missing/traversal/deleted paths with ful
   const f = makeFixture(t, { tag: '404' });
   const game = {
     status: async () => ({ ready: true, folder: f.gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
-    assets: { resource: async () => null },
   };
   const { port } = await startGateway(t, { game, native: { appDir: f.appDir } });
 
@@ -504,9 +491,9 @@ test('HTTP 404 error responses sanitize missing/traversal/deleted paths with ful
   for (const [label, method, path, body] of [
     ['unknown GET', 'GET', `/${CANARY}/../../etc/passwd`],
     ['unknown POST', 'POST', `/api/${CANARY}`],
-    ['wrong method GET /api/login', 'GET', '/api/login'],
+    ['wrong method GET /api/check', 'GET', '/api/check'],
     ['wrong method PUT /api/game-files', 'PUT', '/api/game-files'],
-    ['missing visual resource', 'POST', '/api/visual', { key: `${CANARY}/${CANARY_HOST_HOME}` }],
+    ['removed route', 'POST', '/api/visual', { key: `${CANARY}/${CANARY_HOST_HOME}` }],
   ]) {
     const res = body
       ? await apiPost(port, path, body)
@@ -566,7 +553,6 @@ test('HTTP 405 error responses sanitize non-GET methods with full nativeHeaders 
   const f = makeFixture(t, { tag: '405' });
   const game = {
     status: async () => ({ ready: true, folder: f.gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
   };
   const { port } = await startGateway(t, { game, native: { appDir: f.appDir } });
   const { tocId } = await fetchArchiveIds(port);
@@ -613,29 +599,12 @@ test('HTTP 405 error responses sanitize non-GET methods with full nativeHeaders 
 test('HTTP 409 error responses sanitize conflict/race/corruption paths with full nativeHeaders on /native/*', async t => {
   const f = makeFixture(t, { tag: '409' });
   let statusImpl = async () => ({ ready: true, folder: f.gameDir, edition: 'historical' });
-  let requireAssetsImpl = async () => ({ edition: 'historical' });
   let recheckImpl = async () => ({ ready: true });
   const game = {
     status: (...args) => statusImpl(...args),
-    requireAssets: (...args) => requireAssetsImpl(...args),
     recheck: (...args) => recheckImpl(...args),
   };
   const { port } = await startGateway(t, { game, native: { appDir: f.appDir } });
-
-  // Non-/native gateway() 409s: poisoned LoginError messages/stacks must never leak.
-  for (const code of ['gameFiles', 'notReady', 'target', 'range', 'expired', 'cooldown', 'clock', 'noFloor']) {
-    requireAssetsImpl = async () => { throw makePoisonedLoginError(code); };
-    const res = await apiPost(port, '/api/preview', {});
-    assertJsonError(res, 409, code, `gateway 409 LoginError(${code})`, { extraSecrets: f.secrets });
-  }
-
-  requireAssetsImpl = async () => ({ edition: 'historical' });
-  const edMismatch = await apiPost(port, '/api/preview', {}, {
-    headers: { 'X-Visual-Edition': CANARY },
-  });
-  assertJsonError(edMismatch, 409, 'gameFiles', 'gateway 409 x-visual-edition mismatch', {
-    extraSecrets: f.secrets,
-  });
 
   // Busy 409 while choosing (recheck) is in flight.
   const recheckEntered = Promise.withResolvers();
@@ -646,7 +615,7 @@ test('HTTP 409 error responses sanitize conflict/race/corruption paths with full
   };
   const firstRecheck = apiPost(port, '/api/game-files', { action: 'recheck' });
   await recheckEntered.promise;
-  const busyRes = await apiPost(port, '/api/preview', {});
+  const busyRes = await apiPost(port, '/api/game-files', { action: 'recheck' });
   assertJsonError(busyRes, 409, 'busy', 'gateway 409 busy during recheck', { extraSecrets: f.secrets });
   recheckGate.resolve({ ready: true });
   await firstRecheck;
@@ -746,7 +715,6 @@ test('HTTP 416 error responses sanitize invalid Range headers with full nativeHe
   const f = makeFixture(t, { tag: '416' });
   const game = {
     status: async () => ({ ready: true, folder: f.gameDir, edition: 'historical' }),
-    requireAssets: async () => ({ edition: 'historical' }),
   };
   const { port } = await startGateway(t, { game, native: { appDir: f.appDir } });
   const { treId } = await fetchArchiveIds(port);
@@ -803,14 +771,10 @@ test('HTTP 416 error responses sanitize invalid Range headers with full nativeHe
 test('HTTP 500 error responses sanitize arbitrary throws across gateway() non-/native and /native/* paths', async t => {
   const f = makeFixture(t, { tag: '500' });
   let statusImpl = async () => ({ ready: true, folder: f.gameDir, edition: 'historical' });
-  let requireAssetsImpl = async () => ({ edition: 'historical' });
-  let resourceImpl = async () => null;
   let recheckImpl = async () => ({ ready: true });
   let selectEditionImpl = async () => ({ ready: true });
   const game = {
     status: (...args) => statusImpl(...args),
-    requireAssets: (...args) => requireAssetsImpl(...args),
-    assets: { resource: (...args) => resourceImpl(...args) },
     recheck: (...args) => recheckImpl(...args),
     selectEdition: (...args) => selectEditionImpl(...args),
   };
@@ -818,6 +782,10 @@ test('HTTP 500 error responses sanitize arbitrary throws across gateway() non-/n
   const { tocId } = await fetchArchiveIds(port);
 
   // Non-/native gateway() 500s across Error subclasses and non-Error thrown values.
+  statusImpl = async () => { throw makePoisonedLoginError('internal'); };
+  assertJsonError(await apiPost(port, '/api/game-files', { action: 'status' }), 500, 'internal',
+    'gateway 500 LoginError(internal)', { extraSecrets: f.secrets });
+
   const thrownValues = [
     ['Error', () => makePoisonedError('db-boom', Error, 'EACCES')],
     ['TypeError', () => makePoisonedError('cannot-read', TypeError, 'EINVAL')],
@@ -834,24 +802,6 @@ test('HTTP 500 error responses sanitize arbitrary throws across gateway() non-/n
   }
 
   statusImpl = async () => ({ ready: true, folder: f.gameDir, edition: 'historical' });
-  requireAssetsImpl = async () => { throw makePoisonedError('assets-boom', Error, 'ENOENT'); };
-  assertJsonError(
-    await apiPost(port, '/api/preview', {}),
-    500,
-    'internal',
-    'gateway 500 /api/preview requireAssets throw',
-    { extraSecrets: f.secrets },
-  );
-
-  resourceImpl = async () => { throw makePoisonedError('resource-boom', Error, 'EPERM'); };
-  assertJsonError(
-    await apiPost(port, '/api/visual', { key: 'x' }),
-    500,
-    'internal',
-    'gateway 500 /api/visual resource throw',
-    { extraSecrets: f.secrets },
-  );
-
   recheckImpl = async () => { throw makePoisonedError('recheck-boom'); };
   assertJsonError(
     await apiPost(port, '/api/game-files', { action: 'recheck' }),
@@ -912,7 +862,6 @@ test('HTTP 503 error responses sanitize missing catalog across gateway() and cre
       extraSecret: `${CANARY}:${CANARY_HOST_HOME}`,
       stack: CANARY_STACK_FRAME,
     }),
-    requireAssets: async () => ({ edition: 'historical' }),
   };
   const { port } = await startGateway(t, { game, native: { appDir: f.appDir } });
 

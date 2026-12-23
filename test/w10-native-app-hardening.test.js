@@ -106,7 +106,6 @@ async function startServer(t, { appDir, gameDir, edition = 'historical', ready =
   const state = { ready, folder: gameDir, edition };
   let statusCalls = 0;
   const game = {
-    requireAssets: async () => ({ edition: state.edition }),
     status: async () => { statusCalls++; return state; },
   };
   const server = gateway(
@@ -506,7 +505,6 @@ test('Commit 11a: selection() throws map to 409, missing req.socket does not thr
 
   const game = {
     status: async () => { throw new Error('status boom'); },
-    requireAssets: async () => ({ edition: 'historical' }),
   };
   const route = createNativeApp({ appDir, game });
   t.after(() => route?.close?.());

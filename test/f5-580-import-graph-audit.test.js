@@ -244,7 +244,7 @@ function findCycles(adj) {
 }
 
 const prodFiles = [
-  ...['server.js', 'check.js', 'check-world.js'].map((f) => path.join(ROOT, f)).filter((p) => fs.existsSync(p)),
+  ...['server.js', 'check.js'].map((f) => path.join(ROOT, f)).filter((p) => fs.existsSync(p)),
   ...walk(path.join(ROOT, 'lib'), (p) => /\.(js|mjs|cjs)$/.test(p)),
   ...walk(path.join(ROOT, 'public'), (p) => /\.(js|mjs|cjs)$/.test(p)),
   ...walk(path.join(ROOT, 'tools'), (p) => /\.(js|mjs|cjs)$/.test(p)),
@@ -255,12 +255,6 @@ test('ESM import graph has zero broken/wrong-case imports, zero cycles, and zero
   const adjStatic = new Map(prodFiles.map((f) => [rel(f), []]));
   const broken = [];
   const boundary = [];
-  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  assert.ok(serverSrc.includes("['/three.module.js', ['../node_modules/three/build/three.module.js', 'text/javascript']]"));
-  assert.ok(serverSrc.includes("['/three.core.js', ['../node_modules/three/build/three.core.js', 'text/javascript']]"));
-  assert.ok(existsExactCase(path.join(ROOT, 'node_modules/three/build/three.module.js')));
-  assert.ok(existsExactCase(path.join(ROOT, 'node_modules/three/build/three.core.js')));
-
   for (const f of prodFiles) {
     const fromRel = rel(f);
     const isPublic = fromRel.startsWith('public/');
@@ -271,7 +265,6 @@ test('ESM import graph has zero broken/wrong-case imports, zero cycles, and zero
         continue;
       }
       if (imp.spec.startsWith('./') || imp.spec.startsWith('../')) {
-        if (isPublic && imp.spec === './three.module.js') continue;
         const target = path.resolve(path.dirname(f), imp.spec);
         if (!existsExactCase(target)) {
           broken.push({ from: fromRel, spec: imp.spec, line: imp.line });
@@ -314,7 +307,7 @@ test('server.js static routes cover all public/*.js reachable from public/client
       if (!imp.spec.startsWith('./')) continue;
       const urlPath = '/' + imp.spec.slice(2);
       if (!routes.has(urlPath)) missing.push({ from: relFile, urlPath });
-      if (urlPath !== '/three.module.js' && urlPath !== '/three.core.js') visit('public/' + imp.spec.slice(2));
+      visit('public/' + imp.spec.slice(2));
     }
     for (const m of src.matchAll(/new\s+Worker\s*\(\s*new\s+URL\s*\(\s*['"](\.\/[^'"]+)['"]/g)) {
       const urlPath = '/' + m[1].slice(2);
@@ -337,6 +330,35 @@ test('server.js static routes cover all public/*.js reachable from public/client
   for (const f of nativeFiles) {
     assert.ok(ownBasenames.has(f), `public/native/${f} missing from lib/native-app.js OWN`);
   }
+});
+
+// Files the gateway or a page names without importing them: Map entries, new URL('./x', import.meta.url), href and src.
+function reachableFiles(root = ROOT) {
+  const at = (...p) => path.relative(root, path.resolve(root, ...p)).split(path.sep).join('/');
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file) || !fs.existsSync(path.join(root, file)) || !fs.statSync(path.join(root, file)).isFile()) return;
+    seen.add(file);
+    const dir = path.dirname(file), src = fs.readFileSync(path.join(root, file), 'utf8');
+    if (/\.(m?js)$/.test(file)) {
+      for (const { spec } of extractImports(src)) if (/^\.\.?\//.test(spec)) visit(at(dir, spec));
+      for (const m of src.matchAll(/new URL\(\s*'(\.\.?\/[^']+)',\s*import\.meta\.url/g)) visit(at(dir, m[1]));
+    }
+    // The two tables of served files: route -> file under public/.
+    if (file === 'server.js' || file === 'lib/native-app.js')
+      for (const m of src.matchAll(/\['[^']+',\s*\['([^']+)',\s*'[a-z]+\/[^']+'\]\]/g)) visit(at('public', m[1]));
+    if (file === 'lib/native-app.js')
+      for (const m of src.matchAll(/'((?:native|hd-packs)\/index\.html)'/g)) visit(at('public', m[1]));
+  };
+  for (const file of ['server.js', 'check.js', ...fs.readdirSync(path.join(root, 'tools')).map((f) => 'tools/' + f)]) visit(file);
+  return seen;
+}
+
+test('every file in lib/ and public/ is used by the gateway, the page it serves or a tool', () => {
+  const seen = reachableFiles();
+  const all = [...walk(path.join(ROOT, 'lib'), () => true), ...walk(path.join(ROOT, 'public'), () => true)].map(rel);
+  assert.ok(all.length > 50);
+  assert.deepEqual(all.filter((f) => !seen.has(f)), []);
 });
 
 test('all public/native/*.mjs dynamic imports are side-effect free', () => {
@@ -411,8 +433,3 @@ test('native/platform and native/replacement mirror pairs match byte-for-byte', 
   assert.equal(checked, 21);
 });
 
-test('public/viewport.js guards async placement rejections', async () => {
-  // Verify viewport.js guards per-prop placement promises.
-  const vpSrc = fs.readFileSync(path.join(ROOT, 'public/viewport.js'), 'utf8');
-  assert.match(vpSrc, /return item;\s*\}\)\.catch\(\(\)=>undefined\)\);/);
-});
