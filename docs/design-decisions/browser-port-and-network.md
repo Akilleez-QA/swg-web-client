@@ -1049,6 +1049,7 @@
 - **How to prove it:** no change, nothing to prove
 - **Where:** sharedFile/src/linux/OsFile.cpp:347-359, 689-722
 - **Recommendation:** keep; the size could be tested with a load trace
+- **Update, 22 December 2026:** packs up to 4 MB are now read whole and stay in memory, and large files are read ahead in parallel. [Numbers](updates.md)
 
 ### <a name="port-61"></a>PORT-61: Retry a failed read for about 9 seconds before giving up
 
@@ -1877,6 +1878,7 @@
 - **How to prove it:** no change, nothing to prove
 - **Where:** server.js (706 lines); native route is optional
 - **Recommendation:** keep; splitting it is a tidying job for the host lane
+- **Update, 22 December 2026:** done. The older web client and its routes were removed; `server.js` now serves only this client.
 
 ## Sockets and relay
 

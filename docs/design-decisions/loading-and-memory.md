@@ -333,6 +333,7 @@
 - **Owner or related work:** FILES-01, R2-FILES-09
 - **Where:** platform linux/OsFile.cpp:355-357, 462-547; gateway MAX\_RANGE
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** done. Four helper threads fetch parts of up to 512 KiB side by side and stop at the end of the file. HD load 48.0 to about 44 s. [Numbers](updates.md)
 
 ## Background loader
 
@@ -389,6 +390,7 @@
 - **Owner or related work:** PERF-STREAM
 - **Where:** evidence/lists.py
 - **Recommendation:** modernise (in progress)
+- **Update, 22 December 2026:** the loader can now read the shader and texture names from a model and request them together. Off unless set. HD load about 44 to 25 s. [Numbers](updates.md)
 
 ### <a name="load-23"></a>LOAD-23: Postpone when too much is waiting
 

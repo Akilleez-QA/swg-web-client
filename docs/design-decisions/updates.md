@@ -4,6 +4,32 @@
 
 **Read every frame time with its setup.** Unless a line says otherwise, frame times on this page and in the audit come from our **test browser**: no window, forced onto the Vulkan graphics path, no display scaling, low priority, and next to other jobs on a shared computer. That is not desktop Chrome. "Before and after" in the same setup is still useful. The frame rate a player gets has not been measured yet.
 
+## 22 December 2026, round 4
+
+### HD loading
+
+Time from entering with a character until the world is shown. HD edition, Mos Eisley, local test server, test browser at 1920 x 1080.
+
+| Version | Load | Peak browser memory |
+| --- | --- | --- |
+| Before | 48.0 s | 2.44 GiB |
+| Several requests at once, small packs kept in memory | 44.0 and 43.5 s | 3.98 and 3.80 GiB |
+| Also all files of a model requested together | 25.8 and 24.2 s | 3.71 and 4.08 GiB |
+
+- The first step is in the source and always on. The second is in the source and off unless set: `asynchronousLoaderNamedFiles`, `asynchronousLoaderUnpack` and `prefetchFiles` under `[SharedFile]`. It has not been timed with the original files yet. LOAD-19, LOAD-22, PORT-60
+- **Memory:** much of the difference in the table comes from the test tool, which keeps copies of what each thread loads. Without the tool, reading 1.8 GB on an empty page took about 350 to 450 MB more with several requests at once. The game's own memory did not change.
+- **Correction:** keeping small packs whole was expected to save 2 to 3 seconds by itself. It saved nothing we could measure.
+- Frame rates are not compared: the character took a different way in each run.
+- Not measured: Windows, 3840 x 2160, changing planet.
+
+### Entering with the original files first, HD after (in progress)
+
+The world appears with the original buildings, plants and ground, which HD then replaces, nearest first. The first run in the game showed the world after 27.2 s and stopped with a memory error about 20 seconds later. It is not in the published source.
+
+### One client
+
+This repository now holds only the original game client and the gateway that serves it. The older JavaScript client is gone, with three.js. PORT-166
+
 ## 22 December 2026, round 3
 
 ### Status
