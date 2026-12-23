@@ -21,6 +21,8 @@ Time from entering with a character until the world is shown. HD edition, Mos Ei
 - **Correction:** keeping small packs whole was expected to save 2 to 3 seconds by itself. It saved nothing we could measure.
 - Frame rates are not compared: the character took a different way in each run.
 - Not measured: Windows, 3840 x 2160, changing planet.
+- **Ground requests** are found directly instead of by searching the whole list. In the published source for every start, not only for HD first shown with the original files. Not yet run in the game by itself. [GEO-11](world.md#geo-11)
+- **HD download:** all 35 files are online, 62.1 GB. One of them (248 MB) was fetched from GitHub with the client's own code, checked and built in 51 s. The complete download has not been run.
 
 ### Entering with the original files first, HD after (in progress)
 

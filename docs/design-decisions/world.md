@@ -179,6 +179,7 @@
 - **Risk:** Low.
 - **Where:** LevelOfDetail.cpp:1050-1091
 - **Recommendation:** Modernise only after counting the queue on arrival in a new area. A hash set keyed by chunk position and size, same priorities.
+- **Update, 22 December 2026:** done. The HD settings ask for about 51,000 chunks on arrival (calculated), the original ones for about 2,100. In a test outside the game the longest frame spent 902 ms on requests before and 7 ms now, with the same requests in the same order. [Numbers](updates.md)
 
 ### <a name="geo-12"></a>GEO-12: One thread builds the ground
 
@@ -198,6 +199,7 @@
 - **Risk:** The random generator, bitmap and fractal caches are shared by the generator and must be made per worker first.
 - **Where:** LevelOfDetail.cpp:652-655, 796-848, 928
 - **Recommendation:** Modernise after the audit in the generation section: two or three workers, each with its own scratch buffer.
+- **Update, 22 December 2026:** not done. When HD is entered with the original files first, building the ground is the last thing the load screen waits for, about 9 s. [Numbers](updates.md)
 
 ### <a name="geo-13"></a>GEO-13: All finished chunks are added in one frame
 
