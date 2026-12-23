@@ -2219,6 +2219,24 @@ export async function boot(doc = document) {
   if (catalog && !adapter &&
       ['_swg_archive_add', '_swg_archive_seal', '_swg_archive_count'].some(key => typeof Module[key] === 'function'))
     throw Error('The native archive adapter is incomplete. Use a matching client build.');
+  // ?reads=1: which places of the game's archives were read, and how long each read was waited for. swgReadLog() in the
+  // console offers the list as a file; it holds no settings, profile or account files.
+  if (new URLSearchParams(globalThis.location?.search ?? '').get('reads') === '1' && Module._swg_read_log?.(1) === 0)
+    globalThis.swgReadLog = () => {
+      const n = Module._swg_read_log(2), at = Number(Module._swg_read_log_entries()), bytes = Module.HEAPU8;
+      const v = new DataView(bytes.buffer), names = new Map();
+      const name = i => {
+        if (!names.has(i)) { let p = Number(Module._swg_archive_name(i)), t = ''; while (bytes[p]) t += String.fromCharCode(bytes[p++]); names.set(i, t); }
+        return names.get(i);
+      };
+      const rows = ['time\twaited ms\tgame thread\tarchive\toffset\tbytes'];
+      for (let i = 0, p = at; i < n; ++i, p += 32)
+        rows.push([new Date(v.getFloat64(p, true)).toISOString(), v.getFloat32(p + 8, true).toFixed(2), v.getInt32(p + 24, true),
+          name(v.getInt32(p + 12, true)), v.getInt32(p + 16, true), v.getInt32(p + 20, true)].join('\t'));
+      const a = Object.assign(document.createElement('a'), { download: 'swg-reads.tsv', href: URL.createObjectURL(new Blob([rows.join('\n') + '\n'])) });
+      a.click();
+      return `${n} reads, ${Module._swg_read_log_lost()} did not fit`;
+    };
   const FS = Module.FS;
   FS.mkdir('/swg');
   const inputs = known.inputs = {};
