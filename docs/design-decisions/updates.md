@@ -24,11 +24,45 @@ Time from entering with a character until the world is shown. HD edition, Mos Ei
 
 ### Entering with the original files first, HD after (in progress)
 
-The world appears with the original buildings, plants and ground, which HD then replaces, nearest first. The first run in the game showed the world after 27.2 s and stopped with a memory error about 20 seconds later. It is not in the published source.
+The world appears with the original buildings, plants and ground, which HD then replaces, nearest first. It does not work yet and is not in the published source. Two runs showed the world after 27.2 and 36.0 s; one then stopped with a memory error, the other froze, both after about 20 seconds. A third run of the same build with this feature off froze as well, right after the world appeared. One memory error, in the ground exchange, is found and fixed. The cause of the freezes is not known yet.
 
 ### One client
 
 This repository now holds only the original game client and the gateway that serves it. The older JavaScript client is gone, with three.js. PORT-166
+
+### Done since round 3
+
+- **Visibility:** dPVS is replaced by our own code. In 588 computed and 107 recorded views no visible object was missing. [GEO-65](world.md#geo-65), [CORE-139](engine-core.md#core-139)
+- **Repeated graphics calls** are skipped in the published source. [PORT-07](browser-port-and-network.md#port-07)
+- **Sun shadow:** the map is filled faster, 7.2 and 7.5 ms less per frame standing in Mos Eisley, and 6.2 and 9.1 ms less running (two comparisons, test browser). [CORE-132](engine-core.md#core-132)
+- **Music too fast:** the cause is fixed in the source. Not yet confirmed by ear. [PORT-97](browser-port-and-network.md#port-97)
+- **Network:** the connection is kept alive while a world loads, and a closed tab says goodbye to the server. [LOAD-64](loading-and-memory.md#load-64), [PORT-111](browser-port-and-network.md#port-111)
+- **Start:** one sign-in on the start page, and the keyboard layout is read from the browser. [PORT-107](browser-port-and-network.md#port-107)
+- **Graphics options:** saved settings win, options without effect are hidden, presets leave the distances alone, and "Defaults" uses our HD values. HD files can be downloaded there and are used from the next start. [UIFX-155](interface-sound-input.md#uifx-155), [UIFX-106](interface-sound-input.md#uifx-106), [UIFX-100](interface-sound-input.md#uifx-100), [UIFX-156](interface-sound-input.md#uifx-156)
+- **Picture size:** the game draws at the window's real pixels, and the interface follows the screen height. [PORT-104](browser-port-and-network.md#port-104), [UIFX-154](interface-sound-input.md#uifx-154)
+- **Small plants** reach 192 m instead of 64 m. 1,024 m stays the target. [GEO-46](world.md#geo-46)
+
+### Not done
+
+- Showing the picture directly: no valid timing yet. [PORT-01](browser-port-and-network.md#port-01)
+- The ground in one pass: not adopted. The layers are not regrouped. [MAT-02](materials-and-rendering.md#mat-02)
+- Water may be updated less often, but the rate has not been lowered. [MAT-69](materials-and-rendering.md#mat-69)
+- Switching between the original look and HD while playing exists only in test builds.
+
+### What copying the picture back costs
+
+Two figures are quoted, and they measure different things:
+
+| Figure | What it is | Setup |
+| --- | --- | --- |
+| About 24 ms | Time the game thread waits per frame: 12.3 ms for the copy and 11.3 ms for error checks, 23.6 ms together | Rori standing, 3120 x 1755, test browser, one run on a busy computer |
+| About 6 ms | Time the graphics card itself needs for the copy | Measured with the card's own timer at full speed |
+
+So the 24 ms are not all copying. Neither figure is a promised gain.
+
+### Documentation
+
+All seven areas were checked against the source. Entries that changed carry an "Update" line, and the [overview](README.md) shows which questions are answered and what is done.
 
 ## 22 December 2026, round 3
 
@@ -36,14 +70,14 @@ This repository now holds only the original game client and the gateway that ser
 
 - Two builds from tonight passed their test groups and the parity check: 176 open parity items, 139 of them visible to players, none added. One more visible gap, the small-plant distance, is known but not yet counted there. Neither build is a download yet.
 - **First desktop play test:** Akilleez played one of tonight's builds in desktop Chrome. It felt much faster, but the music played in fast forward and the character seemed to sprint. That is a bug, so the impression does not count as a speed result. No frame times were recorded.
-- **Music too fast (open):** Chrome gives its sound thread no usable timer. The game then decides the sound device has stalled and plays the music forward itself, on top of normal playback. Found by reading the code and checking Chrome's sound thread; the fix and its test are in progress.
-- **Movement too fast (open):** cause not known yet. The game clock and the walking speed are being measured against real time.
+- **Music too fast (open):** Chrome gives its sound thread no usable timer. The game then decides the sound device has stalled and plays the music forward itself, on top of normal playback. Found by reading the code and checking Chrome's sound thread; the fix and its test are in progress. [Later: fixed in the source, not yet confirmed by ear. See round 4.]
+- **Movement too fast (open):** cause not known yet. The game clock and the walking speed are being measured against real time. [Later: with the same frame times the native and the browser code move the character identically, and a frame of 0.65 s moves it 3.65 m at most. No fault was found there; not checked in play.]
 - A frame recorder for normal play is on this branch: add `?perf=1` to the page address. With current builds it records how smoothly the page updates, not the game's own frame rate.
 
 ### New findings (test browser)
 
-- 81% of the graphics calls in a recorded frame were redundant. Removing them left every pixel identical. Patches cut the calls from about 270,000 to 59,000 a frame. They are not in either build, because their picture check in the real game is not finished.
-- Copying the finished picture back costs about 24 ms a frame.
+- 81% of the graphics calls in a recorded frame were redundant. Removing them left every pixel identical. Patches cut the calls from about 270,000 to 59,000 a frame. They are not in either build, because their picture check in the real game is not finished. [Later: the patches are in the published source. The count for a running frame is 61,329, see round 2. A finished picture check is not on record.]
+- Copying the finished picture back costs about 24 ms a frame. [Later: about half of this is waiting for error checks. See round 4.]
 
 ## 22 December 2026, round 2
 
@@ -57,10 +91,10 @@ This repository now holds only the original game client and the gateway that ser
 | Earlier statement | Correct now | Entry |
 | --- | --- | --- |
 | Frame times were given as if they applied to a player's Chrome | They describe the test browser only. Some gains may be smaller, or missing, on Chrome's default graphics path | all timings |
-| Native also stops small plants at 64 m | The installed HD game should show them to 1,024 m, because its older program lacks the newer limit. The browser stops at 64 m. This is a real gap, found by reading and not yet seen in the game | [GEO-46](world.md#geo-46) |
-| Shadows end at 128 m | The installed HD game and the browser are both set to 512 m for full shadows and 256 m for simple ones | [GEO-93](world.md#geo-93) |
-| The "Cinematic" preset lowers every distance | In the browser it raises small plants from 64 to 224 m, and lowers the view from 8,192 to 3,072 m and grass from 288 to 160 m. The shipped menu does not list it | [UIFX-100](interface-sound-input.md#uifx-100) |
-| The two interface scale settings conflict | They do not. The size is 2.0 on both, and the scale slider does nothing on either | [UIFX-154](interface-sound-input.md#uifx-154) |
+| Native also stops small plants at 64 m | The installed HD game should show them to 1,024 m, because its older program lacks the newer limit. The browser stops at 64 m. This is a real gap, found by reading and not yet seen in the game [Later: the browser now goes to 192 m.] | [GEO-46](world.md#geo-46) |
+| Shadows end at 128 m | The installed HD game and the browser are both set to 512 m for full shadows and 256 m for simple ones [Later: the shipped browser settings now use simple shadows and a sun shadow map instead, see [MAT-54](materials-and-rendering.md#mat-54).] | [GEO-93](world.md#geo-93) |
+| The "Cinematic" preset lowers every distance | In the browser it raises small plants from 64 to 224 m, and lowers the view from 8,192 to 3,072 m and grass from 288 to 160 m. The shipped menu does not list it [Later: presets no longer change distances in the browser.] | [UIFX-100](interface-sound-input.md#uifx-100) |
+| The two interface scale settings conflict | They do not. The size is 2.0 on both, and the scale slider does nothing on either [Later: the browser hides the slider, and the size follows the screen height.] | [UIFX-154](interface-sound-input.md#uifx-154) |
 | Background loading makes play smoother | True on Rori, mixed in a city. The change is on hold, see below | [LOAD-21](loading-and-memory.md#load-21) |
 
 ### What counts as visual parity
@@ -69,10 +103,10 @@ The picture must look at least as good as the original, and better still counts.
 
 ### New findings
 
-- **Two looks in one client.** The "Next-Gen Preset" list in the game's menu shows and saves a choice, but has no effect on the picture in the browser. The choice between the original and the HD edition is made before the game starts. [UIFX-156](interface-sound-input.md#uifx-156)
+- **Two looks in one client.** The "Next-Gen Preset" list in the game's menu shows and saves a choice, but has no effect on the picture in the browser. The choice between the original and the HD edition is made before the game starts. [Later: the list is hidden in the browser.] [UIFX-156](interface-sound-input.md#uifx-156)
 - **Design guide, first draft.** The [design guide](design-guide.md) gives the rules, values and steps for building a missing window or effect in the HD look, and the smallest set of changes for a switch while playing. It comes from reading files, not from a running game.
 - **The HD look has no interface art of its own.** None of its 28 archives holds a layout, a font or an interface picture. HD windows are the classic ones at twice the size, so letters look soft at 4K. [UIFX-16](interface-sound-input.md#uifx-16)
-- **Interface scale at 1080p.** At the HD scale of 2.0, 39 of 164 resizable pages open larger than a 1920 x 1080 screen. [UIFX-154](interface-sound-input.md#uifx-154)
+- **Interface scale at 1080p.** At the HD scale of 2.0, 39 of 164 resizable pages open larger than a 1920 x 1080 screen. [Later: the size now follows the screen height, 1.0 at 1080p.] [UIFX-154](interface-sound-input.md#uifx-154)
 - **Ground borders.** The original developers wrote a softer blend between ground types and left it switched off because it needed more blending. [GEO-143](world.md#geo-143)
 - **Animations.** Every second stored joint rotation is dropped when an animation loads. [GEO-159](world.md#geo-159)
 - **Identical objects.** On Rori, 747 solid plant and object draws per frame use only 18 combinations of model and material. Grouping neighbours would need about 80 draws, or 18 if they were sorted (estimates). [GEO-80](world.md#geo-80), [PORT-44](browser-port-and-network.md#port-44)
@@ -81,11 +115,11 @@ The picture must look at least as good as the original, and better still counts.
 
 | Measure | Before | After | Status |
 | --- | --- | --- | --- |
-| Graphics calls per frame, with repeated calls skipped | 272,761 | 61,329 | Counted. Picture check not passed yet |
+| Graphics calls per frame, with repeated calls skipped | 272,761 | 61,329 | Counted. Picture check not passed yet [Later: in the published source.] |
 | Game thread per frame, same change | 104.8 ms | 70.2 ms | Measured, three paired runs |
 | Browser graphics process per frame, same change | 46.1 ms | 40.3 ms | Measured, medians. The three patched runs ranged from 37.8 to 43.8 ms |
 | Ground drawn in one pass, draws per frame | 4,068 | 2,647 | Counted. 0.3% of pixels differ, by 3 of 255 at most |
-| Ground drawn in one pass, graphics card time | 10.35 ms | 9.85 ms | Measured, too small to call a gain |
+| Ground drawn in one pass, graphics card time | 10.35 ms | 9.85 ms | Measured, too small to call a gain [Later: not adopted.] |
 
 About 21.6 ms of the graphics process's 40.3 ms is unexplained. Copying the finished picture back is one suspect. [PORT-01](browser-port-and-network.md#port-01)
 
@@ -102,7 +136,7 @@ Each row includes the rows above it. The savings overlap, so treat the later row
 | Identical objects drawn together | about 32 ms | about 30 ms |
 | Grass movement on the card | about 26 ms | about 30 ms |
 
-45 frames per second has not been shown to be reachable.
+45 frames per second has not been shown to be reachable. [Later: one pass per tile was not adopted, so the fourth row no longer holds as written.]
 
 ### Numbers: walking through a city (Restuss), one run each, test browser
 
@@ -117,4 +151,4 @@ Each row includes the rows above it. The savings overlap, so treat the later row
 ### In progress
 
 - Measuring each difference between the test browser and desktop Chrome, starting with the graphics path.
-- An opt-in frame recorder for normal play that stays on the player's own computer.
+- An opt-in frame recorder for normal play that stays on the player's own computer. [Later: it is there, see round 3.]

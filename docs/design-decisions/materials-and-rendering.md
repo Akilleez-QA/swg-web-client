@@ -1228,7 +1228,7 @@
 - **Risk:** Medium: moving and see-through casters
 - **Owner or related work:** HD shadow work, PERF-CPU
 - **Where:** clientGame/src/shared/scene/GroundScene.cpp (after ClientWorld::draw); nextgen Gl07RuntimeHooks/DirectionalTile.h:34-66
-- **Update, 22 December 2026:** Partly done. The fill now tests four pixels at once; 16 recorded frames came out identical to the byte. Outside the game the time fell from about 15.6 to 8.5 ms standing and from 17-20 to 7-8 ms running (Mos Eisley, replayed in Node). Not measured in the game.
+- **Update, 22 December 2026:** Partly done. The fill now tests four pixels at once; 16 recorded frames came out identical to the byte. Outside the game the time fell from about 15.6 to 8.5 ms standing and from 17-20 to 7-8 ms running (Mos Eisley, replayed in Node). In the game, in two old/new comparisons in Mos Eisley, shadow work fell by 7.2 and 7.5 ms per frame standing and by 6.2 and 9.1 ms running.
 - **Recommendation:** modernise further: draw the tile on the card, because the processor is still the scarce part in towns.
 
 ### <a name="mat-122"></a>MAT-122: Four savings for that shadow map exist but are off

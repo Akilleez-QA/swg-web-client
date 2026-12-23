@@ -842,7 +842,7 @@
 
 ### <a name="geo-47"></a>GEO-47: Grass at 288 m
 
-**Still makes sense: yes** · Art
+**Still makes sense: yes** · Art · [Question 41](README.md#decisions-for-akilleez)
 
 - **What it does:** The installed HD copy draws near grass to 288 m (planet files say 24 to 30 m). The browser’s shipped HD settings use 128 m, with extra ground cover close to the player.
 - **Why:** HD look choice. The cfg comment warns "eats a lot of cpu above 96".

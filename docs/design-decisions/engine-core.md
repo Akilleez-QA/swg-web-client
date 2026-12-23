@@ -84,7 +84,7 @@
 - **Effort:** S
 - **Risk:** medium: feel
 - **Where:** Game.cpp:366 Timer RECIP(20), 1213
-- **Recommendation:** Ask Akilleez. Keep native timing until then.
+- **Recommendation:** Keep. Akilleez has decided that the network follows the native client.
 
 ### <a name="core-05"></a>CORE-05: Incoming messages may use up to 100 ms of one frame
 
@@ -2440,7 +2440,7 @@
 - **Risk:** low
 - **Owner or related work:** RENDER, FORK-HOST
 - **Where:** GroundScene.cpp:3213-3315; nextgen SourceCasters.h, DirectionalTile.h
-- **Recommendation:** Modernise further: find nearby objects with the sphere tree. Question 12 decides whether this shadow belongs in the shipped settings.
+- **Recommendation:** Modernise further: find nearby objects with the sphere tree. The shipped settings keep this shadow on.
 - **Update, 22 December 2026:** partly done. The map is now filled four points at a time, with identical results. Mos Eisley, two comparisons: 7.2 and 7.5 ms less a frame standing, 6.2 and 9.1 ms less running.
 
 ### <a name="core-133"></a>CORE-133: Effects step in slices of up to 0.25 s and skip gaps over 2 s

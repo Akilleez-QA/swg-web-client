@@ -18,7 +18,7 @@
 - **Modern way:** PERF-LOOP: let the loop give control back once per frame (swg\_frame\_yield) and show the WebGL canvas directly (patch 03-direct-present).
 - **Must stay the same:** every pixel, and the order input is handled in
 - **How to prove it:** pixel comparison of the same frame both ways, plus input-order test
-- **Gain:** not known. Copying the picture costs about 24 ms a frame (test browser); the copy itself takes about 6 ms on the graphics card, the rest is waiting. The 66.6 ms of waiting first quoted here includes the card finishing its other work
+- **Gain:** not known. The game waited 23.6 ms a frame: 12.3 ms for the copy and 11.3 ms for error checks (Rori standing, 3120 x 1755, test browser, one run). The copy itself takes about 6 ms on the graphics card. The 66.6 ms of waiting first quoted here includes the card finishing its other work
 - **Effort:** M
 - **Risk:** The game stack must survive the pause; modal loops must still pump messages
 - **Owner or related work:** PERF-LOOP
@@ -1999,7 +1999,7 @@
 - **Risk:** server sees more, smaller packets
 - **Owner or related work:** question
 - **Where:** UdpLibrary.cpp:2283-2291; Connection.cpp:210-246
-- **Recommendation:** ask Akilleez: more packets per second to the server
+- **Recommendation:** keep. Akilleez has decided that the network follows the native client
 
 ### <a name="port-115"></a>PORT-115: Client settings that never reach the library
 
@@ -2044,7 +2044,7 @@
 - **Risk:** more repeated packets to the server
 - **Owner or related work:** question
 - **Where:** UdpLibrary.cpp:3238-3239; ConfigSharedNetwork.cpp
-- **Recommendation:** ask Akilleez
+- **Recommendation:** keep. Akilleez has decided that the network follows the native client
 
 ### <a name="port-118"></a>PORT-118: Give up a silent line after 600 s; keep-alive every 15 s
 
@@ -2122,7 +2122,7 @@
 - **Risk:** thread safety of the old wrapper is not proven in our build; needs one worker
 - **Owner or related work:** question
 - **Where:** UdpLibraryMT.cpp:41-163; useNetworkThread=false, 20 ms
-- **Recommendation:** ask Akilleez: the server sees other timing
+- **Recommendation:** keep. Akilleez has decided that the network follows the native client
 - **Update, 22 December 2026:** unchanged in play. While a world loads, packets are now received and answered between file reads, see [LOAD-64](loading-and-memory.md#load-64).
 
 ## Client network loop and messages
@@ -2142,7 +2142,7 @@
 - **Risk:** position messages keep their own 0.2 s timer, so the server load hardly changes: to be shown
 - **Owner or related work:** question
 - **Where:** clientGame Game.cpp:366, 1213 (ms\_networkTimer)
-- **Recommendation:** ask Akilleez
+- **Recommendation:** keep. Akilleez has decided that the network follows the native client
 
 ### <a name="port-125"></a>PORT-125: Handle received messages for at most 100 ms a frame, 1,024 in the queue
 
@@ -2171,7 +2171,7 @@
 - **Risk:** low
 - **Owner or related work:** question
 - **Where:** GameNetworkConnection.cpp:27-28, 142-170, 215-250
-- **Recommendation:** ask Akilleez
+- **Recommendation:** keep. Akilleez has decided that the network follows the native client
 
 ### <a name="port-127"></a>PORT-127: Hold back messages while a scene is being made
 
