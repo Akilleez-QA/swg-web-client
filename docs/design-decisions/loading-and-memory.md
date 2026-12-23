@@ -1208,7 +1208,8 @@
 - **Risk:** Writing half a file: write a new file, then rename
 - **Owner or related work:** R2-FILES-01, FILES-29
 - **Where:** ClientMain.cpp:502-515; SwgCuiOpt.cpp:234-237; SwgCuiHud.cpp:771-774; CuiPreferences.cpp:1327-1390; OptionManager.cpp:209-217
-- **Recommendation:** modernise
+- **Update, 23 December 2026:** Options are saved more often than this entry says. Every press of Escape saves too, because it switches the HUD off: two option files each time, even when nothing changed, and the window settings if they changed. Closing the options writes four or five files. The game waits for each file (counted).
+- **Recommendation:** write a file only when its content changed, and not while the player waits.
 
 ### <a name="load-68"></a>LOAD-68: Options and profile file formats
 

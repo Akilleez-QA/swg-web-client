@@ -2269,7 +2269,8 @@
 - **Risk:** medium: picture
 - **Owner or related work:** [GEO-142](world.md#geo-142) and [LOAD-65](loading-and-memory.md#load-65) need correcting
 - **Where:** clientGame WorldSnapshot.cpp:1026 tests a distance that is worked out only at 882 and 895, in the branch switched off by "#if 1"; WorldSnapshotReaderWriter.cpp:110 sets it to 0
-- **Recommendation:** Ask Akilleez: keep the present look, or unload as the comment intended. First confirm by counting objects on a walk.
+- **Update, 23 December 2026:** The simple repair would be wrong. The stored distance is not a plain square, small HD objects would vanish at the edge of their loading range and flicker, and furniture inside houses would be deleted and never made again (read in code). On a straight 4 km walk from Mos Eisley the HD object count would grow from 2,157 to 2,708 (calculated from the world file).
+- **Recommendation:** leave it as it is. If memory ever needs it, unload whole buildings only, well beyond their loading range.
 
 ### <a name="core-124"></a>CORE-124: After that, the whole world list is searched and sorted every frame
 

@@ -3,7 +3,7 @@
 This directory holds the **source** of the WebAssembly (Emscripten, Memory64) port of the native SWG client:
 the Win32 emulation layer, the patched engine files, the replacement subsystems, and the build, gate and parity
 tooling. The gateway in the rest of this repository (`public/native/boot.mjs`, `lib/native-app.js`) loads the
-`SwgClient.wasm` this produces.
+finished `SwgClient.wasm`. This tree alone does not produce it yet, because some files are held back (see below).
 
 **What is here.** The code, published whole with its original notices: `source/` holds the engine, game, HD Remaster
 (`nextgen/`) and library source as the port builds it (the HD release cut with our layers on top), and `platform/`,

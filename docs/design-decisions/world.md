@@ -218,7 +218,8 @@
 - **Effort:** S
 - **Risk:** Low.
 - **Where:** LevelOfDetail.cpp:854-911, 1037
-- **Recommendation:** Modernise: insert complete groups of four until a small time budget is spent, nearest first.
+- **Update, 23 December 2026:** The gain is smaller than expected. Adding the chunks took only 40 to 60 ms in 24 seconds of running (test browser). Two details were missing here. Even when nothing had finished, the game told the plants that the whole world had changed. And a limit of 1 ms per frame now exists in test builds; it is not in the published source.
+- **Recommendation:** Stop the needless message to the plants first. A time limit per frame is a small gain on top.
 
 ### <a name="geo-14"></a>GEO-14: Changed ground is rebuilt and swapped in one go
 
@@ -246,7 +247,8 @@
 - **If it changed, a player would notice:** More detail at first sight, but a longer loading screen.
 - **Must stay the same:** the whole behaviour
 - **Where:** LevelOfDetail.cpp:673
-- **Recommendation:** Keep. Ask Akilleez only if they want sharper ground at the first frame in exchange for loading time.
+- **Update, 23 December 2026:** Correction: the loading screen does not stop at five steps. It waits for every piece the settings ask for: about 51,000 in HD against about 2,100 in the original. That took about 9 seconds in the test browser.
+- **Recommendation:** build the pieces that already look as good as the original first, and sharpen around the player afterwards. Entering earlier is a choice for Akilleez.
 
 ### <a name="geo-16"></a>GEO-16: Flora distance changes wait a quarter second
 
@@ -322,7 +324,8 @@
 - **Owner or related work:** PERF-TERRAIN holds its regrouping idea
 - **Where:** ClientChunk.cpp:373-623
 - **Update, 22 December 2026:** A one-pass version was tried and not adopted, see [MAT-02](materials-and-rendering.md#mat-02). Akilleez has decided that ground layers are not regrouped.
-- **Recommendation:** Keep every layer, its order and its mask. Akilleez has asked for this explicitly.
+- **Update, 23 December 2026:** The decision has changed since. Akilleez accepts another way of drawing the layers if the picture is proven equal or better. Which grounds blend, their masks, colours, order and blending stay fixed. See [MAT-02](materials-and-rendering.md#mat-02).
+- **Recommendation:** Keep every layer, its order, its mask and its blending. How many passes draw them is open.
 
 ### <a name="geo-21"></a>GEO-21: No guard against a fifth ground type
 
@@ -840,7 +843,8 @@
 - **Owner or related work:** hd-parity config census lists the key as honoured, which is misleading
 - **Where:** ClientProceduralTerrainAppearance.cpp:182-206, 335, 343-344; ConfigClientTerrain.cpp:242-244; `hd/remaster_gfx.cfg`
 - **Update, 22 December 2026:** Partly done: 192 m for now. The original 1,024 m stays the target and needs identical plants to be drawn together first ([GEO-80](#geo-80)).
-- **Recommendation:** Keep 192 m for now. Raise it to 1,024 m, and lift the 640 m limit, once instancing works.
+- **Update, 23 December 2026:** Correction: 1,024 m is not a native value. It comes from a settings file of the player community. The original’s defaults were 64 m for bushes and 32 m for grass, and its sliders ended at 128 and 64 m. The native HD installation we compare with asks for 192 m, as the browser does. Bushes stand only on the finest ground, which older HD builds make to about 240 m, so 1,024 m was most likely never drawn (read in code; the native client was not run for this). At 192 m the browser already shows more than the original allowed. 1,024 m stays as a goal for HD, not as something we owe the original.
+- **Recommendation:** Keep 192 m for now. Go further once identical plants are drawn together ([GEO-80](#geo-80)).
 
 ### <a name="geo-47"></a>GEO-47: Grass at 288 m
 
@@ -1452,11 +1456,12 @@
 - **Original limit:** 1.03 million triangles in the Rori frame, 510,000 of them placed trees and plants.
 - **Does the reason still hold:** yes: Fine for the card.
 - **Native x64 today:** Fine for the card.
-- **Browser today:** Triangles are not the limit; draws are.
+- **Browser today:** Draws are the limit at Rori. In towns triangles may matter too, see the update.
 - **If it changed, a player would notice:** Trees and houses would become simpler with distance.
 - **Must stay the same:** the whole behaviour
 - **Where:** clientObject DetailAppearance.cpp; remaster\_gfx.cfg
-- **Recommendation:** Keep. Consequence: detailLevelBias=2 changes nothing for these objects.
+- **Update, 23 December 2026:** Correction: “triangles are not the limit” was judged at Rori, which has few placed objects. Within loading range Rori’s woods hold up to 0.86 million triangles, Theed 3.50, Coronet 3.83 and Mos Eisley 7.06 (counted from the files). With the original’s distances it would be 0.16, 0.62, 0.95 and 1.55 million. What they cost per frame has not been measured.
+- **Recommendation:** Keep the look. Connect the simpler distance models once they are proven to look the same at their distance ([details](unused-hd-work.md#distance-models)).
 
 ### <a name="geo-85"></a>GEO-85: Authored switching distances
 
@@ -2339,8 +2344,8 @@
 - **Why:** Fog hid the end of the drawn world on short view distances.
 - **Basis for the reason:** inferred
 - **Original limit:** 2,048 m was the longest setting considered.
-- **Does the reason still hold:** partly: At 8,192 m the value is fixed at the 2,048 m end; HD then multiplies outdoor fog by its own percentage: 9 in the installed copy, 85 in the browser’s shipped settings.
-- **Native x64 today:** At 8,192 m the value is fixed at the 2,048 m end; the installed HD copy then keeps 9 percent of the outdoor fog.
+- **Does the reason still hold:** partly: At 8,192 m the value is fixed at the 2,048 m end; HD then multiplies outdoor fog by its own percentage: 85 in the installed native settings and in the browser’s.
+- **Native x64 today:** At 8,192 m the value is fixed at the 2,048 m end; the installed settings then keep 85 percent of the outdoor fog.
 - **Browser today:** 85 percent with the shipped HD settings, see [MAT-102](materials-and-rendering.md#mat-102).
 - **If it changed, a player would notice:** Clearer or hazier distance.
 - **Must stay the same:** the whole behaviour

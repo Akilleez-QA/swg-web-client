@@ -2,7 +2,7 @@
 
 [Back to the overview](README.md)
 
-Draft 1, updated on 22 December 2026. For anyone, person or agent, who builds a window or effect that is missing from the HD look.
+Draft 1, updated on 23 December 2026. For anyone, person or agent, who builds a window or effect that is missing from the HD look.
 
 **Two looks matter.** The *classic look* is the original game. The *HD look* is the remaster. The names are not final (see section 6).
 
@@ -157,6 +157,17 @@ At 960 x 540, 39 of 164 resizable pages open larger than the screen, and 21 cann
 
 **Rule:** design for 1920 x 1080 units. Keep the smallest window size at or below 960 x 540 where the classic window allows it. Names over heads and speech bubbles are not scaled (read, [UIFX-17](interface-sound-input.md#uifx-17)).
 
+#### Every position has a unit
+
+At 1440p and 4K the interface is enlarged, so there are two units. At scale 1.0 they are equal, which hides mistakes on a 1080p screen (read in code).
+
+| Unit | Used for |
+|---|---|
+| Pixels | The 3D view and picking in it, the real mouse pointer, `Graphics::draw*`, names and speech bubbles |
+| Interface units | Window positions and sizes, `UIMessage`, `GetLastMouseCoord` |
+
+**Rule:** convert once, at the place where a position crosses from one to the other. From the world to a window that is `CuiManager::screenToUi`. Test every new window at scales 1.0, 1.33 and 2.0.
+
 ### 1.7 Motion
 
 Interface motion is written for 60 steps a second (read, [UIFX-18](interface-sound-input.md#uifx-18), [KEEP-76](feel-and-preservation.md#keep-76)). At low frame rates it runs slower than it should; that is an open question in the KEEP report.
@@ -199,7 +210,7 @@ There are two sets of values: the installed native HD game, and browser HD, whic
 | Far ground radius | off | 8,192 m | 8,192 m | `:39` |
 | Ground texture repeat | 1 | 2 | 1 | `:41` |
 | Grass distance | 32 m | 288 m | 128 m | `:48`, [GEO-47](world.md#geo-47) |
-| Bush distance | 64 m | 1,024 m | 192 m for now; 1,024 m stays the target | `:46`, [GEO-46](world.md#geo-46) |
+| Bush distance | 64 m, at most 128 m | 192 m; a community settings file asks for 1,024 m | 192 m for now; 1,024 m is a goal for HD | `:46`, [GEO-46](world.md#geo-46) |
 | Character texture size | normal | doubled | doubled | `:89` |
 | Fade between detail levels | off | on | on | `:26` |
 | View distance | 8,192 m in today's source | 8,192 m | 8,192 m | `:67` |
@@ -210,13 +221,13 @@ Today's source already contains HD defaults, such as the view distance. So "clas
 
 - One sun or moon at 22.5 degrees from straight up, a fill light at 45 and a bounce light opposite. That is the shipped look, even though a comment names 12 degrees ([KEEP-64](feel-and-preservation.md#keep-64)).
 - Colours over the day come from painted strips with 256 steps ([KEEP-63](feel-and-preservation.md#keep-63), [GEO-125](world.md#geo-125)). Never replace them with calculated light.
-- Installed HD adds 18 % sky light, which brightens shaded sides; browser HD adds 1 % (read; [MAT-103](materials-and-rendering.md#mat-103)).
+- Installed HD and browser HD both add 1 % sky light (read; [MAT-103](materials-and-rendering.md#mat-103)).
 - The main light is worked out per pixel, the other lights per corner ([MAT-43](materials-and-rendering.md#mat-43)). Rooms allow 32 lights ([MAT-42](materials-and-rendering.md#mat-42)).
 - Weather and area changes blend over 5 s ([KEEP-65](feel-and-preservation.md#keep-65)).
 
 ### 2.3 Fog
 
-Painted fog colours, with strength growing with the square of the distance ([MAT-52](materials-and-rendering.md#mat-52)). Installed HD keeps 9 % of the outdoor strength, so far hills stay clear. Browser HD keeps 85 %, so the distance is hazier (read; [MAT-102](materials-and-rendering.md#mat-102)). Glowing effects fade to black in fog, not to the fog colour ([MAT-53](materials-and-rendering.md#mat-53)).
+Painted fog colours, with strength growing with the square of the distance ([MAT-52](materials-and-rendering.md#mat-52)). Installed HD and browser HD both keep 85 % of the outdoor strength, so the distance is a little clearer than in the original (read; [MAT-102](materials-and-rendering.md#mat-102)). Glowing effects fade to black in fog, not to the fog colour ([MAT-53](materials-and-rendering.md#mat-53)).
 
 ### 2.4 Shadows
 
@@ -275,7 +286,7 @@ The full list is the KEEP report (145 entries). The ones that matter most here:
 
 - Order of window drawing, and see-through things drawn far to near ([KEEP-60](feel-and-preservation.md#keep-60)).
 - The fixed groups below water, water, above water ([KEEP-59](feel-and-preservation.md#keep-59)).
-- Up to four grounds blended by painted masks, in order ([KEEP-55](feel-and-preservation.md#keep-55)). Don't regroup them.
+- Up to four grounds blended by painted masks, in order ([KEEP-55](feel-and-preservation.md#keep-55)). Which grounds blend, their masks, colours, order and blending stay. The way they are drawn may change if the picture is proven equal or better ([MAT-02](materials-and-rendering.md#mat-02)).
 - Painted day colours, light angles and five-second changes ([KEEP-63](feel-and-preservation.md#keep-63) to -65).
 - Terrain shape and plant positions, which must match for every player ([KEEP-50](feel-and-preservation.md#keep-50), -52).
 - Brightness curve and blending space ([KEEP-69](feel-and-preservation.md#keep-69)).
@@ -425,7 +436,7 @@ Some loose files in the game folder, including the options window, are used by b
 | 3 | Sharper letters, with the same shapes and widths? | Yes, first. It is the softest part of the picture at 4K |
 | 4 | Interface scale at each screen size | **Done in the browser:** screen height divided by 1,080, never below 1 from 768 rows up. That gives 2.0 at 4K and 1.0 at 1080p. A slider for players is still missing |
 | 5 | Should the switch work at once, or after a restart? | At once for everything except world textures and models |
-| 6 | Which native version is the reference for bushes, shadows, fog and sky light? | Settled for now by the settings the browser ships: 192 m (target 1,024 m), sun shadow map, 85 % and 1 %. The installed HD game has 1,024 m, outline shadows, 9 % and 18 % |
+| 6 | Which native version is the reference for bushes, shadows, fog and sky light? | Settled for now by the settings the browser ships: 192 m, sun shadow map, 85 % and 1 %. The installed HD game has the same values except for shadows, where it uses outlines |
 | 7 | Bloom and heat shimmer: off in HD, part of the original look | Compare pictures first. If the original showed them, HD should too |
 | 8 | Starting palette in the HD look | Keep `Destroyer`, so that new players see the same colours in both looks |
 

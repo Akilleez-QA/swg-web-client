@@ -2,7 +2,7 @@
 
 [Back to the overview](README.md) · [Updates](updates.md)
 
-**Finished HD work is sitting unused, and the likely cause is a missing connection, not useless files.** The biggest case is 18,468 material maps (21.0 GB). The older JavaScript client read them. We removed that code on 22 December and did not carry it over to the present client. This page lists what we know, what is still a guess and what happens next. First version, 22 December 2026.
+**Finished HD work is sitting unused, and the likely cause is a missing connection, not useless files.** The biggest case is 18,468 material maps (21.0 GB). The older JavaScript client read them. We removed that code on 22 December and did not carry it over to the present client. This page lists what we know, what is still a guess and what happens next. First version, 22 December 2026; [state of the HD files on 23 December](updates.md#how-complete-the-hd-files-are).
 
 **The rule from now on:** "nothing uses it" is a question, not a reason to delete. Before anything we made is dropped, someone has to show what it was for and what replaced it.
 

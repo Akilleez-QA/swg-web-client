@@ -1,6 +1,6 @@
 # Why the game was built this way, and what still makes sense
 
-A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 and in the browser. 1054 decisions in seven areas, 22 December 2026. This is a first pass and is still being extended. On the evening of 22 December every area was checked again against the source; entries that changed carry a line marked “Update”.
+A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 and in the browser. 1054 decisions in seven areas, 22 December 2026. This is a first pass and is still being extended. On the evening of 22 December every area was checked again against the source. More corrections followed on 23 December. Entries that changed carry a line marked “Update”.
 
 **On this page:** [Summary](#summary) · [Why things were done this way](#why-things-were-done-this-way) · [What to modernise first](#what-to-modernise-first) · [What must not change](#what-must-not-change) · [Decisions for Akilleez](#decisions-for-akilleez) · [Everything that no longer makes sense](#everything-that-no-longer-makes-sense) · [What was not covered](#what-was-not-covered) · [How to read the full record](#how-to-read-the-full-record)
 
@@ -27,11 +27,11 @@ A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 a
 
 ### What we learned
 
-- The layers of the ground are art. Drawing them in separate passes was a limit of old graphics cards. A test drew every layer in one pass, in the same order. 0.3% of the pixels differed, by 3 of 255 at most. It was not adopted: Akilleez has decided that the layers are not regrouped. [MAT-02](materials-and-rendering.md#mat-02), [GEO-20](world.md#geo-20), [KEEP-56](feel-and-preservation.md#keep-56)
+- The layers of the ground are art. Drawing them in separate passes was a limit of old graphics cards. A test drew every layer in one pass, in the same order. 0.3% of the pixels differed, by 3 of 255 at most. On one Endor view it was 3.4%. Another way of drawing is allowed if the picture is proven equal or better; none is in use yet. [MAT-02](materials-and-rendering.md#mat-02), [GEO-20](world.md#geo-20), [KEEP-56](feel-and-preservation.md#keep-56)
 - Our own browser port causes some of the largest measured costs. It copies Windows habits that are cheap there and slow in a browser. Repeated settings and name searches are fixed now; error checks and the copy of the finished picture remain. [PORT-01](browser-port-and-network.md#port-01), [PORT-07](browser-port-and-network.md#port-07), [PORT-11](browser-port-and-network.md#port-11), [PORT-39](browser-port-and-network.md#port-39)
 - Identical trees and plants are drawn one at a time. They are 1,411 of the 4,063 draws in the frame we counted. [GEO-80](world.md#geo-80), [PORT-44](browser-port-and-network.md#port-44)
 - Several effects move by a fixed step per frame. They run slower at a low frame rate and faster at a high one, on native too. [KEEP-76](feel-and-preservation.md#keep-76), [KEEP-01](feel-and-preservation.md#keep-01), [CORE-07](engine-core.md#core-07), [CORE-18](engine-core.md#core-18)
-- Some HD settings did not do what they said in the browser. Bushes were set to 1,024 m, but the newer source we build from accepts at most 640 m and fell back to 64 m. They are now set to 192 m. The installed native HD program is older and has no such check, so it should show them at 1,024 m. That stays the target. [GEO-46](world.md#geo-46), [UIFX-100](interface-sound-input.md#uifx-100), [UIFX-101](interface-sound-input.md#uifx-101)
+- Some HD settings did not do what they said in the browser. Bushes were set to 1,024 m, but the newer source we build from accepts at most 640 m and fell back to 64 m. They are now set to 192 m, as in the native HD installation we compare with. The 1,024 m came from a community settings file, not from the original, and stays a goal for HD. [GEO-46](world.md#geo-46), [UIFX-100](interface-sound-input.md#uifx-100), [UIFX-101](interface-sound-input.md#uifx-101)
 - Old size rules act differently at 4K. Characters vanish while still about 20 pixels tall, and stars stay 2 pixels wide. [GEO-100](world.md#geo-100), [GEO-131](world.md#geo-131)
 
 ### How far to trust this
@@ -40,13 +40,13 @@ A decision-by-decision audit of the Akilleez HD Remaster client, on native x64 a
 - **It comes from reading.** The auditors read source code, settings and game data. They changed nothing and tested almost nothing in a running game.
 - **The reasons are often our best reading.** The original authors rarely wrote down why. Many entries say whether a reason was stated, counted from the code, or inferred.
 - **Timings are for ranking only.** They come from our test browser, not from desktop Chrome, and nearly all from one still view on Rori at 4K on a shared computer. Towns, crowds, fights and space were not measured. Savings overlap, so they must not be added up.
-- **The plant distance still needs a look in the game.** The 1,024 m on native and 192 m in the browser come from reading code and settings. [GEO-46](world.md#geo-46), [UIFX-100](interface-sound-input.md#uifx-100)
+- **The plant distance still needs a look in the game.** The 192 m, and the finding that 1,024 m was most likely never drawn, come from reading code and settings. [GEO-46](world.md#geo-46), [UIFX-100](interface-sound-input.md#uifx-100)
 
 ### The ground test
 
 The same recorded frame on Rori at 4K. Drawing every layer in one pass changed 0.3% of the pixels, nearly all by one step out of 255, and by three at most. Card time fell from 10.35 to 9.85 ms, too little to call a gain. The change was not adopted, and the layers stay as they are.
 
-**Update, 22 December, round 5:** the question is open again. Akilleez accepts another way of drawing the ground if the picture is proven equal or better. The launch game drew up to four grounds in one pass. On one Endor view 3.4% of the pixels differed. [Details](then-and-now.md#the-ground-and-its-layers)
+**Update, 22 December, round 5:** the question is open again. Akilleez accepts another way of drawing the ground if the picture is proven equal or better. The launch game drew up to four grounds in one pass. On one Endor view 3.4% of the pixels differed. A third view, on Naboo, differed in 1.75% of the pixels. The largest difference in any view was 4 of 255. [Details](then-and-now.md#the-ground-and-its-layers)
 
 ## Why things were done this way
 
@@ -102,12 +102,12 @@ These change how the work is done, not what the player sees. The figures are the
 
 | Change | What we know about the gain | Decisions |
 | --- | --- | --- |
-| Show the finished picture directly, without copying it back | **Not done, no proven gain.** Reading it back takes about 6 ms on the card. The game thread waited 12.3 ms for it in one test browser run. Direct showing was tried, but the page hid the picture in every run, so there is no valid timing. | [PORT-01](browser-port-and-network.md#port-01), [MAT-64](materials-and-rendering.md#mat-64) |
+| Show the finished picture directly, without copying it back | **Not done, no proven gain.** Reading it back takes about 6 ms on the card. On a quiet computer the game thread waited 8.0 ms for it, and 14.4 to 15.5 ms in all with error checks (Rori standing, 4K, test browser). Direct showing was tried, but the page hid the picture in every run, so there is no valid timing. | [PORT-01](browser-port-and-network.md#port-01), [MAT-64](materials-and-rendering.md#mat-64) |
 | Send only what changed for each draw | **Done.** 272,761 graphics calls per frame became 61,329, for about 4,060 draws. The game thread went from 104.8 to 70.2 ms (Rori standing, test browser). Fixed objects for samplers and vertex layouts are still open. | [PORT-07](browser-port-and-network.md#port-07), [PORT-08](browser-port-and-network.md#port-08), [PORT-09](browser-port-and-network.md#port-09), [PORT-23](browser-port-and-network.md#port-23), [MAT-88](materials-and-rendering.md#mat-88) |
 | Remember which surfaces are water or terrain | **Done.** The answer is remembered per name. Before, one search took 8.98 ms, and all of them 15 to 17 ms in another profile. | [PORT-11](browser-port-and-network.md#port-11), [CORE-73](engine-core.md#core-73) |
-| Stop asking the card for errors in normal play | **Error checks: not done,** 4.7 ms per frame measured, 11.3 ms of waiting in another run. **Reading settings back: done,** it took 0.73 ms. | [PORT-39](browser-port-and-network.md#port-39), [PORT-12](browser-port-and-network.md#port-12) |
+| Stop asking the card for errors in normal play | **Error checks: not done,** 5.9 ms of waiting per frame on a quiet computer. **Reading settings back: done,** it took 0.73 ms. | [PORT-39](browser-port-and-network.md#port-39), [PORT-12](browser-port-and-network.md#port-12) |
 | Keep the ground on the card instead of copying it each frame | 22.9 ms is the ground lane’s figure for the present cost. It aims for about 3 ms. | [GEO-28](world.md#geo-28), [GEO-29](world.md#geo-29) |
-| Draw all ground layers in one pass | **Tried, not adopted.** 4,068 draws became 2,647 in a replayed frame, with no clear saving in time. 0.3% of the pixels differed, by 3 of 255 at most. | [MAT-02](materials-and-rendering.md#mat-02), [MAT-03](materials-and-rendering.md#mat-03), [KEEP-56](feel-and-preservation.md#keep-56) |
+| Draw all ground layers in one pass | **Tried, not in use; open again.** 4,068 draws became 2,647 in a replayed frame, with no clear saving in time. 0.3 to 3.4% of the pixels differed, by 4 of 255 at most. | [MAT-02](materials-and-rendering.md#mat-02), [MAT-03](materials-and-rendering.md#mat-03), [KEEP-56](feel-and-preservation.md#keep-56) |
 | Skip plants that do not move | 3.35 ms per frame measured for updating them, 2.26 ms for testing each one against the mouse. | [CORE-51](engine-core.md#core-51), [CORE-52](engine-core.md#core-52) |
 | Draw identical objects together | Up to about 1,000 fewer draws, by estimate. | [GEO-80](world.md#geo-80), [PORT-44](browser-port-and-network.md#port-44) |
 | Move grass movement to the card | Up to most of 9.5 ms per frame. Not measured. | [GEO-61](world.md#geo-61) |
@@ -142,15 +142,15 @@ Everything here could change how the game looks, sounds or feels, so nothing cha
 | 3 | Should world time stop losing part of every millisecond? The world runs about 4% slow at 60 fps today. | **Keep it until native’s clock is measured.** Changing it alters every movement speed. The browser seems to lose about 1% more on its own; if native does not, that part is our bug to fix. | [KEEP-01](feel-and-preservation.md#keep-01), [CORE-18](engine-core.md#core-18), [CORE-13](engine-core.md#core-13), [PORT-72](browser-port-and-network.md#port-72) |
 | 4 | Should mouse sensitivity be fixed? The setting works only for diagonal moves, and slow moves are rounded down. | **Fix the diagonal fault.** Decide on the rounding after trying it. | [UIFX-91](interface-sound-input.md#uifx-91), [UIFX-92](interface-sound-input.md#uifx-92) |
 |  | **Distance and detail** |  |  |
-| 5 | The browser drew bushes and small plants to 64 m, while the installed native HD should reach 1,024 m. Should the browser match it? | **Answered: 192 m for now.** 1,024 m stays the target. It needs identical plants to be drawn together first, because it has about 250 times as many plant spots as 64 m. | [GEO-46](world.md#geo-46) |
+| 5 | The browser drew bushes and small plants to 64 m, while a settings file for native HD asks for 1,024 m. How far should they reach? | **Answered: 192 m for now,** the same as the native HD installation we compare with. The original allowed 128 m at most. 1,024 m stays a goal for HD. It needs identical plants to be drawn together first, because it has about 250 times as many plant spots as 64 m. | [GEO-46](world.md#geo-46) |
 | 6 | The top preset cut the view from 8,192 m to 3,072 m, and the “Defaults” button cut grass from 288 m to 32 m. Should both use the shipped distances? | **Answered, done in the browser.** Presets leave the distances alone, and “Defaults” uses our HD values. A player’s saved settings win. | [UIFX-100](interface-sound-input.md#uifx-100), [UIFX-101](interface-sound-input.md#uifx-101) |
 | 7 | Should trees and houses appear beyond 512 m? | **Yes, later,** when drawing is cheaper. | [GEO-140](world.md#geo-140) |
 | 8 | Should distant characters stay visible longer and bend smoothly? | **Yes, after characters are bent on the card.** | [GEO-100](world.md#geo-100), [GEO-101](world.md#geo-101), [CORE-36](engine-core.md#core-36), [CORE-37](engine-core.md#core-37), [MAT-81](materials-and-rendering.md#mat-81) |
 | 9 | Should small plants stay in the same place each time you return? | **Keep as shipped.** It is the original behaviour. | [GEO-48](world.md#geo-48) |
 | 10 | Should stars grow with the screen, so they look the same size at 4K as before? | **Yes.** It brings back the original look. | [GEO-131](world.md#geo-131) |
 |  | **Light, shadow and picture** |  |  |
-| 11 | May all ground layers be drawn in one pass, with nothing regrouped? Every layer, mask and the tile order stay. | **Answered: no.** The layers stay as they are and are not regrouped. In the test, 0.3% of the pixels differed, by 3 of 255 at most. | [MAT-02](materials-and-rendering.md#mat-02), [MAT-03](materials-and-rendering.md#mat-03), [KEEP-56](feel-and-preservation.md#keep-56), [GEO-20](world.md#geo-20) |
-| 12 | Which native version is the reference: the installed HD game or our newer test setup? They disagree on shadows, fog strength, sky light, fades, and plant and grass distance. | **In use: the newer test setup.** The settings file shipped with the browser client follows it: sun shadow on, fog 85%, sky light 1%, grass 128 m, small plants 192 m. The sun shadow is costly in towns: 18.1 of 41.6 ms on the game thread in Mos Eisley (standing, test browser), about 7 ms less since. A side-by-side check with the installed HD game is not on record. | [MAT-54](materials-and-rendering.md#mat-54), [MAT-37](materials-and-rendering.md#mat-37), [MAT-102](materials-and-rendering.md#mat-102), [MAT-103](materials-and-rendering.md#mat-103), [MAT-121](materials-and-rendering.md#mat-121), [MAT-57](materials-and-rendering.md#mat-57), [MAT-60](materials-and-rendering.md#mat-60), [CORE-132](engine-core.md#core-132), [GEO-93](world.md#geo-93) |
+| 11 | May all ground layers be drawn in one pass, with nothing regrouped? Every layer, mask and the tile order stay. | **Answered: yes, if the picture is proven equal or better.** Grounds, masks, colours, order and blending stay. In the tests 0.3% of the pixels differed at Rori, 1.75% on Naboo and 3.4% on Endor, by 4 of 255 at most. That has to be explained or removed first. | [MAT-02](materials-and-rendering.md#mat-02), [MAT-03](materials-and-rendering.md#mat-03), [KEEP-56](feel-and-preservation.md#keep-56), [GEO-20](world.md#geo-20) |
+| 12 | Which native version is the reference: the installed HD game or our newer test setup? They disagree on shadows, fades and grass distance. Fog and sky light turned out to be equal. | **In use: the newer test setup.** The settings file shipped with the browser client follows it: sun shadow on, fog 85%, sky light 1%, grass 128 m, small plants 192 m. The sun shadow is costly in towns: 18.1 of 41.6 ms on the game thread in Mos Eisley (standing, test browser), about 7 ms less since. A side-by-side check with the installed HD game is not on record. | [MAT-54](materials-and-rendering.md#mat-54), [MAT-37](materials-and-rendering.md#mat-37), [MAT-102](materials-and-rendering.md#mat-102), [MAT-103](materials-and-rendering.md#mat-103), [MAT-121](materials-and-rendering.md#mat-121), [MAT-57](materials-and-rendering.md#mat-57), [MAT-60](materials-and-rendering.md#mat-60), [CORE-132](engine-core.md#core-132), [GEO-93](world.md#geo-93) |
 | 13 | Should bloom and heat shimmer be on? Both are original effects and both are off in HD. | **Look at pictures first,** then choose. Both cost time. | [MAT-66](materials-and-rendering.md#mat-66), [MAT-11](materials-and-rendering.md#mat-11), [UIFX-103](interface-sound-input.md#uifx-103) |
 | 14 | Should dense models get their missing shadows back? | **Yes,** after listing which models are affected. | [GEO-92](world.md#geo-92) |
 | 15 | Should lights beyond the limits show up? | **Count first.** We do not know whether any place goes over 32. | [MAT-41](materials-and-rendering.md#mat-41), [MAT-42](materials-and-rendering.md#mat-42), [GEO-81](world.md#geo-81) |
@@ -179,7 +179,7 @@ Everything here could change how the game looks, sounds or feels, so nothing cha
 | 34 | Should debug text stay in the player’s browser console? | **Only behind a switch.** | [PORT-93](browser-port-and-network.md#port-93) |
 | 35 | May music and movies decode with faster code, if the difference is tiny? | **Yes, with a set tolerance.** | [PORT-99](browser-port-and-network.md#port-99) |
 |  | **Added later** |  |  |
-| 36 | Should buildings and props unload once you are far away? The code meant to do this, but its distance is always 0, so they stay until you leave the planet, on native too. | **Confirm it with a 2 km walk first.** Then unload well beyond the distance where they can be seen, so nothing visibly disappears. | [CORE-123](engine-core.md#core-123), [GEO-142](world.md#geo-142) |
+| 36 | Should buildings and props unload once you are far away? The code meant to do this, but its distance is always 0, so they stay until you leave the planet, on native too. | **Leave it.** The simple repair would delete furniture inside houses and make small objects flicker. If memory ever needs it, unload whole buildings only, well beyond the distance where they can be seen. | [CORE-123](engine-core.md#core-123), [GEO-142](world.md#geo-142) |
 | 37 | Would you like to see softer borders between ground types? The original developers wrote them and called them better looking, but switched them off because of the cost. | **Keep the shipped borders.** Look at a test picture before deciding on an option. | [GEO-143](world.md#geo-143) |
 | 38 | Would you like to see the full animations? The game drops every second stored joint position when it loads them. | **Yes, side by side first.** The full motion is original art that is already in the files. | [GEO-159](world.md#geo-159) |
 | 39 | Should the interface scale slider work? It did nothing, on native either. | **Partly done.** The dead slider is hidden. The size now follows the screen height: never below 1.0 where that fits, and smaller only on windows under 768 lines. A working slider for players is still missing. | [UIFX-154](interface-sound-input.md#uifx-154) |
@@ -192,7 +192,8 @@ Today’s speed at three steady frame rates. Following time at 60 would give the
 
 | Effect | Measure | 30 fps | 60 fps | 144 fps | Decision |
 | --- | --- | --- | --- | --- | --- |
-| Mouse turn start-up | ms to half | 92 | 46 | 19.15 | [KEEP-12](feel-and-preservation.md#keep-12) |
+| Mouse turn start-up, at a factor of 3.5 (other factors occur, see the entry) | ms to half | 92 | 46 | 19.15 | [KEEP-12](feel-and-preservation.md#keep-12) |
+| Damage numbers, height they rise | points | 144 | 75 | 31 | [KEEP-73](feel-and-preservation.md#keep-73) |
 | Turret zoom | ms to half | 219 | 110 | 46 | [KEEP-14](feel-and-preservation.md#keep-14) |
 | Cockpit look, full stick | rad/s | 3.00 | 6.00 | 14.40 | [KEEP-15](feel-and-preservation.md#keep-15) |
 | Creature stopping | ms to half speed | 80 | 40 | 16.73 | [KEEP-20](feel-and-preservation.md#keep-20) |
@@ -211,7 +212,7 @@ These entries also mention a choice for you. My recommendation is to leave all o
 - [KEEP-35](feel-and-preservation.md#keep-35) Unseen characters stop choosing new animations after 30 frames
 - [KEEP-40](feel-and-preservation.md#keep-40) Thrown sword is tested once per frame
 - [KEEP-143](feel-and-preservation.md#keep-143) At most 16 to 64 sounds, best first
-- [GEO-15](world.md#geo-15) At most five detail steps when the world starts
+- [GEO-15](world.md#geo-15) At most five detail steps when the world starts. Corrected on 23 December: the loading screen waits for all of them
 - [GEO-62](world.md#geo-62) Grass sorted back to front in 10 rings
 - [GEO-128](world.md#geo-128) Fog adapts to the view distance
 - [MAT-26](materials-and-rendering.md#mat-26) HDR and shader 3 post effects can never switch on
@@ -238,7 +239,7 @@ These entries also mention a choice for you. My recommendation is to leave all o
 
 ## Everything that no longer makes sense
 
-All 177 decisions with the verdict “No”. Effort is S (small), M (medium) or L (large), where the auditor gave one. “No” does not always mean work: some of these are already switched off or have no effect today. **Done**, **Partly done** and **Not adopted** give the state on 22 December 2026; the verdict is kept as it was given.
+All 177 decisions with the verdict “No”. Effort is S (small), M (medium) or L (large), where the auditor gave one. “No” does not always mean work: some of these are already switched off or have no effect today. **Done**, **Partly done** and **Not adopted** give the state on 23 December 2026; the verdict is kept as it was given.
 
 #### Feel and preservation baseline (11)
 
@@ -251,7 +252,7 @@ All 177 decisions with the verdict “No”. Effort is S (small), M (medium) or 
 | [KEEP-27](feel-and-preservation.md#keep-27) | Held throttle key moves the throttle each frame | follow real time; see Question 1 in “Decisions for Akilleez” | S |
 | [KEEP-36](feel-and-preservation.md#keep-36) | Character meshes kept for a number of frames | time-based keep | S |
 | [KEEP-45](feel-and-preservation.md#keep-45) | Impossible facing test in particles | keep. |
-| [KEEP-56](feel-and-preservation.md#keep-56) | Four-ground tiles drawn in passes | **Not adopted;** the layers are not regrouped. Idea was: one pass with all layers | M |
+| [KEEP-56](feel-and-preservation.md#keep-56) | Four-ground tiles drawn in passes | **Open;** allowed if the picture is proven equal or better. One pass with all layers | M |
 | [KEEP-133](feel-and-preservation.md#keep-133) | Finest terrain settings were tied to memory | keep the 64-bit branch. |
 | [KEEP-144](feel-and-preservation.md#keep-144) | Delayed calls count whole sixtieths and drop the rest | carry the remainder |
 | [KEEP-76](feel-and-preservation.md#keep-76) | Slides and fades move one step per frame, never more | follow real time; see Question 1 in “Decisions for Akilleez” | S |
@@ -263,13 +264,13 @@ All 177 decisions with the verdict “No”. Effort is S (small), M (medium) or 
 | [GEO-03](world.md#geo-03) | Slider limits chosen by memory size | Keep as is. The old table is dead code in 64-bit builds. |
 | [GEO-09](world.md#geo-09) | Unneeded chunks are freed at once | Least-recently-used pool with a size limit; drop entries when a building or player city changes the ground there. | M |
 | [GEO-12](world.md#geo-12) | One thread builds the ground | Modernise after the audit in the generation section: two or three workers, each with its own scratch buffer. | M |
-| [GEO-13](world.md#geo-13) | All finished chunks are added in one frame | Modernise: insert complete groups of four until a small time budget is spent, nearest first. | S |
+| [GEO-13](world.md#geo-13) | All finished chunks are added in one frame | Small gain: adding them took 40 to 60 ms in 24 s of running. First stop telling the plants that everything changed. | S |
 | [GEO-18](world.md#geo-18) | Bumpy and shiny ground gated by video memory | Keep as harmless. |
 | [GEO-22](world.md#geo-22) | Lower layers used only the first picture | Keep the HD choice. |
 | [GEO-28](world.md#geo-28) | Whole ground copied to the card each frame | Modernise as PERF-TERRAIN already does: tiles stay in fixed buffers on the card. | L |
 | [GEO-29](world.md#geo-29) | Two processor tests per tile | Modernise with the fixed buffers above, testing whole chunks only. | M |
 | [GEO-34](world.md#geo-34) | Blended shader list only grows | Modernise: a hash map keyed by the layers and masks. Leave the clean-up off. | S |
-| [GEO-46](world.md#geo-46) | Bushes and small plants stop at 64 m although HD asks for 1,024 m | **Partly done:** 192 m for now, 1,024 m stays the target. |
+| [GEO-46](world.md#geo-46) | Bushes and small plants stop at 64 m although HD asks for 1,024 m | **Partly done:** 192 m for now. 1,024 m is a goal for HD, not a value of the original. |
 | [GEO-49](world.md#geo-49) | Every plant spot checked whenever the player moves | Modernise: keep spots in grid cells and only visit cells crossed by the circle's edge. Same spots, same order of random numbers. | M |
 | [GEO-55](world.md#geo-55) | All bush spots updated every frame, even empty ones | Modernise: only update filled spots inside the fade band or whose state changed. | S |
 | [GEO-60](world.md#geo-60) | Grass is drawn as cards in batches of 500 | Modernise, low priority: larger groups in the same order. | S |
@@ -292,8 +293,8 @@ All 177 decisions with the verdict “No”. Effort is S (small), M (medium) or 
 
 | ID | Decision | Better way, or what to do | Effort |
 | --- | --- | --- | --- |
-| [MAT-02](materials-and-rendering.md#mat-02) | Each shiny ground layer is its own draw (2, 3 or 4 passes) | **Not adopted;** the layers are not regrouped. Idea was: One draw that computes the same layers in the same order and adds them. 4 colour + 4 normal + 4 auxiliary + 3 mask textures = 15 of 16 samplers. | M |
-| [MAT-03](materials-and-rendering.md#mat-03) | Two-ground matte blend is one pass, three-ground matte blend is two | **Not adopted;** the layers are not regrouped. Idea was: Same single draw as above. | M |
+| [MAT-02](materials-and-rendering.md#mat-02) | Each shiny ground layer is its own draw (2, 3 or 4 passes) | **Open;** allowed if the picture is proven equal or better. One draw that computes the same layers in the same order and adds them. 4 colour + 4 normal + 4 auxiliary + 3 mask textures = 15 of 16 samplers. | M |
+| [MAT-03](materials-and-rendering.md#mat-03) | Two-ground matte blend is one pass, three-ground matte blend is two | **Open,** as above. Same single draw. | M |
 | [MAT-06](materials-and-rendering.md#mat-06) | Bloom mask drawn as an extra pass | Skip a draw when it writes only alpha, writes no depth or stencil, and the target has no alpha channel or bloom is off. | S |
 | [MAT-13](materials-and-rendering.md#mat-13) | Old test and unused multi-pass effects | Leave in the archives; nothing loads them in the recorded scenes. | S |
 | [MAT-17](materials-and-rendering.md#mat-17) | Several values packed into the fourth slot of colour constants | Separate constants, or a uniform block. | M |

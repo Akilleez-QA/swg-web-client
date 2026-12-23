@@ -218,6 +218,7 @@
 - **How to prove it:** Feed a recorded mouse list at fixed frame rates; total yaw equal to native within 1e-5 rad. No test found.
 - **Risk:** high if changed
 - **Where:** CL/clientGame/src/shared/scene/GroundScene.cpp:2141-2175; CL/clientUserInterface/src/shared/core/ConfigClientUserInterface.cpp:150
+- **Update, 23 December 2026:** Correction: the factor is not simply 3.5. It is 0 with a hidden pointer and no dead zone, and twice the setting with the pointer shown: 7 by default, 10 with one set of saved options (counted). There is a second effect. Above 60 frames a second, frames without a mouse report count as “hand stopped”, and part of a short movement is lost. A simulation with 60 reports a second and factor 10 kept 63 percent of it at 60 frames, 13 at 90 and 9 at 144. At 60 frames and below it equals the original. A repair keeps 74 percent from 60 to 144. It is in test builds only and has not been felt in the game.
 - **Recommendation:** ask Akilleez: part of the one frame-rate question (Question 1). Modern way: follow real time; see Question 1 in “Decisions for Akilleez”.
 
 ### <a name="keep-13"></a>KEEP-13: Hit and explosion shake
@@ -1329,7 +1330,8 @@
 - **Owner or related work:** perf-fanout terrain (regroup held)
 - **Where:** logs/perf-fanout/shaders/scan/data/pixel\_program/terrain\_dot3\_ps20\_blend2.psh, blend3.psh, blend3\_pass1.psh, \*\_spec.psh
 - **Update, 22 December 2026:** One pass was tried and not adopted, see [MAT-02](materials-and-rendering.md#mat-02). Akilleez has decided that ground layers are not regrouped.
-- **Recommendation:** keep the passes and their order. Speed should come from fixed buffers with today’s layers ([GEO-28](world.md#geo-28)).
+- **Update, 23 December 2026:** The decision has changed since. Akilleez accepts another way of drawing the layers if the picture is proven equal or better. Which grounds blend, their masks, colours, order and blending stay fixed. See [MAT-02](materials-and-rendering.md#mat-02).
+- **Recommendation:** keep layers, masks, order and blending. The number of passes may change once the picture is proven equal or better.
 
 ### <a name="keep-57"></a>KEEP-57: Ground depth effect
 
@@ -1499,7 +1501,7 @@
 - **Basis for the reason:** inferred
 - **Does the reason still hold:** Same in both.
 - **At 30, 60 and 144 fps:** Time based.
-- **Original and HD:** HD adds fill and fog share settings (18 and 9%). HD is the reference.
+- **Original and HD:** HD adds settings for sky light and fog share. The installed native settings and the browser both say 1 and 85 percent.
 - **If it changed, a player would notice:** Sudden sky jumps.
 - **Must stay the same:** 5 s and the waiting rule.
 - **How to prove it:** Fog colour by time over a border, 1/255.
@@ -1640,14 +1642,15 @@
 - **Why:** Longer text needs more reading time.
 - **Basis for the reason:** inferred
 - **Does the reason still hold:** Same in both.
-- **At 30, 60 and 144 fps:** Time based; dropping extra bubbles is one per frame.
+- **At 30, 60 and 144 fps:** Duration is time based, the rise of damage numbers is not (see the update); dropping extra bubbles is one per frame.
 - **Original and HD:** the cited code is the same in both trees
 - **If it changed, a player would notice:** Text vanishing too soon.
 - **Must stay the same:** Times and stack limit.
 - **How to prove it:** Opacity by time, one frame.
 - **Risk:** high if changed
 - **Where:** CL/clientGame/src/shared/controller/ClientController.cpp:644,722; CL/clientUserInterface/src/shared/core/CuiChatBubbleManager\_BubbleStack.cpp:88-125
-- **Recommendation:** keep.
+- **Update, 23 December 2026:** Correction: how long the text lasts follows time, but how far damage numbers rise follows frames. In a simulation they rise 144 points at 30 frames a second, 75 at 60, 50 at 90 and 31 at 144. At 60 this equals the original.
+- **Recommendation:** keep times and stack limit; make the rise follow time, matched to 60 frames a second ([Question 1](README.md#decisions-for-akilleez)).
 
 ### <a name="keep-74"></a>KEEP-74: Macro pause and loop guard
 

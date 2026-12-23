@@ -25,6 +25,7 @@
 - **Where:** G/draw/PresentBridge.inc:1-3, 106; State.inc:259-280; ledger BH-02
 - **Recommendation:** modernise
 - **Update, 22 December 2026:** not done; the published source still copies each picture. Showing the canvas directly was tried in test builds, but the page had hidden that canvas, so no timing from those runs counts. [Numbers](updates.md)
+- **Update, 23 December 2026:** The wait has been measured again on a quiet computer: 14.4 to 15.5 ms per frame, not 23.6 ms (Rori standing, 3840 x 2160, test browser). In one of the runs it split into 8.0 ms for the copy, 5.9 ms for error checks and 0.5 ms for a file question. An independent count gave 13.9 ms at Rori, 15.1 in Theed and 14.1 in Mos Eisley.
 
 ### <a name="port-02"></a>PORT-02: If the page is still busy with the last picture, drop the new one and carry on
 
@@ -574,7 +575,8 @@
 - **Risk:** one more comparison per operation
 - **Owner or related work:** GFX-RENDER
 - **Where:** G/translator/Vertex.cpp; G/translator/Pixel.cpp (nrm, rcp)
-- **Recommendation:** modernise, only if a test shows a difference from native
+- **Update, 23 December 2026:** Settled. The reference returns 0 for the direction of a zero-length vector. The same guard is built for pixel programs, in test builds only. No visible difference has been found. Division by zero (rcp, rsq) has not been tested.
+- **Recommendation:** add the guard to pixel programs too.
 
 ### <a name="port-149"></a>PORT-149: Constants are written into the program text with nine digits, and all 32 temporaries start at zero
 
@@ -969,7 +971,8 @@
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
 - **Where:** build flags; perf-fanout/build
-- **Recommendation:** keep until the BUILD lane has a frame-time result
+- **Update, 23 December 2026:** O3 and link-time optimisation were timed outside the game, in Node. Neither gives a steady gain. O3 was 0 to 3 percent slower for the ground and 0 to 14 percent slower for small calculations. Link-time optimisation ranged from 5 percent slower to 7 percent faster. All results were equal to the last bit. The older note that O3 unpacks 1.8 times slower did not show again (0 to 1 percent). The program is now 28.39 MB at O2. Not timed in a browser.
+- **Recommendation:** keep O2.
 
 ### <a name="port-54"></a>PORT-54: Old template library (STLport 4.5.3) as in the native client
 
@@ -1580,11 +1583,12 @@
 **Still makes sense: yes** · Port
 
 - **Why:** Stated: a page can be ended without warning, so the normal close path may never finish.
-- **If it changed, a player would notice:** nothing
+- **If it changed, a player would notice:** settings and chat history survive a closed tab, see the update
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
 - **Where:** Win32User.cpp:4686-4694; ledger R2-FILES-01
-- **Recommendation:** keep
+- **Update, 23 December 2026:** Correction: “nothing” was wrong. When a tab is closed, reloaded or ended by the browser, the game’s own saving never runs. Late changes to settings, windows and chat history can be lost (read in code; not seen in a real session). Repairs exist in test builds: the game saves when the page is hidden, files are always written whole, and two open tabs do not overwrite each other.
+- **Recommendation:** save while the game is still running, not at the last moment.
 
 ## Registry, text drawing, debug output
 
@@ -1815,8 +1819,9 @@
 - **Risk:** races
 - **Owner or related work:** BOOT/HOST
 - **Where:** boot.mjs
-- **Recommendation:** modernise
+- **Recommendation:** keep the order. The time to save lies in the game files, not in the program.
 - **Update, 22 December 2026:** partly done. The start page now fetches the settings files side by side and works out the keyboard layout meanwhile. No start time was measured.
+- **Update, 23 December 2026:** Loading the program earlier is not worth the work: reading it takes about 71 ms and compiling 37 ms, so about 0.1 s in all.
 
 ### <a name="port-106"></a>PORT-106: Local server accepts only the same machine
 
@@ -1943,6 +1948,7 @@
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
 - **Where:** WasmWinsock.cpp; udp-relay.js:30-35 (R2-NET-03)
+- **Update, 23 December 2026:** The relay asks for 4 MiB. How much it gets depends on the operating system, which may grant less.
 - **Recommendation:** keep
 
 ### <a name="port-111"></a>PORT-111: Reconnect after 100 ms up to 8 s; session resume is off
@@ -1955,8 +1961,9 @@
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
 - **Where:** library\_swg\_winsock.js (NET-03, SWG\_UDP\_RESUME)
-- **Recommendation:** keep
+- **Recommendation:** publish the repair, then test it with a real server.
 - **Update, 22 December 2026:** done. Resume is on. When a tab closes or crashes, the relay now sends the goodbye the client could not send, so the server does not wait for its time limit.
+- **Update, 23 December 2026:** “Done” was only partly true. The goodbye was held back correctly, but after a break the relay opened new ports and threw away the packets that arrived meanwhile. With the relay’s own code and a made-up server, a player standing still lost 155 of 204 packets and a moving one 8 of 54. A repair keeps the ports open for breaks of up to 2 s, and both lose none in the same test. It is not in the published source yet.
 
 ### <a name="port-112"></a>PORT-112: Relay limits: 64 sockets, 4,096 waiting packets, 4 MiB, 5 minutes idle
 

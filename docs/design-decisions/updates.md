@@ -2,9 +2,180 @@
 
 [Back to the overview](README.md). This page is updated after each round of work, newest first. Entries in the area files are corrected in place, and the correction is noted here.
 
-**Read every frame time with its setup.** Unless a line says otherwise, frame times on this page and in the audit come from our **test browser**: no window, forced onto the Vulkan graphics path, no display scaling, low priority, and next to other jobs on a shared computer. That is not desktop Chrome. "Before and after" in the same setup is still useful. The frame rate a player gets has not been measured yet.
+**Read every frame time with its setup.** Unless a line says otherwise, frame times on this page and in the audit come from our **test browser**: no window, forced onto the Vulkan graphics path, no display scaling, low priority, and next to other jobs on a shared computer. That is not desktop Chrome. "Before and after" in the same setup is still useful. The first frame rates from desktop Chrome are [below](#first-frame-rates-in-desktop-chrome); they are for the original files, not for HD.
 
-## 22 December 2026, round 5 (in progress)
+## 23 December 2026
+
+**Nothing in this section is in the published source yet,** unless a line says so. It describes test builds and tests outside the game. Each part says how we know:
+
+- **Seen in the game:** measured or watched while the real client ran.
+- **Outside the game:** measured or drawn with a separate test program.
+- **Read in code:** follows from the source or from counting files. Nobody has watched it happen.
+
+### First frame rates in desktop Chrome
+
+Seen in the game, on a Mac with an M6 chip and 16 GB of memory, at 1920 x 1080, on Tatooine. **These runs used the original files, not HD.** One run each.
+
+| Place | Frames a second | Typical frame | Slowest 1 % | Work of the game per frame |
+| --- | ---: | ---: | ---: | ---: |
+| Desert, standing | 60 | 16.5 ms | 19.4 ms | 4.4 ms |
+| Town, standing | 60 | 16.7 ms | 18.3 ms | 3.9 ms |
+| Town, map open | 60 | 16.6 ms | 18.9 ms | 4.2 ms |
+| Walk of 1.8 km into town, 10.5 minutes | 60 | 16.6 ms | 20.0 ms | about 4 ms |
+
+- 60 is the rate of the screen. The client now waits for the screen once per frame, so it cannot go higher there.
+- **Pauses:** on the walk, 12 frames took longer than 0.1 s, the longest 0.5 s. Every one came together with file reads.
+- A longer run with the build before it lasted 41.5 minutes: 16.7 ms typical, 19.7 ms for the slowest 1 %, and 77 frames over 0.1 s, again all with file reads. The longest took 3.3 s.
+- In both long runs the files came over the local network from another computer. The length of the pauses therefore says little about a normal installation.
+- **Not measured:** HD, 4K, other planets, crowds and fights.
+
+**HD figures from the current measuring build must be taken again.** The build ran without six of the HD model packs. Players who have them draw more triangles and need more memory. The figures are listed so that nobody quotes them without this note.
+
+| Mos Eisley street, 1920 x 1080, test browser, RTX 4080 | Typical frame | Slowest 1 % | Work of the game |
+| --- | ---: | ---: | ---: |
+| Standing | 16.6 ms | 22.4 ms | 6.8 ms |
+| Running | 16.7 ms | 30.4 ms | 16.3 ms |
+| Turning | 16.6 ms | 24.4 ms | 9.1 ms |
+
+By our own rules for a valid measurement, none of these three rows counts yet.
+
+### One large buffer is slow on Apple graphics
+
+Sending many small pieces of geometry into one large shared buffer is a common way to save time. On Apple graphics it does the opposite. Outside the game, on a page of our own, time per frame:
+
+| Pieces per frame | Separate buffers | Large buffer for points | Large buffer for indices |
+| --- | ---: | ---: | ---: |
+| 50 | 0.6 ms | 30.4 ms | 134.6 ms |
+| 200 | 1.1 ms | 121.2 ms | 538.8 ms |
+| 1,000 | 3.4 ms | 614.4 ms | 2,709.4 ms |
+
+- At 200 pieces that is 110 and 490 times slower (M6, desktop Chrome, buffers of 16 MB). On an RTX 4080 it was 1.4 and 2.0 times slower.
+- The cost per piece is constant and shrinks with a smaller buffer. That fits a copy of the whole buffer for every piece. This cause is inferred.
+- Seen in the game on the same Mac: 24 frames a second with the large buffer and 60 without it. With the map open it was 4.
+- **It is now off by default on every system.** We never measured a gain from it anywhere.
+
+### Pauses while loading
+
+We took the 79 pauses from the long Mac run and replayed their file reads with different loading methods. **This is a replay outside the game.** Number and size of the files are real; which files they were is drawn at random by kind. The new methods are switched off and have not run in the game.
+
+Each cell shows how many of the 79 pauses still last longer than 0.1 s, then the time of all pauses together. The columns stand for how long one file request takes.
+
+| Loading method | 1 ms per request | 20 ms | 110 ms |
+| --- | ---: | ---: | ---: |
+| Before | 4, 2.5 s | 56, 20.7 s | 79, 102.0 s |
+| Urgent files overtake the queue | 3, 2.0 s | 42, 15.5 s | 79, 75.7 s |
+| Also small files kept in memory | 0, 1.0 s | 23, 7.2 s | 73, 35.9 s |
+| Also animations and sounds fetched ahead | 0, 0.7 s | 16, 5.0 s | 47, 24.3 s |
+
+- On a fast connection all pauses fall below 0.1 s in the replay. On a slow one many remain.
+- The last row assumes that the game knows each kind of character 10 seconds before it is needed. At 20 and 110 ms the gain for sounds is not included.
+
+### Shadows
+
+Sun shadows can now be drawn on the graphics card, also for people, clothes, weapons, leaves and fences. **All of it is still switched off.** We have only looked at still test pictures drawn without a graphics card, with flat ground and people standing still. Movement has not been looked at, and the cost has not been measured. The published source still uses the older shadow map.
+
+| What was wrong in the test pictures | Cause | State |
+| --- | --- | --- |
+| A dark ring on sunlit ground, and a comb of dark bands | The short ray that darkens the place where two things touch took only eight steps | Gone in the test pictures |
+| Bands at house corners | The same ray, not the shadow map | Gone; the ray now searches for the exact point of contact |
+| Dark hairs beside a boot | The ray passed behind the boot and counted it as a hit | Gone, at a price: on the lower rail of a fence, about 4 in 10 of the 1,070 points that became lighter really are in shade |
+| Hard, stepped edges | Too few samples | Softer, with 25 samples instead of 9 |
+
+How fine the shadow map should be is an open choice:
+
+| Map size | One point covers | Thin fence rails kept | Person with a rifle kept | Card memory | Added card time, estimate |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1,024 | 4.7 cm | 72 % | 92 % | 4 MB | the basis |
+| 2,048 | 2.3 cm | 91 % | 95 % | 16 MB | 0.1 to 0.2 ms |
+| 4,096 | 1.2 cm | 98 % | 99 % | 64 MB | 0.3 to 0.8 ms |
+
+With the switches off, 28 test pictures from before and after the change are equal in every pixel.
+
+### Auto-aim, and the figure with its arms out
+
+**The Y key.** In the original key settings Y carries the command `toggleSafety`. The original developers renamed that command, and the game translates the old name into `toggleAutoAim` when it loads the keys. So Y switches auto-aim on and off, as in the native client. Switching it also stops the repeated attack. This is in the published source. (Read in code and key files.)
+
+**The figure with its arms out.** Under fire, a running character can stand with its arms spread for a moment. We have an explanation from the code and from a video. **It has not been proven by a test yet.**
+
+1. With auto-aim off or no valid target, the character switches back and forth between its fighting and its normal state while it runs.
+2. At each switch the new movement blends in from an animation that has no pose yet. For a moment the bare skeleton shows, and its resting pose has the arms out.
+3. With auto-aim on and a valid target, the character should stay in the fighting state, so the fault should not appear.
+
+The original code reads the same. A repair is prepared and switched off. A test that counts the switches and checks the pose is still to be run.
+
+### Helper threads
+
+Helper threads would let the game use more processor cores for one frame. A small pool of them is written, with none started by default. **No part of the game uses it yet, so we claim no gain in speed.**
+
+| | |
+| --- | --- |
+| Shown outside the game | About 38 million small jobs without a wrong result. Sharing work, waiting, waking, errors inside a job and the loss of a helper all behaved. An independent check found six faults, which are reported as repaired |
+| Checks of the tests | 20 of 22 faults planted by the independent check could be run, and all 20 were caught |
+| Not shown | Anything in the game, other kinds of processor in a browser, the order when the program ends, any saving per frame. The latest run of the browser test is not complete yet |
+
+The order stays the same: remove unneeded work first. Helpers follow only if one part of a frame still takes 1 ms or more after that. A separate drawing thread comes last.
+
+### How complete the HD files are
+
+Counted in our test folders. **None of this is in the published packs.** They will be replaced once everything is covered.
+
+| Kind | Needed | HD version exists | Passed an older check | Found faulty |
+| --- | ---: | ---: | ---: | ---: |
+| Models, finest level | 15,872 | 67 % | 1,303 | 1,448 |
+| Models, simpler levels | 36,984 | 69 % | not listed | not listed |
+| Materials | 16,616 | 27 % | not listed | not listed |
+| Colour textures of models | 11,853 | 98 % | 4,895 | 6,729 |
+| Relief textures | 3,150 | about 100 % | 2,897 | 247 |
+| Shine textures | 2,852 | 98 % | 1,530 | 1,262 |
+| Ground and plant textures | 1,614 | 99 % | 642 | 963 |
+| Effect textures | 625 | 34 % | not listed | not listed |
+| Sky textures | 526 | 45 % | not listed | not listed |
+| Interface pictures | 719 | 3 % | not listed | not listed |
+
+- **No file has passed everything we ask for:** the current check, a look by a person, and being seen in the game. That count is 0 for every kind.
+- **Models:** the main fault is that corners slid along the surface, by up to 32 cm, when a model was refined, while the picture on it stayed in place.
+- **Faces and bodies:** 3,620 models were repaired in the test folders (counted, not seen in the game):
+
+| Fault | Before | After |
+| --- | ---: | ---: |
+| Missing slider shapes | 17 | 0 |
+| Torn seams | 43 | 4 |
+| Folded triangles | 52,391 | 33,230 |
+| Points more than 1 mm off, of 9.0 million | 525,349 | 370,843 |
+| Finest models with dark faces | 101 | 26 |
+
+- Still open: in 87 slider shapes of the finest models, and 982 of the simpler ones, 1 point in 100 is more than 5 mm off.
+- **Possible gap at a distance:** 2,003 of 6,917 HD parts for people name a bone that a simpler skeleton lacks. By the code, such a part is not drawn at all from afar. Not seen in the game.
+
+### Corrections
+
+| What these pages said | What is right | How we know | Entry |
+| --- | --- | --- | --- |
+| The ground layers are never drawn another way | Allowed if the picture is proven equal or better. Grounds, masks, colours, order and blending stay | Decision by Akilleez | [MAT-02](materials-and-rendering.md#mat-02), [KEEP-56](feel-and-preservation.md#keep-56), [GEO-20](world.md#geo-20), [design guide](design-guide.md#what-may-never-change) |
+| The game waits 23.6 ms per frame for the card and the page | 14.4 to 15.5 ms on a quiet computer | Test browser | [PORT-01](browser-port-and-network.md#port-01) |
+| Native shows bushes to 1,024 m | That value comes from a community settings file. The original allowed 128 m | Read in code | [GEO-46](world.md#geo-46) |
+| Native HD has 9 % fog and 18 % sky light | 85 % and 1 %, as in the browser | Read in both settings files | [MAT-102](materials-and-rendering.md#mat-102), [MAT-103](materials-and-rendering.md#mat-103) |
+| Triangles are not the limit | True at Rori only. Mos Eisley has up to 7.06 million in range | Counted | [GEO-84](world.md#geo-84) |
+| Spreading new ground over several frames brings a lot | Adding it took 40 to 60 ms in 24 s of running | Test browser | [GEO-13](world.md#geo-13) |
+| The loading screen stops after five detail steps | It waits for all of about 51,000 pieces | Counted | [GEO-15](world.md#geo-15) |
+| Mouse smoothing has a factor of 3.5 | 0, 7 or 10, depending on pointer and settings. Above 60 frames a second part of a short movement is lost | Counted and simulated | [KEEP-12](feel-and-preservation.md#keep-12) |
+| Damage text follows time | Its duration does, its rise does not | Simulated | [KEEP-73](feel-and-preservation.md#keep-73) |
+| Old shaders are translated with their limits | One limit is missing, for constants | Counted | [MAT-15](materials-and-rendering.md#mat-15) |
+| Contact shading reads 34 times per pixel | The colour step adds at least 24 more | Counted | [MAT-138](materials-and-rendering.md#mat-138) |
+| Noise in the last step would cure bands in the sky | It is there already. The picture was rounded before it | Counted | [MAT-106](materials-and-rendering.md#mat-106) |
+| Less banding needs a 16-bit picture | 10 bits per colour fit better, because the highlight curve stays | Test build, off | [MAT-68](materials-and-rendering.md#mat-68) |
+| It is unknown what a zero-length direction gives | 0 | Reference behaviour | [PORT-148](browser-port-and-network.md#port-148) |
+| Closing the tab loses nothing | Late settings and chat can be lost | Read in code | [PORT-162](browser-port-and-network.md#port-162) |
+| Loading the program earlier shortens the start | By about 0.1 s only | Outside the game | [PORT-105](browser-port-and-network.md#port-105) |
+| The relay grants 4 MiB of receive space | Only where the system allows it | Read in code | [PORT-110](browser-port-and-network.md#port-110) |
+| Resuming a broken connection is done | Ports and packets were not kept. A repair exists | Outside the game | [PORT-111](browser-port-and-network.md#port-111) |
+| Options are saved when their pages close | Also at every press of Escape | Counted | [LOAD-67](loading-and-memory.md#load-67) |
+| Stronger compiler settings might help | No steady gain | Outside the game, not in a browser | [PORT-53](browser-port-and-network.md#port-53) |
+| Objects should unload far away | The simple repair would break houses | Read in code | [CORE-123](engine-core.md#core-123) |
+
+Two claims from our working notes are also refuted. 173 shader files are **not** rejected: 18 shaders are affected, and one of them is not drawn. And a hidden tab does **not** end after 46 or 90 seconds as a rule: how long the server waits depends on its settings, and Chrome freezes a hidden tab only under Energy Saver, when the tab is silent and busy for more than five minutes.
+
+## 22 December 2026, round 5
 
 - **HD work that does not reach the game:** 18,468 material maps (21.0 GB) are read by nothing, and 8,627 distance models are named by no game file. Both look like missing connections. [Details, numbers and open questions](unused-hd-work.md)
 - **All studies in one place:** the limits of 2003 against today, and what we learned from three.js, Babylon.js, PlayCanvas, Colyseus, Unity and Godot, noclip.website, Cesium, Filament and McMaster-Carr. [Then and now](then-and-now.md)
@@ -50,12 +221,12 @@ This repository now holds only the original game client and the gateway that ser
 - **Start:** one sign-in on the start page, and the keyboard layout is read from the browser. [PORT-107](browser-port-and-network.md#port-107)
 - **Graphics options:** saved settings win, options without effect are hidden, presets leave the distances alone, and "Defaults" uses our HD values. HD files can be downloaded there and are used from the next start. [UIFX-155](interface-sound-input.md#uifx-155), [UIFX-106](interface-sound-input.md#uifx-106), [UIFX-100](interface-sound-input.md#uifx-100), [UIFX-156](interface-sound-input.md#uifx-156)
 - **Picture size:** the game draws at the window's real pixels, and the interface follows the screen height. [PORT-104](browser-port-and-network.md#port-104), [UIFX-154](interface-sound-input.md#uifx-154)
-- **Small plants** reach 192 m instead of 64 m. 1,024 m stays the target. [GEO-46](world.md#geo-46)
+- **Small plants** reach 192 m instead of 64 m. 1,024 m stays the target. [Later: 1,024 m is a goal for HD, not a value of the original.] [GEO-46](world.md#geo-46)
 
 ### Not done
 
 - Showing the picture directly: no valid timing yet. [PORT-01](browser-port-and-network.md#port-01)
-- The ground in one pass: not adopted. The layers are not regrouped. [MAT-02](materials-and-rendering.md#mat-02)
+- The ground in one pass: not adopted. The layers are not regrouped. [Later: allowed if the picture is proven equal or better.] [MAT-02](materials-and-rendering.md#mat-02)
 - Water may be updated less often, but the rate has not been lowered. [MAT-69](materials-and-rendering.md#mat-69)
 - Switching between the original look and HD while playing exists only in test builds.
 
@@ -67,6 +238,8 @@ Two figures are quoted, and they measure different things:
 | --- | --- | --- |
 | About 24 ms | Time the game thread waits per frame: 12.3 ms for the copy and 11.3 ms for error checks, 23.6 ms together | Rori standing, 3120 x 1755, test browser, one run on a busy computer |
 | About 6 ms | Time the graphics card itself needs for the copy | Measured with the card's own timer at full speed |
+
+[Later: on a quiet computer the game thread waited 14.4 to 15.5 ms, not 24.]
 
 So the 24 ms are not all copying. Neither figure is a promised gain.
 

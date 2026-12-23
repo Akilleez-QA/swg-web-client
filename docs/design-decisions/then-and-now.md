@@ -2,7 +2,7 @@
 
 [Back to the overview](README.md) · [Updates](updates.md) · [HD work that does not reach the game](unused-hd-work.md)
 
-This page brings together two things: why the original game was built the way it was and whether those reasons still hold, and what we learned from studying other engines, old game ports and very fast websites. 22 December 2026.
+This page brings together two things: why the original game was built the way it was and whether those reasons still hold, and what we learned from studying other engines, old game ports and very fast websites. 22 December 2026, corrected on 23 December.
 
 **In short**
 
@@ -44,7 +44,7 @@ The 315 calls come from a talk by the original technical director in March 2004.
 - **What it costs:** the ground is the largest single cost at Rori, 26.5 ms of the main thread per frame.
 - **What must stay:** the layers, their order and their blending. They are the art.
 - **What we do:** the way they are drawn is open again. Akilleez accepts another way if the picture is proven equal or better. One pass is a return to the launch design, not a break with it.
-- **Known difference so far:** one pass changed 0.3 % of the pixels at Rori, but 3.4 % at one place on Endor, by 3 to 4 steps of 255 at most. That has to be explained or removed first.
+- **Known difference so far:** one pass changed 0.3 % of the pixels at Rori, but 3.4 % at one place on Endor, and 1.75 % at one on Naboo, by 3 to 4 steps of 255 at most. That has to be explained or removed first.
 
 ### Sending the ground again every frame
 
@@ -54,7 +54,7 @@ The 315 calls come from a talk by the original technical director in March 2004.
 
 ### How much detail, and how far
 
-- **Then:** the original built about 2,000 pieces of ground when entering a world. Plants ended at 64 m by default.
+- **Then:** the original built about 2,000 pieces of ground when entering a world. Bushes ended at 64 m by default and at 128 m at most.
 - **Today:** HD builds about 51,000 pieces, and the loading screen waits for them, about 9 seconds.
 - **The trade-off now:** not memory but order. Today the ground is as good as the original everywhere only after 34 to 97 % of the work, depending on the frame rate. Building that version first needs about 2,100 to 6,400 pieces (simulated). The rest can sharpen around the player. It only helps if the loading screen also ends earlier, and the ground near the player has to be final by then. Entering earlier is Akilleez's choice.
 
@@ -69,17 +69,19 @@ The 315 calls come from a talk by the original technical director in March 2004.
 - **Then:** simple blobs, and outlines worked out on the processor.
 - **Today:** the HD client has sun shadows, but still fills them on the processor, up to 16 ms per frame in towns.
 - **What we do:** draw them on the card, estimated 5 to 9 ms less in towns. Then keep the part for things that stand still and redraw only what moves. That makes sun shadows for characters affordable.
+- **State on 23 December:** drawing them on the card works in test pictures, with shadows for people and leaves too. All of it is still switched off, and its cost has not been measured. [Details](updates.md#shadows)
 
 ### Loading
 
 - **Then:** disks were slow and memory small, so files were read late and thrown away early. The technical director said in 2004 that loading in the background came late, and that players cannot tell a late object from a late server message.
 - **Today:** one thread unpacks all HD files. For about 20 seconds of an HD start, everything else waits for it.
 - **What we do:** unpack on three threads, start fetching at the login screen, load the street before the rooms, and load the nearest things first. Estimate: from 29 to about 17 to 19 seconds. A first estimate of 10 to 14 did not hold up in the independent check, because building the ground becomes the next limit.
+- **While playing:** in long runs on a Mac, every pause over 0.1 seconds came together with file reads. [What we tried against them](updates.md#pauses-while-loading)
 
 ### Counting frames instead of time
 
 - **Then:** the game never ran faster than 60, so counting frames was as good as a clock.
-- **Today:** we found 36 places that change with the frame rate. Up to 60 nearly all come closer to the original. Above 60, 20 of them go wrong. Examples: loot from a group is looked for during 256 frames, which is 8.5 seconds at 30 frames a second and 1.8 at 144. Damage numbers rise less. The game clock falls behind.
+- **Today:** we found 36 places that change with the frame rate. Up to 60 nearly all come closer to the original. Above 60, 20 of them go wrong. Examples: loot from a group is looked for during 256 frames, which is 8.5 seconds at 30 frames a second and 1.8 at 144. Damage numbers rise less: 75 points at 60 frames, 31 at 144 (simulated). The game clock falls behind.
 - **What we do:** fix these before the game gets much faster. Until then a limit of 60, as in the original, is proposed for new players.
 
 ### Interface
@@ -169,6 +171,7 @@ The shop feels instant because the work is done before the click: rest the point
 - **Today:** there are many cores, but threads alone would bring Rori only from 70 to about 50 ms (estimate). Removing unneeded work helps far more.
 - **Order:** remove work, then stop the pauses for memory cleaning, then add two or three helper threads, and a drawing thread last. That one could delay the controls by up to one frame, so Akilleez decides. By the latest estimate it would gain only about 1 ms at Rori.
 - **First of all:** two threads share a list of ground shaders without protection. The original has the same fault. It must be fixed before more threads are added.
+- **State on 23 December:** a small pool of helper threads is written and has passed its tests outside the game. No part of the game uses it yet, so there is no gain to report. [Details](updates.md#helper-threads)
 
 ## Where this leaves 60 frames a second
 
@@ -188,6 +191,7 @@ All at 4K, except Rori running, which was recorded at 3120 x 1755.
 - **Crowds** probably cannot yet: 50 people would cost about 22 to 28 ms by estimate, more than a whole frame. Nobody has recorded a real crowd.
 - **Open country** does not get there with what we know today. Standing at Rori lacks about 7 ms. For running across Rori we know no complete way yet.
 - **An open contradiction:** Mos Eisley took 47 ms in the 4K recording, but 8 to 19 ms in newer builds, logged in at 1080p. Size and build explain only part of that, so the town figures have to be measured again.
+- **First figures from desktop Chrome:** a Mac with an M6 chip held 60 frames a second in a desert and a town on Tatooine, with the **original** files at 1920 x 1080. This says nothing yet about HD, 4K or the places in the table. [Numbers](updates.md#first-frame-rates-in-desktop-chrome)
 - **More HD:** the graphics card may have about 5 ms left after the savings, the main thread has none. New HD detail should therefore cost card time only and add no drawing calls.
 
 ## What we do with it
@@ -203,6 +207,7 @@ Every change goes in alone, behind a switch, with old and new taking turns. "Can
 ## What we do not know
 
 - How fast the native HD client and the original run in the same places. Without that, "faster than native" is not proven anywhere.
+- How fast HD runs in desktop Chrome. The figures we have there are for the original files.
 - How a second start with a warm browser behaves.
 - Fights, space, storms and long sessions, and what a real crowd costs.
 - Windows, Firefox, and computers with 4 or 8 threads.

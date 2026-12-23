@@ -46,7 +46,8 @@
 - **Owner or related work:** PERF-TERRAIN: prototype in logs/perf-fanout/terrain/onepass, off by default, pixel comparison required
 - **Where:** effects terrain blend1/2/3 spec; weights in Direct3d9/src/win32/Direct3d9\_TerrainBlend.h variants 6-8, 10, 12-14
 - **Update, 22 December 2026:** Tried, not adopted. A one-pass version with every layer in its order was tried on one recorded frame. Draws fell from 4,068 to 2,647 and card time from 10.35 to 9.85 ms (Rori standing, 4K, test browser). 0.3 percent of the pixels differed, by 3 of 255 at most. It is not in the build. Akilleez has decided that ground layers are not regrouped.
-- **Recommendation:** keep the passes. Save time by keeping today’s layers in fixed buffers on the card ([GEO-28](world.md#geo-28)).
+- **Update, 23 December 2026:** The decision has changed since. Akilleez accepts another way of drawing the layers if the picture is proven equal or better. Which grounds blend, their masks, colours, order and blending stay fixed. One pass changed 0.3 percent of the pixels at Rori, 3.4 percent in one view on Endor and 1.75 percent in one on Naboo, by 4 of 255 at most (recorded frames, outside the game). Matte and shiny tiles with four grounds use different blending formulas, so one form does not fit both. Nothing of this is in the published source.
+- **Recommendation:** open. Keep today’s layers in fixed buffers on the card first ([GEO-28](world.md#geo-28)). Change the passes only with a picture comparison that shows equal or better.
 
 ### <a name="mat-03"></a>MAT-03: Two-ground matte blend is one pass, three-ground matte blend is two
 
@@ -67,7 +68,8 @@
 - **Owner or related work:** PERF-TERRAIN
 - **Where:** pixel programs of terrain blend2 and blend3 matte
 - **Update, 22 December 2026:** Tried with the shiny case and not adopted, see [MAT-02](#mat-02).
-- **Recommendation:** keep, as for [MAT-02](#mat-02).
+- **Update, 23 December 2026:** Open again, under the same condition as [MAT-02](#mat-02): the picture must be proven equal or better.
+- **Recommendation:** as for [MAT-02](#mat-02).
 
 ### <a name="mat-04"></a>MAT-04: Hidden layers are still drawn (mask weight zero)
 
@@ -273,7 +275,7 @@
 - **Original limit:** ps\_1\_1: 8 arithmetic, 4 textures
 - **Does the reason still hold:** partly
 - **Native x64 today:** Runs fine.
-- **Browser today:** Translated to GLSL with clamping.
+- **Browser today:** Translated to GLSL. Results are limited as on old cards, constants are not; see the update.
 - **If it changed, a player would notice:** Small particles, UI and decals keep their look.
 - **Modern way:** Rewriting them as 2.0 or later gives no speed; it could add per-pixel light.
 - **Must stay the same:** Clamping of registers to -1..1 is part of the look.
@@ -282,7 +284,8 @@
 - **Risk:** Visible if improved
 - **Owner or related work:** PERF-SHADERS patch 02 (clamping)
 - **Where:** tools/census.out: 23,999 ps\_2\_0, 4,220 ps\_1\_1, 27 ps\_1\_4 passes chosen at capability 2.0
-- **Recommendation:** keep.
+- **Update, 23 December 2026:** Correction: “with clamping” was wrong. Results and texture coordinates are limited, but the constants handed to these programs are not. Old cards limited them to between -1 and 1. The sun is brighter than 1 at some hour in 955 of 1,073 weather settings, so clouds and other surfaces can come out too bright (counted in code and data, not compared in the game). A repair exists in test builds, not in the published source.
+- **Recommendation:** keep the programs and add the missing limit.
 
 ### <a name="mat-16"></a>MAT-16: Two dye colours and glow share two tint registers
 
@@ -1404,7 +1407,8 @@
 - **Risk:** Changes the picture
 - **Owner or related work:** HDNG
 - **Where:** SetupClientGraphics colorBufferBitDepth; set6 draw/State.inc
-- **Recommendation:** ask Akilleez; default keep.
+- **Update, 23 December 2026:** A picture with 10 bits per colour is a better candidate than 16-bit float. It has finer steps and still stops at 1.0, which the highlight curve needs. It exists as a switch in test builds, off, and has not been judged in the game.
+- **Recommendation:** keep 8 bits as the default; compare pictures with 10 bits.
 
 ### <a name="mat-69"></a>MAT-69: River reflection and water colour from a mirrored view
 
@@ -2098,7 +2102,8 @@
 - **Risk:** Slight noise
 - **Owner or related work:** Whole-frame lane
 - **Where:** clientTerrain/src/shared/appearance/GradientSkyAppearance.cpp; main target 8-bit
-- **Recommendation:** ask Akilleez only if bands are seen.
+- **Update, 23 December 2026:** Correction: noise against bands is already there. The last colour step adds half a step of it (counted). It cannot help fully, because the shading before it has already rounded the picture to 8 bits. The noise would have to be added where the sky is drawn.
+- **Recommendation:** if bands are seen, add the noise where the sky is drawn.
 
 ### <a name="mat-107"></a>MAT-107: Cloud sheet border hidden by a replacement program in HD
 
@@ -2540,6 +2545,7 @@
 - **Risk:** Visible noise
 - **Owner or related work:** HD shadow work
 - **Where:** set6 draw/ContactShader.inc
+- **Update, 23 December 2026:** The 34 are for contact shading alone. The colour step after it adds at least 24 more reads per pixel (counted), so the whole last stage reads at least 58 times.
 - **Recommendation:** keep exact; a cheaper form is a question for Akilleez.
 
 ### <a name="mat-139"></a>MAT-139: Grade program is translated line by line from native
