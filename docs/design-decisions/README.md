@@ -109,7 +109,7 @@ These change how the work is done, not what the player sees. The figures are the
 | Skip plants that do not move | 3.35 ms per frame measured for updating them, 2.26 ms for testing each one against the mouse. | [CORE-51](engine-core.md#core-51), [CORE-52](engine-core.md#core-52) |
 | Draw identical objects together | Up to about 1,000 fewer draws, by estimate. | [GEO-80](world.md#geo-80), [PORT-44](browser-port-and-network.md#port-44) |
 | Move grass movement to the card | Up to most of 9.5 ms per frame. Not measured. | [GEO-61](world.md#geo-61) |
-| Load more in the background, a little per frame | **Partly there.** Several requests now run at once. Unpacking and requesting ahead on the loader thread are in the source but off unless set: with both, HD load went from about 44 to 25 s (Mos Eisley, test browser). A time limit per frame is not in use. More than half of all meshes miss the early-load list. | [LOAD-21](loading-and-memory.md#load-21), [LOAD-24](loading-and-memory.md#load-24), [GEO-13](world.md#geo-13) |
+| Load more in the background, a little per frame | **Partly there.** Several requests now run at once. Unpacking and requesting ahead on the loader thread are in the source and on by default: with both, HD load went from about 44 to 25 s (Mos Eisley, test browser). A time limit per frame is not in use. More than half of all meshes miss the early-load list. | [LOAD-21](loading-and-memory.md#load-21), [LOAD-24](loading-and-memory.md#load-24), [GEO-13](world.md#geo-13) |
 | Lay out names and chat only when they change | Not measured. Most likely to matter in crowds and fights. | [UIFX-28](interface-sound-input.md#uifx-28), [UIFX-29](interface-sound-input.md#uifx-29), [UIFX-45](interface-sound-input.md#uifx-45) |
 | Bend characters on the card | Not known. A crowd has to be measured first. | [GEO-102](world.md#geo-102), [MAT-80](materials-and-rendering.md#mat-80) |
 
@@ -369,12 +369,12 @@ All 177 decisions with the verdict “No”. Effort is S (small), M (medium) or 
 | ID | Decision | Better way, or what to do | Effort |
 | --- | --- | --- | --- |
 | [LOAD-02](loading-and-memory.md#load-02) | Linear walk through every archive for each name | One merged name table built at startup, holding the winning node; keep loose-file checks live | M |
-| [LOAD-09](loading-and-memory.md#load-09) | Lazy inflate on first read | **Partly done:** in the source, off unless set. Inflate on the loader thread | M |
+| [LOAD-09](loading-and-memory.md#load-09) | Lazy inflate on first read | **Partly done:** in the source, on by default. Inflate on the loader thread | M |
 | [LOAD-12](loading-and-memory.md#load-12) | Preloaded files are kept packed | Keep them unpacked, or unpacked for small files only | S |
 | [LOAD-15](loading-and-memory.md#load-15) | One file thread, one read at a time | **Partly done:** parts of a large read are fetched side by side. Several outstanding reads for data; keep one ordered lane for audio | M |
-| [LOAD-20](loading-and-memory.md#load-20) | Fixed list of what to load in advance | **Partly done:** in the source, off unless set. Read names from the unpacked mesh and shader | M |
+| [LOAD-20](loading-and-memory.md#load-20) | Fixed list of what to load in advance | **Partly done:** in the source, on by default. Read names from the unpacked mesh and shader | M |
 | [LOAD-21](loading-and-memory.md#load-21) | Meshes missing from the list load on the game thread | In add(), create a one-file record for an unlisted existing mesh so the same path handles it; or rebuild the list | S |
-| [LOAD-22](loading-and-memory.md#load-22) | HD textures and shaders missing from the list | **Partly done:** in the source, off unless set. PERF-STREAM name reading | M |
+| [LOAD-22](loading-and-memory.md#load-22) | HD textures and shaders missing from the list | **Partly done:** in the source, on by default. PERF-STREAM name reading | M |
 | [LOAD-24](loading-and-memory.md#load-24) | No limit on finished loads per frame | In the source, not in use. A time budget per frame while playing; keep unlimited on the loading screen | S |
 | [LOAD-36](loading-and-memory.md#load-36) | Textures deleted the moment nobody uses them | Keep recently used textures up to a byte budget, freeing the oldest | M |
 | [LOAD-37](loading-and-memory.md#load-37) | Texture lock held during loading | Mark the entry as loading, release the lock, then load | M |

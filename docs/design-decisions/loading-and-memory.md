@@ -159,7 +159,7 @@
 - **Owner or related work:** PERF-STREAM
 - **Where:** shared/library/sharedFile/src/shared/ZlibFile.cpp; SearchNode.cpp:478-501, 842-866
 - **Recommendation:** modernise (in progress)
-- **Update, 22 December 2026:** partly done. The loader can unpack on its own thread (`asynchronousLoaderUnpack`), off unless set. HD load about 44 to 25 s together with the other two loader settings. [Numbers](updates.md)
+- **Update, 22 December 2026:** partly done. The loader can unpack on its own thread (`asynchronousLoaderUnpack`), on by default. HD load about 44 to 25 s together with the other two loader settings. [Numbers](updates.md)
 
 ### <a name="load-10"></a>LOAD-10: Zlib memory pool
 
@@ -357,7 +357,7 @@
 - **Owner or related work:** PERF-STREAM
 - **Where:** shared/library/sharedFile/src/shared/AsynchronousLoader.cpp; misc/asynchronous\_loader\_data\_0..2.iff
 - **Recommendation:** modernise (in progress)
-- **Update, 22 December 2026:** partly done. The loader can read the names from the mesh and shader itself (`asynchronousLoaderNamedFiles`), off unless set. The list is still used first. [Numbers](updates.md)
+- **Update, 22 December 2026:** partly done. The loader can read the names from the mesh and shader itself (`asynchronousLoaderNamedFiles`), on by default. The list is still used first. [Numbers](updates.md)
 
 ### <a name="load-21"></a>LOAD-21: Meshes missing from the list load on the game thread
 
@@ -395,7 +395,7 @@
 - **Owner or related work:** PERF-STREAM
 - **Where:** evidence/lists.py
 - **Recommendation:** modernise (in progress)
-- **Update, 22 December 2026:** the loader can now read the shader and texture names from a model and request them together. Off unless set. HD load about 44 to 25 s. [Numbers](updates.md)
+- **Update, 22 December 2026:** the loader can now read the shader and texture names from a model and request them together. On by default. HD load about 44 to 25 s. [Numbers](updates.md)
 
 ### <a name="load-23"></a>LOAD-23: Postpone when too much is waiting
 

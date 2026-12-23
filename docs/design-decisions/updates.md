@@ -14,9 +14,9 @@ Time from entering with a character until the world is shown. HD edition, Mos Ei
 | --- | --- | --- |
 | Before | 48.0 s | 2.44 GiB |
 | Several requests at once, small packs kept in memory | 44.0 and 43.5 s | 3.98 and 3.80 GiB |
-| Also all files of a model requested together | 25.8 and 24.2 s | 3.71 and 4.08 GiB |
+| Also all files of a model requested together | 25.8, 24.2 and 32.3 s | 3.71, 4.08 and 3.68 GiB |
 
-- The first step is in the source and always on. The second is in the source and off unless set: `asynchronousLoaderNamedFiles`, `asynchronousLoaderUnpack` and `prefetchFiles` under `[SharedFile]`. With the original files and the second step on, one run showed the world after 6.5 s; there is no matching run without it yet. LOAD-19, LOAD-22, PORT-60
+- The first step is in the source and always on. The second is on by default since these runs and can be switched off: `asynchronousLoaderNamedFiles`, `asynchronousLoaderUnpack` and `prefetchFiles` under `[SharedFile]`. With the original files and the second step on, one run showed the world after 6.5 s; there is no matching run without it yet. LOAD-19, LOAD-22, PORT-60
 - **Memory:** much of the difference in the table comes from the test tool, which keeps copies of what each thread loads. Without the tool, reading 1.8 GB on an empty page took about 350 to 450 MB more with several requests at once. The game's own memory did not change.
 - **Correction:** keeping small packs whole was expected to save 2 to 3 seconds by itself. It saved nothing we could measure.
 - Frame rates are not compared: the character took a different way in each run.
@@ -24,7 +24,7 @@ Time from entering with a character until the world is shown. HD edition, Mos Ei
 
 ### Entering with the original files first, HD after (in progress)
 
-The world appears with the original buildings, plants and ground, which HD then replaces, nearest first. It is not finished and not in the published source. Two runs showed the world after 27.2 and 36.0 s. The first then stopped with a memory error; a fault in the ground exchange that can cause this is fixed, but not yet tested in the game. The second was ended by a test safeguard, because another program had filled the graphics card. So no run has reached full HD yet.
+The world appears with the original buildings, plants and ground, which HD then replaces, nearest first. It is not finished and not in the published source. The first two runs showed the world after 27.2 and 36.0 s. One then stopped with a memory error; a fault in the ground exchange that can cause this is fixed. The other was ended by a test safeguard, because another program had filled the graphics card. With the fix, two more runs went through: everything was HD after about 65 s, what the player sees after about 30 s. The gain is still missing: the world appeared after 36.3 and 26.0 s, because the load screen stayed up for 16 to 24 s with nothing left to load. In the first seconds 41 and 46 frames took longer than 33 ms.
 
 ### One client
 

@@ -1559,7 +1559,7 @@
 - **Owner or related work:** PERF-STREAM, LOAD
 - **Where:** AsynchronousLoader.cpp:210, processCallbacks; ConfigSharedFile.cpp:41-43 (callbacks per frame 0 = no limit)
 - **Recommendation:** Follow PERF-STREAM. A limit on callbacks per frame would change when things appear: ask Akilleez.
-- **Update, 22 December 2026:** partly done. The loader can unpack on its own thread, off unless set, see [LOAD-09](loading-and-memory.md#load-09).
+- **Update, 22 December 2026:** partly done. The loader can unpack on its own thread, on by default, see [LOAD-09](loading-and-memory.md#load-09).
 
 ### <a name="core-85"></a>CORE-85: File reading thread with split reads
 
