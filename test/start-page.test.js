@@ -296,3 +296,39 @@ test('without the built game the page says so, asks for a game folder all the sa
     }
   }
 });
+
+for (const at of [null, 'login-port', 'account']) {
+  test('letters go into the account field as soon as it is there' + (at ? ', but never out of the field in use: ' + at : ''), async () => {
+    const { doc, win, get } = createDomHarness();
+    const saved = ['document', 'window', 'location', 'history', 'fetch'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    let answer, sent;
+    const reply = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+    Object.assign(globalThis, { document: doc, window: win, history: { replaceState() {} } });
+    win.location = globalThis.location = { hash: '', pathname: '/', assign() {} };
+    globalThis.fetch = async (url, init = {}) => {
+      if (url === '/api/target') return reply({ host: '', port: '', native: '/native/' });
+      if (url === '/api/game-files') return new Promise((r) => { answer = () => r(reply({ ready: true, folder: '/Games/SWG', archives: 2 })); });
+      if (url === '/api/select-server') return reply({ selected: null });
+      if (url === '/api/native-sign-in') { sent = JSON.parse(init.body); return reply({ ok: true }); }
+      assert.fail('unexpected request: ' + url);
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    try {
+      const loaded = import('../public/client.js?letters-' + at);
+      while (!answer) await settle();
+      if (at) { doc.activeElement = get(at); doc.activeElement.tagName = 'INPUT'; }
+      answer();
+      await loaded;
+      assert.equal(doc.activeElement, get(at ?? 'account'));
+      get('account').value = ' Pilot ';
+      get('credentials').onsubmit({ preventDefault() {} });
+      assert.equal(get('account').value, 'Pilot');
+      assert.equal(get('account').readOnly, true);
+      await settle();
+      assert.equal(sent.username, get('account').value);
+    } finally {
+      win.dispatchEvent('pagehide');
+      for (const [k, d] of saved) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k];
+    }
+  });
+}

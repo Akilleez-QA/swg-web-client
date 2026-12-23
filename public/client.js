@@ -292,11 +292,29 @@ function displayFiles(result) {
 // Signing in here opens the game and signs in to it, with the server and game folder chosen on this page.
 // The game's own sign-in screen opens only if that fails.
 async function openNative() {
-  if (!filesReady || selectingFolder || submit.disabled) return;
+  if (!filesReady || selectingFolder || submit.disabled || signingIn) return;
+  // The name on screen now is the one that is sent: nothing can be typed until this ends.
+  const username = account.value.trim();
+  account.value = username;
+  lockSignIn(true);
+  let opening = false;
+  try { opening = await handOver(username); } catch {}
+  signingIn = false;
+  // While the game page opens the name stays as sent. If the browser is told to stop, it can be changed again.
+  if (opening) unlockTimer = setTimeout(lockSignIn, 3000, false);
+  else lockSignIn(false);
+}
+let signingIn = false;
+let unlockTimer;
+function lockSignIn(on) {
+  clearTimeout(unlockTimer);
+  signingIn = account.readOnly = $('password').readOnly = on;
+}
+
+async function handOver(username) {
   $('notice').hidden = true;
   // Without an address here, the client uses the server in the game folder's own login.cfg.
-  if ((host.value.trim() || port.value.trim()) && !await chooseServerForPlay()) return;
-  const username = account.value.trim();
+  if ((host.value.trim() || port.value.trim()) && !await chooseServerForPlay()) return false;
   if (username) {
     try {
       // The gateway keeps this in memory and hands it to the client once. Nothing is stored in the browser.
@@ -304,12 +322,13 @@ async function openNative() {
     } catch (error) {
       $('notice').textContent = Object.hasOwn(errors, error?.message) ? errors[error.message] : errors.internal;
       $('notice').hidden = false;
-      return;
+      return false;
     }
   }
   // Opening the game ends full screen; the game page goes back to it (this tab only).
   try { document.fullscreenElement ? sessionStorage.setItem('swg-full-screen', '1') : sessionStorage.removeItem('swg-full-screen'); } catch {}
   window.location.assign(preset.native + (username ? '#sign-in' : ''));
+  return true;
 }
 
 async function setupFiles(action) {
@@ -322,8 +341,9 @@ async function setupFiles(action) {
   $('client-files').setAttribute('aria-busy', 'true');
   $('files-label').textContent = 'Checking game files…';
   for (const id of ['folder-path', 'folder-help', 'folder-error', 'choose-folder', 'recheck-folder',
-    'sign-in-fields', 'notice']) $(id).hidden = true;
-  $('sign-in-fields').disabled = true;
+    'notice']) $(id).hidden = true;
+  // Fields that are already shown stay usable, so no letter typed meanwhile is lost. Sign in waits for the answer.
+  if (!filesReady) $('sign-in-fields').hidden = $('sign-in-fields').disabled = true;
   try {
     const result = await api('game-files', { action }, controller.signal);
     if (controller.signal.aborted || epoch !== sessionEpoch) return;
@@ -644,8 +664,12 @@ function reset() {
   $('panel-title').textContent = $('panel-kicker').textContent = '';
   $('notice').hidden = true;
   account.value = $('password').value = '';
+  lockSignIn(false);
 }
+// Letters go where the player is already typing: only a page without a field in use gets the focus set.
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
 function setupFocus() {
+  if (typing()) return;
   const target = !filesReady ? $('choose-folder') : account;
   target?.focus({ preventScroll:true });
 }
@@ -691,8 +715,12 @@ try {
   syncSelectButtons();
   await syncServerChoice();
   await setupFiles('status');
+  // As soon as the account field is there, letters go into it. Without game files the server address comes first, as before.
+  if (!typing()) {
+    if (filesReady) account.focus({ preventScroll: true });
+    else if (!preset.host) host.focus();
+  }
   if (preset.host) await checkConnection();
-  else host.focus();
 } catch {
   displayFiles({ ready: false, issue: 'internal' });
 }
