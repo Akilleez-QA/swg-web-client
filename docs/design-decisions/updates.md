@@ -4,6 +4,11 @@
 
 **Read every frame time with its setup.** Unless a line says otherwise, frame times on this page and in the audit come from our **test browser**: no window, forced onto the Vulkan graphics path, no display scaling, low priority, and next to other jobs on a shared computer. That is not desktop Chrome. "Before and after" in the same setup is still useful. The frame rate a player gets has not been measured yet.
 
+## 22 December 2026, round 5 (in progress)
+
+- **HD work that does not reach the game:** 18,468 material maps (21.0 GB) are read by nothing, and 8,627 distance models are named by no game file. Both look like missing connections. [Details, numbers and open questions](unused-hd-work.md)
+- The other results of this round are being checked independently and will follow.
+
 ## 22 December 2026, round 4
 
 ### HD loading
