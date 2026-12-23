@@ -4,6 +4,8 @@
 
 **Read every frame time with its setup.** Unless a line says otherwise, frame times on this page and in the audit come from our **test browser**: no window, forced onto the Vulkan graphics path, no display scaling, low priority, and next to other jobs on a shared computer. That is not desktop Chrome. "Before and after" in the same setup is still useful. The first frame rates from desktop Chrome are [below](#first-frame-rates-in-desktop-chrome); they are for the original files, not for HD.
 
+**HD figures of 22 and 23 December from our logged-in tests are being taken again.** The HD folder of those tests lacked 15,504 of 29,801 fixed models and 5,758 of 6,770 models of people and creatures. With all of them, loading takes as long or longer and needs more memory. The affected figures carry a note. For older HD figures from other test folders this has not been checked. Figures for the original files are not affected.
+
 ## 23 December 2026
 
 **Nothing in this section is in the published source yet,** unless a line says so. It describes test builds and tests outside the game. Each part says how we know:
@@ -29,7 +31,7 @@ Seen in the game, on a Mac with an M6 chip and 16 GB of memory, at 1920 x 1080, 
 - In both long runs the files came over the local network from another computer. The length of the pauses therefore says little about a normal installation.
 - **Not measured:** HD, 4K, other planets, crowds and fights.
 
-**HD figures from the current measuring build must be taken again.** The build ran without six of the HD model packs. Players who have them draw more triangles and need more memory. The figures are listed so that nobody quotes them without this note.
+**HD figures from the current measuring build must be taken again.** They were measured without part of the HD models and are being measured again. Players with all packs draw more triangles and need more memory.
 
 | Mos Eisley street, 1920 x 1080, test browser, RTX 4080 | Typical frame | Slowest 1 % | Work of the game |
 | --- | ---: | ---: | ---: |
@@ -38,6 +40,19 @@ Seen in the game, on a Mac with an M6 chip and 16 GB of memory, at 1920 x 1080, 
 | Turning | 16.6 ms | 24.4 ms | 9.1 ms |
 
 By our own rules for a valid measurement, none of these three rows counts yet.
+
+### Memory on the graphics card with all HD packs
+
+**Calculated, not measured.** Mos Eisley at 3840 x 2160, all 35 packs, for the game alone. The desktop and other programs come on top.
+
+| Moment | Card memory |
+| --- | ---: |
+| Just after entering | 7.2 to 7.7 GiB |
+| After several minutes of walking | 8.1 to 9.4 GiB, a rough estimate; the upper value includes a reserve |
+
+- The basis is an older start without part of the HD models, plus the missing textures and models counted from the files.
+- One start with all packs was stopped while still loading. It had reached 7.2 GiB by then, which fits the calculation.
+- It replaces the 6.9 GiB these pages named before. By this calculation a card with 8 GB is not enough for HD in Mos Eisley at 4K.
 
 ### One large buffer is slow on Apple graphics
 
@@ -187,7 +202,7 @@ Two claims from our working notes are also refuted. 173 shader files are **not**
 
 ### HD loading
 
-Time from entering with a character until the world is shown. HD edition, Mos Eisley, local test server, test browser at 1920 x 1080.
+Time from entering with a character until the world is shown. HD edition, Mos Eisley, local test server, test browser at 1920 x 1080. **Times and memory were measured without part of the HD models and are being measured again.** That the new loader roughly halved the time holds for that set of files.
 
 | Version | Load | Peak browser memory |
 | --- | --- | --- |
@@ -205,7 +220,7 @@ Time from entering with a character until the world is shown. HD edition, Mos Ei
 
 ### Entering with the original files first, HD after (in progress)
 
-The world appears with the original buildings, plants and ground, which HD then replaces, nearest first. It is not finished and not in the published source. The first two runs showed the world after 27.2 and 36.0 s. One then stopped with a memory error; a fault in the ground exchange that can cause this is fixed. The other was ended by a test safeguard, because another program had filled the graphics card. With the fix, two more runs went through: everything was HD after about 65 s, what the player sees after about 30 s. The gain is still missing: the world appeared after 36.3 and 26.0 s, because the load screen stayed up for 16 to 24 s with nothing left to load. In the first seconds 41 and 46 frames took longer than 33 ms. The long wait came from the ground: HD asks for about 51,000 pieces of ground, the original for about 2,100, and every request searched the whole waiting list. With a direct lookup the world appeared after 19.3 s, and after 28.7 s in a normal HD start; everything was HD about 29 s later. Still open: about 9 s of ground building behind the load screen, and hitches while objects are exchanged (271 frames over 33 ms after entering, 30 in the normal HD start).
+The world appears with the original buildings, plants and ground, which HD then replaces, nearest first. It is not finished and not in the published source. **All times and frame counts in this part were measured without part of the HD models and are being measured again.** The first two runs showed the world after 27.2 and 36.0 s. One then stopped with a memory error; a fault in the ground exchange that can cause this is fixed. The other was ended by a test safeguard, because another program had filled the graphics card. With the fix, two more runs went through: everything was HD after about 65 s, what the player sees after about 30 s. The gain is still missing: the world appeared after 36.3 and 26.0 s, because the load screen stayed up for 16 to 24 s with nothing left to load. In the first seconds 41 and 46 frames took longer than 33 ms. The long wait came from the ground: HD asks for about 51,000 pieces of ground, the original for about 2,100, and every request searched the whole waiting list. With a direct lookup the world appeared after 19.3 s, and after 28.7 s in a normal HD start; everything was HD about 29 s later. Still open: about 9 s of ground building behind the load screen, and hitches while objects are exchanged (271 frames over 33 ms after entering, 30 in the normal HD start).
 
 ### One client
 

@@ -159,7 +159,7 @@
 - **Owner or related work:** PERF-STREAM
 - **Where:** shared/library/sharedFile/src/shared/ZlibFile.cpp; SearchNode.cpp:478-501, 842-866
 - **Recommendation:** modernise (in progress)
-- **Update, 22 December 2026:** partly done. The loader can unpack on its own thread (`asynchronousLoaderUnpack`), on by default. HD load about 44 to 25 s together with the other two loader settings. [Numbers](updates.md)
+- **Update, 22 December 2026:** partly done. The loader can unpack on its own thread (`asynchronousLoaderUnpack`), on by default. HD load about 44 to 25 s together with the other two loader settings. Measured without part of the HD models; being measured again. [Numbers](updates.md)
 
 ### <a name="load-10"></a>LOAD-10: Zlib memory pool
 
@@ -265,7 +265,7 @@
 - **Risk:** Ordering assumptions
 - **Where:** shared/library/sharedFile/src/shared/FileStreamer.cpp:208-243; FileStreamerThread.cpp
 - **Recommendation:** modernise
-- **Update, 22 December 2026:** partly done. There is still one file thread, but up to four helpers fetch parts of a large read side by side. HD load 48.0 to about 44 s. [Numbers](updates.md)
+- **Update, 22 December 2026:** partly done. There is still one file thread, but up to four helpers fetch parts of a large read side by side. HD load 48.0 to about 44 s. Measured without part of the HD models; being measured again. [Numbers](updates.md)
 
 ### <a name="load-16"></a>LOAD-16: Reads cut into 128 KiB pieces
 
@@ -336,7 +336,7 @@
 - **Owner or related work:** FILES-01, R2-FILES-09
 - **Where:** platform linux/OsFile.cpp; gateway MAX\_RANGE
 - **Recommendation:** modernise
-- **Update, 22 December 2026:** done. Four helper threads fetch parts of up to 512 KiB side by side and stop at the end of the file. HD load 48.0 to about 44 s. [Numbers](updates.md)
+- **Update, 22 December 2026:** done. Four helper threads fetch parts of up to 512 KiB side by side and stop at the end of the file. HD load 48.0 to about 44 s. Measured without part of the HD models; being measured again. [Numbers](updates.md)
 
 ## Background loader
 
@@ -395,7 +395,7 @@
 - **Owner or related work:** PERF-STREAM
 - **Where:** evidence/lists.py
 - **Recommendation:** modernise (in progress)
-- **Update, 22 December 2026:** the loader can now read the shader and texture names from a model and request them together. On by default. HD load about 44 to 25 s. [Numbers](updates.md)
+- **Update, 22 December 2026:** the loader can now read the shader and texture names from a model and request them together. On by default. HD load about 44 to 25 s. Measured without part of the HD models; being measured again. [Numbers](updates.md)
 
 ### <a name="load-23"></a>LOAD-23: Postpone when too much is waiting
 
@@ -1260,7 +1260,7 @@
 - **Owner or related work:** FILES-01, FILES-02
 - **Where:** platform linux/OsFile.cpp; evidence/probe.py on PERF-STREAM probe-1
 - **Recommendation:** modernise
-- **Update, 22 December 2026:** partly done. Several requests are now under way at once, up to four from helpers and one from the file thread. HD load 48.0 to about 44 s. [Numbers](updates.md)
+- **Update, 22 December 2026:** partly done. Several requests are now under way at once, up to four from helpers and one from the file thread. HD load 48.0 to about 44 s. Measured without part of the HD models; being measured again. [Numbers](updates.md)
 
 ### <a name="load-71"></a>LOAD-71: Archive block cache of 96 MiB
 
@@ -1328,7 +1328,7 @@
 - **Modern way:** Keep the file open and check on a timer or file event
 - **Must stay the same:** A changed archive is still refused
 - **How to prove it:** gwsplit.mjs timing
-- **Gain:** nothing we could measure in the HD load: 48.0 against 48.3 s
+- **Gain:** nothing we could measure in the HD load: 48.0 against 48.3 s. Both were measured without part of the HD models; the comparison holds, the seconds are being measured again
 - **Effort:** S
 - **Risk:** Reading a replaced file
 - **Owner or related work:** FILES-28, FORK-HOST

@@ -199,7 +199,7 @@
 - **Risk:** The random generator, bitmap and fractal caches are shared by the generator and must be made per worker first.
 - **Where:** LevelOfDetail.cpp:652-655, 796-848, 928
 - **Recommendation:** Modernise after the audit in the generation section: two or three workers, each with its own scratch buffer.
-- **Update, 22 December 2026:** not done. When HD is entered with the original files first, building the ground is the last thing the load screen waits for, about 9 s. [Numbers](updates.md)
+- **Update, 22 December 2026:** not done. When HD is entered with the original files first, building the ground is the last thing the load screen waits for, about 9 s. Measured without part of the HD models; being measured again. [Numbers](updates.md)
 
 ### <a name="geo-13"></a>GEO-13: All finished chunks are added in one frame
 
@@ -247,7 +247,7 @@
 - **If it changed, a player would notice:** More detail at first sight, but a longer loading screen.
 - **Must stay the same:** the whole behaviour
 - **Where:** LevelOfDetail.cpp:673
-- **Update, 23 December 2026:** Correction: the loading screen does not stop at five steps. It waits for every piece the settings ask for: about 51,000 in HD against about 2,100 in the original. That took about 9 seconds in the test browser.
+- **Update, 23 December 2026:** Correction: the loading screen does not stop at five steps. It waits for every piece the settings ask for: about 51,000 in HD against about 2,100 in the original. That took about 9 seconds in the test browser. Measured without part of the HD models; being measured again.
 - **Recommendation:** build the pieces that already look as good as the original first, and sharpen around the player afterwards. Entering earlier is a choice for Akilleez.
 
 ### <a name="geo-16"></a>GEO-16: Flora distance changes wait a quarter second

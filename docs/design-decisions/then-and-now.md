@@ -23,7 +23,7 @@ This page brings together two things: why the original game was built the way it
 | --- | --- | --- | --- |
 | Work per pixel | 64 arithmetic and 32 texture steps in one card program | Gone | Gone |
 | Pictures read by one program | 16 allowed, the original uses 8 at most | More | 16 are guaranteed. This matters if all ground layers go into one pass |
-| Card memory | 32 MB minimum; relief from 40 MB, glow and shiny ground from 100 MB | 8 to 16 GB | A page cannot ask how much there is. HD in Mos Eisley needs about 6.9 GiB |
+| Card memory | 32 MB minimum; relief from 40 MB, glow and shiny ground from 100 MB | 8 to 16 GB | A page cannot ask how much there is. HD in Mos Eisley needs about 7.2 to 7.7 GiB just after entering at 4K (calculated, not measured) |
 | Main memory | 512 MB minimum in the setup program | 16 GB and more | 16 GB at most for the game |
 | Processor | One core, 900 MHz minimum | Many fast cores | Many cores, but most of the game still runs on one thread |
 | Drawing calls | A typical frame had 315 | Cheap | Dear again. A frame at Rori has about 4,060 |
@@ -55,7 +55,7 @@ The 315 calls come from a talk by the original technical director in March 2004.
 ### How much detail, and how far
 
 - **Then:** the original built about 2,000 pieces of ground when entering a world. Bushes ended at 64 m by default and at 128 m at most.
-- **Today:** HD builds about 51,000 pieces, and the loading screen waits for them, about 9 seconds.
+- **Today:** HD builds about 51,000 pieces, and the loading screen waits for them, about 9 seconds. Measured without part of the HD models; being measured again.
 - **The trade-off now:** not memory but order. Today the ground is as good as the original everywhere only after 34 to 97 % of the work, depending on the frame rate. Building that version first needs about 2,100 to 6,400 pieces (simulated). The rest can sharpen around the player. It only helps if the loading screen also ends earlier, and the ground near the player has to be final by then. Entering earlier is Akilleez's choice.
 
 ### Characters
@@ -74,8 +74,8 @@ The 315 calls come from a talk by the original technical director in March 2004.
 ### Loading
 
 - **Then:** disks were slow and memory small, so files were read late and thrown away early. The technical director said in 2004 that loading in the background came late, and that players cannot tell a late object from a late server message.
-- **Today:** one thread unpacks all HD files. For about 20 seconds of an HD start, everything else waits for it.
-- **What we do:** unpack on three threads, start fetching at the login screen, load the street before the rooms, and load the nearest things first. Estimate: from 29 to about 17 to 19 seconds. A first estimate of 10 to 14 did not hold up in the independent check, because building the ground becomes the next limit.
+- **Today:** one thread unpacks all HD files. For about 20 seconds of an HD start, everything else waits for it. Measured without part of the HD models; being measured again.
+- **What we do:** unpack on three threads, start fetching at the login screen, load the street before the rooms, and load the nearest things first. Estimate: from 29 to about 17 to 19 seconds. A first estimate of 10 to 14 did not hold up in the independent check, because building the ground becomes the next limit. These estimates rest on starts without part of the HD models and will be made again.
 - **While playing:** in long runs on a Mac, every pause over 0.1 seconds came together with file reads. [What we tried against them](updates.md#pauses-while-loading)
 
 ### Counting frames instead of time
@@ -190,9 +190,9 @@ All at 4K, except Rori running, which was recorded at 3120 x 1755.
 - **Towns** may reach a steady 60 while standing. Theed has no margin.
 - **Crowds** probably cannot yet: 50 people would cost about 22 to 28 ms by estimate, more than a whole frame. Nobody has recorded a real crowd.
 - **Open country** does not get there with what we know today. Standing at Rori lacks about 7 ms. For running across Rori we know no complete way yet.
-- **An open contradiction:** Mos Eisley took 47 ms in the 4K recording, but 8 to 19 ms in newer builds, logged in at 1080p. Size and build explain only part of that, so the town figures have to be measured again.
+- **An open contradiction:** Mos Eisley took 47 ms in the 4K recording, but 8 to 19 ms in newer builds, logged in at 1080p. Size and build explain only part of that. The newer builds ran without part of the HD models, so their figures are being measured again.
 - **First figures from desktop Chrome:** a Mac with an M6 chip held 60 frames a second in a desert and a town on Tatooine, with the **original** files at 1920 x 1080. This says nothing yet about HD, 4K or the places in the table. [Numbers](updates.md#first-frame-rates-in-desktop-chrome)
-- **More HD:** the graphics card may have about 5 ms left after the savings, the main thread has none. New HD detail should therefore cost card time only and add no drawing calls.
+- **More HD:** by an estimate made before all HD models were included, the graphics card may have about 5 ms left after the savings, the main thread has none. New HD detail should therefore cost card time only and add no drawing calls.
 
 ## What we do with it
 

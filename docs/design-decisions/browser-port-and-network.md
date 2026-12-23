@@ -1052,7 +1052,7 @@
 - **Owner or related work:** FILES
 - **Where:** sharedFile/src/linux/OsFile.cpp
 - **Recommendation:** modernise
-- **Update, 22 December 2026:** partly done. Up to four helper threads now fetch parts side by side. In a reading test this gave 550 to 775 MB/s, against about 330 MB/s one request at a time. HD load 48.0 to about 44 s. Archives stored in the browser remain off. [Numbers](updates.md)
+- **Update, 22 December 2026:** partly done. Up to four helper threads now fetch parts side by side. In a reading test this gave 550 to 775 MB/s, against about 330 MB/s one request at a time. HD load 48.0 to about 44 s. Measured without part of the HD models; being measured again. Archives stored in the browser remain off. [Numbers](updates.md)
 
 ### <a name="port-60"></a>PORT-60: Cache of 64 KiB blocks, 96 MiB in total, with up to 512 KiB read ahead
 

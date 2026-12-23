@@ -94,7 +94,7 @@ Open the game's graphics options and turn on **HD models and textures**. This is
 - The files go to `runtime/hd-files/` next to `server.js`, or to the folder in `SWG_HD_CACHE`. Your game folder is only read.
 - Operators can turn the download off with `SWG_HD_STREAM=0`.
 
-HD takes longer to load and uses more memory. The measured numbers are in the [design updates](design-decisions/updates.md).
+HD takes longer to load and uses more memory. In Mos Eisley at 3840 x 2160 the game needs about 7.2 to 7.7 GiB on the graphics card just after entering, and more after a while (calculated, not measured). The numbers so far are in the [design updates](design-decisions/updates.md); the HD loading times are being measured again with all packs.
 
 ### If you already have HD files
 
