@@ -39,7 +39,7 @@ About three quarters of the unused part is the material maps.
 
 - About 8,700 HD models are named by no game file. Nearly all are simpler versions for a distance, in three steps, made for every remastered model above 4,000 triangles.
 - **The step that names them was never built.** The tool only adds levels to lists that already exist, and most of these models have none.
-- **They cannot simply be switched on.** Most of those checked were made from older versions of the models: 1,606 have more triangles than today's full model, and a few miss whole parts. They are being made again from today's models.
+- **They cannot simply be switched on.** Most of those checked were made from older versions of the models: 1,606 have more triangles than today's full model, and a few miss whole parts. They are being made again from today's models. In a first sample, 20 rebuilt pieces lower the placed triangles within loading range of Mos Eisley from 7.06 to 4.40 million, with a shape error of at most half a pixel at 4K (counted, not yet seen in the game).
 - The game therefore has no way to switch to them and draws the full model at every distance.
 - An earlier finding proposed leaving them out of the download. That is withdrawn.
 
@@ -51,7 +51,7 @@ About three quarters of the unused part is the material maps.
 | HD models that only the native HD client has | 236: 146 fixed, 90 animated | The browser shows the original. Our packing tool leaves out files that still hold longer pieces of original data |
 | Finer room parts of version 1 | 1,606 | Replaced by simpler ones with bevelled edges. No written reason found |
 | Shaders drawn in a simpler form or not at all | 18 | A fix exists. An earlier version of this page said 193; that count had read an outdated file |
-| Models that lost their drawing order | 1,394, of which 676 are see-through | Parts may overlap wrongly. Not yet seen in the game |
+| See-through models that lost their drawing order | 698 | Parts may overlap wrongly. Not yet seen in the game |
 | Parts of large ships and stations | 56 files, 10 parts clearly | Coarser than the original |
 
 ### The same mistake in the code
