@@ -18,7 +18,7 @@ node server.js --native-app /path/to/app
 ```
 
 The app directory holds the Emscripten output (`SwgClient.mjs`, `SwgClient.wasm` and any other `.mjs`/`.js`/`.wasm`
-files it loads) and the archive pin list `indices.json`, which you [create from your game folder](#create-the-archive-list). Without an
+files it loads) and, for HD packs from the installer, the archive list `indices.json`, which you [create from your game folder](#create-the-archive-list). Without an
 app, `/native` returns the gateway's normal 404 and the start page says that the game is missing. Duplicate `--native-app` flags are rejected at startup. `SWG_NATIVE_PRESENT` selects the display contract:
 
 - `canvas`, as in the boot harness: Module `canvas` is `#canvas`, and `mainScriptUrlOrBlob` is set.
@@ -68,7 +68,8 @@ the GPU frame rate or visual parity.
 
 ## Create the archive list
 
-`indices.json` pins the HD packs and names the usual game archives for comparison. The local gateway starts the original game without it.
+`indices.json` pins the HD packs of an HD library or game folder and names the usual game archives for comparison.
+The local gateway starts the original game without it, and the HD download in the game's options does not need it.
 Make the first one from your game folder:
 
 ```sh
@@ -82,6 +83,9 @@ list at the output path is replaced.
 
 ## Refresh local HD resources
 
+`loose.json` pins separate HD files. The local gateway does not use it: it takes the separate files in the player's
+folder as they are. The list matters only for a host that embeds `createNativeApp()` without `followGame`.
+
 To retain a reviewed UI, appearance and texture selection while refreshing an HD install,
 supply the previous trusted list. The tool rehashes the current files selected by name.
 Review the result before replacing a working list.
@@ -93,9 +97,9 @@ npm run pins -- --loose-dir "$GAME_DIR" --base-loose "$APP_DIR/loose.json" --out
 Without `--base-loose`, the tool selects the four required root resources and up to three
 optional GL07 programs in `shaders_nextgen/gl07_parity` (fullscreen vertex, color grade and
 fast ambient occlusion). It never scans arbitrary subdirectories for new overrides. Missing
-previously selected resources fail the refresh. The gateway verifies sizes and SHA-256 against
-the final `loose.json` before serving HD. A registered file alone does not prove it ran in a frame.
-Historical ignores the loose list.
+previously selected resources fail the refresh. Sizes and SHA-256 are verified against
+the final `loose.json` before HD is served. A registered file alone does not prove it ran in a frame.
+Without HD the list is ignored.
 
 ## Check archive transfers locally
 
@@ -135,11 +139,14 @@ Only a draw trace can confirm what appeared on screen.
 | `/native/` | Page: `#canvas` (HWND, the only visible and focusable element) and a hidden `#draw` (offscreen canvas for `present=draw`) |
 | `/native/native-boot.mjs`, `/native/native.css` | Boot script and style (`public/native/`) |
 | `/native/config.json` | Ready state, edition, entry module, cfg names present, launcher arguments, relay URL, `bootId`, and optional `udpAllow`, `selectedServer`, `memory64` |
+| `/native/status.json`, `/native/udp-stats.json` | Read-only launch state and relay counters |
+| `/native/hd-choice.json` | The game's option **HD models and textures**: `GET` its state, `POST` a choice (needs `X-SWG-HD: 1`) |
+| `/native/terrain.cfg`, `/native/materials.cfg` | Generated settings for the [graphics profiles](ARCHITECTURE-64BIT.md#optional-native-terrain-profile) |
 | `/native/resolve?name=<host>` | IPv4 lookup for `SWG_UDP_RESOLVE`, filtered by the active relay policy (pinned server or loopback/RFC 1918 + `SWG_UDP_ALLOW`) |
 | `POST /native/perf` | Local frame-telemetry sink (`?perf=1` only; allow-listed JSONL written to `SWG_NATIVE_PERF_DIR` / `runtime/perf/`) |
 | `/native/<file>` | App files, allow-listed by a one-level scan at startup: names `[A-Za-z0-9_][A-Za-z0-9_.-]*.(mjs\|js\|wasm)`, regular files only |
-| `/native/cfg/<name>` | Edition-specific snapshot of approved configuration files, including a generated `historical.cfg` when applicable and an in-memory `login.cfg` override when a server is selected on `/`. At most 1 MiB per file, single Range supported |
-| `/native/archive/manifest` | `{version:1, edition, files:[{name,id,bytes,priority}]}` plus optional HD `loose` entries. IDs are opaque 32-hex HMAC-SHA256 digests keyed by `runtime/native-archive-id.key` (or `SWG_NATIVE_ID_KEY`) with per-process random fallback |
+| `/native/cfg/<name>` | The settings files of this launch: `client.cfg` and what it includes, the HD files with HD, and an in-memory `login.cfg` override when a server is selected on `/`. At most 1 MiB per file, single Range supported |
+| `/native/archive/manifest` | `{version:1, edition, files:[{name,id,bytes,priority}]}` plus optional `playerFiles`, `loose`, `mount` and `maxSearchPriority`. IDs are opaque 32-hex HMAC-SHA256 digests keyed by `runtime/native-archive-id.key` (or `SWG_NATIVE_ID_KEY`) with per-process random fallback |
 | `/native/archive/<id>` | Exactly one explicit `Range: bytes=a-b`, at most 512 KiB, `b` inside the file. 206 with `Content-Range`. Otherwise 416 |
 
 Archive requests need `X-SWG-Archive: range-v1`. This matches the native OsFile replacement, which issues synchronous
@@ -150,7 +157,7 @@ worker XHRs to `/native/archive/<id>`.
 `native-boot.mjs` follows the boot harness. It checks `crossOriginIsolated` and reads `config.json` and the archive
 manifest. Then it instantiates the module with the display options above and
 `SWG_UDP_RELAY_URL=ws://127.0.0.1:<port>/udp` (the key `library_swg_winsock.js` reads), with `locateFile` under
-`/native/`. When a server was chosen on `/` with **Use server for play** (`POST /api/select-server`), `config.json` includes `selectedServer`, narrows `udpAllow` to the pinned login IP (and any explicitly approved game-server IP from `POST /api/allow-server`), and `/native/cfg/login.cfg` (plus `client.cfg` `.include "login.cfg"` precedence) reflects that target in memory without editing disk files. Optional `?perf=1` loads `/native/native-perf.mjs` and posts allow-listed frame records to `POST /native/perf`. It writes the cfgs
+`/native/`. When a server was chosen on `/` with **Use server for play** (`POST /api/select-server`), `config.json` includes `selectedServer`, narrows `udpAllow` to the pinned login IP (and any explicitly approved game-server IP from `POST /api/allow-server`; addresses the login server names are allowed by the relay itself), and `/native/cfg/login.cfg` (plus `client.cfg` `.include "login.cfg"` precedence) reflects that target in memory without editing disk files. Optional `?perf=1` loads `/native/native-perf.mjs` and posts allow-listed frame records to `POST /native/perf`. It writes the cfgs
 into `/swg`, mounts IDBFS at `/profile` and syncs it in. It binds the sealed archive catalog (`_swg_archive_add` /
 `_seal`), changes directory to `/swg` and calls `callMain` with the validated arguments for the same boot.
 HD starts with `-- @custom.cfg @remaster_gfx.cfg`, as the native launchers do. `nextgen.cfg` is staged and
@@ -164,9 +171,11 @@ Open `/native/#graphics` for [one-launch graphics profiles](ARCHITECTURE-64BIT.m
 **Remastered terrain** requests 16× filtering, ground blending and outdoor lighting.
 **HD materials & lighting** adds foliage, building surfaces, window and lamp lighting on compatible builds.
 Actual filtering and frame rate depend on the device. Choose **Installed settings** or press Escape to
-keep your existing preferences. Historical Preservation skips both enhanced profiles.
+keep your existing preferences. The profiles need HD and an `indices.json` that lists an HD pack.
 
-Historical starts with `--` and appends `@historical.cfg` when the gateway supplies the stock mount list.
+The page also writes and passes `@hd_packs.cfg` (search entries for HD packs that no settings file names) and
+`@start_page_sign_in.cfg` (the sign-in from the start page) when they apply. Without HD the client starts with `--` only.
+The `historical` edition, which the local gateway does not use, appends `@historical.cfg`.
 A build without the archive
 exports can still boot. With no adapter or no catalog, the browser tab indicates that game archives are unavailable
 and the console and exit message give the reason. This does not verify game data access. With a supplied catalog,
@@ -177,8 +186,8 @@ The profile is synced out on exit and on `pagehide`.
 
 - **Namespace derivation:** `lib/native-app.js` derives an opaque per-edition namespace as
   `swg-v1-<edition>-<sha256(realpath(folder))[0..12]>`. Local filesystem paths never leave the
-  gateway, and `historical` and `hd` installs (or separate game folders) stay isolated.
-  `source` shares the `hd` name, so settings stay when HD packs are added or removed.
+  gateway, and separate game folders stay isolated.
+  `source` shares the `hd` name, so settings stay when HD is turned on or off.
 - **`SWGUSERFS` at `/swg`:** When `Module.SWGUSERFS.attach` and `profileNamespace` are present,
   `attachUserProfile()` in `public/native/boot.mjs` attaches `SWGUSERFS`
   (`native/platform/wasm/userfs/library_swg_userfs.js`) at `/swg` with `namespace: profileNamespace`
@@ -194,9 +203,9 @@ The profile is synced out on exit and on `pagehide`.
 - **Boot telemetry:** `public/native/boot.mjs` records stage timings, `profileMode`
   (`userfs+idbfs`, `userfs`, or `idbfs`), `edition`, `present`, `memory64`, `archiveCount`, and
   `cfgCount` on `globalThis.__swgBootTelemetry` with allow-listed fields only.
-- **HD args (no `@nextgen.cfg`):** `historical` launches pass `['--']` and expose only the 6 stock
-  cfgs (`client.cfg`, `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`). `hd`
-  launches add `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` to the cfg allow-list, start with
+- **HD args (no `@nextgen.cfg`):** `source` launches pass `['--']` and get `client.cfg` with the files it includes
+  (at most 32 files of 1 MiB). `hd`
+  launches add `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg`, start with
   `['--', '@custom.cfg', '@remaster_gfx.cfg']`, and never pass
   `'@nextgen.cfg'` (as the native launchers; `nextgen.cfg` stays staged and writable). For HD launches below the installed size, `public/native/boot.mjs` appends a page-written `@display_fit.cfg` (reserved root name) setting `[ClientGraphics] screenWidth/screenHeight` to stage CSS size × `devicePixelRatio` (at most the installed size) and `[ClientUserInterface] uiScalingFactor` in proportion to the height (`?render=WxH` picks a size and wins; saved window layouts are carried to the start size, since CuiSettings `load_form_0006` resets them on any size mismatch; Historical keeps `options.cfg`). `checkLaunch()` and `sameLaunch()` enforce this
   contract before `callMain()`, and `X-Swg-Boot` pins manifest, cfg, and optional
@@ -208,22 +217,22 @@ The profile is synced out on exit and on `pagehide`.
 - Every request still passes the gateway's checks first: peer 127.0.0.1 and `Host` exactly `127.0.0.1:<port>`.
   The handler repeats them. It also requires the local address to be 127.0.0.1, any `Origin` to be
   `http://127.0.0.1:<port>`, and `Sec-Fetch-Site` to be `same-origin` (or `none` only for the page navigation).
-  It accepts GET only except `POST /native/perf` (`application/json`, strict field allow-list). Duplicate `Host`, `X-SWG-Boot`, `X-SWG-Archive`, or `Range` headers return 400.
+  It accepts GET only except `POST /native/perf` (`application/json`, strict field allow-list), `POST /native/hd-choice.json`
+  and, with `SWG_HD_RECIPES=1`, the start and pause of the HD pack builder. Duplicate `Host`, `X-SWG-Boot`, `X-SWG-Archive`, or `Range` headers return 400.
 - `/native` responses carry COOP `same-origin`, COEP `require-corp`, CORP `same-origin`, `nosniff`, `no-referrer`,
   `private, no-store` and the CSP `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self';
   connect-src 'self' ws://127.0.0.1:<port> wss://127.0.0.1:<port>; style-src 'self'; base-uri 'none'; form-action
-  'none'; frame-ancestors 'none'; object-src 'none'`. No inline script or style, and no `unsafe-eval`. Other routes
-  keep their existing headers.
-- No path comes from the client. App files are looked up in the startup allow-list. Cfgs come from a fixed name list
-  joined to the folder `GameFiles` has selected. Archives are reached only through opaque ids from the current catalog.
-  Anything else returns 404. HD packs, `loose.json` files and app files must match their pins; every read checks that the file is still the same.
+  'none'; frame-ancestors 'none'; object-src 'none'`. No inline script or style, and no `unsafe-eval`. The built game files
+  use `private, no-cache` with an `ETag` instead, so a reload can answer `304`. Other routes keep their own headers.
+- No path comes from the client. App files are looked up in the startup allow-list. Cfgs are
+  the ones read for this launch from the folder `GameFiles` has selected. Archives are reached only through opaque ids from the current catalog.
+  Anything else returns 404. HD packs must match their pins or the release's checksums; every read checks that the file is still the same.
 - The local gateway sets `followGame` (`lib/player-archives.js`): the client gets what the native program would use. It starts at `client.cfg`,
   follows its includes and serves the archives the `[SharedFile]` lines name, with their priorities, plus the archives listed inside a mounted `.toc`.
   Any server's archives work; no name is required. Upper and lower case in names do not matter. Like the native program, it skips a search line whose
   file is absent or whose priority is above `maxSearchPriority`. Without HD this is the `source` edition; `hd` adds the packs, which always have to match
   their pins. `indices.json` is only a reference for these archives, and the gateway starts without it.
-- Folder choice (`lib/game-files.js`, `native: true` when a native app is installed): any folder the client can start from is accepted. The browser
-  view's own checks only leave a `note`. A link to the folder, or to an archive or settings file in it, is followed once to the real file; a folder one
+- Folder choice (`lib/game-files.js`): any folder the client can start from is accepted. A link to the folder, or to an archive or settings file in it, is followed once to the real file; a folder one
   level too high or too low leads to the game folder. On Windows it may be in a share (`\\computer\share\SWG`) or on a network drive. A folder without a usable `client.cfg` is refused with the names of the missing files.
 - 409 before the start, where the native program would stop too: `archives` (an archive a `.toc` needs is absent; named), `damaged` (named), `noMounts`.
 - `X-SWG-Game-Files` on the manifest is URI-encoded JSON: `clash` (names that differ only in case; one is used), `skipped` (names the client cannot
@@ -235,12 +244,12 @@ The profile is synced out on exit and on `pagehide`.
   in subfolders with a file type the game's own archives hold, at most 3,584, never from `profiles/` or `screenshots/`. Folders of `searchPath` lines
   count too if they are in the game folder and no archive has a higher priority. `looseMore` in `X-SWG-Game-Files` counts what did not fit.
   `loose.json` is not used then.
-- Catalog admission mirrors the archive adapter. Only rows for the chosen edition are included: `historical` = stock only (excluding `source` and `hd` rows);
-  `hd` adds `source` (when present in the install and pinned) and `hd` rows; the GameFiles `historical`/`hd` choice maps directly. Server and seasonal `source` archives are not part of the clean HD packs: without `swgsource_3.0.tre`, SWG Source servers are missing server-specific strings, objects, and datatables (which come from that server's own files); without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar). Each file must exist with the pinned size,
+- A saved `historical` choice means the `source` edition in the local gateway: the player's own settings and archives without HD. The stripped-down
+  `historical` edition (`lib/native-historical.js`) remains for hosts that do not set `followGame`. Server and seasonal `source` archives are not part of the clean HD packs: without `swgsource_3.0.tre`, SWG Source servers are missing server-specific strings, objects, and datatables (which come from that server's own files); without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show the default Life Day / winter snow ground textures rather than their normal non-snow ground (desert sand in Wayfar). Each pinned HD pack must have the pinned size,
   and its pinned head (whole TOCs, TRE headers) and optional index block must match SHA-256. Each Range read checks
   the file's dev/ino/size/mtime/ctime before and after, and a changed file returns 409, never partial bytes.
 - With stable HMAC-SHA256 archive IDs (`runtime/native-archive-id.key` / `SWG_NATIVE_ID_KEY`), unchanged files keep the same opaque ID across gateway restarts, edition switches, and catalog rebuilds (retired catalogs retain up to `16,384` entries and both editions are warmed once after restart), while modified files receive new IDs so stale IDs never serve changed bytes. When no key is configured, IDs fall back to per-catalog random tokens and old IDs return 404 on restart or switch.
-- The UDP relay enforces same-origin WebSocket handshakes and relays loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`) by default, or pins exclusively to the server chosen on `/` via **Use server for play** (`/api/select-server`, plus optional one-IP game-server approval via `/api/allow-server`), with bounded session/peer/fragment/queue limits and [graceful Close drain](NATIVE-HTTP-API.md#bounds-opcodes-and-error-semantics) on opcode `8`.
+- The UDP relay enforces same-origin WebSocket handshakes and relays loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`) by default, or only to the server chosen on `/` via **Use server for play** (`/api/select-server`, plus the game server addresses that server names and optional one-IP approval via `/api/allow-server`), with bounded session/peer/fragment/queue limits and [graceful Close drain](NATIVE-HTTP-API.md#bounds-opcodes-and-error-semantics) on opcode `8`.
 
 ## Checks
 
@@ -264,7 +273,7 @@ For an end-to-end run, start the gateway as above, then open `http://127.0.0.1:<
 In HD Remaster on a standard Memory64 build, the gateway can pick up an
 updated model or texture without restarting the gateway. Reload **the game
 tab** to launch a new client. This ends that tab’s session. Another open tab
-can finish its session using its earlier files. Historical Preservation skips
+can finish its session using its earlier files. The original artwork skips
 these changes. Runtime texture reload commands are unnecessary.
 
 Use a dedicated input folder with only the changed assets, in the same
@@ -378,7 +387,7 @@ export SWG_NATIVE_ARTWORK_URL=https://raw.githubusercontent.com/Akilleez-QA/swg-
 node server.js --native-app ./native-app
 ```
 
-Select HD Remaster and load `/native/`. In the network panel, check the
+Turn on HD in the game's graphics options and load `/native/` again once HD is installed. In the network panel, check the
 response to `archive/manifest` for `X-SWG-Artwork: current` and
 `X-SWG-Artwork-Count: 1`. The first launch reads a 546,012-byte range
 from the Core release. Reload the game tab to check for updates again.
@@ -389,7 +398,7 @@ This example follows a public branch. For a fixed test replace `main`
 in the URL with the full commit ID you reviewed. GitHub may cache a
 branch URL for several minutes. To switch off the example, remove
 `SWG_NATIVE_ARTWORK_URL` from the gateway environment and restart it.
-Historical Preservation skips the feed in either case.
+The original artwork skips the feed in either case.
 
 ### Check the GitHub download path
 
@@ -456,7 +465,7 @@ SWG_NATIVE_APP=./native-app SWG_NATIVE_ARTWORK_URL=https://updates.example.org/a
 At a **fresh 64-bit HD launch**, the gateway checks the index, downloads
 only missing digests (up to four at a time) and verifies each file before
 switching the selection. A refresh restarts that tab and ends its current
-session. Nothing changes mid-session. Historical Preservation never requests updates. Leave the variable unset
+session. Nothing changes mid-session. The original artwork never requests updates. Leave the variable unset
 to use the local staging command.
 
 Each address gets a separate cache in `.swg-feeds` under the native app.

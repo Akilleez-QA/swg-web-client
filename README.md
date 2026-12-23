@@ -9,22 +9,22 @@ This is an early test version.
 ## What you need
 
 - **Your own game folder**, the one your game starts from. No game files are included, and yours are only read.
-- **[Node.js](https://nodejs.org/) 24 or newer.** The Windows package brings its own.
+- **[Node.js](https://nodejs.org/) 24 or newer.**
 - **A browser.** Chrome or Edge 133 or newer; 137 or newer is recommended. Safari cannot run the game and Firefox is untested.
 - **The built game**, the files `SwgClient.mjs` and `SwgClient.wasm`. No release contains them yet; [native/](native/README.md) describes how to build them.
 - **A server** that lets you play with this client. It may run on your own computer or in your home network.
 
 ## Start
 
-**Windows package:** download it from [Releases](https://github.com/Akilleez-QA/swg-web-client/releases), extract all of it to a folder you can write to, and run **Start Web Client.cmd**. Use **Stop Web Client.cmd** to stop.
-
-**From source,** on Windows, Mac or Linux: clone or download this repository. There is nothing to install besides Node.js. In its folder:
+On Windows, Mac or Linux, clone or download this repository. There is nothing to install besides Node.js. In its folder:
 
 ```sh
 node server.js
 ```
 
 Open the address it prints, normally `http://127.0.0.1:8787/`. Press Ctrl+C to stop.
+
+There is no Windows package of this version yet. The Windows ZIP files under [Releases](https://github.com/Akilleez-QA/swg-web-client/releases) hold an earlier client that has since been removed.
 
 Put the built game in a folder named `native-app` next to `server.js`; the gateway finds it there. To use another folder, start with `node server.js --native-app <folder>`. Without the built game, the start page opens and says what is missing, and you cannot sign in.
 
@@ -38,7 +38,9 @@ The game folder can be any folder the game can start from. No archive is require
 
 ## HD packs (optional)
 
-You can play without them. Stop the gateway, run **Install HD.cmd** or `npm run hd -- starter`, and start again. The packs go into their own folder, the HD library, and are used from there. Your game folder is not changed. Starter is 376 MiB; Core (53 GiB) and Full (72 GiB) are much larger.
+You can play without them. To get them, turn on **HD models and textures** in the game's graphics options. The client downloads about 53 GiB in the background and uses it from the next start after the download is complete. Your game folder is not changed.
+
+The installer (**Install HD.cmd** or `npm run hd`) is the other way, for a smaller or larger selection. It needs one more file; see [HD packs](docs/PLAYING.md#hd-packs).
 
 ## Guides
 
@@ -51,6 +53,6 @@ Run `npm test` before you send a change. The tests need no game files and no ser
 
 ## Third-party licenses and notices
 
-- [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) lists third-party copyrights, licenses, and modification notices for components used by this repository and the native WebAssembly client (FFmpeg, libxml2, PCRE, modified STLport, Emscripten runtime, and zlib).
+- [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) lists the third-party components used by this repository and the game client, with their copyrights, licenses and modification notices.
 - [COPYING.LGPLv2.1](COPYING.LGPLv2.1) contains the full verbatim GNU Lesser General Public License v2.1 text applicable to FFmpeg.
-- `runtime/LICENSE` contains the bundled Node.js license inside the Windows portable package.
+- `runtime/LICENSE` contains the bundled Node.js license inside a Windows package made with [PackageClient.ps1](host/PackageClient.ps1).

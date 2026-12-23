@@ -8,8 +8,8 @@ tooling. The gateway in the rest of this repository (`public/native/boot.mjs`, `
 **What is here.** The code, published whole with its original notices: `source/` holds the engine, game, HD Remaster
 (`nextgen/`) and library source as the port builds it (the HD release cut with our layers on top), and `platform/`,
 `patches/` and `replacement/` hold the port's own layers. Not here: game assets (your client supplies stock data,
-the HD Remaster releases supply ours), proprietary third-party SDKs, binaries, files over 5 MB, and a few files
-that wire in lab-only QA controls the owner has not ruled on. `HELD.md` lists every held file and excluded SDK.
+the HD Remaster releases supply ours), proprietary third-party SDKs, binaries, files over 5 MB,
+some shader programs, and source files with QA controls that are not decided yet. `HELD.md` lists every held file and excluded SDK.
 
 The port is an **overlay**: `overlay.sh` builds a source tree from a base client source tree, then lays `platform/` and
 `patches/` over it. The base defaults to `source/` here, so no other tree is needed to start.
@@ -30,6 +30,7 @@ below). The scripts check for them first and stop with one sentence that names t
 | `check-format64.sh`, `format64-*.txt` | The wasm64 printf/scanf gate and its reviewed allow-lists. |
 | `run-row-checks.sh`, `tools/hd-parity/` | Parity rows and the parity ratchet (compile, config and divergence censuses). |
 | `tools/wasm64-audit/` | Helpers the format gate runs. |
+| `graphics/webgl/` | The WebGL renderer and shader translator, without ten withheld files (its own `README.md` lists them). |
 | `app/` | `build-app.sh` links `SwgClient`; `tests/` are the platform-layer unit tests and their runners; `harness*/` are the browser boot harnesses. |
 | `stlport/` | STLport 4.5.3, ported to Clang/Emscripten (see `stlport/MODIFIED.txt`). The client's own STL, as in the native build. |
 | `third_party/` | Build scripts only. `fetch-third-party.sh` downloads the pinned upstream releases (miniaudio, PCRE, libxml2, FFmpeg) and checks their sha256. |
@@ -49,12 +50,12 @@ This repository is code only. It ships no game assets.
 - **Stock client:** you supply your own SWG client installation. Nothing from it (`.tre`, `.toc`, `.iff`, textures,
   sounds) is ever committed here.
 - **HD Remaster assets:** these come from this fork's GitHub releases, not from the repository tree:
-  `akilleez-hd-starter.1` (Starter), `akilleez-hd-web-preview.1` (Core and Full) and `akilleez-hd-web-preview.2`
-  (Windows web client preview). See the repository's Releases page.
+  `akilleez-hd-starter.1` (Starter) and `akilleez-hd-web-preview.1` (Core and Full). See the repository's Releases
+  page. No release contains the built client.
 
 ## Third-party SDKs and their replacements
 
-The native client was built against vendor SDKs. The wasm64 build replaces them, and the target is zero proprietary
+The native client was built against vendor SDKs. The wasm64 build replaces them; the target is zero proprietary
 SDK dependencies. Open-source SDK content is used and published with its licence; proprietary SDK files are never
 published.
 
@@ -64,32 +65,22 @@ published.
 | Bink video (RAD) | FFmpeg (`third_party/build-ffmpeg8.sh`) behind the Bink API in `replacement/clientGraphics` |
 | DirectX 9, Win32, ATL/MFC, DbgHelp (Microsoft) | `platform/` Win32 emulation and the WebGL renderer |
 | STLport, libxml2, PCRE, zlib (open source) | Built from source: `stlport/`, and `third_party/fetch-third-party.sh` for the pinned releases |
-| Vivox voice | Not available on native x64 either; the wrapper compiles, no voice service |
-| EverQuest TCG launcher, Qt, Mozilla/Gecko | Not shipped with the native client |
+| Vivox voice | Our own headers in `platform/sdk-replacements/vivox`; the wrapper compiles, no voice service (native x64 has none either) |
+| EverQuest TCG launcher, Qt, Mozilla/Gecko | Not shipped with the native client; our own `libMozilla.h` declares what the code names |
 | Maya, Oracle, Perforce, alienbrain | Tools and server only; not part of the client build |
 | dPVS (visibility culling) | `platform/sdk-replacements/visibility`, our own code: view, doorways, and hiding behind buildings and terrain. Built on Russ Andrews' work, see Credits |
-| Logitech LCD, TrackIR, VTune, DejaInsight | Unused at run time; their remaining headers are listed below |
+| Logitech LCD, TrackIR | Our own headers in `platform/sdk-replacements`; both behave as on a computer without the device |
+| VTune, DejaInsight | Unused at run time |
 
-### Still to be replaced
-
-Measured by preprocessing every translation unit the wasm64 build compiles (`em++ -M`, 2,038 TUs, freeze
-wasm64-20261221-124137): the proprietary SDK files the build still includes. Each is **to be replaced** by our own
-clean header that declares only what the port uses, written from documented APIs (no vendor text). The lab tracks
-this list as a census that must reach 0.
-
-- `lcdui` (1): `lglcd.h`
-- `lcdui_src` (34): `EZ_LCD.cpp`, `EZ_LCD_Defines.h`, `EZ_LCD.h`, `EZ_LCD_Page.cpp`, `EZ_LCD_Page.h`, `LCDAnimatedBitmap.cpp`, `LCDAnimatedBitmap.h`, `LCDBase.cpp` …
-- `trackIR` (1): `NPClient.h`
-- `vivox` (5): `VxcEvents.h`, `VxcExports.h`, `Vxc.h`, `VxcRequests.h`, `VxcResponses.h`
-
-Also open: `libMozilla` (2 SOE wrapper headers, `libMozilla.h`, inside a Gecko SDK directory): licence to be classified.
+The headers in `platform/sdk-replacements` are written by us and declare only what the port uses. A new count of the
+proprietary SDK files the build still includes has not been published since they were added.
 
 ## Prerequisites
 
 - **emsdk 7.0.5**, activated (`./emsdk install 7.0.5 && ./emsdk activate 7.0.5`). `EMSDK` must point at it.
 - The base source tree: `source/` here (default). Another client source tree with `engine/`, `external/` and `game/`
   can be named with `SWG_UPSTREAM_SRC`.
-- bash, GNU coreutils, rsync, flock, python3 (3.10+), jq, node 20+ (tests and harnesses).
+- bash, GNU coreutils, rsync, flock, python3 (3.10+), jq, node 24+ (tests and harnesses).
 - The pinned third-party sources: `third_party/fetch-third-party.sh` (miniaudio, PCRE, libxml2, FFmpeg 8.1.4).
 - For the format gate (`check-format64.sh`): the Python bindings of libclang (`python3 -c "import clang.cindex"`).
 
@@ -139,7 +130,7 @@ match the tree. `build-movie-wasm64.sh` (run by `build-all.sh`) builds the movie
 Each of these stops with one sentence that names what is missing and why:
 
 - `build-all.sh` stops before compiling if a library it builds needs a withheld source file: the files that carry
-  undecided QA controls or trace switches (`HELD.md`), in `clientGame`, `clientUserInterface` and `swgClientUserInterface`.
+  undecided QA controls (`HELD.md`), in `clientGame` and `swgClientUserInterface`.
 - `graphics/webgl/build.sh` stops because six of the files it includes are withheld: they are derived from the original
   game's data or from compiled remaster shaders (`graphics/webgl/README.md`).
 - `app/build-app.sh` stops without `TERRAIN_SET` or `GRAPHICS_STUB`: the graphics and terrain set (`clientGraphics`,
@@ -177,8 +168,8 @@ against. `.gitignore` keeps local build outputs out.
 ## Updating this directory
 
 The lab syncs it with a script that copies an allow-listed set of source paths from a frozen tree, scrubs private
-paths, refuses on any private path, credential, binary or file over 5 MB, rebases onto `main` and commits naming the
-freeze, and holds SOE-derived files (regenerating `HELD.md`). Commit messages say which freeze each sync came from. Edits made here directly are overwritten by the next
+paths, refuses on any private path, credential, binary or file over 5 MB, rebases onto `main`, commits,
+and regenerates `HELD.md`, which names the freeze it came from. Edits made here directly are overwritten by the next
 sync unless they are made in the lab as well; the files listed as fork-owned in the sync script (this README,
 `.gitignore`, `localize-paths.sh`, `third_party/fetch-third-party.sh`, `stlport/MODIFIED.txt`) are never overwritten.
 

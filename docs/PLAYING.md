@@ -19,7 +19,7 @@ Any folder the game can start from is accepted:
 - On Windows, a shared folder (`\\computer\share\SWG`) or a network drive is accepted.
 - A folder without a usable `client.cfg` is refused, and the page names the missing files.
 
-**Servers with their own files:** some servers add archives, such as `swgsource_3.0.tre`. Without your server's own archives, its added texts, objects and tables are missing. Without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show snow instead of their normal ground. Neither file is part of the HD packs.
+**Servers with their own files:** some servers add archives, such as `swgsource_3.0.tre`. Without your server's own archives, its added texts, objects and tables are missing. On SWG Source servers, without `disable_wayfar_dearic_snow.tre`, Wayfar and Dearic show snow instead of their normal ground. Neither file is part of the HD packs.
 
 If you cannot use the folder window, set `SWG_CLIENT` to the full path before starting the gateway, or write it in `game-folders.json` next to `server.js`:
 
@@ -46,7 +46,7 @@ Enter your account name and password and select **Sign in**. The gateway keeps b
 
 ## Settings and packaging
 
-You can enter the settings each time you start the client. To reuse them, run `node check.js --setup` in the project folder and follow the prompts. In the Windows package, run `runtime\node.exe check.js --setup` instead. Restart the gateway after changing saved settings.
+You can enter the settings each time you start the client. To reuse them, run `node check.js --setup` in the project folder and follow the prompts. In a Windows package, run `runtime\node.exe check.js --setup` instead. Restart the gateway after changing saved settings.
 
 | Setting | Where to manage it |
 | --- | --- |
@@ -57,14 +57,14 @@ You can enter the settings each time you start the client. To reuse them, run `n
 
 Git ignores the local server, game folder and HD library settings. Keep them private and leave them out of shared packages.
 
-To build a Windows package, run [PackageClient.ps1](../host/PackageClient.ps1) on Windows x64 with a new output filename. By default, the package contains no server settings. Only include a preset when preparing a private package for a specific group.
+No Windows package of this version is published. To build one, run [PackageClient.ps1](../host/PackageClient.ps1) on Windows x64 with a new output filename. By default, the package contains no server settings. Only include a preset when preparing a private package for a specific group.
 
 ## The built game
 
 The [guide to the game in the browser](NATIVE.md) covers its setup, graphics profiles (`/native/#graphics`), settings import (`/native/#files`) and diagnostics.
 
 - **Built files:** `SwgClient.mjs` and `SwgClient.wasm`, in a folder named `native-app` next to `server.js`. No release contains them yet. The gateway and the Windows start files find that folder by themselves. For another folder, use `node server.js --native-app <folder>` or set `SWG_NATIVE_APP`.
-- **`indices.json`** in the same folder is needed only for HD packs.
+- **`indices.json`** in the same folder is needed only for HD packs from the installer, not for the HD download in the game. [How to create it](NATIVE.md#create-the-archive-list).
 - **Browser:** the client needs shared 64-bit WebAssembly memory (`memory64`). Use Chrome or Edge 133 or newer; 137 or newer is recommended. Safari cannot run it. Firefox is untested.
 - **Server:** the server you choose on the start page is used instead of the one in `login.cfg`; the file on disk is not changed. Reload `/native/` after changing the server or editing `login.cfg`.
 - **Allowed addresses:** once you choose a server, the gateway connects only to that server and to the game server addresses that server names. If it blocks an address, the start page shows it and lets you allow that one address. A public name that points at a private address is refused; enter the number instead.
@@ -78,19 +78,36 @@ See also the [HTTP and WebSocket reference](NATIVE-HTTP-API.md).
 
 ## HD packs
 
-The start page has no edition control. The gateway uses the HD Remaster when an HD library is installed, and the original artwork otherwise. To force one, set `"edition"` to `"historical"` or `"hd"` in `game-folders.json` while the gateway is stopped; a saved choice wins. HD presets and settings are in the game's own graphics options. Restart the gateway after changing installed archives.
+### Turn on HD in the game
 
-* **Original artwork** (`historical`) uses your game files only, without the HD packs and their graphics settings. Use a clean installation for a comparison with the original game.
-* **Akilleez HD Remaster** (`hd`) uses the selected HD library. Originals fill the gaps. Without a library, HD packs in the game folder itself are used.
+This is the usual way. Open the game's graphics options and turn on **HD models and textures**.
 
-### Install HD packs
+- The client downloads about 53 GiB in the background, from this project's GitHub release. You can go on playing, and you can pause the download.
+- It needs that much free disk space and 10 GB more.
+- HD is used **from the next start after the download is complete**. An interrupted download continues at the next start.
+- Turning the option off stops the download, keeps the files that are finished, and brings back the original artwork at the next start.
+- The files go to `runtime/hd-files/` next to `server.js`, or to the folder in `SWG_HD_CACHE`. Your game folder is only read.
+- If you already have all the HD packs, in the HD library or in your game folder, nothing is downloaded: the option only switches between them and the original artwork.
+- Operators can turn the download off with `SWG_HD_STREAM=0`.
 
-Use [Releases](https://github.com/Akilleez-QA/swg-web-client/releases) for the portable Windows client and the optional HD packs. **Starter** is the smallest. You still need your own game folder.
+HD takes longer to load and uses more memory. The measured numbers are in the [design updates](design-decisions/updates.md).
 
-1. Stop the gateway. On Windows, extract the portable client to a writable folder and open **Install HD.cmd**. Select a pack and press Enter to download. Choose a **separate folder** for the HD archives. Keep your game folder unchanged.
-2. Start the client again with **Start Web Client.cmd** and wait for **Game files ready**.
+### Which artwork is used
 
-The game then takes the packs from the HD library folder. A matching copy in your game folder wins, only packs listed in its `indices.json` are used, and your settings stay as they are. If your game folder has its own `custom.cfg`, nothing is added to it, so that file has to name the packs.
+The start page has no control for this; the option in the game decides. Your choice is saved as `"edition"` in `game-folders.json`, `"hd"` or `"historical"` (the original artwork). Without a saved choice, HD is used when an HD library is installed. You can also edit the file while the gateway is stopped.
+
+- **Original artwork** uses your game files as your own settings files name them, including your server's archives, without the HD packs.
+- **HD** puts the HD packs above your game files. The originals fill the gaps.
+
+### Install HD packs yourself
+
+The installer downloads a pack of your choice from [Releases](https://github.com/Akilleez-QA/swg-web-client/releases) into its own folder, the HD library. The gateway uses these packs only if the `indices.json` next to the built game lists them; without that file the game starts without them. **Starter** is the smallest.
+
+1. Stop the gateway. On Windows, open **Install HD.cmd**, select a pack and press Enter to download. On other systems use the commands under **From source**. Choose a **separate folder** for the HD archives.
+2. [Create `indices.json`](NATIVE.md#create-the-archive-list) with `--hd-dir` set to that folder. For Full, also set `--pbr-dir` to the same folder.
+3. Start the gateway again and wait for **Game files ready**.
+
+A matching copy of a pack in your game folder is used instead of the one in the library. Your settings stay as they are. If your game folder has its own `custom.cfg`, nothing is added to it, so that file has to name the packs.
 
 | Pack | TREs | Virtual files | Archive size | What it adds |
 | --- | ---: | ---: | ---: | --- |
@@ -118,7 +135,7 @@ Replace `starter` with `core` or `full` for the larger releases. Use `--to "path
 
 * Close the gateway and any open client tabs first. Repeating the install resumes partial downloads where supported, validates each archive with SHA-256 and activates the selection only after all required files pass. Move a damaged archive aside before retrying. Retained `.bad-*` files are diagnostic copies.
 * `npm run hd -- verify` rereads every selected archive and updates the local settings. Use **V** on Windows. Restart the gateway and open a fresh browser tab after changing the pack. For a moved folder, use **U** or `--use` again.
-* `npm run hd -- detach` or **D** removes the selection and keeps the archives. The original artwork ignores the HD library. To reclaim space, detach and remove only your dedicated download folder.
+* `npm run hd -- detach` or **D** removes the selection and keeps the archives. To reclaim space, detach and remove only your dedicated download folder.
 * Operators may supply `--mirror https://example.org/packs/` or `--links private.json` containing filename-to-HTTPS-URL pairs. Keep signed links private. The pinned sizes and digests are identical for all sources.
 
 ### HD packs built on your computer (not released yet)

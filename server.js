@@ -732,7 +732,7 @@ if (isMain) {
   } : undefined;
   // Without indices.json the client uses what the player's settings files name; only the HD packs need the list.
   if (native && !existsSync(join(native.appDir, 'indices.json')))
-    console.error('Native client: the native app folder has no indices.json. The game starts without HD packs.');
+    console.error('Native client: the native app folder has no indices.json. HD packs from the installer are not used; the HD download in the game works.');
   const watch = process.argv.indexOf('--native-coverage');
   if (watch > 0) {
     if (!native || watch !== process.argv.lastIndexOf('--native-coverage'))

@@ -72,7 +72,7 @@ test('a native app without indices.json is refused at packaging and named at gat
   assert.ok(guard > 0 && guard < pkg.indexOf("foreach ($opt in 'indices.json','loose.json')"), 'refused before the optional files');
   const server = readFileSync('server.js', 'utf8');
   assert.match(server, /if \(native && !existsSync\(join\(native\.appDir, 'indices\.json'\)\)\)/);
-  assert.match(server, /has no indices\.json\. The game starts without HD packs/);
+  assert.match(server, /has no indices\.json\. HD packs from the installer are not used; the HD download in the game works\./);
 });
 
 test('start opens the start page and says when the game is missing', () => {

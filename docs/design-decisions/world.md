@@ -4,6 +4,8 @@
 
 173 decisions. Still makes sense: 93 yes, 48 partly, 27 no, 5 unknown.
 
+**Two terms.** *Shipped HD settings* means `hd/remaster_gfx.cfg` in this repository. The browser uses it in HD when the game folder has no such file; a player’s own files and saved options win. It replaces *hd-v29*, an older test set that some entries were written against. Lines marked “Update, 22 December 2026” describe the source and the release candidate of that day.
+
 **Systems:** [Terrain detail levels](#terrain-detail-levels) · [Terrain chunks and tiles](#terrain-chunks-and-tiles) · [Terrain drawing and caches](#terrain-drawing-and-caches) · [Terrain generation](#terrain-generation) · [Flora](#flora) · [Visibility](#visibility) · [Draw sorting and batching](#draw-sorting-and-batching) · [Mesh detail levels](#mesh-detail-levels) · [Shadows and lights](#shadows-and-lights) · [Portals and interiors](#portals-and-interiors) · [Skinned characters](#skinned-characters) · [Water](#water) · [Sky and environment](#sky-and-environment) · [Space scenes](#space-scenes) · [World loading distances](#world-loading-distances) · [Component objects](#component-objects)
 
 ## Terrain detail levels
@@ -23,20 +25,21 @@
 - **Must stay the same:** the whole behaviour
 - **Owner or related work:** PERF-TERRAIN
 - **Where:** ClientProceduralTerrainAppearance\_LevelOfDetail.cpp:280-327
-- **Recommendation:** Keep. The HD values (near radius 22, threshold 8) are the look.
+- **Recommendation:** Keep. The shipped values are the look, see [GEO-02](#geo-02).
 
 ### <a name="geo-02"></a>GEO-02: Near radius of full detail
 
 **Still makes sense: yes** · Art
 
-- **What it does:** Inside the near radius the distance counts as 0, so the ground stays at the finest level. The installed HD copy and the browser use 22 (default 4.5). The test setup uses 60: the slider stops at 30, but a file value is not limited.
+- **What it does:** Inside the near radius the distance counts as 0, so the ground stays at the finest level. The original default is 4.5 and the installed HD copy uses 22. The browser’s shipped HD settings use 60, with threshold 16.
 - **Why:** Original default 4.5 follows the memory table of the next entry. HD raised it for the look.
 - **Basis for the reason:** counted
 - **Does the reason still hold:** yes
 - **If it changed, a player would notice:** The line where ground texture blocks and shapes change would move closer.
 - **Must stay the same:** the whole behaviour
-- **Where:** LevelOfDetail.cpp:280-298; ConfigClientTerrain.cpp:270; remaster\_gfx.cfg
-- **Recommendation:** Keep 22 and 8 exactly.
+- **Where:** LevelOfDetail.cpp:280-298; ConfigClientTerrain.cpp:270; `hd/remaster_gfx.cfg` (forceHighThreshold=60, threshold=16)
+- **Update, 22 December 2026:** Raised in the browser from 22 and 8 to 60 and 16. The menu sliders now reach these values instead of lowering them at the first touch, and the presets leave them alone.
+- **Recommendation:** Keep 60 and 16 in the browser.
 
 ### <a name="geo-03"></a>GEO-03: Slider limits chosen by memory size
 
@@ -52,6 +55,7 @@
 - **If it changed, a player would notice:** Nothing at the shipped values. Letting players go past 30 is a new look, not a repair.
 - **Must stay the same:** the whole behaviour
 - **Where:** ClientProceduralTerrainAppearance.cpp:286-324
+- **Update, 22 December 2026:** The menu sliders in the browser now end at 60 and 16.
 - **Recommendation:** Keep as is. The old table is dead code in 64-bit builds.
 
 ### <a name="geo-04"></a>GEO-04: Distances measured from a rounded position with a tiny offset
@@ -315,6 +319,7 @@
 - **Must stay the same:** the whole behaviour
 - **Owner or related work:** PERF-TERRAIN holds its regrouping idea
 - **Where:** ClientChunk.cpp:373-623
+- **Update, 22 December 2026:** A one-pass version was tried and not adopted, see [MAT-02](materials-and-rendering.md#mat-02). Akilleez has decided that ground layers are not regrouped.
 - **Recommendation:** Keep every layer, its order and its mask. Akilleez has asked for this explicitly.
 
 ### <a name="geo-21"></a>GEO-21: No guard against a fifth ground type
@@ -355,14 +360,14 @@
 
 **Still makes sense: yes** · Art
 
-- **What it does:** materialRepeat allows 1 or 2 only. HD uses 2 for finer ground texture.
+- **What it does:** materialRepeat allows 1 or 2 only. The installed HD copy uses 2 for finer ground texture; the browser’s shipped HD settings use 1, together with newer options that vary the ground.
 - **Why:** The comment says the repeat must be a whole number so neighbouring tiles agree at the seam.
 - **Basis for the reason:** stated
 - **Does the reason still hold:** yes
 - **If it changed, a player would notice:** Seams in the ground.
 - **Must stay the same:** the whole behaviour
-- **Where:** ClientChunk.cpp:150-152; remaster\_gfx.cfg
-- **Recommendation:** Keep 2.
+- **Where:** ClientChunk.cpp:150-152; `hd/remaster_gfx.cfg`
+- **Recommendation:** Keep the shipped 1. A side-by-side check with the installed HD copy is not on record.
 
 ### <a name="geo-24"></a>GEO-24: Shader set found by a linear walk
 
@@ -411,9 +416,10 @@
 - **How to prove it:** Draw once with and once without; the images must be identical on a set of hilly poses.
 - **Gain:** not known; flat Rori will show little, mountains more.
 - **Effort:** M
-- **Risk:** The browser runs the original dPVS library compiled to wasm, but its terrain occluder path has not been tried there, so test it first.
+- **Risk:** The browser now has its own visibility code, which accepts any blocking shape, but ground as a blocker has not been tried with it, so test it first.
 - **Owner or related work:** none; PERF-CPU owns culling
 - **Where:** ClientChunk.cpp:828-924; ConfigClientTerrain.cpp:267, 269
+- **Update, 22 December 2026:** Unchanged: the default is still off, and buildings are the blockers.
 - **Recommendation:** Modernise by experiment: use the real-mesh form at a conservative coarse level, count hidden draws in hilly places, and compare pictures. The existing useRealGeometryForOcclusion path, off-screen first.
 
 ### <a name="geo-27"></a>GEO-27: Grass only on fine ground, far plants up to 128 m chunks
@@ -450,7 +456,8 @@
 - **Risk:** In their notes.
 - **Owner or related work:** PERF-TERRAIN (logs/perf-fanout/terrain/handover)
 - **Where:** ClientTerrainSorter.cpp:40, 410-536
-- **Recommendation:** Modernise as PERF-TERRAIN already does: tiles stay in fixed buffers on the card.
+- **Update, 22 December 2026:** Not done. Card time for the ground was 10.95 ms at Rori and 4.86 ms in Mos Eisley (standing, 3840 x 2160, test browser). At Rori about 6.5 ms of it was not pixel work, which points at the many draws. Reusing the ground list while the view stands still is written but not in the build.
+- **Recommendation:** Modernise: keep tiles in fixed buffers on the card, with today’s layers and order. Regrouping layers is ruled out.
 
 ### <a name="geo-29"></a>GEO-29: Two processor tests per tile
 
@@ -818,25 +825,26 @@
 
 **Still makes sense: no** · Limit · [Question 5](README.md#decisions-for-akilleez)
 
-- **What it does:** In the browser, and in any native build of the present source given the same file, the HD setting staticNonCollidableFloraDistance=1024 is rejected and the original 64 m is used: the code only accepts 32 to 640 m. The installed HD program is older and has no such check, so it should give 1,024 m. The test setup uses another file with 192 m; its present saved preset gives 96 m.
+- **What it does:** The code only accepts 32 to 640 m for staticNonCollidableFloraDistance. The installed HD file asks for 1,024 m, so with that file the browser falls back to the original 64 m. The browser’s shipped HD settings ask for 192 m, which is accepted. The installed HD program is older, has no such check and should give 1,024 m.
 - **Why:** The range check protects the options slider, whose maximum is 640. The cfg comment says "set 256+, all trees and bushes detail and distance", so whoever set it wanted a long distance.
 - **Basis for the reason:** stated
 - **Original limit:** Accepted range ends at 640 m. Browser: read from code, not run. test setup: 46 recorded option logs confirm 192 and 96 m. Installed program: inferred, because its text contains no RemasterFlora key and older source trees have no limit.
 - **Does the reason still hold:** no: Installed HD: 1,024 m (inferred). test setup: 192 m, or 96 m with its saved preset. This corrects my first version, which said native also gives 64 m.
 - **Native x64 today:** Installed HD: 1,024 m (inferred). test setup: 192 m, or 96 m with its saved preset. This corrects my first version, which said native also gives 64 m.
-- **Browser today:** 64 m. The browser combines the installed program's file with the newer code, so it matches neither native version.
+- **Browser today:** 192 m with the shipped HD settings; 64 m if the player’s own file asks for more than 640 m.
 - **If it changed, a player would notice:** Bushes, ferns and small plants appear at 64 m instead of far out. Raising it changes the picture, and it costs work: Rori plants sit on a 4 m grid, so 64 m is about 800 plant spots, 640 m about 80,400 and 1,024 m about 205,900.
 - **Must stay the same:** the whole behaviour
-- **Gain:** not known
+- **Gain:** none in speed. At Rori 192 m cost about 6 percent more frame time than 64 m (169 against 160 ms), and 1,024 m about twice as much (test browser, one run each)
 - **Owner or related work:** hd-parity config census lists the key as honoured, which is misleading
-- **Where:** ClientProceduralTerrainAppearance.cpp:182-206, 335, 343-344; ConfigClientTerrain.cpp:242-244; remaster\_gfx.cfg:46; EFFECTIVE-SETTINGS.tsv
-- **Recommendation:** Ask Akilleez which distance was meant. Changing it changes the look, so it is not a silent fix.
+- **Where:** ClientProceduralTerrainAppearance.cpp:182-206, 335, 343-344; ConfigClientTerrain.cpp:242-244; `hd/remaster_gfx.cfg`
+- **Update, 22 December 2026:** Partly done: 192 m for now. The original 1,024 m stays the target and needs identical plants to be drawn together first ([GEO-80](#geo-80)).
+- **Recommendation:** Keep 192 m for now. Raise it to 1,024 m, and lift the 640 m limit, once instancing works.
 
 ### <a name="geo-47"></a>GEO-47: Grass at 288 m
 
 **Still makes sense: yes** · Art
 
-- **What it does:** Near grass is drawn to 288 m (planet files say 24 to 30 m). This value is accepted and active.
+- **What it does:** The installed HD copy draws near grass to 288 m (planet files say 24 to 30 m). The browser’s shipped HD settings use 128 m, with extra ground cover close to the player.
 - **Why:** HD look choice. The cfg comment warns "eats a lot of cpu above 96".
 - **Basis for the reason:** stated
 - **Original limit:** At 1 m spacing: 30 m is 2,827 spots, 288 m is 260,576 (pi x radius squared).
@@ -844,8 +852,9 @@
 - **If it changed, a player would notice:** Grass edge moves.
 - **Must stay the same:** the whole behaviour
 - **Owner or related work:** PERF-CPU
-- **Where:** ConfigClientTerrain dynamicNearFloraDistance; remaster\_gfx.cfg
-- **Recommendation:** Keep 288. Make the work cheaper, not smaller.
+- **Where:** ConfigClientTerrain dynamicNearFloraDistance; `hd/remaster_gfx.cfg`
+- **Update, 22 December 2026:** The browser went from 288 to 128 m with the shipped HD settings. That is less than the installed HD copy.
+- **Recommendation:** Ask Akilleez whether 128 m stays. Make the work cheaper before going back to 288 m.
 
 ### <a name="geo-48"></a>GEO-48: Plants live on a jittered grid that slides with the player
 
@@ -877,7 +886,7 @@
 - **If it changed, a player would notice:** nothing
 - **Must stay the same:** the whole behaviour
 - **How to prove it:** Dump all spot positions after a recorded walk, old against new, byte equal.
-- **Gain:** A 1 m step crosses about 4 x 288 x 1 = 1,152 grid cells instead of 260,576 checks (own estimate); time not measured.
+- **Gain:** A 1 m step crosses about 4 x 288 x 1 = 1,152 grid cells instead of 260,576 checks (own estimate); time not measured. At the browser’s 128 m it is about 512 cells instead of 51,472 checks.
 - **Effort:** M
 - **Risk:** Random numbers must be drawn in the same order.
 - **Owner or related work:** PERF-CPU
@@ -946,7 +955,7 @@
 - **Original limit:** 804 at 64 m; 80,400 at 640 m.
 - **Does the reason still hold:** partly: Fine at 64 m. It is what makes a long bush distance expensive.
 - **Native x64 today:** Fine at 64 m. It is what makes a long bush distance expensive.
-- **Browser today:** Same.
+- **Browser today:** Same, now at 192 m.
 - **If it changed, a player would notice:** nothing
 - **Must stay the same:** the whole behaviour
 - **Gain:** not known
@@ -963,9 +972,9 @@
 - **What it does:** Each frame walks all spots and sets the fade, including spots with no plant or fully visible plants.
 - **Why:** Simple code at 800 spots.
 - **Basis for the reason:** counted
-- **Does the reason still hold:** no: Small waste at 64 m.
-- **Native x64 today:** Small waste at 64 m.
-- **Browser today:** Same.
+- **Does the reason still hold:** no: Small waste at 64 m, nine times more spots at 192 m.
+- **Native x64 today:** Small waste at 64 m, nine times more spots at 192 m.
+- **Browser today:** Same, at 192 m.
 - **If it changed, a player would notice:** nothing
 - **Must stay the same:** the whole behaviour
 - **How to prove it:** Compare every plant's opacity per frame in a recorded walk.
@@ -1027,7 +1036,7 @@
 - **If it changed, a player would notice:** nothing
 - **Must stay the same:** the whole behaviour
 - **Where:** ClientStaticRadialFloraManager.cpp:951-1038
-- **Recommendation:** Keep at 64 m. Use the grid if the distance is raised.
+- **Recommendation:** Keep for now, although the browser’s 192 m means about nine times more spots than 64 m; not measured. Use the grid before raising the distance further.
 
 ### <a name="geo-60"></a>GEO-60: Grass is drawn as cards in batches of 500
 
@@ -1123,37 +1132,39 @@
 
 **Still makes sense: yes** · Limit
 
-- **What it does:** The commercial dPVS library tests every object against the view, against big blockers and through doors.
+- **What it does:** Every object is tested against the view, against big blockers and through doors. Native uses the commercial dPVS library for this. The browser uses our own code with the same interface.
 - **Why:** Drawing hidden objects was too slow; the library combines all three tests.
 - **Basis for the reason:** inferred
 - **Does the reason still hold:** yes: Still right: draw count is the limit in towns.
 - **Native x64 today:** Still right: draw count is the limit in towns.
-- **Browser today:** Still right, more so: 4,063 draws in the Rori frame. Culling costs 4.7 ms there (arch/DESIGN.md).
+- **Browser today:** Our own code (`native/platform/sdk-replacements/visibility`). dPVS is no longer in the browser build.
 - **If it changed, a player would notice:** nothing, or missing objects if it goes wrong
 - **Must stay the same:** the whole behaviour
-- **Owner or related work:** proposed/sdk-dpvs/PROPOSAL.md (own replacement, proposed only)
-- **Where:** clientGraphics RenderWorld.cpp:1032-1075, RenderWorldCommander.cpp
-- **Recommendation:** Keep. The browser compiles the original library source.
+- **Owner or related work:** `native/platform/sdk-replacements/visibility`; its doorway and cell code builds on work by Russ Andrews
+- **Where:** `native/platform/sdk-replacements/visibility/src/SwgVisibility.cpp`, `DepthTiles.h`, `PortalWalk.h`; clientGraphics RenderWorld.cpp:1032-1075, RenderWorldCommander.cpp
+- **Update, 22 December 2026:** Done. In 588 computed and 107 recorded views of Mos Eisley and Rori no object with a visible pixel was missing. In Mos Eisley it passes 580 objects a frame on average, dPVS 560. A query took 0.23 against 0.66 ms standing (median) and, running through town, 1.9 against 1.2 ms at the median but 3.3 against 8.5 ms at the 99th percentile (replayed in Node). The release candidate, which contains it, ran in logged-in sessions; a picture comparison with dPVS in the game is not verified.
+- **Recommendation:** Keep the three tests and our own code. Compare pictures in the game, indoors too.
 
 ### <a name="geo-66"></a>GEO-66: Hidden-object test drawn at half size on the processor
 
 **Still makes sense: partly** · Limit
 
-- **What it does:** Blockers are drawn into a small processor-side buffer at half the screen size (dpvsImageScale 0.5).
+- **What it does:** Native draws blockers into a small processor-side buffer at half the screen size (dpvsImageScale 0.5). The browser uses a fixed grid of 160 x 90, whatever the screen size.
 - **Why:** Reading back from the graphics card was too slow. Half size trades accuracy for speed.
 - **Basis for the reason:** inferred
 - **Original limit:** Written for screens around 1024 x 768; at 4K half size is 1920 x 1080.
 - **Does the reason still hold:** partly: At 4K the buffer is 5 to 10 times larger than designed for; time not measured.
 - **Native x64 today:** At 4K the buffer is 5 to 10 times larger than designed for; time not measured.
-- **Browser today:** Same, on one thread.
+- **Browser today:** Changed: a 160 x 90 grid, so the cost no longer grows with the screen.
 - **If it changed, a player would notice:** A coarser buffer can only hide less or, wrongly, more; it must be checked.
 - **Must stay the same:** the whole behaviour
 - **How to prove it:** Log visible object lists on recorded paths.
-- **Gain:** Part of 4.7 ms; not measured.
+- **Gain:** Times in [GEO-65](#geo-65)
 - **Effort:** S
 - **Risk:** Objects wrongly hidden
-- **Where:** RenderWorld.cpp:1057-1058
-- **Recommendation:** Measure first: time culling at 0.5 and 0.25 at 4K. Change only if the visible list is identical or larger.
+- **Where:** RenderWorld.cpp:1057-1058; `native/platform/sdk-replacements/visibility/src/DepthTiles.h`
+- **Update, 22 December 2026:** Done in the browser. dpvsImageScale is no longer read there.
+- **Recommendation:** Keep in the browser. Native: measure before changing.
 
 ### <a name="geo-67"></a>GEO-67: Small-object limit switched off
 
@@ -1165,11 +1176,12 @@
 - **Original limit:** 8 pixels at 2003 resolutions.
 - **Does the reason still hold:** yes: The two HD keys have no effect.
 - **Native x64 today:** The two HD keys have no effect.
-- **Browser today:** Same.
+- **Browser today:** Same rule: our own code never drops an object for being small and does not read the keys.
 - **If it changed, a player would notice:** Turning the limit on would make small objects vanish.
 - **Must stay the same:** the whole behaviour
 - **Where:** RenderWorld.cpp:87, 1075-1081; remaster\_gfx.cfg dpvsMinimumObjectWidth/Height
-- **Recommendation:** Keep off. The HD keys are dead: note it, do not "fix" it.
+- **Update, 22 December 2026:** The keys are gone from the shipped HD settings.
+- **Recommendation:** Keep off. The two keys are dead in the installed HD file: note it, do not “fix” it.
 
 ### <a name="geo-68"></a>GEO-68: Hidden-object test off in space
 
@@ -1193,7 +1205,7 @@
 - **Basis for the reason:** inferred
 - **Does the reason still hold:** yes: A line of sight through more than 8 openings would show nothing behind the ninth. No case is known.
 - **Native x64 today:** A line of sight through more than 8 openings would show nothing behind the ninth. No case is known.
-- **Browser today:** Same.
+- **Browser today:** Same limit of 8 in our own code (`PortalWalk.h`).
 - **If it changed, a player would notice:** Black opening at the end of a very long row of rooms.
 - **Must stay the same:** the whole behaviour
 - **Where:** RenderWorld.cpp:1033
@@ -1260,6 +1272,7 @@
 - **If it changed, a player would notice:** Something might be missing behind an object that is not drawn.
 - **Must stay the same:** the whole behaviour
 - **Where:** RenderWorld.cpp:409
+- **Update, 22 December 2026:** Gone in the browser: our own code uses only switched-on objects as blockers.
 - **Recommendation:** Keep. No case is known; note it for bug reports.
 
 ### <a name="geo-74"></a>GEO-74: Sky drawn before the world, outside the visibility test
@@ -1361,15 +1374,16 @@
 - **Original limit:** The Rori frame has 1,411 draws for placed trees and plants; one leaf shader alone has 345.
 - **Does the reason still hold:** no: Can be turned on where the renderer supports it.
 - **Native x64 today:** Can be turned on where the renderer supports it.
-- **Browser today:** Largest untouched saving in this area: WebGL2 has instancing.
+- **Browser today:** Largest untouched saving in this area: WebGL2 has instancing, but the renderer still has no function for it.
 - **If it changed, a player would notice:** nothing if order, lighting and fade match
 - **Must stay the same:** the whole behaviour
 - **How to prove it:** Same pictures; log which runs were merged.
-- **Gain:** Up to about 1,000 of 4,063 draws (own estimate: 1,411 placed draws, grouped by shader; PERF-CPU is counting real groups).
+- **Gain:** 747 solid plant and object draws a frame at Rori use 18 combinations of model and material. Grouping neighbours would need about 80 draws, sorting them 18 (counted; the results are estimates)
 - **Effort:** M
 - **Risk:** Per-object lights and colours must travel with each copy.
 - **Owner or related work:** PERF-CPU, GFX-028
 - **Where:** ShaderPrimitiveSorter.cpp:985-1077; nextgen.cfg; GFX-028
+- **Update, 22 December 2026:** Not done. It is the condition for longer plant distances ([GEO-46](#geo-46)).
 - **Recommendation:** Modernise: add the browser function and enable it for solid, non-fading, equal pieces.
 
 ### <a name="geo-81"></a>GEO-81: At most 32 lights per room
@@ -1572,7 +1586,7 @@
 - **Basis for the reason:** inferred
 - **Does the reason still hold:** partly: The method works; the processor part is dated.
 - **Native x64 today:** The method works; the processor part is dated.
-- **Browser today:** Same, and each volume is uploaded per frame.
+- **Browser today:** Not used with the shipped HD settings, which switch shadow volumes off ([MAT-54](materials-and-rendering.md#mat-54)).
 - **If it changed, a player would notice:** Shadow maps would give soft or stair-stepped edges, a different look.
 - **Must stay the same:** the whole behaviour
 - **How to prove it:** Same shadow triangles, old against new.
@@ -1598,23 +1612,24 @@
 - **Gain:** not known
 - **Effort:** M
 - **Where:** ShadowVolume.cpp:1382-1400
+- **Update, 22 December 2026:** Does not matter with the browser’s shipped HD settings, because shadow volumes are off there.
 - **Recommendation:** Ask Akilleez, after listing which shipped models go over the limit.
 
 ### <a name="geo-93"></a>GEO-93: Shadow distance 512 m and 256 m
 
 **Still makes sense: partly** · Art · [Question 12](README.md#decisions-for-akilleez)
 
-- **What it does:** Full shadows can reach 128 to 512 m and simple ones 32 to 256 m. The installed HD file and the browser set both to the maximum, 512 and 256 m. The test setup has volume shadows off: none without a preset, simple shadows with one.
+- **What it does:** Full shadows can reach 128 to 512 m and simple ones 32 to 256 m. The installed HD file sets both to the maximum, 512 and 256 m. The browser’s shipped HD settings switch volume shadows off for objects and give characters simple ones, up to 256 m; a sun shadow map covers the near area.
 - **Why:** The original default is the lowest step. HD raised it for the look.
 - **Basis for the reason:** counted
 - **Does the reason still hold:** partly: Installed HD and test setup show different shadow types. A comment in LocalMachineOptionManager.cpp says presets never restore volume shadows.
 - **Native x64 today:** Installed HD and test setup show different shadow types. A comment in LocalMachineOptionManager.cpp says presets never restore volume shadows.
-- **Browser today:** Runs the installed HD choice: volume shadows for objects and characters at full distance.
+- **Browser today:** Simple shadows for characters, no shadow volumes, plus contact shading and a sun shadow map ([MAT-121](materials-and-rendering.md#mat-121)).
 - **If it changed, a player would notice:** Hard-edged volume shadows or simple ground shadows: a clear difference.
 - **Must stay the same:** the whole behaviour
 - **Gain:** not known
-- **Where:** clientObject ShadowManager.cpp:36-39, 126-137, 304-323; remaster\_gfx.cfg:30-32; EFFECTIVE-SETTINGS.tsv
-- **Recommendation:** Ask Akilleez which native version is the reference. My first version wrongly said 128 and 32 m.
+- **Where:** clientObject ShadowManager.cpp:36-39, 126-137, 304-323; `hd/remaster_gfx.cfg`
+- **Recommendation:** Keep the shipped choice unless Akilleez wants the outline shadows of the installed HD game.
 
 ### <a name="geo-94"></a>GEO-94: Small and foggy shadows skipped
 
@@ -1670,7 +1685,7 @@
 - **Basis for the reason:** counted
 - **Does the reason still hold:** partly: Work grows with characters times receivers: it matters in crowds.
 - **Native x64 today:** Work grows with characters times receivers: it matters in crowds.
-- **Browser today:** Same. Only 1 draw in the standing test.
+- **Browser today:** Same, and used for characters with the shipped HD settings. Its cost in a crowd is not measured.
 - **If it changed, a player would notice:** nothing
 - **Must stay the same:** the whole behaviour
 - **Gain:** not known
@@ -1687,7 +1702,7 @@
 - **Basis for the reason:** inferred
 - **Does the reason still hold:** partly: Physically simple, but it is the shipped look.
 - **Native x64 today:** Physically simple, but it is the shipped look.
-- **Browser today:** Same result needed; one full-screen draw.
+- **Browser today:** Not used with the shipped HD settings, because shadow volumes are off.
 - **If it changed, a player would notice:** Shadow strength, also over glowing surfaces.
 - **Must stay the same:** the whole behaviour
 - **Where:** clientObject ShadowVolume.cpp:981-1055; ConfigClientObject.cpp:113
@@ -1702,7 +1717,7 @@
 - **Basis for the reason:** inferred
 - **Does the reason still hold:** no: Every present card has it.
 - **Native x64 today:** Every present card has it.
-- **Browser today:** Always available in WebGL2, so the one-sided path is never needed.
+- **Browser today:** Not reached with the shipped HD settings. WebGL2 always has two-sided counting, so the one-sided path is never needed.
 - **If it changed, a player would notice:** nothing
 - **Must stay the same:** the whole behaviour
 - **Gain:** not known
@@ -1892,7 +1907,7 @@
 - **Original limit:** 2 + 5 + 10 characters.
 - **Does the reason still hold:** no: Off in the installed HD copy. On in the test setup with its present saved options, because every quality preset turns it on; off there without them (recorded option logs show both).
 - **Native x64 today:** Off in the installed HD copy. On in the test setup with its present saved options, because every quality preset turns it on; off there without them (recorded option logs show both).
-- **Browser today:** Off with a fresh start; choosing a quality preset would turn it on. Towns and crowds have never been profiled in the browser, and with it off a crowd costs full price.
+- **Browser today:** Off in the shipped HD settings (lodManagerEnable=0). Whether a quality preset still turns it on is not verified. A crowd costs full price while it is off.
 - **If it changed, a player would notice:** With it on, characters beyond the second look simpler and move less smoothly.
 - **Must stay the same:** the whole behaviour
 - **Risk:** The config census says user.cfg is never loaded. Reading ConfigFile.cpp:370-391 shows that it is, through the include line in client.cfg. The census note rests on a comment that only concerns nextgen.cfg. One log of the live value settles it.
@@ -2322,13 +2337,13 @@
 - **Why:** Fog hid the end of the drawn world on short view distances.
 - **Basis for the reason:** inferred
 - **Original limit:** 2,048 m was the longest setting considered.
-- **Does the reason still hold:** partly: At 8,192 m the value is fixed at the 2,048 m end; HD then multiplies outdoor fog by its own percentage (distanceFogPercent 9).
-- **Native x64 today:** At 8,192 m the value is fixed at the 2,048 m end; HD then multiplies outdoor fog by its own percentage (distanceFogPercent 9).
-- **Browser today:** Same.
+- **Does the reason still hold:** partly: At 8,192 m the value is fixed at the 2,048 m end; HD then multiplies outdoor fog by its own percentage: 9 in the installed copy, 85 in the browser’s shipped settings.
+- **Native x64 today:** At 8,192 m the value is fixed at the 2,048 m end; the installed HD copy then keeps 9 percent of the outdoor fog.
+- **Browser today:** 85 percent with the shipped HD settings, see [MAT-102](materials-and-rendering.md#mat-102).
 - **If it changed, a player would notice:** Clearer or hazier distance.
 - **Must stay the same:** the whole behaviour
 - **Where:** GroundEnvironment.cpp:1169-1177
-- **Recommendation:** Keep the HD values. Which haze is right is a look question already settled in HD.
+- **Recommendation:** Keep 85 percent in the browser.
 
 ### <a name="geo-129"></a>GEO-129: Clouds are one 10 by 10 sheet
 

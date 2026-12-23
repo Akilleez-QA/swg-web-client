@@ -4,6 +4,8 @@
 
 141 decisions. Still makes sense: 33 yes, 72 partly, 33 no, 3 unknown.
 
+**Two terms.** *Shipped HD settings* means `hd/remaster_gfx.cfg` in this repository. The browser uses it in HD when the game folder has no such file; a player’s own files and saved options win. It replaces *hd-v29*, an older test set that some entries were written against. Lines marked “Update, 22 December 2026” describe the source and the release candidate of that day.
+
 **Systems:** [Terrain blending](#terrain-blending) · [Multi-pass materials](#multi-pass-materials) · [Shader programs](#shader-programs) · [Capability checks](#capability-checks) · [Draw order](#draw-order) · [Lights](#lights) · [Fog](#fog) · [Shadows](#shadows) · [Whole frame](#whole-frame) · [Textures](#textures) · [Buffers and state](#buffers-and-state) · [Palette recolouring](#palette-recolouring) · [Sky](#sky) · [Visibility](#visibility) · [Vertex programs](#vertex-programs) · [Switching materials](#switching-materials) · [Native device and present](#native-device-and-present) · [Shader cache](#shader-cache) · [Material companions](#material-companions) · [Video](#video) · [Browser grade, contact and water shaders](#browser-grade-contact-and-water-shaders) · [Unused next-generation folder](#unused-next-generation-folder)
 
 ## Terrain blending
@@ -43,7 +45,8 @@
 - **Risk:** Medium: shader size, 15 samplers, rounding.
 - **Owner or related work:** PERF-TERRAIN: prototype in logs/perf-fanout/terrain/onepass, off by default, pixel comparison required
 - **Where:** effects terrain blend1/2/3 spec; weights in Direct3d9/src/win32/Direct3d9\_TerrainBlend.h variants 6-8, 10, 12-14
-- **Recommendation:** modernise as a trial: every layer stays, nothing is regrouped; Akilleez decides after the pixel comparison.
+- **Update, 22 December 2026:** Tried, not adopted. A one-pass version with every layer in its order was tried on one recorded frame. Draws fell from 4,068 to 2,647 and card time from 10.35 to 9.85 ms (Rori standing, 4K, test browser). 0.3 percent of the pixels differed, by 3 of 255 at most. It is not in the build. Akilleez has decided that ground layers are not regrouped.
+- **Recommendation:** keep the passes. Save time by keeping today’s layers in fixed buffers on the card ([GEO-28](world.md#geo-28)).
 
 ### <a name="mat-03"></a>MAT-03: Two-ground matte blend is one pass, three-ground matte blend is two
 
@@ -63,7 +66,8 @@
 - **Risk:** Medium
 - **Owner or related work:** PERF-TERRAIN
 - **Where:** pixel programs of terrain blend2 and blend3 matte
-- **Recommendation:** modernise together with the shiny case, if approved.
+- **Update, 22 December 2026:** Tried with the shiny case and not adopted, see [MAT-02](#mat-02).
+- **Recommendation:** keep, as for [MAT-02](#mat-02).
 
 ### <a name="mat-04"></a>MAT-04: Hidden layers are still drawn (mask weight zero)
 
@@ -508,7 +512,7 @@
 - **Original limit:** Small cards and small PCs
 - **Does the reason still hold:** no
 - **Native x64 today:** Passes.
-- **Browser today:** Passes: the backend reports 256 MB (set6 draw/Api.inc:1-2,30), a made-up number.
+- **Browser today:** Passes: the backend reports 256 MB (`native/graphics/webgl/draw/Api.inc`), a made-up number.
 - **If it changed, a player would notice:** Flat surfaces.
 - **Modern way:** Always on.
 - **Must stay the same:** Full-detail art.
@@ -672,14 +676,14 @@
 - **Why:** Hides popping; the shipped file says "improves graphics" (stated).
 - **Does the reason still hold:** yes
 - **Native x64 today:** Keep. The shipped user.cfg writes both keys under \[SwgClient\], but the code reads them from section ClientObject (DetailAppearance.cpp:68,84), so that file alone has no effect (counted; a saved options file could still set them).
-- **Browser today:** The hd-v29 set has them under \[ClientObject\], so they do work there. The two sets therefore differ.
+- **Browser today:** On: the shipped HD settings have both keys under \[ClientObject\].
 - **If it changed, a player would notice:** Objects would pop.
 - **Modern way:** Keep.
 - **Must stay the same:** Timing and curve.
 - **Effort:** S
 - **Owner or related work:** GEO
 - **Where:** clientObject/src/shared/appearance/MeshAppearance.cpp:187-240; DetailAppearance.cpp:780-850; user.cfg fadeInEnabled, crossFadeEnabled
-- **Recommendation:** keep the effect; ask Akilleez: switch it on in the native set too?.
+- **Recommendation:** keep the effect. Still open for Akilleez: switch it on in the native set too?
 
 ### <a name="mat-38"></a>MAT-38: Rendering lists rebuilt and std::sort run per cell and phase
 
@@ -718,7 +722,8 @@
 - **Risk:** Medium
 - **Owner or related work:** GFX-028
 - **Where:** clientGraphics/src/shared/ShaderPrimitiveSorter.cpp:985-1080; browser drawIndexedInstanced is null
-- **Recommendation:** modernise: count identical runs first.
+- **Update, 22 December 2026:** Not done. A count at Rori found 747 solid plant and object draws a frame with only 18 combinations of model and material. Grouping neighbours would need about 80 draws, sorting them 18 (estimates).
+- **Recommendation:** modernise: the identical draws are counted, so build it next, before any longer plant distance.
 
 ### <a name="mat-40"></a>MAT-40: River mirror draws a chosen list of plant materials only
 
@@ -728,7 +733,7 @@
 - **Original limit:** Mirror cost at 960 pixels
 - **Does the reason still hold:** partly
 - **Native x64 today:** Keep.
-- **Browser today:** Browser uses set6 river code.
+- **Browser today:** The browser uses its own river code (`River.inc`): the reflection comes from a copy of the screen, so no second list of plants is drawn.
 - **If it changed, a player would notice:** More plants in the reflection.
 - **Modern way:** Admit by material properties instead of names.
 - **Must stay the same:** Current reflection.
@@ -982,7 +987,7 @@
 - **Original limit:** No shadow-map support to rely on
 - **Does the reason still hold:** partly
 - **Native x64 today:** Off in the shipped HD file: skeletalShadows=0, meshShadows=0. HD contact and caster shading stand in.
-- **Browser today:** The browser app set hd-v29 lists meshShadows=1 and skeletalShadows=2 instead: the two sets differ.
+- **Browser today:** The shipped HD settings turn shadow volumes off for objects (meshShadows=0) and give characters the round blob (skeletalShadows=1). Contact shading and a sun shadow map do the rest, see [MAT-121](#mat-121).
 - **If it changed, a player would notice:** Players see no classic shadows in shipped HD.
 - **Modern way:** Shadow maps (code exists but is off: shadowMode=classic).
 - **Must stay the same:** Hard edge and dark level of the volume look.
@@ -990,7 +995,8 @@
 - **Risk:** Visible
 - **Owner or related work:** HDNG shadow rows
 - **Where:** clientObject/src/shared/core/ShadowManager.cpp:26-70; ShadowBlobManager.cpp
-- **Recommendation:** ask Akilleez which set is the reference.
+- **Update, 22 December 2026:** The browser moved from outline shadows (hd-v29) to the blob and the sun shadow map. A side-by-side check with the installed HD game is not on record.
+- **Recommendation:** keep the shipped choice unless Akilleez prefers outline shadows.
 
 ### <a name="mat-55"></a>MAT-55: Shadow volumes are built on the processor each time a model moves
 
@@ -1103,7 +1109,7 @@
 - **Why:** Comment: ambient visibility, ray contact and the caster tile share one pass (stated).
 - **Does the reason still hold:** yes
 - **Native x64 today:** Keep.
-- **Browser today:** Patch waiting.
+- **Browser today:** On in the shipped HD settings (sceneContact=1, 76 percent). One checked depth copy is kept and reused within the frame (`draw/Contact.inc`).
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** Drop one depth copy.
 - **Must stay the same:** HD look.
@@ -1113,7 +1119,8 @@
 - **Risk:** Low
 - **Owner or related work:** PERF-GPU patch 02
 - **Where:** Direct3d9/src/win32/Gl07ParityPipeline, Direct3d9.cpp:4454-4500; set6 draw/Contact.inc
-- **Recommendation:** modernise: merge PERF-GPU patch 02.
+- **Update, 22 December 2026:** In use. The three depth copies together took 0.24 ms of card time (Rori standing, 3840 x 2160, test browser). Whether the merge of the spare copy is in is not verified.
+- **Recommendation:** keep; merging the last spare copy would save little.
 
 ### <a name="mat-116"></a>MAT-116: Shadow volumes refused under 375 MB of memory
 
@@ -1123,7 +1130,7 @@
 - **Original limit:** Memory of the time
 - **Does the reason still hold:** no: HD raises the limit
 - **Native x64 today:** Passes in HD (inferred from the memory setting).
-- **Browser today:** Passes if the browser reports at least 375.
+- **Browser today:** Not reached with the shipped HD settings, which use no shadow volumes.
 - **If it changed, a player would notice:** Shadows missing with no message.
 - **Modern way:** Remove the test.
 - **How to prove it:** Read the memory limit at start
@@ -1140,7 +1147,7 @@
 - **Original limit:** No second scene pass with light removed (inferred)
 - **Does the reason still hold:** no
 - **Native x64 today:** Off in the native HD set.
-- **Browser today:** On in hd-v29.
+- **Browser today:** Not used: the shipped HD settings have no shadow volumes.
 - **If it changed, a player would notice:** Lamp-lit ground in a shadow would stay bright.
 - **Modern way:** Remove only the sun part, as the HD contact pass approximates.
 - **Must stay the same:** Shadow strength per time of day ([GEO-95](world.md#geo-95)).
@@ -1174,7 +1181,7 @@
 - **Why:** The code means to move to the next buffer, but assigning to a C++ reference copies the next one over the first (counted by reading). The first part is then lost, and adding to the list can leave the reference pointing at freed memory. A slip, not a choice (inferred).
 - **Does the reason still hold:** no
 - **Native x64 today:** Not reached: volume shadows are off in the native HD set.
-- **Browser today:** Possible in hd-v29, only when an outline exceeds one buffer.
+- **Browser today:** Not reached with the shipped HD settings, because shadow volumes are off.
 - **If it changed, a player would notice:** Missing piece of a large shadow, or a crash.
 - **Modern way:** Use a pointer.
 - **Must stay the same:** Same shadows below the limit.
@@ -1194,7 +1201,7 @@
 - **Original limit:** unknown
 - **Does the reason still hold:** unknown
 - **Native x64 today:** Not used: neither set picks the simple shadows.
-- **Browser today:** Not used.
+- **Browser today:** Used for characters: the shipped HD settings choose the simple shadow (skeletalShadows=1).
 - **If it changed, a player would notice:** Nothing.
 - **Must stay the same:** Blob under feet, above ground.
 - **Effort:** S
@@ -1211,26 +1218,27 @@
 - **Original limit:** Added without touching the old Direct3D 9 frame order (inferred)
 - **Does the reason still hold:** no
 - **Native x64 today:** On at 35 percent.
-- **Browser today:** Off: hd-v29 has no sceneContact key and the default is off.
+- **Browser today:** On in the shipped HD settings: caster shadow 51 percent, sun shadow 43 percent. The map has 1,024 pixels and is still drawn on the processor.
 - **If it changed, a player would notice:** Nothing if equal.
 - **Modern way:** Draw the tile on the card with the same light view.
 - **Must stay the same:** Tile size, light view, softness.
 - **How to prove it:** Compare tile depths, then pixels
-- **Gain:** Not measured here
+- **Gain:** Before the faster fill it took 18-22 ms of the game thread per frame standing in Mos Eisley and 2-3 ms at Rori (3120 x 1755, test browser)
 - **Effort:** L
 - **Risk:** Medium: moving and see-through casters
 - **Owner or related work:** HD shadow work, PERF-CPU
 - **Where:** clientGame/src/shared/scene/GroundScene.cpp (after ClientWorld::draw); nextgen Gl07RuntimeHooks/DirectionalTile.h:34-66
-- **Recommendation:** modernise before turning it on in the browser: the processor is the scarce part there.
+- **Update, 22 December 2026:** Partly done. The fill now tests four pixels at once; 16 recorded frames came out identical to the byte. Outside the game the time fell from about 15.6 to 8.5 ms standing and from 17-20 to 7-8 ms running (Mos Eisley, replayed in Node). Not measured in the game.
+- **Recommendation:** modernise further: draw the tile on the card, because the processor is still the scarce part in towns.
 
 ### <a name="mat-122"></a>MAT-122: Four savings for that shadow map exist but are off
 
 **Still makes sense: partly** · Port
 
-- **Why:** None is set in either HD set (counted). Reason not stated; probably still on trial (inferred).
-- **Does the reason still hold:** unknown
+- **Why:** None was set in the two older HD sets (counted). Reason not stated; probably on trial then (inferred).
+- **Does the reason still hold:** they are in use now
 - **Native x64 today:** Off.
-- **Browser today:** Off.
+- **Browser today:** All four are on in the shipped HD settings.
 - **If it changed, a player would notice:** Range: shadows visible further away.
 - **Modern way:** Reuse of projections and dropping empty triangles should not change the picture; range and priority do.
 - **Must stay the same:** Tile content.
@@ -1240,7 +1248,8 @@
 - **Risk:** Low for two of them
 - **Owner or related work:** HD shadow work
 - **Where:** GroundScene.cpp: sceneAdaptiveCasterRange, scenePrioritizeCasters, sceneCullEmptyCasterTriangles, sceneReuseCasterProjection, all default false
-- **Recommendation:** modernise two after a byte comparison; ask Akilleez about the other two.
+- **Update, 22 December 2026:** Switched on. The map keeps a limit of 8,388,608 pixel tests, as native does, so in a crowded town some small or near objects cast no shadow in it.
+- **Recommendation:** keep them on.
 
 ### <a name="mat-123"></a>MAT-123: The two HD sets use different shadow systems
 
@@ -1249,15 +1258,16 @@
 - **Why:** Counted. The hd-v29 file calls itself a lab file (stated).
 - **Does the reason still hold:** unknown
 - **Native x64 today:** Contact shading and a sun map.
-- **Browser today:** Hard outline shadows.
+- **Browser today:** Contact shading and a sun map, like native. The old hd-v29 set had outline shadows.
 - **If it changed, a player would notice:** Different shadows in every scene.
-- **Modern way:** One agreed system.
+- **Modern way:** One system, which both now use.
 - **How to prove it:** Side by side
 - **Effort:** S
 - **Risk:** Strongly visible
 - **Owner or related work:** World auditor settings table
 - **Where:** native: skeletalShadows=0, meshShadows=0, sceneContact=1, caster 35, sun 32; hd-v29: skeletalShadows=2, meshShadows=1, no sceneContact
-- **Recommendation:** ask Akilleez.
+- **Update, 22 December 2026:** Settled in favour of the native test setup. The strengths differ from the older native values: caster 51 and sun 43 percent.
+- **Recommendation:** keep.
 
 ## Whole frame
 
@@ -1308,7 +1318,7 @@
 - **Why:** Comment: the game loop never returns to the browser between frames (stated).
 - **Original limit:** Browser threading rule
 - **Does the reason still hold:** partly
-- **Browser today:** Largest port cost outside the ground.
+- **Browser today:** Still the case: `draw/PresentBridge.inc` reads the picture back and the page paints it on a 2D canvas.
 - **If it changed, a player would notice:** Lower delay between input and picture.
 - **Modern way:** Direct presentation from the worker.
 - **Must stay the same:** Frame order, full size.
@@ -1317,8 +1327,9 @@
 - **Effort:** M
 - **Risk:** Medium
 - **Owner or related work:** BH-02, GFX-002
-- **Where:** set6 draw/PresentBridge.inc
-- **Recommendation:** modernise (already owned).
+- **Where:** `native/graphics/webgl/draw/PresentBridge.inc`
+- **Update, 22 December 2026:** Not done. A direct path was tried in tests, but in every run so far the page kept the picture hidden, so there is no valid measurement. The 6 ms is the cost of reading back, not a proven gain.
+- **Recommendation:** modernise (already owned), then measure it with the picture visible.
 
 ### <a name="mat-65"></a>MAT-65: Half-pixel shift on full-screen squares
 
@@ -1363,7 +1374,7 @@
 - **Why:** Browser context is created without it (counted). No reason stated.
 - **Does the reason still hold:** no
 - **Native x64 today:** Available.
-- **Browser today:** Edges are rougher than native.
+- **Browser today:** Edges are rougher than native full screen. The shipped HD settings ask for smoothing, but the canvas is created without it.
 - **If it changed, a player would notice:** Smoother edges.
 - **Modern way:** A multisampled target, 4 samples.
 - **Must stay the same:** Same edges as native.
@@ -1372,7 +1383,8 @@
 - **Effort:** M
 - **Risk:** Medium
 - **Owner or related work:** GFX-020
-- **Where:** Direct3d9/src/win32/Direct3d9.cpp:2394-2404, 3070; set6 draw/State.inc install(): antialias=false
+- **Where:** Direct3d9/src/win32/Direct3d9.cpp:2394-2404, 3070; `native/graphics/webgl/draw/State.inc` (cfg.antialias=false)
+- **Update, 22 December 2026:** Not done. With 4 samples, contact shading, the sun shadow and depth-based water would need changes, because they read a depth picture without samples. Memory at 4K would grow by about 285 MiB (calculated).
 - **Recommendation:** modernise: already listed as GFX-020.
 
 ### <a name="mat-68"></a>MAT-68: Screen sized in 8-bit colour
@@ -1406,11 +1418,12 @@
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** Keep; Akilleez allows a lower water refresh rate.
 - **Must stay the same:** Reflection content.
-- **Gain:** water 0.5-0.7 ms
+- **Gain:** little: water took 0.37 ms in the latest card timing, 0.5-0.7 ms in an earlier one
 - **Effort:** S
 - **Risk:** Visible
 - **Owner or related work:** HD water work
 - **Where:** Direct3d9/src/win32/Direct3d9.cpp:3790-4236; set6 draw/River\*.inc
+- **Update, 22 December 2026:** Akilleez allows a lower water refresh rate, but it has not been lowered: the screen copy for the river is still made once per frame. Water took 0.37 ms of card time (Rori standing, 3840 x 2160, test browser), so little would be gained there.
 - **Recommendation:** keep.
 
 ### <a name="mat-70"></a>MAT-70: Mouse cursor: card-drawn by default, drawn by the game in HD
@@ -1426,7 +1439,7 @@
 - **Must stay the same:** Art and hot spot.
 - **Effort:** S
 - **Owner or related work:** UIFX
-- **Where:** ConfigClientGraphics.cpp useHardwareMouseCursor=true; options.cfg=1; remaster\_gfx.cfg=0 in both HD sets
+- **Where:** ConfigClientGraphics.cpp useHardwareMouseCursor=true; options.cfg=1; remaster\_gfx.cfg=0 in all HD sets, the shipped one included
 - **Recommendation:** ask Akilleez: a card-drawn pointer stays quick at low frame rates.
 
 ## Textures
@@ -1553,7 +1566,7 @@
 - **Must stay the same:** Material samplers only.
 - **Effort:** S
 - **Owner or related work:** GFX-RENDER
-- **Where:** nextgen.cfg anisotropyLevel=4; set6 draw/Shaders.inc:330-341
+- **Where:** nextgen.cfg anisotropyLevel=4, shipped HD settings 16; `native/graphics/webgl/draw/Shaders.inc`
 - **Recommendation:** keep.
 
 ### <a name="mat-78"></a>MAT-78: Two rarely used wrap modes approximated
@@ -1695,18 +1708,19 @@
 **Still makes sense: no** · Port
 
 - **Why:** Checks range and looks for 65,535 (stated).
-- **Does the reason still hold:** no
-- **Browser today:** Pure overhead.
+- **Does the reason still hold:** no; the repeated check is gone
+- **Browser today:** The answer is remembered per buffer range and asked again only after the buffer changes.
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** Remember the answer per buffer range; it changes only when the buffer changes.
 - **Must stay the same:** Same rejection of bad draws.
 - **How to prove it:** Compare decisions over a recorded scene
-- **Gain:** Not measured here. The recorded frame has about 1.03 million triangles, so up to 3.1 million checks per frame. PERF-CPU patch 04 remembers the answer: 1.2 million decisions compared, 0 differences. Not yet in a build; how often its part-of-a-buffer path is used was not measured
+- **Gain:** Not measured alone. Before the change, 1.2 million decisions were compared with 0 differences
 - **Effort:** S
 - **Risk:** Low
 - **Owner or related work:** PERF-BUFFERS
-- **Where:** set6 draw/Buffers.inc indexed(): loop over n
-- **Recommendation:** modernise: PERF-CPU patch 04; keep open until the pixel check passes.
+- **Where:** `native/graphics/webgl/draw/Buffers.inc`
+- **Update, 22 December 2026:** Done, in the source since build E.
+- **Recommendation:** done; keep.
 
 ### <a name="mat-86"></a>MAT-86: Browser sends every constant on every draw
 
@@ -1714,17 +1728,18 @@
 
 - **Why:** Up to 68 + 32 values, five uniforms and all sampler slots per bind (counted). Native skips unchanged state.
 - **Does the reason still hold:** no
-- **Browser today:** Already started ("values this program already holds").
+- **Browser today:** Values, programs and states that did not change are no longer sent again.
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** Send only what changed; set sampler slots once at link.
 - **Must stay the same:** Values.
 - **How to prove it:** Compare held values
-- **Gain:** 12,143 uniform4fv, 14,097 uniform1i, 4,070 program switches per recorded frame
+- **Gain:** With [MAT-88](#mat-88), graphics calls fell from 272,761 to 61,329 per frame (counted), the game thread from 104.8 to 70.2 ms and the graphics process from 46.1 to 40.3 ms (Rori standing, 4K, test browser)
 - **Effort:** S
 - **Risk:** Low
 - **Owner or related work:** PERF-04, PERF-LOOP
-- **Where:** set6 program/SwgProgram.cpp swg\_program\_bind(); draw/Shaders.inc
-- **Recommendation:** modernise (already owned).
+- **Where:** `native/graphics/webgl/program/SwgProgram.cpp`; `native/graphics/webgl/draw/GlState.h`; `draw/Shaders.inc`
+- **Update, 22 December 2026:** Done, in the source since build E. In running pairs at Rori the median frame was about 37 percent shorter (3120 x 1755, test browser, busy computer).
+- **Recommendation:** done; keep.
 
 ### <a name="mat-87"></a>MAT-87: Program found by walking a list
 
@@ -1740,6 +1755,7 @@
 - **Risk:** Low
 - **Owner or related work:** PERF-04
 - **Where:** set6 program/SwgProgram.cpp swg\_program\_bind(): while(r&&r-\>id!=id)
+- **Update, 22 December 2026:** Still open: the list is still walked for each lookup.
 - **Recommendation:** modernise.
 
 ### <a name="mat-88"></a>MAT-88: Unused vertex inputs reset for every draw
@@ -1748,17 +1764,18 @@
 
 - **Why:** 30,650 disableVertexAttribArray plus 30,650 vertexAttrib4f calls in one frame (counted).
 - **Does the reason still hold:** no
-- **Browser today:** Large call reduction.
+- **Browser today:** An unused input is set once and left alone while nothing changes.
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** One vertex array object per layout.
 - **Must stay the same:** Default values for missing inputs.
 - **How to prove it:** Pixel comparison
-- **Gain:** About 61,300 of 270,243 calls per frame (23%). PERF-CPU patch 02 removes the repeats: with patches 01-04 a recording fell from 270,129 to 59,014 calls. Not yet in a build
+- **Gain:** Part of the drop from 272,761 to 61,329 calls per frame, see [MAT-86](#mat-86). These two calls alone were about 61,300
 - **Effort:** M
 - **Risk:** Medium
 - **Owner or related work:** PERF-BUFFERS
-- **Where:** set6 draw/Buffers.inc
-- **Recommendation:** modernise: PERF-CPU patch 02; keep open until the pixel check passes.
+- **Where:** `native/graphics/webgl/draw/Buffers.inc`; `draw/GlState.h`
+- **Update, 22 December 2026:** Done, in the source since build E.
+- **Recommendation:** done. One vertex array object per layout could remove more; not measured.
 
 ### <a name="mat-89"></a>MAT-89: Alpha test emulated in every browser program
 
@@ -1777,6 +1794,7 @@
 - **Risk:** Low
 - **Owner or related work:** PERF-GPU patch 01
 - **Where:** set6 program/SwgProgram.cpp, uAlpha tail
+- **Update, 22 December 2026:** Not in the build: every program still contains the test.
 - **Recommendation:** modernise: merge patch 01.
 
 ### <a name="mat-90"></a>MAT-90: Two compare functions are swapped
@@ -1821,7 +1839,7 @@
 - **Original limit:** Processor time, when it was active (inferred)
 - **Does the reason still hold:** no: the limit is never applied
 - **Native x64 today:** The setting does nothing.
-- **Browser today:** The 2x2 in hd-v29 does nothing either.
+- **Browser today:** The setting is no longer read. The browser’s own visibility code never drops an object for being small.
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** Leave off. Remove the two settings so they do not mislead.
 - **Must stay the same:** No object disappears because of its size here.
@@ -1829,6 +1847,7 @@
 - **Effort:** S
 - **Owner or related work:** GEO ([GEO-67](world.md#geo-67))
 - **Where:** clientGraphics/src/shared/RenderWorld.cpp:84, 1072-1074; ConfigClientGraphics.cpp dpvsMinimumObject, dpvsImageScale
+- **Update, 22 December 2026:** dPVS is replaced by our own code in the browser ([GEO-65](world.md#geo-65)), with the same rule.
 - **Recommendation:** keep off. An earlier version of this entry wrongly said the limit was active.
 
 ## Palette recolouring
@@ -2000,16 +2019,16 @@
 - **Original limit:** Old far plane of 512 to 2,048 m
 - **Does the reason still hold:** partly
 - **Native x64 today:** Hazy distance.
-- **Browser today:** Almost clear distance if hd-v29 is used.
+- **Browser today:** 85 percent, the same as native: the shipped HD settings say distanceFogPercent=85. The 9 came from hd-v29.
 - **If it changed, a player would notice:** Far hills look close or hazy.
-- **Modern way:** One agreed value.
+- **Modern way:** One agreed value, now 85.
 - **Must stay the same:** The authored colour and planet mood.
 - **How to prove it:** Same view on both, side by side
 - **Effort:** S
 - **Risk:** Strongly visible
 - **Owner or related work:** World auditor settings table
-- **Where:** clientTerrain/src/shared/appearance/GroundEnvironment.cpp:1171-1174; distanceFogPercent 85 native, 9 hd-v29
-- **Recommendation:** ask Akilleez which value is the reference.
+- **Where:** clientTerrain/src/shared/appearance/GroundEnvironment.cpp:1171-1174; distanceFogPercent 85 native and shipped browser, 9 hd-v29
+- **Recommendation:** keep 85.
 
 ### <a name="mat-103"></a>MAT-103: Extra sky light also differs between the two HD sets
 
@@ -2018,16 +2037,16 @@
 - **Why:** HD addition, 0 is the original look (counted). No reason found for either value.
 - **Does the reason still hold:** unknown
 - **Native x64 today:** Close to original.
-- **Browser today:** Brighter shadow sides if hd-v29 is used.
+- **Browser today:** 1 percent, the same as native, from the shipped HD settings. The 18 came from hd-v29.
 - **If it changed, a player would notice:** Brighter shaded walls and faces.
-- **Modern way:** One agreed value.
+- **Modern way:** One agreed value, now 1.
 - **Must stay the same:** Shadow side brightness.
 - **How to prove it:** Side by side
 - **Effort:** S
 - **Risk:** Visible
 - **Owner or related work:** World auditor settings table
-- **Where:** clientTerrain/src/shared/appearance/GroundEnvironment.cpp:1083 (0-20); outdoorSkyFillPercent 1 native, 18 hd-v29
-- **Recommendation:** ask Akilleez.
+- **Where:** clientTerrain/src/shared/appearance/GroundEnvironment.cpp:1083 (0-20); outdoorSkyFillPercent 1 native and shipped browser, 18 hd-v29
+- **Recommendation:** keep 1.
 
 ### <a name="mat-104"></a>MAT-104: Sky-and-ground light folded into two plain lights on old cards
 
@@ -2089,7 +2108,7 @@
 - **Original limit:** Small far plane when made (inferred)
 - **Does the reason still hold:** partly
 - **Native x64 today:** On.
-- **Browser today:** hd-v29 has no cloudHorizon key, and the browser cuts the stock sheet instead.
+- **Browser today:** The browser has the same replacement (`native/graphics/webgl/draw/CloudProgram.h`), and the shipped HD settings switch it on.
 - **If it changed, a player would notice:** The clouds end differently at the horizon.
 - **Modern way:** Same replacement in the browser.
 - **Must stay the same:** Cloud speed, picture and density.
@@ -2097,8 +2116,8 @@
 - **Effort:** S
 - **Risk:** Visible at the horizon
 - **Owner or related work:** GFX-SHADERS
-- **Where:** Direct3d9/src/win32/Direct3d9\_VertexShaderData.cpp:866; cloudHorizon=1 native only
-- **Recommendation:** ask Akilleez: probably the native HD form.
+- **Where:** Direct3d9/src/win32/Direct3d9\_VertexShaderData.cpp:866; cloudHorizon=1 native and shipped browser
+- **Recommendation:** keep. A picture check against native is not on record.
 
 ### <a name="mat-108"></a>MAT-108: Browser cuts cloud triangles on the processor
 
@@ -2449,7 +2468,7 @@
 - **Original limit:** The original files carry no kind of surface
 - **Does the reason still hold:** yes
 - **Native x64 today:** Keep.
-- **Browser today:** hd-v29 follows the same rules where ported.
+- **Browser today:** The browser follows the same rules where ported.
 - **If it changed, a player would notice:** Wrong gloss or sharpness on an object.
 - **Modern way:** A small table made offline from the materials.
 - **Must stay the same:** The same set of textures.
@@ -2511,12 +2530,12 @@
 - **Original limit:** Match with native
 - **Does the reason still hold:** yes while native does it so
 - **Native x64 today:** On at 60 percent.
-- **Browser today:** Off: no key in hd-v29.
+- **Browser today:** On at 76 percent in the shipped HD settings.
 - **If it changed, a player would notice:** Softer or noisier corners.
 - **Modern way:** Half-size with edge-aware enlargement, or fewer taps.
 - **Must stay the same:** Must equal native pixels.
 - **How to prove it:** Pixel comparison
-- **Gain:** Not measured; off in hd-v29
+- **Gain:** Not measured alone. The whole grade step, which includes it, took 0.95 ms of card time at Rori and 1.25 ms in Mos Eisley (standing, 3840 x 2160, test browser)
 - **Effort:** M
 - **Risk:** Visible noise
 - **Owner or related work:** HD shadow work
@@ -2547,7 +2566,7 @@
 
 - **Why:** Safe save and restore while pieces were built separately (inferred).
 - **Does the reason still hold:** no
-- **Browser today:** Avoidable waits.
+- **Browser today:** Reads are answered from the renderer’s own copy.
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** Restore from the values the backend already remembers.
 - **Must stay the same:** State after the step.
@@ -2556,8 +2575,9 @@
 - **Effort:** S
 - **Risk:** Low
 - **Owner or related work:** PERF-BUFFERS, GFX-RENDER
-- **Where:** set6 draw/Grade.inc:117-150; Contact.inc:60, 177-179; Gamma.inc:110-155
-- **Recommendation:** modernise after timing it.
+- **Where:** `native/graphics/webgl/draw/GlState.h`; Grade.inc; Contact.inc; Gamma.inc
+- **Update, 22 December 2026:** Largely done in the source since build E: the renderer keeps its own copy of the state and answers reads from it. Only a value it does not know yet is asked from WebGL. Not timed alone.
+- **Recommendation:** done; keep.
 
 ## Unused next-generation folder
 
@@ -2576,4 +2596,5 @@
 - **Risk:** Changes the picture
 - **Owner or related work:** HDNG
 - **Where:** clientGraphics/src/shared/NextGen/ (four managers, about 3,000 lines); nextgen.cfg shadowMode=classic
+- **Update, 22 December 2026:** The options that asked for these effects are hidden in the browser’s menu, because they changed nothing ([UIFX-106](interface-sound-input.md#uifx-106)).
 - **Recommendation:** ask Akilleez before any use; only skimmed, formulas not reviewed.

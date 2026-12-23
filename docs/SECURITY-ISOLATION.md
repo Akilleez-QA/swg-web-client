@@ -31,9 +31,9 @@ flowchart TD
     Dispatch -- "Yes" --> NH["nativeHeaders(port)<br/>COOP / COEP / CORP / strict CSP"]
     NH --> NOrigin["remote/local === 127.0.0.1, Host exact,<br/>optional Origin exact, Sec-Fetch-Site"]
     NOrigin -- "Fail" --> E403["403 { error: 'origin' }"]
-    NOrigin -- "Pass" --> NMethod{"Method === GET?<br/>(or POST /native/perf)"}
+    NOrigin -- "Pass" --> NMethod{"Method === GET?<br/>(or POST perf / hd-choice.json)"}
     NMethod -- "No" --> E405["405 { error: 'method' }"]
-    NMethod -- "Yes" --> NRoute["/native 308 | /native/ HTML | OWN map<br/>meta JSON | resolve | POST perf<br/>scanApp O_NOFOLLOW | cfg/ | archive/"]
+    NMethod -- "Yes" --> NRoute["/native 308 | /native/ HTML | OWN map<br/>meta JSON | resolve | POST perf, hd-choice<br/>scanApp O_NOFOLLOW | cfg/ | archive/"]
 
     Dispatch -- "No" --> LegPost["GET static / /api/target / /api/select-server,<br/>or POST /api/* (Origin + JSON)<br/>Body limit 2 KiB;<br/>/api/select-server &amp; /api/allow-server require page token"]
 
@@ -52,14 +52,14 @@ flowchart TD
 `/native` and `/native/*` response — `200`, `206`, `308`, `400`, `403`, `404`, `405`, `409`, `416`, `500`, and
 `503` — supporting `SharedArrayBuffer`, `WASM_WORKERS`, and `AudioWorklet` without widening CSP.
 
-| Header | `/native` & `/native/*` (`nativeHeaders(port)`) | Legacy routes (`server.js`) |
+| Header | `/native` & `/native/*` (`nativeHeaders(port)`) | Start page routes (`server.js`) |
 | --- | --- | --- |
 | `Cross-Origin-Opener-Policy` | `same-origin` | *(omitted)* |
 | `Cross-Origin-Embedder-Policy` | `require-corp` | *(omitted)* |
 | `Cross-Origin-Resource-Policy` | `same-origin` | `same-origin` |
 | `X-Content-Type-Options` | `nosniff` | `nosniff` |
 | `Referrer-Policy` | `no-referrer` | `no-referrer` |
-| `Cache-Control` | `private, no-store` | `no-store` |
+| `Cache-Control` | `private, no-store`; the built game files use `private, no-cache` with an `ETag` (and may answer `304`) | `no-store` |
 | `Content-Security-Policy` | Strict policy below (`default-src 'none'`) | `default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'` |
 
 Exact `/native` CSP directives from `nativeHeaders(port)`:
@@ -83,7 +83,7 @@ Outer-guard and error-path parity: when `server.js` rejects a `/native` or `/nat
 initial `remoteAddress` / duplicate-`Host` (`400`) / `Host` (`403`) gate (before `nativeRoute()`
 executes), or catches an uncaught error (`500 { error: 'internal' }` and other mapped statuses) while
 `!res.destroyed`, it explicitly copies `nativeHeaders(server.address().port)` onto the response.
-Legacy routes never emit COOP or COEP and never carry `'wasm-unsafe-eval'`.
+Start page routes never emit COOP or COEP and never carry `'wasm-unsafe-eval'`.
 
 ---
 
@@ -98,18 +98,20 @@ always takes precedence over `405`).
 | Duplicate `Host` (RFC 9110 §7.2) | `server.js`, `lib/native-app.js` (`hasDuplicateHost()`) | At most one `Host` header field in `req.rawHeaders` (case-insensitive) | Two or more `Host` header lines (including mixed case) | `400 { error: 'invalid' }` (with `nativeHeaders(port)` on `/native*`) |
 | DNS-rebinding `Host` | `server.js`, `lib/native-app.js`, `lib/udp-relay.js` | Exact `'127.0.0.1:' + port` | `evil.example:<port>`, `127.0.0.1.evil.example:<port>`, `127.0.0.1:<port>.evil.example`, `localhost:<port>`, `[::1]:<port>`, bare `127.0.0.1`, wrong port, trailing whitespace, missing `Host` | `403 { error: 'origin' }` (missing `Host` may return HTTP `400` from parser or `403`) |
 | `Origin` (`/native*`) | `lib/native-app.js` | Absent, or exact `'http://127.0.0.1:' + port` | `https://127.0.0.1:<port>`, `http://localhost:<port>`, wrong port, suffix spoof, `'null'`, `''`, foreign origin | `403 { error: 'origin' }` |
-| `Origin` (legacy `POST /api/*`) | `server.js` | **Required**; exact `'http://127.0.0.1:' + port` plus `Content-Type: application/json` (media type before `;`) | Missing, foreign, non-JSON content type | `403 { error: 'origin' }` |
+| `Origin` (`POST /api/*`) | `server.js` | **Required**; exact `'http://127.0.0.1:' + port` plus `Content-Type: application/json` (media type before `;`) | Missing, foreign, non-JSON content type | `403 { error: 'origin' }` |
 | `Origin` & `Sec-Fetch-Site` (`/udp` WS upgrade) | `lib/udp-relay.js` | **Required** exact `Origin: http://127.0.0.1:<port>`, `Sec-Fetch-Site` absent or `'same-origin'`, `GET` HTTP/1.1+, `Connection: upgrade`, `sec-websocket-version: 13` | Missing/mismatched origin or foreign `Sec-Fetch-Site` (`403`), bad handshake (`400`), `activeSessions >= 64` (`503`) | `403` (increments `rejectedOrigins`), `400`, or `503` |
 | `Sec-Fetch-Site` (`/native*`) | `lib/native-app.js` | Absent (non-browser CLI probes), `'same-origin'` on any `/native*` route, or `'none'` **solely** on `/native/` HTML page | `'cross-site'`, `'same-site'`, `''`, unknown values, whitespace-padded values (exact untrimmed compare), `'none'` on `/native` or any subresource | `403 { error: 'origin' }` |
-| HTTP method (`405`) | `lib/native-app.js` | `GET` on `/native` and `/native/*`, except `POST` only on `/native/perf` (when `perfDir` is active; requires `Content-Type: application/json`) | Wrong method on any `/native*` route (`405`); non-JSON `Content-Type` on `POST /native/perf` (`415`) | `405 { error: 'method' }` with `nativeHeaders(port)` and `Allow: GET` (or `Allow: POST` on `/native/perf`); `415 { error: 'type' }` |
+| HTTP method (`405`) | `lib/native-app.js` | `GET` on `/native` and `/native/*`, except `POST` on `/native/perf` (when `perfDir` is active; requires `Content-Type: application/json`), on `/native/hd-choice.json` and, with `SWG_HD_RECIPES=1`, on `/native/hd-packs/start` and `/pause` (the last three require `X-SWG-HD: 1`, else `403`) | Wrong method on any `/native*` route (`405`); non-JSON `Content-Type` on `POST /native/perf` (`415`) | `405 { error: 'method' }` with `nativeHeaders(port)` and an `Allow` header; `415 { error: 'type' }` |
 | Server choice token (`/api/select-server`, `/api/allow-server`) | `server.js` | One-time 48-hex token (`SELECT_TOKEN_TTL_MS = 10 min`, `SELECT_TOKEN_MAX = 64`, `timingSafeEqual`) injected only on root `GET /` document navigations (non-`/native` `Referer`); no duplicate `Origin`/`Sec-Fetch-Site`/`Content-Type`; no prototype keys | Missing/reused/expired token (`403 { error: 'token' }`), duplicate headers (`403`), in-game change (`409 { error: 'inWorld' }`), blocked/non-public IP (`403 { error: 'blockedAddress' }`) | `400`, `403`, or `409` JSON (rotates `nextToken` on valid token) |
 
-Additional legacy API guards in `server.js` and `lib/destination.js`:
+Additional API guards in `server.js` and `lib/destination.js`:
 - Body limit: `2048` bytes for `POST /api/*`.
 - Malformed or non-object JSON bodies return `400 { error: 'invalid' }`.
-- Single-target server selection (`POST /api/select-server`, `POST /api/allow-server`): pins one resolved login IPv4 (and optionally one explicitly approved blocked game-server IPv4 `connectionIp`), applies an in-memory `login.cfg` / `client.cfg` override via `applyLoginTarget()` without modifying disk files, invalidates the active `/native/` launch packet, and narrows `/udp` and `/native/resolve` exclusively to those pinned IP(s).
+- Single-target server selection (`POST /api/select-server`, `POST /api/allow-server`): pins one resolved login IPv4 (and optionally one explicitly approved blocked game-server IPv4 `connectionIp`), applies an in-memory `login.cfg` / `client.cfg` override via `applyLoginTarget()` without modifying disk files, invalidates the active `/native/` launch packet, and narrows `/udp` and `/native/resolve` to those pinned IP(s) and the addresses that server names (section 7).
+- `POST /api/native-sign-in` holds the account name and password in memory only; the game takes them once, and they expire after five minutes.
 - `POST /api/check` accepts only a `target`; an account name or password in it is refused (`400 { error: 'invalid' }`).
-- `destination()` and `validHost()` (`public/endpoint.js`) accept a single numeric IPv4 destination (`1..223`, excluding `169.254.*` and `.255`) and integer port `1..65535`; galaxy-advertised hosts are never trusted.
+- `destination()` and `validHost()` (`public/endpoint.js`) accept a single numeric IPv4 destination (`1..223`, excluding `169.254.*` and `.255`) and integer port `1..65535`. The server's name may resolve to a private address only if it is a local name; a public name that points at a private address is refused, unless `SWG_UDP_ALLOW` lists that address.
+- Outbound HTTPS goes only to `github.com` and its two release download hosts (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`) for HD files, each checked by SHA-256. An operator can add one artwork feed with `SWG_NATIVE_ARTWORK_URL`.
 
 ---
 
@@ -153,7 +155,7 @@ Sidecars (`indices.json`, `loose.json`), dotfiles (`.hidden.js`), backups (`*.ba
 nested subdirectories, mixed-case routes, traversal sequences (`..`, `%2e%2e`, `%2f`, `%5c`),
 double slashes, trailing slashes, backslashes, and NUL bytes all return `404` (or `400` from the
 raw HTTP parser) with full `nativeHeaders(port)`. Traversal beginning with `/native/` stays trapped
-inside `nativeRoute()` and never falls through to legacy routes such as `/api/target`.
+inside `nativeRoute()` and never falls through to start page routes such as `/api/target`.
 
 ---
 
@@ -172,10 +174,10 @@ const identity = stat => {
 | --- | --- | --- |
 | `readHead(path, stamp, bytes, offset)` | `lib/native-app.js` | Sync admission for `indices.json`, `loose.json`, archive heads, index blocks, and loose files: `lstatSync` == stamp → `openSync(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` → `fstatSync` == stamp → read loop (`got > 0`) → `fstatSync` == stamp **and** `lstatSync` == stamp → `closeSync` in `finally`. |
 | `readAt({ path, stamp }, offset, bytes)` | `lib/native-app.js` | Async reads for cfgs, optional HD tails, and artwork: `lstat` == stamp → `open(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` → `file.stat()` == stamp → read loop (`bytesRead > 0`) → `file.stat()` == stamp **and** `lstat` == stamp → `file.close()` in `finally`. `/native/archive/<id>` chunks use `createArchiveHandlePool({ openFn: open, lstatFn: lstat, verifyPathOnRead: true }).readAt()` from `lib/native-archive-handles.js` with `nlink === 1n`, pre/post identity verification, and catalog-swap/shutdown cleanup. |
-| `readConfinedFile(baseDir, relPath)` | `lib/native-app.js`, `server.js` | Async static asset loader for `public/` (`/native/`, `OWN`, and legacy static routes) and `node_modules/three/build/`: `realpath(baseDir)` → `resolve()`/`relative()` boundary check → `lstat(..., { bigint: true })` asserting `isFile()` → `realpath(target) === target` inside `base` → `open(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` → pre-/post-read `file.stat({ bigint: true })` 5-tuple identity check → `file.close()` in `finally` (`nativeRoute` returns `404 { error: 'missing' }` on failure). |
+| `readConfinedFile(baseDir, relPath)` | `lib/native-app.js`, `server.js` | Async static asset loader for `public/` (`/native/`, `OWN`, and start page files) and the two notice files: `realpath(baseDir)` → `resolve()`/`relative()` boundary check → `lstat(..., { bigint: true })` asserting `isFile()` → `realpath(target) === target` inside `base` → `open(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` → pre-/post-read `file.stat({ bigint: true })` 5-tuple identity check → `file.close()` in `finally` (`nativeRoute` returns `404 { error: 'missing' }` on failure). |
 | `app.has(name)` streaming | `lib/native-app.js` | `lstat` regular-file check, `open(O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK)` verifying `identity(handle.stat()) === identity(info)` (else `409 { error: 'changed' }`; `404 { error: 'missing' }` if `lstat`/`open` throws), early exit if `res.destroyed \|\| res.headersSent \|\| res.writableEnded`, `0`-byte short-circuit via `res.end()`, otherwise `handle.createReadStream({ start: 0, end: size - 1, autoClose: true })` cleaned up via `res.once('close', closeStream)` and `pipeline(stream, res, ...)` (destroying both stream and `res` on error or client abort). |
-| `realpathSync.native(path) === path` | `lib/native-app.js` | Enforced on `indices.json`, `loose.json`, every pinned archive in `buildCatalog()`, every loose file in `bindLoose()`, and the selected folder inside `readLaunch()`. |
-| `loadPins()` / `loadLoosePins()` | `lib/native-app.js` | Requires regular file, `0 < size <= 524288` (512 KiB), and matching `realpathSync.native`. Rejects live/dangling symlinks, directories, empty files, oversized files, and FIFOs without blocking. Missing `indices.json` disables archives (`503 { error: 'noCatalog' }`); invalid or symlinked `indices.json` throws at startup. Non-`hd` editions ignore `loose.json`. |
+| `realpathSync.native(path) === path` | `lib/native-app.js` | Enforced on `indices.json`, `loose.json`, every loose file in `bindLoose()`, and the selected folder inside `readLaunch()`. In the player's own game folder (`followGame`) a link to an archive or settings file is followed once to the real file, whose identity is then checked on every read. |
+| `loadPins()` / `loadLoosePins()` | `lib/native-app.js` | Requires regular file, `0 < size <= 524288` (512 KiB), and matching `realpathSync.native`. Rejects live/dangling symlinks, directories, empty files, oversized files, and FIFOs without blocking. Missing `indices.json` returns `503 { error: 'noCatalog' }` only without `followGame`; the local gateway starts without it. An invalid or symlinked `indices.json` throws at startup. Non-`hd` editions ignore `loose.json`. |
 | Post-read selection check | `lib/native-app.js` | `readLaunch()` re-checks `chosen === await selection()` and canonical folder path; `/native/archive/<id>` re-checks `chosen === current` before emitting `206`. |
 | `directory()` / `coverageCLI()` | `lib/native-coverage.js` | Optional `--native-coverage` diagnostic opens verified records with `O_RDONLY \| O_NOFOLLOW`, checks the 5-tuple `fstatSync` stamp before and after reading directories, validates the CLI watch list with `lstatSync` (`isFile()`, `<= 256 KiB`), and parses manifest/watch-list JSON via `parseUniqueJson()`. |
 
@@ -185,6 +187,7 @@ partial bytes, and leaves sibling archives intact.
 
 ### Historical config stripping (`lib/native-historical.js`)
 
+The local gateway does not use this edition; it applies to hosts that do not set `followGame`.
 In `historical` edition, `custom.cfg`, `remaster_gfx.cfg`, and `nextgen.cfg` are never served
 directly. `historicalFiles()` synthesizes `historical.cfg` from pinned `stock` mounts plus
 strictly validated display overrides, and strips from stock cfgs:
@@ -199,6 +202,9 @@ strictly validated display overrides, and strips from stock cfgs:
 ## 5. Pin, Loose-File & Range Protocol Bounds
 
 ### `parsePins(text)` & `buildCatalog()` (`lib/native-app.js`)
+
+These limits cover the archives listed in `indices.json`. The local gateway takes the player's own archives from the
+player's settings files instead (at most 512) and requires pins only for HD packs.
 
 | Field / Limit | Constraint |
 | --- | --- |
@@ -220,7 +226,7 @@ strictly validated display overrides, and strips from stock cfgs:
 | Array length & order | `1..1024` rows, strictly increasing UTF-16 order (`name > last`), rejecting duplicates and unsorted entries. |
 | `name` length | `< 260` characters. |
 | Total bytes | Sum of all `bytes` `<= 33554432` (32 MiB). |
-| Fixed root allow-list (`looseRootSizes`) | Exact case-sensitive name and byte length: `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`). |
+| Fixed root allow-list (`looseRootSizes`) | Exact case-sensitive name and byte length: `defaultLights.iff` (`24`), `footstep_surface_map.json` (`22926`), `pbr_materials.json` (`27316`), `reverb_zones.json` (`2733894`). Three named shader programs in `shaders_nextgen/gl07_parity/` have fixed sizes too. |
 | Typed path allow-list (`looseTypes`) | 8 lowercase regexes (`ui/*.{ui,inc}`, `{object,datatables}/**/*.iff`, `string/**/*.stf`, `appearance/**/*.{apt,flr,lod,msh,swh}`, `clientdata/**/*.cdf`, `{customization,misc}/*.iff`, `shader/*.sht`, `texture/*.dds`) with `36 <= bytes <= 4194304` (4 MiB). |
 | Digest check (`bindLoose`) | Enforces lowercase 64-hex `sha256` (not checked by `validateLoose()` alone) and verifies the full file digest before issuing an opaque 32-hex ID (HMAC-SHA256 minter or random fallback). |
 
@@ -236,10 +242,11 @@ strictly validated display overrides, and strips from stock cfgs:
 
 ---
 
-## 6. Legacy Route Boundary
+## 6. Start Page Route Boundary
 
-Legacy routes (the start page `/`, `/client.js`, `/api/*`, and `404` responses) never leak
-`SWG_NATIVE_APP` files, `indices.json`, `loose.json`, `bootId`, `profileNamespace`, or local paths.
+Start page routes (the start page `/`, `/client.js`, `/api/*`, and `404` responses) never leak
+`SWG_NATIVE_APP` files, `indices.json`, `loose.json`, `bootId`, or `profileNamespace`. The only local paths they return are
+those of the folder picker (`/api/game-files`): the folders you browse and the one in use.
 
 ---
 
@@ -254,7 +261,7 @@ refuses to act as an open proxy.
   with every octet `<= 255`. Rejects whitespace, newlines, empty octets, hex (`0x...`), octal /
   leading zeros (`0177.0.0.1`), signed/scientific notation, IPv6 (`::1`, `::ffff:127.0.0.1`),
   integer coercions, and non-string inputs.
-- **Address allow-list (`relayAllowed(ip)`):**
+- **Address allow-list (`relayAllowed(ip)`), before a server is chosen:**
 
 | Range | Decision | Purpose |
 | --- | --- | --- |
@@ -264,8 +271,13 @@ refuses to act as an open proxy.
 | `192.168.0.0/16` | Allowed | RFC 1918 private network |
 | Public IPv4, `0.0.0.0`, `100.64.0.0/10`, `169.254.0.0/16`, `224.0.0.0/4`, `255.255.255.255` | Dropped (`droppedPackets++`) | Prevents external/link-local/CGNAT/multicast/broadcast egress |
 | Operator `SWG_UDP_ALLOW` | Allowed (when set; hard ceiling for server choice) | Up to `RELAY_ALLOW_MAX = 32` canonical `/16`–`/32` unicast IPv4 entries; invalid entries throw at startup |
-| Single-target `selectedServer` (`/api/select-server`, `/api/allow-server`) | Allowed **exclusively** for `selectedServer.ip` (+ approved `connectionIp`) | Overrides default loopback/RFC 1918 and `SWG_UDP_ALLOW` while active; always refuses reserved/link-local/multicast/broadcast (including `.255`); records eligible blocked IPs for explicit approval on `/` |
+| Single-target `selectedServer` (`/api/select-server`, `/api/allow-server`) | Allowed only for `selectedServer.ip`, an approved `connectionIp` and the game server addresses that server names (below) | Replaces the default loopback/RFC 1918 list while active, within `SWG_UDP_ALLOW` if set; always refuses reserved/link-local/multicast/broadcast (including `.255`); records eligible blocked IPs for explicit approval on `/` |
 
+- **Addresses the chosen server names (`lib/server-named.js`):** the gateway reads the galaxy list in the chosen login
+  server's own replies and allows the game server addresses in it, so the player need not approve them. At most
+  `NAMED_MAX = 8` per server choice, only while a relay session uses them and for `NAMED_GRACE_MS` (30 s) after. A private
+  address is allowed only behind a private or loopback server, a loopback address only behind a loopback server, and
+  `SWG_UDP_ALLOW` still limits all of them. Nothing the page sends can add an address.
 - **Upgrade & framing guards:**
   - Exact leading-slash raw path and pathname `/udp` (else `404`).
   - `remoteAddress === '127.0.0.1'` (else `403` and `rejectedOrigins++`), no duplicate raw `Host` header field (else `400`), exact `host === '127.0.0.1:<port>'`, exact `origin === 'http://127.0.0.1:<port>'`, and `sec-fetch-site` absent or `'same-origin'` (else `403` and `rejectedOrigins++`).
@@ -317,7 +329,7 @@ secret files:
 | Aborted `/native/*` app stream cleanup (`pipeline` + `close`) | `test/native-server-concurrency-stress.test.js` |
 | `parsePins`, `validateLoose`, `buildCatalog` & range bounds (`parseRange` length guard) | `test/native-pins-security.test.js`, `test/native-archive-ranges.test.js`, `test/native-archive-protocol-edge.test.js`, `test/generate-native-pins.test.js`, `test/native-app.test.js` |
 | Historical config stripping (`historicalFiles()`) | `test/native-historical.test.js` |
-| Legacy boundary | `test/native-server-isolation.test.js` |
+| Start page boundary | `test/native-server-isolation.test.js` |
 | RFC 1918 / single-target UDP confinement, RFC 6455 fuzzing, perf sink & stats counters | `test/udp-relay.test.js`, `test/udp-relay-strict-ip.test.js`, `test/udp-relay-fuzz.test.js`, `test/udp-relay-metrics.test.js`, `test/native-udp-stats.test.js`, `test/native-selected-server.test.js`, `test/perf-rec-frame-recorder.test.js` |
 | `origin=no_push` & tracked-file hygiene | `test/flywheel-remotes.test.js`, `test/flywheel-doctor.test.js`, `test/flywheel-ship.test.js`, `test/flywheel-summary.test.js` |
 

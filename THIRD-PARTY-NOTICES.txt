@@ -1,7 +1,7 @@
 THIRD-PARTY NOTICES
 ===================
 
-This repository and its optional native WebAssembly (SwgClient) build use or
+This repository and its native WebAssembly (SwgClient) build use or
 link against the following third-party open-source components. Their
 respective copyrights, license terms, and modification notices are reproduced
 below.

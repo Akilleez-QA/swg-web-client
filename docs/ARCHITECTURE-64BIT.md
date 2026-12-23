@@ -25,10 +25,10 @@ flowchart LR
   OwnAssets["Browser-safe ESM (public/native/)"]
   AppDir["Operator SWG_NATIVE_APP (.mjs/.js/.wasm + pins)"]
   GameDir["Selected GameFiles Folder (cfgs, TRE/TOC, loose HD)"]
-  Server["SWG Login / Game Server (loopback or RFC 1918)"]
+  Server["SWG Login / Game Server (local network, or the server chosen on the start page)"]
   Overlay["Memory64 Port Source & Overlay (native/source + platform + patches + replacement)"]
 
-  Browser <-->|HTTP GET /native/* + COOP/COEP/CSP| Gateway
+  Browser <-->|HTTP /native/* + COOP/COEP/CSP| Gateway
   Browser <-->|WS /udp (6-byte IPv4+port header)| UdpRelay
   Gateway --> NativeRoute
   NativeRoute --> OwnAssets
@@ -78,15 +78,20 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
 | `/native/resolve?name=<host>` | `lib/native-app.js`, `lib/udp-relay.js` | Read-only DNS resolver backing `SWG_UDP_RESOLVE`; returns only IPv4 answers accepted by the relay policy (loopback, RFC 1918, `SWG_UDP_ALLOW`). One DNS-syntax `name` (≤ `253` chars, non-numeric), `3 s` timeout, ≤ `8` answers, `20`-request burst refilling every `500 ms`. |
 | `/native/terrain.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain profile (≤ 1 KiB); requires `X-SWG-Boot`, HD catalog, Memory64 build, and matching terrain shader. Adds `X-SWG-Materials: 1` when material settings match. |
 | `/native/materials.cfg` | `lib/native-app.js`, `lib/native-environment.js` | Generated HD terrain + 23 materials/lighting switches (≤ 1 KiB); requires matching `X-SWG-Boot` and material shader program. |
-| `/native/cfg/<name>` | `lib/native-app.js`, `lib/native-historical.js` | Loose cfgs from the selected folder (max `1 MiB`), plus synthetic `historical.cfg`. Supports optional `Range` and `X-Swg-Boot`. |
-| `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, loose? }` with opaque 32-hex IDs (HMAC-SHA256 when a key is set, random fallback); rejects `Range` with `416` and returns `503` when `indices.json` is absent (not with the local gateway, which needs it for HD packs only), `409` with a named reason when archives cannot be used. |
+| `/native/hd-choice.json` | `lib/native-app.js`, `lib/hd-stream.js` | The in-game option **HD models and textures**: `GET` returns the choice and download state; `POST` (JSON with `X-SWG-HD: 1`) changes it. |
+| `POST /native/perf` | `lib/native-perf-log.js` | Optional frame log (`?perf=1`). |
+| `/native/cfg/<name>` | `lib/native-app.js`, `lib/player-archives.js` | The settings files of this launch (max `1 MiB` each): `client.cfg` with its includes, and the HD files with HD. Supports optional `Range` and `X-Swg-Boot`. |
+| `/native/archive/manifest` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1`. Returns `{ version: 1, edition, files, playerFiles?, loose?, mount?, maxSearchPriority? }` with opaque 32-hex IDs (HMAC-SHA256 when a key is set, random fallback); rejects `Range` with `416` and returns `503` when `indices.json` is absent (not with the local gateway, which needs it for HD packs only), `409` with a named reason when archives cannot be used. |
 | `/native/archive/<id>` | `lib/native-app.js` | Requires `X-SWG-Archive: range-v1` and a single explicit `Range: bytes=a-b` (`b - a < 524288`, max `512 KiB`). Returns `206`, `416`, `409`, `403`, or `404`. |
 | `/native/<file>` | `SWG_NATIVE_APP` | One-level startup allow-list for regular files matching `*.mjs`, `*.js`, or `*.wasm` (`409` `{ error: 'changed' }` on open-time identity mismatch). `OWN` entries always take precedence. |
 | `/udp` | `lib/udp-relay.js` | Same-origin WebSocket-to-UDP bridge (`1` WebSocket = `1` UDP socket, 6-byte IPv4 + uint16 BE port header per binary datagram frame). |
 
 ### Per-edition config and profile isolation
 
-- **`historical` edition (settings isolation):** exposes the 6 stock cfgs (`client.cfg`,
+- **`source` edition (the local gateway without HD):** `server.js` sets `followGame`, so
+  `lib/player-archives.js` reads `client.cfg` and the files it includes and serves the archives they name.
+  Launches with `['--']`. A saved `historical` choice also means this edition here.
+- **`historical` edition (settings isolation; only for hosts that do not set `followGame`):** exposes the 6 stock cfgs (`client.cfg`,
   `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`), excludes `nextgen.cfg`,
   and launches with `NATIVE_ARGS_HISTORICAL` (`['--']`, appending `'@historical.cfg'` when
   present). `lib/native-historical.js` (install cfgs) and `public/native/boot.mjs` (saved
@@ -130,23 +135,22 @@ alongside `attachUdpRelay()` from `lib/udp-relay.js`.
   returned by the running module.
 - **Profile namespace:** `lib/native-app.js` derives an opaque namespace
   `swg-v1-<edition>-<sha256(realpath(folder))[0..12]>`. `source` uses the `hd` name, so settings
-  stay when HD packs are added or removed. Local filesystem paths never leave the gateway.
+  stay when HD is turned on or off. Local filesystem paths never leave the gateway.
   `attachUserProfile()` in `public/native/boot.mjs` mounts `SWGUSERFS` at `/swg` and
   `IDBFS` at `/profile-<profileNamespace>` symlinked to `/profile` (falling back to `/profile`
   directly when `FS.symlink` or a namespace is absent).
 
 ### Node file-handling helper wiring
 
-`lib/native-app.js` imports confined helpers from all four Node modules while preserving the
-strictly pinned-only (`indices.json`, HD-only `loose.json`) admission contract (`profile-import.mjs` and
-`user-files.mjs` are registered in `OWN` and dynamically imported by `boot.mjs` on `#files`):
+The gateway uses these Node modules to read game files. HD packs must match pins (`indices.json`) or the
+release's checksums; the player's own archives and separate files are taken as their settings files name them:
 
 | Module | Runtime | Current wiring status |
-| --- | --- | --- | --- |
+| --- | --- | --- |
 | `lib/native-archives.js` | Node | **Helper-wired:** `normalizeArchiveRelPath` validates pinned `indices.json` names in `buildCatalog()`; `lib/player-archives.js` uses `parseSharedFileCfg` to take the original and server archives from the player's settings files; HD packs stay pinned (`MAGIC_TRE5` / `MAGIC_TOC1`, `O_NOFOLLOW`, `DEFAULT_MAX_ARCHIVES = 512`). |
-| `lib/native-loose.js` | Node | **Helper-wired:** `FIXED_LOOSE_SIZES`, `FIXED_LOOSE_ALT_SIZES`, and `validateRelativePath` guard pinned HD-only `loose.json` rows in `validateLoose()` / `bindLoose()`; `[SharedFile]` loose override discovery (`DEFAULT_LOOSE_POLICY` `16 MiB` / `256 MiB` / `4096` files) remains unwired behind the `1024` row / `32 MiB` HD-only contract. |
-| `lib/native-cfg-includes.js` | Node | **Helper-wired (depth 0):** `discoverCfgIncludes` filters the fixed `CFG_NAMES` allowlist in `readLaunch()` (`maxDepth: 0`); recursive `.include` discovery (`DEFAULT_MAX_DEPTH = 8`, `DEFAULT_MAX_FILES = 64`) remains unwired. |
-| `lib/native-archive-handles.js` | Node | **Live-wired:** `createArchiveHandlePool({ openFn: open, lstatFn: lstat, verifyPathOnRead: true })` serves `/native/archive/<id>` reads, releases retired catalogs on swap, and closes on `nativeRoute.close()`. |
+| `lib/native-loose.js` | Node | **Helper-wired:** `FIXED_LOOSE_SIZES`, `FIXED_LOOSE_ALT_SIZES`, and `validateRelativePath` guard pinned HD-only `loose.json` rows in `validateLoose()` / `bindLoose()`; the local gateway does not use `loose.json`: `lib/player-archives.js` finds the player's separate files. |
+| `lib/native-cfg-includes.js` | Node | **Helper-wired:** `lib/player-archives.js` follows `.include` lines with `extractCfgIncludes` (at most 32 files). Without `followGame`, `discoverCfgIncludes` reads only the fixed `CFG_NAMES` list. |
+| `lib/native-archive-handles.js` | Node | **Live-wired:** `createArchiveHandlePool()` with `verifyPathOnRead: true` serves `/native/archive/<id>` reads, releases retired catalogs on swap, and closes on `nativeRoute.close()`. |
 
 ---
 
@@ -159,22 +163,23 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
    `remoteAddress === '127.0.0.1'`, `localAddress === '127.0.0.1'`, and exact
    `Host: 127.0.0.1:<port>`. Any `Origin` must equal `http://127.0.0.1:<port>`, and
    `Sec-Fetch-Site` must be `same-origin` (or `none` only on top-level `/native/` navigation).
-   Non-`GET` requests to `/native/*` return `405`.
+   Other methods than `GET` on `/native/*` return `405`, except `POST` to `perf`, `hd-choice.json` and the optional HD pack builder.
 2. **Cross-origin isolation headers (`nativeHeaders(port)`):** Every `/native/*` response sends:
    - `Cross-Origin-Opener-Policy: same-origin`
    - `Cross-Origin-Embedder-Policy: require-corp`
    - `Cross-Origin-Resource-Policy: same-origin`
-   - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`
+   - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store` (the built game files: `private, no-cache` with an `ETag`)
    - Strict CSP: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:<port> wss://127.0.0.1:<port>; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`
    No inline scripts, inline styles, or `'unsafe-eval'` are permitted.
 3. **No client-supplied filesystem paths:** App binaries are resolved strictly through the
-   startup `scanApp()` allow-list (`OWN` entries cannot be shadowed). Configs are constrained to
-   `CFG_NAMES` (plus synthetic `historical.cfg`). Archives and loose HD assets are addressed only
+   startup `scanApp()` allow-list (`OWN` entries cannot be shadowed). Configs are the ones
+   read for the current launch. Archives and loose HD assets are addressed only
    by opaque 32-hex IDs (HMAC-SHA256 of `(real path, size, mtimeNs)` using the
    per-install `0600` secret in `runtime/native-archive-id.key` or `SWG_NATIVE_ID_KEY`, falling
    back to random per-catalog IDs when unset or unreadable; a changed file mints a new ID).
 4. **Symlink and TOCTOU protection:** Archive, pin, and cfg reads verify regular files via
-   `lstat`, `O_NOFOLLOW`, and `realpathSync.native` equality. Every range read checks the file
+   `lstat`, `O_NOFOLLOW`, and `realpathSync.native` equality. In the player's own game folder a link is
+   followed once to the real file. Every range read checks the file
    identity stamp (`dev:ino:size:mtimeNs:ctimeNs`) before and after reading, returning `409` if
    the file or game selection changed (`bootId` / `X-Swg-Boot` mismatch also returns `409`).
 5. **Catalog pin admission:** `indices.json` and `loose.json` live inside `SWG_NATIVE_APP`, are
@@ -193,7 +198,8 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
 6. **UDP relay confinement (`lib/udp-relay.js`):** Strict dotted-quad IPv4 validation permits
    only loopback (`127.0.0.0/8`) and RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)
    destinations, plus an explicit operator allow-list (`SWG_UDP_ALLOW`, `/16` or narrower, max
-   `32` canonical unicast entries). Bound primary and per-peer UDP sockets request
+   `32` canonical unicast entries). Once a server is chosen on the start page, only that server and the
+   game server addresses it names are allowed (see [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md)). Bound primary and per-peer UDP sockets request
    `RELAY_RECV_BUFFER = 4 MiB`, and `GET /native/resolve?name=<host>` resolves
    hostnames only to relay-allowed IPv4 answers. Client WebSocket frames must be
    masked and are capped at `65507` payload bytes plus the 6-byte address header; graceful opcode
@@ -235,8 +241,10 @@ See [NATIVE-MODULES.md](NATIVE-MODULES.md) for full export lists and test mappin
 
 ### Render Graph v4 (`public/native/render-graph-v4.mjs`)
 
-`render-graph-v4.mjs` is the active WebGL2 / GLSL ES 3.00 render-graph contract (schema `4.0.0`,
-superseding `3.0.0` in `render-graph-v3.mjs` and `2.0.0` in `render-graph-slots.mjs`):
+`render-graph-v4.mjs` is a standalone WebGL2 / GLSL ES 3.00 render-graph description with a validator
+(schema `4.0.0`, superseding `3.0.0` in `render-graph-v3.mjs` and `2.0.0` in `render-graph-slots.mjs`).
+The running client does not load it; its renderer is `native/graphics/webgl/`. The figures below are the
+module's own records, not measurements of the client:
 
 - **Modules & verification:** 20 completed shader modules (0 reserved), 83 hashed files
   (`1,397,738` B), and 237 glslang checks (191 compiles, 46 links) with 0 non-comment
@@ -267,23 +275,20 @@ its overlay layers and replacement subsystems (see [../native/README.md](../nati
 for the SDK replacement table and burn-down list, and [../native/HELD.md](../native/HELD.md) for
 excluded proprietary SDKs and held files).
 
-- **`native/source/` (`11,923` files):** published open-source wasm64 port tree (`1b79a2d..9a0a48f`):
-  `engine/` (`8,588`: `engine/shared` 3,999, `engine/client/library` 2,775, `engine/client/application` 1,814),
-  `game/` (`1,548`), `nextgen/` (`264`, HD Remaster source), and `external/` (`1,523`: `external/ours`
-  and open-source `external/3rd` libraries).
-- **`native/platform/` (`390` files):** Win32 emulation (`wasm/win32`: 35), WebSocket-backed
-  Winsock (`wasm/winsock`: 19), SSE/intrin headers (`wasm/include`: 11), 16-bit wchar CRT
-  (`wasm/wchar`: 2), IndexedDB-backed user filesystem (`wasm/userfs`: 1), plus engine/external/game/SDK
-  platform counterparts (`engine/client`: 132, `engine/shared`: 79, `external/3rd`: 97,
-  `external/ours`: 2, `sdk-replacements`: 10, `game/client`: 1, `tools`: 1).
-- **`native/patches/` (`159` files):** whole-file compile-fix replacements laid over the upstream
+- **`native/source/`:** the published client source: `engine/`, `game/`, `nextgen/` (HD Remaster
+  source) and `external/` (`external/ours` and open-source `external/3rd` libraries).
+- **`native/platform/` (`402` files):** Win32 emulation (`wasm/win32`), WebSocket-backed
+  Winsock (`wasm/winsock`), SSE/intrin headers (`wasm/include`), 16-bit wchar CRT
+  (`wasm/wchar`), IndexedDB-backed user filesystem (`wasm/userfs`), our own replacements for SDK headers and
+  the visibility code (`sdk-replacements`), plus engine, external and game platform counterparts.
+- **`native/patches/`:** whole-file compile-fix replacements laid over the upstream
   tree with original notices preserved.
-- **`native/replacement/` (`69` files):** replacement subsystems for `clientAudio`
-  (miniaudio/WebAudio in place of Miles: 50 files including `src/` 10, `heron-tools/` 3, `tests/` 34,
-  and build/diff files 3), `clientGraphics` Bink movie path (FFmpeg: 11 files), top-level movie
-  `tests/` (4), `overlay.sh` (1), and diff files (3).
-- **Held & excluded (`native/HELD.md`):** `41` proprietary third-party SDK directories omitted and
-  `738` files held (assets/binaries, files over `5 MB`, and lab-only QA controls).
+- **`native/replacement/`:** replacement subsystems for `clientAudio`
+  (miniaudio/WebAudio in place of Miles) and the `clientGraphics` Bink movie path (FFmpeg), with their tests.
+- **`native/graphics/webgl/`:** the WebGL renderer and shader translator, without the files that are held.
+- **Held & excluded (`native/HELD.md`):** proprietary third-party SDKs, assets and binaries, files over
+  `5 MB`, some shader programs, and source files with QA controls that are not decided yet. The client cannot
+  be built completely from this repository because of them.
 
 ### Mirror normalization and parity contract
 
@@ -328,19 +333,19 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 | --- | --- | --- | --- |
 | `npm start` | `node server.js` | Server | Start the local loopback gateway (add `--native-app <dir>` or `SWG_NATIVE_APP`). |
 | `npm run hd` | `node tools/hd-library.mjs` | Local CLI | Manage the local HD Remaster asset library. |
-| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Synthetic tests | Run all unit and integration tests. |
+| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=process --test-concurrency=6 test/*.test.js` | Synthetic tests | Run all unit and integration tests. |
 | `npm run flywheel` | `node tools/flywheel-eval.mjs` | Writes scorecard | Run the 4 CPU-only gates (`tests` via `--test-isolation=process` and `--test-concurrency=12`, `nativeProbe`, `remotes`, optional `pins`) and append `history.jsonl`. |
 | `npm run flywheel:ship` | `node tools/flywheel-ship.mjs` | Publish helper | Verify remotes, commit staged changes (`-m`), rebase onto `fork/main`, run `flywheel-eval.mjs`, and fast-forward push to `Akilleez-QA/swg-web-client`. |
 | `npm run flywheel:doctor` | `node tools/flywheel-doctor.mjs` | Read-only | Run 7 health checks (`node`, `origin`, `fork`, `ownFiles`, `forbiddenTokens`, `trackedFiles`, `syntax` covering `tools/*.mjs`, `lib/*.js`, `public/native/*.mjs`, `public/*.js`, `server.js`, and `check.js`). |
 | `npm run flywheel:summary` | `node tools/flywheel-summary.mjs` | Read-only | Print a Markdown table of recent flywheel runs, test-count delta, and `origin=no_push` status. |
 | `npm run pins` | `node tools/generate-native-pins.mjs` | Writes sidecars | Generate and validate `indices.json` and `loose.json` matching `parsePins()` / `validateLoose()`. |
 | `npm run native:diag` | `node tools/native-diag.mjs` | Read-only loopback | Probe `GET /native/status.json` and `GET /native/udp-stats.json` with strict loopback URL checks. |
-| `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark status, UDP stats, and `512 KiB` archive range reads (reference baseline: `246.120 MB/s`, `1.353 ms` p50). |
+| `npm run native:bench` | `node tools/native-bench.mjs` | Synthetic loopback | Micro-benchmark status, UDP stats, and `512 KiB` archive range reads. |
 | `npm run native:modules` | `node tools/native-modules-check.mjs --strict` | Read-only | Audit all `15` `public/native/*.mjs` modules, `OWN` routes, ESM imports, Node-only bans, and `validateGraphV3()` / `validateGraphV4()`. |
 | `npm run native:graph` | `node tools/native-render-graph-summary.mjs --check` | Read-only | Summarize `public/native/render-graph-v4.mjs` and fail unless `validateGraphV4()` passes with `0` errors and `0` warnings. |
 | `npm run native:summary` | `node tools/native-repo-summary.mjs --check` | Read-only | Report counts across `public/native/*.mjs`, `test/*.test.js`, `docs/*.md`, `tools/*.mjs`, mirror pairs, and `OWN` routes. |
 
-Additional standalone and library utilities in `tools/` (14 non-aliased scripts; see
+Additional standalone and library utilities in `tools/` (15 non-aliased scripts; see
 [TOOLS-CLI-REFERENCE.md](TOOLS-CLI-REFERENCE.md) for all 26 `tools/*.mjs` scripts, flags, and exit codes):
 
 - `tools/activity-graphic.mjs`, `tools/flywheel-activity.mjs` — commit-activity report and SVG infographic helpers.
@@ -348,6 +353,7 @@ Additional standalone and library utilities in `tools/` (14 non-aliased scripts;
 - `tools/check-native-presentation.mjs`, `tools/check-native-refresh.mjs`, `tools/check-native-viewport.mjs` — headless Chromium checks for presentation, refresh, and 4K layout scaling.
 - `tools/check-release-artwork.mjs`, `tools/export-native-artwork.mjs`, `tools/index-release-artwork.mjs`, `tools/native-artwork.mjs`, `tools/stage-release-artwork.mjs` — release artwork indexing, verification, export, and staging helpers.
 - `tools/flywheel-remotes.mjs` — shared remote push-URL safety gate imported by the evaluator and doctor.
+- `tools/launcher.mjs` — starts and stops the gateway for the Windows start files.
 - `tools/native-browser.mjs`, `tools/native-environment-fixture.mjs` — browser harness and synthetic environment fixture helpers.
 
 ---
@@ -376,7 +382,8 @@ the native client takes focus. Select **Installed settings** or press Escape to
 keep the normal launch. Either HD profile applies to one launch. Going
 directly to `/native/` skips the chooser and the optional probe entirely.
 
-The gateway checks the selected HD catalog for a mounted HD archive and the
+The profiles need HD and an `indices.json` that lists an HD pack with a priority; the HD download in the
+game's options alone does not enable them. The gateway checks this and the
 standard Memory64 build for the 17 setting names and terrain shader markers.
 It reads at most the final 4 MiB on request. This is a conservative compatibility
 check. A differently laid out build may leave the button disabled. The
@@ -395,6 +402,6 @@ or incomplete settings stop the launch. Reload to check the build again.
 Values outside the preset, including a custom `farAnisotropicLighting`, carry
 through. Presence of shader code alone cannot verify the result on screen.
 
-Historical Preservation never requests either preset. Neither mode restores a
+Without HD neither preset is requested. Neither mode restores a
 saved file over the reserved name. The launch leaves `nextgen.cfg`, camera,
 bloom, post-processing and display resolution untouched (in HD, saved `.uis`/`.cht` layouts are carried to the start size via `carryLayouts()`, and HD draws at the window's real pixels up to the installed size with a matching interface factor; explicit `?render=WxH` wins).

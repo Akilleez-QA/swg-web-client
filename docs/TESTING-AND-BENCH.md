@@ -1,7 +1,7 @@
 # Testing and Benchmarking
 
-This guide indexes the automated test suites, read-only health and diagnostic CLIs, and loopback
-benchmark figures for the `Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For `/native/`
+This guide indexes the automated test suites, read-only health and diagnostic CLIs, and the
+loopback benchmark for the `Akilleez-QA/swg-web-client` 64-bit HD Remaster fork. For `/native/`
 route architecture see [NATIVE.md](NATIVE.md); for the overall 64-bit topology see
 [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md); for the 15-module `public/native/` reference see
 [NATIVE-MODULES.md](NATIVE-MODULES.md); for security and isolation guarantees see
@@ -21,7 +21,7 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa
 
 | Command | Entrypoint | Mode | Purpose |
 | --- | --- | --- | --- |
-| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=none test/*.test.js` | Synthetic fixtures | Run all unit and integration tests. |
+| `npm test` | `node --test --import ./test/real-tmpdir.mjs --test-isolation=process --test-concurrency=6 test/*.test.js` | Synthetic fixtures | Run all unit and integration tests. |
 | `npm run flywheel` | `tools/flywheel-eval.mjs` | Writes scorecard | Run the four-gate CPU-only evaluator and record `latest.json` / `history.jsonl`. |
 | `npm run flywheel:doctor` | `tools/flywheel-doctor.mjs` | Read-only | Run 7 fast health checks (Node, remotes, `/native/` assets, tokens, tracked files, syntax). |
 | `npm run flywheel:summary` | `tools/flywheel-summary.mjs` | Read-only | Print a Markdown summary table of recent flywheel runs and `origin=no_push` status. |
@@ -73,7 +73,7 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 - `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` — `public/native/render-graph-v3.mjs` schema `3.0.0` validator and `/native/native-render-graph-v3.mjs` route isolation/parity tests.
 - `test/native-render-graph-v4.test.js`, `test/native-render-graph-v4-route.test.js` — `public/native/render-graph-v4.mjs` schema `4.0.0` validator (`0` warnings) and `/native/native-render-graph-v4.mjs` route isolation/parity tests.
 - `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` — `public/native/frustum-hiz-cull.mjs` and its `/native/` route.
-- `test/native-modules-browser-safe.test.js`, `test/native-server-isolation.test.js` — browser-safe ESM contracts across `public/native/*.mjs` and native vs. legacy server isolation.
+- `test/native-modules-browser-safe.test.js`, `test/native-server-isolation.test.js` — browser-safe ESM contracts across `public/native/*.mjs`; COOP/COEP headers only on `/native`, and no native app files or paths on the start page routes.
 - `test/native-viewport.test.js` — viewport helper checks (for live headless layout checks, run `tools/check-native-viewport.mjs`).
 
 ### Diagnostics, Benchmarks & UDP Relay
@@ -89,8 +89,8 @@ loopback services. Key suites added for the 64-bit native route, flywheel toolin
 
 Runs `tools/flywheel-eval.mjs` with CPU-only environment overrides and enforces four gates:
 
-1. `tests` — executes all `test/*.test.js` files via `node --test --test-isolation=process --test-concurrency=12` (capped to `min(12, max(1, files.length))`). Measured wall time dropped from `90.5 s` (`012036e`, 1,946 tests) / `43.2 s` (`964607a`, 1,956 tests) to `20.7–29.3 s` after `--test-concurrency=12` (`fcc9a88`); at `a8f4e52` the gate ran **2,024** tests (`2,013` pass, `0` fail, `11` skipped) in **`25.2 s`**.
-2. `nativeProbe` — launches a temporary loopback `gateway()` with synthetic HD fixtures (`present: 'draw'`) and checks `/native/`, COOP/COEP headers, `userfs+idbfs` boot support, `#stage { height: 100vh; }`, `/native/config.json` (`edition: 'hd'`, `profileNamespace`, no `@nextgen.cfg` arg), and `/native/archive/manifest` (4 loose entries).
+1. `tests` — executes all `test/*.test.js` files via `node --test --test-isolation=process --test-concurrency=12` (fewer when there are fewer files).
+2. `nativeProbe` — launches a temporary loopback `gateway()` with synthetic HD and historical fixtures (`present: 'draw'`) and checks `/native/`, COOP/COEP headers, `userfs+idbfs` boot support, `#stage { height: 100vh; }`, `/native/config.json` (`edition: 'hd'`, `profileNamespace`, no `@nextgen.cfg` arg), `/native/archive/manifest`, range reads, and switching to the historical edition and back.
 3. `remotes` — runs `runGateRemotes()` from `tools/flywheel-remotes.mjs`.
 4. `pins` — when `--indices` or `--loose` is provided, validates each sidecar via `parsePins()` / `validateLoose()` from `lib/native-app.js`.
 
@@ -110,7 +110,7 @@ Runs `tools/flywheel-doctor.mjs` (read-only) across 7 checks:
 - `trackedFiles` — scans `git ls-files` for tracked archives (`.tre`/`.toc`), keys/certs, `.env`, SSH private keys, and local secret/config files.
 - `syntax` — runs `node --check` on `tools/*.mjs`, `lib/*.js`, `public/native/*.mjs`, and `public/*.js` (recursively, rejecting symlinked target files and symlinked directories), plus `server.js` and `check.js` (`SYNTAX_FILES`).
 
-Flags: `--json`, `--root <dir>`. Exit codes: `0` (all checks pass), `1` (any failure or usage error), `130` on `SIGINT`, or `143` on `SIGTERM`.
+Flags: `--json`, `--root <dir>`. Exit codes: `0` (all checks pass), `1` (any failure or usage error).
 
 ## History Summary (`npm run flywheel:summary`)
 
@@ -119,8 +119,8 @@ Runs `tools/flywheel-summary.mjs` (read-only) and emits a Markdown summary conta
 table.
 
 Flags: `--history <path>` (default `.local/flywheel/history.jsonl`), `--limit <n>` (`0` = all,
-default `10`), `--repo <path>`, `-h` / `--help`. Exit codes: `0` (success), `1` (missing history,
-invalid JSONL, or usage error), `130` on `SIGINT`, or `143` on `SIGTERM`.
+default `10`), `--repo <path>`, `-h` / `--help`. Exit codes: `0` (success) or `1` (missing history,
+invalid JSONL, or usage error).
 
 ## Loopback Diagnostics (`npm run native:diag`)
 
@@ -158,21 +158,7 @@ Flags: `--iterations <n>` (`1`–`5000`, default `40`), `--warmup <n>` (`0`–`5
 error), `130` on `SIGINT`, or `143` on `SIGTERM`. Reports decimal MB/s (`bytesTotal / 1e6 / seconds`) and nearest-rank `min`/`p50`/`p95`/
 `p99`/`max` latency in milliseconds.
 
-### Verified Loopback Benchmark Figures
-
-Reference CPU-only loopback run (`node tools/native-bench.mjs`, Node `v26.13.1`, `linux/x64`,
-`iterations=40`, `warmup=5`, `archiveRange=524288 B`, `total=220.4 ms`):
-
-| Endpoint | Bytes / Req | Reqs | MB/s | p50 ms | p95 ms | p99 ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `GET /native/status.json` | 262 | 40 | 0.179 | 1.261 | 2.904 | 4.658 |
-| `GET /native/udp-stats.json` | 113 | 40 | 0.386 | 0.270 | 0.386 | 0.707 |
-| `GET /native/archive/<id>` | 524288 | 40 | **246.120** | 1.353 | 4.897 | 13.075 |
-
-The 512 KiB archive range read (`X-SWG-Archive: range-v1`, rotating across 4 chunks) sustains
-**246 MB/s** (`246.120 MB/s`) over loopback keep-alive with a `1.353 ms` median latency. Numbers
-reflect synthetic local gateway overhead only and do not measure real disk I/O, WebAssembly
-execution, or GPU rendering.
+Results cover the local gateway only, not real disk reads, WebAssembly or GPU rendering.
 
 ## Native Modules Audit (`npm run native:modules`)
 
@@ -180,8 +166,9 @@ Zero-dependency, strictly read-only CLI (`tools/native-modules-check.mjs`, invok
 by `npm run native:modules`) that audits all `public/native/*.mjs` helper modules against the `OWN`
 map in `lib/native-app.js`. For each module it verifies `OWN` route registration, strips comments
 while preserving string literals and line numbers, rejects Node-only patterns (`node:*`,
-`require(`, `process.env`, `Buffer`), dynamically imports the module only when UTF-8 is valid, it is registered in `OWN`, and it has zero Node-only findings, runs `validateGraphV3()` /
-`validateGraphV4()` when exported (requiring array `errors`/`warnings`), and reports byte sizes, export counts, SHA-256 hashes, warnings, and errors.
+`require(`, `process.env`, `Buffer`), dynamically imports the module only when UTF-8 is valid, it is registered in `OWN`, and it has zero
+Node-only findings, runs `validateGraphV3()` / `validateGraphV4()` when exported (requiring array
+`errors`/`warnings`), and reports byte sizes, export counts, SHA-256 hashes, warnings, and errors.
 
 ```sh
 npm run native:modules

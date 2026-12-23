@@ -4,6 +4,8 @@
 
 145 decisions. Still makes sense: 94 yes, 39 partly, 11 no, 1 unknown.
 
+**Two terms.** *Shipped HD settings* means `hd/remaster_gfx.cfg` in this repository. The browser uses it in HD when the game folder has no such file; a player’s own files and saved options win. It replaces *hd-v29*, an older test set that some entries were written against. Lines marked “Update, 22 December 2026” describe the source and the release candidate of that day.
+
 **Systems:** [Frame clock and order](#frame-clock-and-order) · [Cameras](#cameras) · [Movement and network smoothing](#movement-and-network-smoothing) · [Ships](#ships) · [Animation](#animation) · [Particles and effects](#particles-and-effects) · [Space content and seeds](#space-content-and-seeds) · [World generation](#world-generation) · [Terrain and draw order](#terrain-and-draw-order) · [Light, sky, water and picture](#light-sky-water-and-picture) · [Combat and scripts](#combat-and-scripts) · [Interface](#interface) · [Sound](#sound) · [Loading](#loading) · [Radar, target brackets, reticle](#radar-target-brackets-reticle) · [Fonts and text drawing](#fonts-and-text-drawing) · [Chat windows, tabs, filters and key binding pages](#chat-windows-tabs-filters-and-key-binding-pages) · [Flying creatures, mounts on foot, swimming](#flying-creatures-mounts-on-foot-swimming) · [Shadows and blob shadows](#shadows-and-blob-shadows) · [Space sky, stars, planets, clouds](#space-sky-stars-planets-clouds) · [Rivers, roads and flattening layers](#rivers-roads-and-flattening-layers) · [Crafting, housing, trading and quest pages](#crafting-housing-trading-and-quest-pages) · [Gestures, moods and social animation](#gestures-moods-and-social-animation) · [Lightsaber blades and collisions](#lightsaber-blades-and-collisions)
 
 ## Frame clock and order
@@ -885,7 +887,7 @@
 - **Must stay the same:** HD setting: manager off; never lower detail.
 - **How to prove it:** Config census plus same-camera screenshot, pixel equal.
 - **Risk:** high if changed
-- **Where:** ConfigClientSkeletalAnimation.cpp:88-95,131-134; app/cfg/hd-v29/user.cfg (lodManagerEnable 0)
+- **Where:** ConfigClientSkeletalAnimation.cpp:88-95,131-134; `hd/remaster_gfx.cfg` (lodManagerEnable 0)
 - **Recommendation:** keep HD values.
 
 ### <a name="keep-39"></a>KEEP-39: Body shape and creature scale
@@ -1326,7 +1328,8 @@
 - **Risk:** medium
 - **Owner or related work:** perf-fanout terrain (regroup held)
 - **Where:** logs/perf-fanout/shaders/scan/data/pixel\_program/terrain\_dot3\_ps20\_blend2.psh, blend3.psh, blend3\_pass1.psh, \*\_spec.psh
-- **Recommendation:** modernise one shader per tile only if exact; regrouping of layers is held by Akilleez. Modern way: one pass with all layers. Existing work: perf-fanout terrain (regroup held).
+- **Update, 22 December 2026:** One pass was tried and not adopted, see [MAT-02](materials-and-rendering.md#mat-02). Akilleez has decided that ground layers are not regrouped.
+- **Recommendation:** keep the passes and their order. Speed should come from fixed buffers with today’s layers ([GEO-28](world.md#geo-28)).
 
 ### <a name="keep-57"></a>KEEP-57: Ground depth effect
 
@@ -1349,7 +1352,7 @@
 
 **Still makes sense: partly** · Limit
 
-- **What it does:** Chunk size grows with distance; HD thresholds are 8 and 22, with far terrain to 8192 m.
+- **What it does:** Chunk size grows with distance. HD thresholds are 8 and 22 in the installed copy and 16 and 60 in the browser’s shipped settings, with far terrain to 8192 m.
 - **Why:** Bounds triangle count; edges are stitched to avoid cracks.
 - **Basis for the reason:** inferred
 - **Does the reason still hold:** Still needed at 8 km in both, but values must not be lowered.
@@ -1359,7 +1362,7 @@
 - **Must stay the same:** HD thresholds, stitching and no gaps.
 - **How to prove it:** Chunk list for fixed positions, exact; screenshot check for cracks.
 - **Risk:** high if changed
-- **Where:** ClientProceduralTerrainAppearance\_LevelOfDetail.cpp:103-330,546; app/cfg/hd-v29/remaster\_gfx.cfg
+- **Where:** ClientProceduralTerrainAppearance\_LevelOfDetail.cpp:103-330,546; `hd/remaster_gfx.cfg`
 - **Recommendation:** keep.
 
 ### <a name="keep-59"></a>KEEP-59: Fixed drawing groups
@@ -1554,6 +1557,7 @@
 - **Risk:** high if changed
 - **Owner or related work:** ALL.tsv PERF-06
 - **Where:** CL/clientTerrain/src/shared/water/ClientGlobalWaterManager2.cpp:307-311,540-545; ClientLocalWaterManager.cpp:493,541,765,813
+- **Update, 22 December 2026:** The update rate has not been lowered.
 - **Recommendation:** keep the motion; update rate may change. Existing work: ALL.tsv PERF-06.
 
 ### <a name="keep-69"></a>KEEP-69: Brightness, contrast and gamma at the very end
@@ -1577,17 +1581,18 @@
 
 **Still makes sense: yes** · Art
 
-- **What it does:** Shipped sharpening 27%, exposure -0.04, saturation 104%, contrast 100%; bloom and film grain are off.
+- **What it does:** The browser’s shipped HD settings use the “aces\_filmic” colour table at 38%, exposure 0, saturation 100%, contrast 100%, no sharpening, aerial haze 38% and a small blue-noise dither. Bloom and film grain are off.
 - **Why:** Chosen by the HD team; no reason recorded.
 - **Basis for the reason:** reason unknown (settled by asking the HD authors)
-- **Does the reason still hold:** Same in both.
+- **Does the reason still hold:** It is a look choice in both; the values now differ.
 - **At 30, 60 and 144 fps:** Grain counts frames, but is off (PostProcessingEffectsManager.cpp:565).
-- **Original and HD:** Original: no grade. HD is the reference.
+- **Original and HD:** Original: no grade. The installed HD copy has sharpening 27%, exposure -0.04, saturation 104% and contrast 100%.
 - **If it changed, a player would notice:** A different mood.
 - **Must stay the same:** All four values and the off switches.
 - **How to prove it:** Config census plus image, 1/255.
 - **Risk:** high if changed
-- **Where:** app/cfg/hd-v29/remaster\_gfx.cfg
+- **Where:** `hd/remaster_gfx.cfg`
+- **Update, 22 December 2026:** The browser moved to the newer grade. The wetland air term, set to 65, is not drawn in the browser yet.
 - **Recommendation:** keep.
 
 ## Combat and scripts
@@ -2288,18 +2293,19 @@
 
 **Still makes sense: yes** · Experience
 
-- **What it does:** The shipped setting is 2, which means shadow volumes; 1 means a round blob.
+- **What it does:** The installed HD copy uses 2, which means shadow volumes; 1 means a round blob. The browser’s shipped HD settings use 1, with contact shading and a sun shadow map on top.
 - **Why:** HD chooses the best classic mode.
 - **Basis for the reason:** stated
-- **Does the reason still hold:** Same setting in both. NextGen shadows are set to classic.
+- **Does the reason still hold:** The two differ now. NextGen shadows are set to classic in both.
 - **At 30, 60 and 144 fps:** not frame-rate dependent
 - **Original and HD:** the cited code is the same in both trees
 - **If it changed, a player would notice:** Round blobs under characters.
 - **Must stay the same:** The setting and its meaning.
 - **How to prove it:** Setting read back at start; shadow type in a standard scene.
 - **Risk:** high if changed
-- **Where:** app/cfg/hd-v29/remaster\_gfx.cfg:28-32; CL/clientObject/src/shared/core/ShadowManager.cpp:26-32,68-73
-- **Recommendation:** keep.
+- **Where:** `hd/remaster_gfx.cfg`; CL/clientObject/src/shared/core/ShadowManager.cpp:26-32,68-73
+- **Update, 22 December 2026:** Changed in the browser from volumes to blob plus sun shadow map, see [MAT-54](materials-and-rendering.md#mat-54).
+- **Recommendation:** keep unless Akilleez prefers the outline shadows of the installed HD copy.
 
 ## Space sky, stars, planets, clouds
 

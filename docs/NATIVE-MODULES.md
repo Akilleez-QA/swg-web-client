@@ -4,15 +4,13 @@ Every browser-safe ES module under `public/native/` is zero-dependency and safe 
 
 The gateway registers these modules in the `OWN` map of `lib/native-app.js` and serves them under the `native-`-prefixed route `/native/native-<file>` with `Content-Type: text/javascript`. Requests follow the `/native/` security model documented in `docs/NATIVE.md` (loopback-only `GET`, strict `Host`/`Origin`/`Sec-Fetch-Site` checks, and COOP/COEP/CORP/CSP isolation headers). `OWN` entries take precedence over files inside `SWG_NATIVE_APP`, preventing app directories from shadowing gateway modules. Unprefixed paths such as `/native/audio-zones.mjs` return `404`.
 
-> **Note:** Several standalone helper files carry older header comments naming unprefixed `/native/<file>` URLs. Always import them from the `native-`-prefixed routes listed below, which are the authoritative routes registered in `lib/native-app.js`.
-
 ## Overview
 
 | Source file | Route | Role | Wiring | Primary tests |
 |---|---|---|---|---|
 | `public/native/boot.mjs` | `/native/native-boot.mjs` | Page boot, config/launch checks, profile mount, archive binding, boot telemetry | Loaded by `public/native/index.html` | `test/native-app.test.js`, `test/native-boot-telemetry.test.js`, `test/native-launch.test.js` |
 | `public/native/haptics.mjs` | `/native/native-haptics.mjs` | Web Gamepad dual-rumble bridge (`Module.SWGHAPTICS`) | Imported by `boot.mjs` before `callMain()` | `test/native-haptics.test.js`, `test/native-haptics-bridge.test.js` |
-| `public/native/hd-files.mjs` | `/native/native-hd-files.mjs` | HD files on demand | Dynamically imported by `boot.mjs` after archive bind when the manifest lists `hd` packs | `test/hd-files-page.test.js` |
+| `public/native/hd-files.mjs` | `/native/native-hd-files.mjs` | HD files on demand | Dynamically imported by `boot.mjs` after archive bind when the manifest lists `hd` packs; the gateway sends that list only in tests | `test/hd-files-page.test.js` |
 | `public/native/opfs-import.mjs` | `/native/native-opfs-import.mjs` | Resumable local archive copies | Dynamically imported by `boot.mjs` after archive bind when `?opfs=1\|import\|fit` is set, OPFS exports exist, and a catalog file has `sha256` | `test/native-pins-to-boot-e2e.test.js` |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` | Dynamically imported by `boot.mjs` (with `revokeDelayMs: 60_000`); attached when `SWGUSERFS.attach` exists | `test/native-screenshots.test.js` |
 | `public/native/audio-zones.mjs` | `/native/native-audio-zones.mjs` | OpenAL EFX → WebAudio parameter mapper & footstep surface resolver | Standalone helper | `test/native-audio-zones.test.js`, `test/native-audio-zones-route.test.js` |
@@ -23,8 +21,8 @@ The gateway registers these modules in the `OWN` map of `lib/native-app.js` and 
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | WebGL2 render-graph v3 registry, VRAM budget tables, and DAG validator (schema `3.0.0`) | Standalone helper | `test/native-render-graph-v3.test.js`, `test/native-render-graph-v3-route.test.js` |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | WebGL2 render-graph v4 registry, VRAM budget tables, and DAG validator (schema `4.0.0`) | Standalone helper | `test/native-render-graph-v4.test.js`, `test/native-render-graph-v4-route.test.js` |
 | `public/native/frustum-hiz-cull.mjs` | `/native/native-frustum-hiz-cull.mjs` | Float64 WebGL2 frustum culling, conservative Hi-Z pyramid, and 64-bit `BigInt` sort keys | Standalone helper | `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js` |
-| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | Zero-import read-only `/swg` profile importer | Standalone helper | `test/w7-files-07-profile-import.test.js`, `test/w8-fuzz-files-07-19.test.js` |
-| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view | Standalone helper | `test/w7-files-19-user-files.test.js`, `test/w8-fuzz-files-07-19.test.js` |
+| `public/native/profile-import.mjs` | `/native/native-profile-import.mjs` | Zero-import read-only `/swg` profile importer | Dynamically imported by `boot.mjs` only on the `#files` page | `test/w7-files-07-profile-import.test.js`, `test/w8-fuzz-files-07-19.test.js` |
+| `public/native/user-files.mjs` | `/native/native-user-files.mjs` | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view | Dynamically imported by `boot.mjs` only on the `#files` page | `test/w7-files-19-user-files.test.js`, `test/w8-fuzz-files-07-19.test.js` |
 
 Companion static assets in `public/native/`:
 
@@ -39,11 +37,13 @@ Companion static assets in `public/native/`:
 
 ### `public/native/boot.mjs` — `/native/native-boot.mjs`
 
-Orchestrates the native WebAssembly client startup sequence: verifies `crossOriginIsolated`, validates `/native/config.json` and `/native/archive/manifest`, instantiates the Emscripten module for the active display contract (`canvas` or `draw`), writes loose cfgs into `/swg`, attaches persistent profile storage (`SWGUSERFS` and/or `IDBFS`), wires haptics and screenshot export, binds and seals the archive catalog (supporting both 32-bit and `bigint` Memory64 pointers), records stage timings on `globalThis.__swgBootTelemetry`, and invokes `callMain()`. HD launches draw at the stage CSS size x `devicePixelRatio`, at most the installed size (`renderSize()`); below the installed size a page-written `@display_fit.cfg` sets `[ClientGraphics] screenWidth/screenHeight` and a `[ClientUserInterface] uiScalingFactor` in proportion to the height, never below 1.0 from 768 rows up (below that the layout stays 768 units tall). `?render=WxH` picks a size; `?render=install` keeps the installed size. The engine resets saved window layouts whenever the stored screen size differs (CuiSettings `load_form_0006`). Saved layouts (`profiles/**/*.uis|.cht`) are brought to the start size (`carryLayouts()`): one kept copy per size group (`<file>.<W>x<H>.fit`, sizes within 15% share one) plus a one-time `<file>.pre-fit.bak`, carried over in interface units when a size is new. Historical keeps its `options.cfg` size.
+Orchestrates the native WebAssembly client startup sequence: verifies `crossOriginIsolated`, validates `/native/config.json` and `/native/archive/manifest`, instantiates the Emscripten module for the active display contract (`canvas` or `draw`), writes loose cfgs into `/swg`, attaches persistent profile storage (`SWGUSERFS` and/or `IDBFS`), wires haptics and screenshot export, binds and seals the archive catalog (supporting both 32-bit and `bigint` Memory64 pointers), records stage timings on `globalThis.__swgBootTelemetry`, and invokes `callMain()`. HD launches draw at the stage CSS size x `devicePixelRatio`, at most the installed size (`renderSize()`); below the installed size a page-written `@display_fit.cfg` sets `[ClientGraphics] screenWidth/screenHeight` and a `[ClientUserInterface] uiScalingFactor` in proportion to the height, never below 1.0 from 768 rows up (below that the layout stays 768 units tall). `?render=WxH` picks a size; `?render=install` keeps the installed size. The engine resets saved window layouts whenever the stored screen size differs (CuiSettings `load_form_0006`). Saved layouts (`profiles/**/*.uis|.cht`) are brought to the start size (`carryLayouts()`): one kept copy per size group (`<file>.<W>x<H>.fit`, sizes within 15% share one) plus a one-time `<file>.pre-fit.bak`, carried over in interface units when a size is new. The original artwork (`source`) and `historical` editions keep their `options.cfg` size.
+
+Other page options: `#files` opens the profile page before the game starts, `#sign-in` takes the sign-in entered on the start page (`POST /api/native-sign-in`), `?klid=` sets the keyboard layout, and `?perf=1` turns on the frame recorder. `Module.swgHd` connects the game's HD option to `/native/hd-choice.json`.
 
 - **Exports (14):**
   - Functions: `artworkNotice`, `attachUserProfile`, `bindArchives`, `boot`, `checkLaunch`, `createBootTelemetry`, `displayFitCfg`, `displayOptions`, `hasArchiveExports`, `launchText`, `renderSize`, `sameLaunch`, `savedLayoutSize`, `screenSnapshot`
-- **Notes:** Auto-runs `boot()` when loaded in a document containing `#status`; safe to import in Node tests without a DOM. `bindArchives()` validates archive names, opaque 32-hex IDs, byte bounds, optional loose HD resources, and seals the catalog once per module. `artworkNotice()` formats allow-listed `X-SWG-Artwork` / `X-SWG-Artwork-Count` and `X-SWG-HD-Models` (`modelsNotice()`) status strings without reflecting untrusted header values. When `config.archives` is falsy (`indices.json` missing), `boot()` refuses to start with a plain-language error before hiding `#status` (stub tests opt out via `globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true`). `readProfileBytes()` (internal) enforces a streaming `1024`-byte ceiling on `/native/terrain.cfg` and `/native/materials.cfg` responses (`Content-Length` and streamed chunks). `createBootTelemetry()` records only allow-listed enum values, booleans, counts, and millisecond stage durations. `screenSnapshot()` returns a frozen, detached snapshot of own data-property display counters (`active`, `displayMs`, `id`, `shown`, `failed`, `width`, `height`) and `boot()` exposes it via non-enumerable, read-only `globalThis.__swgScreenSnapshot` (using a `WeakRef` and monotonic epoch guard) only for `present === 'draw'` launches. On mount/sync failure or detach, `attachUserProfile()` performs full IDBFS rollback (unlink `/profile`, unmount, rmdir), detaches screenshots, and calls `stopUserFs()` on `/swg`; `setNativeStatus()` toggles `role="alert"` on error vs `role="status"` otherwise; and `confirmSelection()` re-checks `/native/config.json` with the `X-SWG-Boot` header before proceeding.
+- **Notes:** Auto-runs `boot()` when loaded in a document containing `#status`; safe to import in Node tests without a DOM. `bindArchives()` validates archive names, opaque 32-hex IDs, byte bounds, optional loose HD resources, and seals the catalog once per module. `artworkNotice()` formats allow-listed `X-SWG-Artwork` / `X-SWG-Artwork-Count` and `X-SWG-HD-Models` (`modelsNotice()`) status strings without reflecting untrusted header values. When `config.archives` is falsy, `boot()` refuses to start with a plain-language error before hiding `#status` (`server.js` always reports `true`; stub tests opt out via `globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES = true`). `readProfileBytes()` (internal) enforces a streaming `1024`-byte ceiling on `/native/terrain.cfg` and `/native/materials.cfg` responses (`Content-Length` and streamed chunks). `createBootTelemetry()` records only allow-listed enum values, booleans, counts, and millisecond stage durations. `screenSnapshot()` returns a frozen, detached snapshot of own data-property display counters (`active`, `displayMs`, `id`, `shown`, `failed`, `width`, `height`) and `boot()` exposes it via non-enumerable, read-only `globalThis.__swgScreenSnapshot` (using a `WeakRef` and monotonic epoch guard) only for `present === 'draw'` launches. On mount/sync failure or detach, `attachUserProfile()` performs full IDBFS rollback (unlink `/profile`, unmount, rmdir), detaches screenshots, and calls `stopUserFs()` on `/swg`; `setNativeStatus()` toggles `role="alert"` on error vs `role="status"` otherwise; and `confirmSelection()` re-checks `/native/config.json` with the `X-SWG-Boot` header before proceeding.
 - **Tests:** `test/hd-model-packs.test.js`, `test/native-app.test.js`, `test/native-adapter.test.js`, `test/native-audioworklet-headers.test.js`, `test/native-boot-errors.test.js`, `test/native-boot-race.test.js`, `test/native-boot-telemetry.test.js`, `test/native-full-boot-smoke.test.js`, `test/native-haptics.test.js`, `test/native-historical.test.js`, `test/native-launch.test.js`, `test/native-memory64.test.js`, `test/native-pins.test.js`, `test/native-pins-to-boot-e2e.test.js`, `test/native-profile-lifecycle.test.js`, `test/native-route-security.test.js`, `test/native-screen-stats.test.js`, `test/native-v29-boundary.test.js`, `test/native-v29-preview-cfg.test.js`, `test/native-viewport.test.js`, `test/flywheel-doctor.test.js`, `test/flywheel-tools-cli.test.js`
 
 ### `public/native/haptics.mjs` — `/native/native-haptics.mjs`
@@ -105,7 +105,7 @@ Maps OpenAL EFX reverb preset fields to WebAudio `ConvolverNode` wet/early/dry/l
 
 ### `public/native/stock.mjs` — `/native/native-stock.mjs`
 
-Historical applies the same configuration filter to its initial files and saved preferences. The browser supplies `mapStockRestore` to adapters that support `mapRestoredFile`. Compatible adapters filter the launch copy in memory and preserve the saved bytes. HD continues to restore its own settings. A client built with an older adapter must be relinked for saved-file filtering.
+The `historical` edition applies the same configuration filter to its initial files and saved preferences. The browser supplies `mapStockRestore` to adapters that support `mapRestoredFile`. Compatible adapters filter the launch copy in memory and preserve the saved bytes. HD continues to restore its own settings. A client built with an older adapter must be relinked for saved-file filtering.
 
 - **Exports (3):**
   - Functions: `filterStockConfig`, `mapStockRestore`, `stockLines`
@@ -118,8 +118,8 @@ Frame recorder for normal play. Off by default; `boot.mjs` imports it only when 
 
 - **Exports (12):** `PERF_BLOCK`, `PERF_PARTS`, `browserVersion`, `createFrameRecorder`, `frameStats`, `localSink`, `mountSummary`, `perfBlock`, `perfParts`, `pictureOptions`, `rendererString`, `summaryText`.
 - **Engine block (`swg_perf_block`, version 1):** u32 magic `SWPF`, u32 version, u32 cap (power of two, 64..65536), u32 frame count (atomic), u32 flags (1 loading, 2 moving, 4 town, 8 direct present, 16 valid: the engine's state writer has run, 32 area: the town bit is meaningful), f32 clock ratio at offset 20 (game-clock seconds per real second; 0 not measured yet, -1 no clock), 24 bytes planet name at offset 24, then three `cap` f32 rings from offset 48: frame ms (present start to present start), game-thread ms (previous present end to this present start) and present ms (inside present, including a direct-present yield). Newer engines add an f32 ground speed in m/s right after the rings (-1 unknown); position is never stored. Without the valid bit the page reports activity `unknown`; with it, `loading`, `standing`, `walking`, or `running` at 3 m/s and above.
-- **Frame split (optional, `SWPP` v1, 8 bytes after the speed field):** per-part frame time and counters (draws, loads, uploads and so on) plus a ring of slow frames (over 33 ms) with their full split. The page turns the engine timers on by writing `request = 1` when the recorder starts, and back to 0 when it stops; without that the engine measures nothing. Records gain `parts` (mean ms per frame) and `counts` per second, plus `slow` records (each slow frame's split; extra frames past 63 per read are counted in `missed`). Exports grow by `PERF_PARTS` and `perfParts`.
-- **Tests:** `test/perf-rec-frame-recorder.test.js`, `test/native-app.test.js`.
+- **Frame split (optional, `SWPP` v1, 8 bytes after the speed field):** per-part frame time and counters (draws, loads, uploads and so on) plus a ring of slow frames (over 33 ms) with their full split. The page turns the engine timers on by writing `request = 1` when the recorder starts, and back to 0 when it stops; without that the engine measures nothing. Records gain `parts` (mean ms per frame) and `counts` per second, plus `slow` records (each slow frame's split; extra frames past 63 per read are counted in `missed`).
+- **Tests:** `test/perf-rec-frame-recorder.test.js`, `test/perf-parts.test.js`, `test/native-app.test.js`.
 
 ### `public/native/pbr-profile.mjs` — `/native/native-pbr-profile.mjs`
 
@@ -169,32 +169,6 @@ CPU/browser-safe Float64 geometry, culling, and draw-batch sorting module aligne
   - Functions: `cullSceneBatch`, `decodeSortKey`, `estimateSpherePixelDiameter`, `extractFrustumCorners`, `extractFrustumPlanes`, `isTransparentKey`, `makeSortKey`, `mat4Create`, `mat4Invert`, `mat4LookAtRH`, `mat4Multiply`, `mat4OrthoGL`, `mat4PerspectiveGL`, `packSortKeysBigUint64`, `planeSignedDistance`, `projectAabbToScreenRect`, `quantizeDepth24`, `sortDrawBatches`, `testAabbFrustum`, `testAabbHiZ`, `testDistanceCull`, `testPointFrustum`, `testSmallObjectCull`, `testSphereFrustum`, `testSphereHiZ`, `transformPoint4`
 - **Tests:** `test/native-frustum-hiz-cull.test.js`, `test/native-frustum-hiz-route.test.js`
 
----
-
-## Verification
-
-Run the focused unit, route, and `OWN`-map asset tests without a browser or GPU:
-
-```sh
-node --test --test-isolation=none \
-  test/native-own-assets.test.js \
-  test/native-haptics.test.js \
-  test/native-haptics-bridge.test.js \
-  test/native-screenshots.test.js \
-  test/native-audio-zones.test.js \
-  test/native-audio-zones-route.test.js \
-  test/native-pbr-profile.test.js \
-  test/native-pbr-profile-route.test.js \
-  test/native-render-graph-slots.test.js \
-  test/native-render-graph-slots-route.test.js \
-  test/native-render-graph-v3.test.js \
-  test/native-render-graph-v3-route.test.js \
-  test/native-render-graph-v4.test.js \
-  test/native-render-graph-v4-route.test.js \
-  test/native-frustum-hiz-cull.test.js \
-  test/native-frustum-hiz-route.test.js
-```
-
 ### `public/native/profile-import.mjs` — `/native/native-profile-import.mjs`
 
 Zero-dependency, browser-pure read-only `/swg` profile importer with reserved-name blocking (including `display_fit.cfg`), pre-copy byte-budget checks, strict conflict-policy escalation guards, and sanitized error reporting.
@@ -212,5 +186,31 @@ Zero-dependency, browser-pure `Module.SWGUSERFS` (`/swg`) browsing, preview, saf
   - Constants: `DEFAULT_DOWNLOAD_MAX_BYTES`, `DEFAULT_PREVIEW_MAX_BYTES`, `DEFAULT_PREVIEW_MAX_CHARS`, `DEFAULT_REVOKE_DELAY_MS`, `USER_FILES_MOUNT`, `USER_FILE_CATEGORIES`, `USER_FILE_CATEGORY_LABELS`
   - Functions: `categorizeUserFile`, `createUserFilesView`, `downloadUserFile`, `downloadUserFileBytes`, `groupUserFiles`, `isSafeUserFilePath`, `listUserFiles`, `mimeTypeForUserFile`, `normalizeUserFilePath`, `previewUserFile`, `readUserFilePreview`, `sanitizeDownloadName`, `toAbsoluteUserFilePath`, `toSafeBytes`
 - **Tests:** `test/w7-files-19-user-files.test.js`, `test/w8-fuzz-files-07-19.test.js`
+
+---
+
+## Verification
+
+Run the focused unit, route, and `OWN`-map asset tests without a browser or GPU:
+
+```sh
+node --test \
+  test/native-own-assets.test.js \
+  test/native-haptics.test.js \
+  test/native-haptics-bridge.test.js \
+  test/native-screenshots.test.js \
+  test/native-audio-zones.test.js \
+  test/native-audio-zones-route.test.js \
+  test/native-pbr-profile.test.js \
+  test/native-pbr-profile-route.test.js \
+  test/native-render-graph-slots.test.js \
+  test/native-render-graph-slots-route.test.js \
+  test/native-render-graph-v3.test.js \
+  test/native-render-graph-v3-route.test.js \
+  test/native-render-graph-v4.test.js \
+  test/native-render-graph-v4-route.test.js \
+  test/native-frustum-hiz-cull.test.js \
+  test/native-frustum-hiz-route.test.js
+```
 
 For full gateway security, display contracts, and boot-sequence behavior, see `docs/NATIVE.md` and `lib/native-app.js`. For `/native/*` and `/udp` HTTP/WebSocket route contracts, headers, and status codes, see [NATIVE-HTTP-API.md](NATIVE-HTTP-API.md). For the overall 64-bit client topology, see [ARCHITECTURE-64BIT.md](ARCHITECTURE-64BIT.md).

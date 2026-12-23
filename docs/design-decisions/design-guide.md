@@ -2,7 +2,7 @@
 
 [Back to the overview](README.md)
 
-Draft 1. For anyone, person or agent, who builds a window or effect that is missing from the HD look.
+Draft 1, updated on 22 December 2026. For anyone, person or agent, who builds a window or effect that is missing from the HD look.
 
 **Two looks matter.** The *classic look* is the original game. The *HD look* is the remaster. The names are not final (see section 6).
 
@@ -10,9 +10,9 @@ Draft 1. For anyone, person or agent, who builds a window or effect that is miss
 
 **Three facts to know first**
 
-1. **The HD look has no interface art of its own yet.** None of its 28 archives holds a layout, font or `ui_` texture. HD windows are the classic windows drawn at twice the size. So "HD" for a window means: the classic design, sharper, with the same layout.
+1. **The HD look has no interface art of its own yet.** None of its 28 archives holds a layout, font or `ui_` texture. HD windows are the classic windows, drawn at twice the size at 4K. So "HD" for a window means: the classic design, sharper, with the same layout.
 2. **The world does have an HD look:** larger textures, finer models, longer view, a colour grade and river reflections.
-3. **You cannot switch between the two looks while playing yet.** Most parts are chosen at start. Section 5 shows what is missing.
+3. **You cannot switch between the two looks while playing yet.** The choice is made before the game starts. HD files can be downloaded from the graphics options and are used from the next start. Section 5 shows what is missing.
 
 **How values are marked**
 
@@ -22,7 +22,7 @@ Draft 1. For anyone, person or agent, who builds a window or effect that is miss
 | measured | Counted or compared by a script over the files |
 | inferred | A conclusion nobody wrote down; check it before relying on it |
 
-Nothing here was checked in a running game. Layout line numbers refer to the unpacked game files; `ui_options.inc` means the HD copy unless marked classic. World facts come from the audit reports and carry their ids (MOD-MAT, MOD-GEO, MOD-KEEP, MOD-UIFX). Where native HD and the browser differ, native HD wins.
+Nothing here was checked in a running game. Layout line numbers refer to the unpacked game files; `ui_options.inc` means the HD copy unless marked classic. World facts come from the audit reports and carry their ids (MOD-MAT, MOD-GEO, MOD-KEEP, MOD-UIFX). “Installed HD” means the native HD game as installed. “Browser HD” means the settings this repository ships, `hd/remaster_gfx.cfg`; they are used when the game folder has no such file.
 
 ---
 
@@ -144,13 +144,14 @@ An active button keeps its active frame under the pointer. A selected one change
 
 ### 1.6 Size on screen
 
-The scale is `uiScalingFactor=2.0` under `[ClientUserInterface]` (read, `remaster_gfx.cfg:73-74`). The classic value is 1.0 (read, `ConfigClientUserInterface.cpp:208`). The accepted range is 0.5 to 4.0.
+The scale is `uiScalingFactor` under `[ClientUserInterface]`. Installed HD sets 2.0 at every screen size. In browser HD the page sets it to the picture height divided by 1,080; from 768 rows up it never goes below 1.0, and on smaller windows it shrinks so that the main windows fit (read, `public/native/boot.mjs`; [UIFX-16](interface-sound-input.md#uifx-16)). The classic value is 1.0 (read, `ConfigClientUserInterface.cpp:208`). The accepted range is 0.5 to 4.0.
 
 | Screen | Scale | Room for windows, in units | Verdict |
 |---|---|---|---|
 | 3840 x 2160 | 2.0 (HD) | 1920 x 1080 | Fits (measured sum) |
-| 1920 x 1080 | 2.0 (HD) | 960 x 540 | Too tight |
-| 1920 x 1080 | 1.0 (classic) | 1920 x 1080 | Fits |
+| 2560 x 1440 | 1.33 (browser HD) | 1920 x 1080 | Fits |
+| 1920 x 1080 | 2.0 (installed HD) | 960 x 540 | Too tight |
+| 1920 x 1080 | 1.0 (classic, browser HD) | 1920 x 1080 | Fits |
 
 At 960 x 540, 39 of 164 resizable pages open larger than the screen, and 21 cannot even be shrunk to fit (measured from their sizes; includes loading screens and unused samples). The options window opens at 651 x 622 and shrinks to 630 x 490 (read, `ui_options.inc:10`).
 
@@ -186,22 +187,22 @@ A control that uses a standard style gets its sounds from the style. Only add a 
 
 ## 2. World and effects
 
-These are the settings of the installed native HD game. Our test setup uses other values and is not the reference here.
+There are two sets of values: the installed native HD game, and browser HD, which this repository ships. Line numbers refer to the installed file. Build new parts against browser HD, and check them against installed HD where the two differ.
 
 ### 2.1 What makes the HD world
 
-| Part | Classic default in the code | HD | Source (read) |
-|---|---|---|---|
-| Object detail bias | 1 | 2 | `remaster_gfx.cfg:25` |
-| Character detail bias | 1 | 2 | `:35` |
-| Fine ground distance, threshold | 4.5, 4 | 22, 8 | `:55-56` |
-| Far ground radius | off | 8,192 m | `:39` |
-| Ground texture repeat | 1 | 2 | `:41` |
-| Grass distance | 32 m | 288 m | `:48` |
-| Bush distance | 64 m | 1,024 m; the browser gives 64 m | `:46`, [GEO-46](world.md#geo-46) |
-| Character texture size | normal | doubled | `:89` |
-| Fade between detail levels | off | on | `:26` |
-| View distance | 8,192 m in today's source | 8,192 m | `:67` |
+| Part | Classic default in the code | Installed HD | Browser HD | Source (read) |
+|---|---|---|---|---|
+| Object detail bias | 1 | 2 | 2 | `remaster_gfx.cfg:25` |
+| Character detail bias | 1 | 2 | 2 | `:35` |
+| Fine ground distance, threshold | 4.5, 4 | 22, 8 | 60, 16 | `:55-56`, [GEO-02](world.md#geo-02) |
+| Far ground radius | off | 8,192 m | 8,192 m | `:39` |
+| Ground texture repeat | 1 | 2 | 1 | `:41` |
+| Grass distance | 32 m | 288 m | 128 m | `:48`, [GEO-47](world.md#geo-47) |
+| Bush distance | 64 m | 1,024 m | 192 m for now; 1,024 m stays the target | `:46`, [GEO-46](world.md#geo-46) |
+| Character texture size | normal | doubled | doubled | `:89` |
+| Fade between detail levels | off | on | on | `:26` |
+| View distance | 8,192 m in today's source | 8,192 m | 8,192 m | `:67` |
 
 Today's source already contains HD defaults, such as the view distance. So "classic default" is not always what the original game shipped with.
 
@@ -209,33 +210,35 @@ Today's source already contains HD defaults, such as the view distance. So "clas
 
 - One sun or moon at 22.5 degrees from straight up, a fill light at 45 and a bounce light opposite. That is the shipped look, even though a comment names 12 degrees ([KEEP-64](feel-and-preservation.md#keep-64)).
 - Colours over the day come from painted strips with 256 steps ([KEEP-63](feel-and-preservation.md#keep-63), [GEO-125](world.md#geo-125)). Never replace them with calculated light.
-- HD adds 18 % sky light, which brightens shaded sides (read, `remaster_gfx.cfg:43`; [MAT-103](materials-and-rendering.md#mat-103)).
+- Installed HD adds 18 % sky light, which brightens shaded sides; browser HD adds 1 % (read; [MAT-103](materials-and-rendering.md#mat-103)).
 - The main light is worked out per pixel, the other lights per corner ([MAT-43](materials-and-rendering.md#mat-43)). Rooms allow 32 lights ([MAT-42](materials-and-rendering.md#mat-42)).
 - Weather and area changes blend over 5 s ([KEEP-65](feel-and-preservation.md#keep-65)).
 
 ### 2.3 Fog
 
-Painted fog colours, with strength growing with the square of the distance ([MAT-52](materials-and-rendering.md#mat-52)). HD keeps 9 % of the outdoor strength, so far hills stay clear (read, `remaster_gfx.cfg:38`; [MAT-102](materials-and-rendering.md#mat-102)). Glowing effects fade to black in fog, not to the fog colour ([MAT-53](materials-and-rendering.md#mat-53)).
+Painted fog colours, with strength growing with the square of the distance ([MAT-52](materials-and-rendering.md#mat-52)). Installed HD keeps 9 % of the outdoor strength, so far hills stay clear. Browser HD keeps 85 %, so the distance is hazier (read; [MAT-102](materials-and-rendering.md#mat-102)). Glowing effects fade to black in fog, not to the fog colour ([MAT-53](materials-and-rendering.md#mat-53)).
 
 ### 2.4 Shadows
 
-- Full outline shadows for characters, creatures and objects, up to 512 m (read, `remaster_gfx.cfg:28-32`; [GEO-93](world.md#geo-93)).
-- Darkness follows the time of day, up to 0.70 ([KEEP-126](feel-and-preservation.md#keep-126)). It is one flat layer over the scene ([MAT-117](materials-and-rendering.md#mat-117)).
-- Never draw fewer shadows than native HD at the same settings ([KEEP-125](feel-and-preservation.md#keep-125)).
+- Installed HD: full outline shadows for characters, creatures and objects, up to 512 m (read, `remaster_gfx.cfg:28-32`; [GEO-93](world.md#geo-93)).
+- Browser HD: a sun shadow map and contact shading near the player, plus round blobs under characters. No outline shadows (read; [MAT-54](materials-and-rendering.md#mat-54), [MAT-121](materials-and-rendering.md#mat-121)).
+- Darkness of outline shadows follows the time of day, up to 0.70 ([KEEP-126](feel-and-preservation.md#keep-126)). It is one flat layer over the scene ([MAT-117](materials-and-rendering.md#mat-117)).
+- Never draw fewer shadows than native at the same settings ([KEEP-125](feel-and-preservation.md#keep-125)).
 
 ### 2.5 Water
 
-Rivers get mirrored scenery and matching colour, an HD addition ([MAT-69](materials-and-rendering.md#mat-69)). Waves have their own clock ([KEEP-68](feel-and-preservation.md#keep-68)). Their speed, height and look stay the same; they may be updated less often if speed needs it, which Akilleez has allowed.
+Rivers get mirrored scenery and matching colour, an HD addition ([MAT-69](materials-and-rendering.md#mat-69)). Waves have their own clock ([KEEP-68](feel-and-preservation.md#keep-68)). Their speed, height and look stay the same; they may be updated less often if speed needs it, which Akilleez has allowed. This has not been done so far.
 
 ### 2.6 Colour, sharpness and glow
 
-| Setting | HD value (read, `remaster_gfx.cfg:77-82`) |
-|---|---|
-| Colour grade | on |
-| Sharpening | 27 % |
-| Exposure | -0.04 |
-| Saturation | 104 % |
-| Contrast | 100 % |
+| Setting | Installed HD (read, `remaster_gfx.cfg:77-82`) | Browser HD (read) |
+|---|---|---|
+| Colour grade | on | on |
+| Colour table | none | `aces_filmic`, 38 % |
+| Sharpening | 27 % | 0 |
+| Exposure | -0.04 | 0 |
+| Saturation | 104 % | 100 % |
+| Contrast | 100 % | 100 % |
 
 - Bloom, heat shimmer and film grain are off ([MAT-66](materials-and-rendering.md#mat-66), [MAT-11](materials-and-rendering.md#mat-11), [KEEP-70](feel-and-preservation.md#keep-70)). Don't design an effect that needs bloom to look right.
 - Brightness, contrast and gamma come at the very end and include the interface ([KEEP-69](feel-and-preservation.md#keep-69)). Blending stays in the original colour space. Linear-light maths would change every see-through surface.
@@ -323,8 +326,8 @@ It exists in both versions: the classic `ui_options.inc` and the HD copy. This i
 
 - Its new headings and labels are typed in English inside the layout, against rule 8.
 - 11 of the 15 new checkboxes have no tooltip.
-- The interface scale slider does nothing, on native or in the browser ([UIFX-154](interface-sound-input.md#uifx-154)).
-- Several new checkboxes and the preset list have no effect in the browser ([UIFX-106](interface-sound-input.md#uifx-106), -156, HDNG-44). **Never show a control that does nothing.**
+- The interface scale slider does nothing on native ([UIFX-154](interface-sound-input.md#uifx-154)).
+- Several new checkboxes and the preset list have no effect in the browser ([UIFX-106](interface-sound-input.md#uifx-106), -156, HDNG-44). The browser now hides these and the scale slider. **Never show a control that does nothing.**
 
 **How to build that section today:** keep the heading, rows and slider as they are; move the texts to the string table; give each row a tooltip that says what it does and whether it needs a restart; and leave out or grey out rows that have no effect.
 
@@ -351,7 +354,7 @@ It exists in both versions: the classic `ui_options.inc` and the HD copy. This i
 | 15 | No dead controls | Changing each control changes a value that the running renderer or game reads |
 | 16 | Way back | Switching HD off gives the same picture as before HD was installed |
 
-The HD options window fails tests 9, 10 and 15. It passes test 1 only if the voice page is on the list of agreed removals. The other tests were not all run.
+The HD options window fails tests 9 and 10, and on native also 15. In the browser the known dead controls are hidden; test 15 has not been run there. It passes test 1 only if the voice page is on the list of agreed removals. The other tests were not all run.
 
 ---
 
@@ -363,7 +366,7 @@ The HD options window fails tests 9, 10 and 15. It passes test 1 only if the voi
 |---|---|---|
 | Start command | no extra settings files | adds `custom.cfg` and `remaster_gfx.cfg` (read, launch scripts) |
 | Art | original archives | 28 more: 23 with textures, 5 with models and materials (measured) |
-| Interface scale | 1.0 | 2.0 |
+| Interface scale | 1.0 | installed HD 2.0; browser HD by screen height, 2.0 at 4K |
 | Interface art | original | the same |
 | Scene | code defaults | section 2 |
 
@@ -377,17 +380,17 @@ Some loose files in the game folder, including the options window, are used by b
 | View, bush and grass distance, detail bias, shadows, fades, particle limit, field of view | Live from the options | Live, same code |
 | Sharpness, exposure, shadow lift, saturation, contrast | The code supports it live, but the shipped menu has no sliders for it | The same |
 | Colour table strength | As above, if the table is loaded | As above |
-| Contact, sun and caster shading | Needs a renderer newer than the installed one | Refused: the setting that enables them is off |
+| Contact, sun and caster shading | Needs a renderer newer than the installed one | On in browser HD, set at start; changing it while playing is not verified |
 | Water and mirror controls | Not in the shipped menu | Refused: the renderer knows only the first 12 controls and the shadow-map size |
 | Screen size and texture limit | Restart | Not offered |
-| Interface scale | Restart; it is read when the interface starts | The same |
+| Interface scale | Restart; it is read when the interface starts | Set by the page at start |
 | Fog strength, sky light, far ground, ground repeat, character texture size | Restart; read once | The same |
-| HD textures and models | Restart; the list of archives is made at start | The same |
-| "Next-Gen Preset" list and its checkboxes | Written to a file and read at start; largely covered by the scene grade | **Nothing** (HDNG-44, [UIFX-156](interface-sound-input.md#uifx-156)) |
-| Interface scale slider | **Nothing** ([UIFX-154](interface-sound-input.md#uifx-154)) | **Nothing** |
-| The five quality presets, Economy to Cinematic | Not in the shipped menu | Not in the shipped menu ([UIFX-100](interface-sound-input.md#uifx-100)) |
+| HD textures and models | Restart; the list of archives is made at start | The same. The download runs while you play and counts from the next start |
+| "Next-Gen Preset" list and its checkboxes | Written to a file and read at start; largely covered by the scene grade | Hidden, because it did nothing (HDNG-44, [UIFX-156](interface-sound-input.md#uifx-156)) |
+| Interface scale slider | **Nothing** ([UIFX-154](interface-sound-input.md#uifx-154)) | Hidden |
+| The five quality presets, Economy to Cinematic | Not in the shipped menu | Live; they leave view, plant distance and terrain detail alone ([UIFX-100](interface-sound-input.md#uifx-100)) |
 
-"Live" and "restart" come from reading the code, not from trying it. After a restart, any value named in a settings file replaces the player's saved choice ([UIFX-155](interface-sound-input.md#uifx-155)).
+"Live" and "restart" come from reading the code, not from trying it. On native, any value named in a settings file replaces the player's saved choice after a restart. In the browser the saved choice wins ([UIFX-155](interface-sound-input.md#uifx-155)).
 
 ### 5.3 The smallest set of changes for a real switch
 
@@ -407,7 +410,7 @@ Some loose files in the game folder, including the options window, are used by b
 
 7. Textures and models need either a restart or both versions available under different names. The simplest honest version: the switch changes everything else at once and says "world art changes after a restart".
 
-**Before any of it:** remove or grey out the controls that do nothing, so that the new switch isn't mistaken for one of them.
+**Before any of it:** remove or grey out the controls that do nothing, so that the new switch isn't mistaken for one of them. *Update, 22 December 2026: done in the browser, where they are hidden. The switch itself exists only in private test builds, for buildings, props, plants and ground. It is not in the release candidate.*
 
 **How to prove it works:** record the settings and a picture at a fixed spot, switch to the other look and back, and compare. Both must equal the first recording.
 
@@ -420,9 +423,9 @@ Some loose files in the game folder, including the options window, are used by b
 | 1 | Names of the two looks. "Legacy", "Classic" and "Standard" were all suggested | **Classic** and **HD**. "Standard" could mean either one |
 | 2 | What does HD mean for windows: sharper classic art, or a new design? | Sharper classic art, same design. A new design would be a third look |
 | 3 | Sharper letters, with the same shapes and widths? | Yes, first. It is the softest part of the picture at 4K |
-| 4 | Interface scale at each screen size | Screen height divided by 1,080, never below 1. That keeps 2.0 at 4K and gives 1.0 at 1080p. Players can change it |
+| 4 | Interface scale at each screen size | **Done in the browser:** screen height divided by 1,080, never below 1 from 768 rows up. That gives 2.0 at 4K and 1.0 at 1080p. A slider for players is still missing |
 | 5 | Should the switch work at once, or after a restart? | At once for everything except world textures and models |
-| 6 | Which native version is the reference for bushes, shadows, fog and sky light? | The installed HD game: 1,024 m, outline shadows, 9 % and 18 % |
+| 6 | Which native version is the reference for bushes, shadows, fog and sky light? | Settled for now by the settings the browser ships: 192 m (target 1,024 m), sun shadow map, 85 % and 1 %. The installed HD game has 1,024 m, outline shadows, 9 % and 18 % |
 | 7 | Bloom and heat shimmer: off in HD, part of the original look | Compare pictures first. If the original showed them, HD should too |
 | 8 | Starting palette in the HD look | Keep `Destroyer`, so that new players see the same colours in both looks |
 

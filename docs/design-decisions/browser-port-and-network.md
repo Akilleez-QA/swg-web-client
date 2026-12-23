@@ -18,12 +18,13 @@
 - **Modern way:** PERF-LOOP: let the loop give control back once per frame (swg\_frame\_yield) and show the WebGL canvas directly (patch 03-direct-present).
 - **Must stay the same:** every pixel, and the order input is handled in
 - **How to prove it:** pixel comparison of the same frame both ways, plus input-order test
-- **Gain:** 66.6 ms waiting + 4.4 ms on the page per 4K frame measured (lab, one run). The wait includes the graphics card finishing its work, so the net gain is smaller; RENDER-ARCH estimates about 195 to 114 ms
+- **Gain:** not known. Copying the picture costs about 24 ms a frame (test browser); the copy itself takes about 6 ms on the graphics card, the rest is waiting. The 66.6 ms of waiting first quoted here includes the card finishing its other work
 - **Effort:** M
 - **Risk:** The game stack must survive the pause; modal loops must still pump messages
 - **Owner or related work:** PERF-LOOP
-- **Where:** G/draw/PresentBridge.inc:1-3, 106; State.inc:254-273; ledger BH-02
+- **Where:** G/draw/PresentBridge.inc:1-3, 106; State.inc:259-280; ledger BH-02
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** not done; the published source still copies each picture. Showing the canvas directly was tried in test builds, but the page had hidden that canvas, so no timing from those runs counts. [Numbers](updates.md)
 
 ### <a name="port-02"></a>PORT-02: If the page is still busy with the last picture, drop the new one and carry on
 
@@ -56,7 +57,7 @@
 - **Effort:** S
 - **Risk:** a real error would go unnoticed in shipping: keep it in test builds
 - **Owner or related work:** PERF-CPU
-- **Where:** G/draw/State.inc:254-273
+- **Where:** G/draw/State.inc:259-280
 - **Recommendation:** modernise
 
 ### <a name="port-04"></a>PORT-04: Ask for an opaque canvas with no built-in smoothing and no premultiplied alpha
@@ -117,13 +118,14 @@
 - **Owner or related work:** PERF-CPU
 - **Where:** G/draw/Shaders.inc:228-257; perf-fanout/gpu/runs/r5/probe-k4.json
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** partly done. The renderer keeps a record of the current settings (G/draw/GlState.h) and sends only changes. Calls fell from 272,761 to 61,329 a frame and the game thread from 104.8 to 70.2 ms (Rori, standing, 4K, test browser, three paired runs, all calls-saving patches together). One vertex array object per layout is not done. [Numbers](updates.md)
 
 ### <a name="port-08"></a>PORT-08: One texture-sampling object per texture unit, rewritten whenever the wanted filter or wrap changes
 
 **Still makes sense: no** · Port
 
 - **Why:** Unknown; it mirrors D3D9, where sampler state belongs to the unit. WebGL2 sampler objects are meant to be made once and re-bound.
-- **Does the reason still hold:** Six settings are rewritten 1,234 times a frame (7,404 of the 270,243 calls) to values that were already used earlier in the same frame. None of the PERF-CPU patches 01 to 07 touches these calls.
+- **Does the reason still hold:** Six settings are rewritten 1,234 times a frame (7,404 of the 270,243 calls counted before the renderer began to skip repeats) to values that were already used earlier in the same frame.
 - **If it changed, a player would notice:** Nothing: same filter values.
 - **Modern way:** Keep a small table: one fixed sampler object for each distinct 21-bit key, and only bind it.
 - **Must stay the same:** filter, wrap and anisotropy for every key
@@ -134,6 +136,7 @@
 - **Owner or related work:** PERF-CPU (new, not in its patches)
 - **Where:** G/draw/Shaders.inc:258-259, 327-349
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** not done. There is still one sampling object per unit, rewritten when the wanted filter changes.
 
 ### <a name="port-09"></a>PORT-09: Tell every program again on every draw which texture unit each name uses
 
@@ -151,6 +154,7 @@
 - **Owner or related work:** PERF-CPU
 - **Where:** G/program/SwgProgram.cpp:116
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** done for the main programs: the units are set once, at the first full send. The fixed-function program still sets them on each draw. The time is part of the figure in [PORT-07](#port-07).
 
 ### <a name="port-10"></a>PORT-10: Copy the full D3D constant registers (up to 68 vertex and 32 pixel vectors) for every draw
 
@@ -168,6 +172,7 @@
 - **Owner or related work:** PERF-CPU
 - **Where:** G/program/SwgProgram.cpp:105-118
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** partly done. Between two draws with the same program only the changed span is sent. Uniform buffers are not done. The time is part of the figure in [PORT-07](#port-07).
 
 ### <a name="port-11"></a>PORT-11: Search world surface names for words to choose sharper filtering, on every texture bind
 
@@ -185,6 +190,7 @@
 - **Owner or related work:** PERF-CPU
 - **Where:** G/draw/Shaders.inc:335-346 (World44::worldTextureSlot)
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** done. The answer is remembered per surface name. The time is part of the figure in [PORT-07](#port-07).
 
 ### <a name="port-12"></a>PORT-12: Read graphics settings back from WebGL before a pass, to put them back afterwards
 
@@ -202,18 +208,19 @@
 - **Owner or related work:** PERF-CPU
 - **Where:** G/draw/State.inc:84-95; Contact, Grade, River snapshots
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** done. These reads are answered from our own record of the settings (G/draw/GlState.h). The time is part of the figure in [PORT-07](#port-07).
 
 ### <a name="port-13"></a>PORT-13: Imitate D3D clear by moving the viewport and scissor for each clear
 
 **Still makes sense: yes** · Port
 
 - **Why:** Counted: D3D9 clear obeys the viewport, WebGL clear obeys only the scissor.
-- **Does the reason still hold:** The behaviour is needed; only the two reads per clear are waste (see the entry on reading settings back).
+- **Does the reason still hold:** The behaviour is needed. The two reads per clear no longer reach WebGL; they come from our own record.
 - **If it changed, a player would notice:** Wrong areas would be cleared.
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
 - **Where:** G/draw/State.inc:84-95
-- **Recommendation:** keep; drop the reads through patch 02
+- **Recommendation:** keep
 
 ### <a name="port-14"></a>PORT-14: Comparison table with "greater or equal" and "not equal" swapped
 
@@ -308,6 +315,7 @@
 - **Owner or related work:** PERF-BUFFERS
 - **Where:** G/draw/Buffers.inc:35-55; ledger GFX-041
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** not done. The whole buffer is still sent again. The upload now reuses its views of the memory instead of making new ones each time; not timed on its own.
 
 ### <a name="port-20"></a>PORT-20: Dynamic vertex buffer limited to 4 MB
 
@@ -342,6 +350,7 @@
 - **Owner or related work:** PERF-CPU
 - **Where:** G/draw/Buffers.inc:219-226
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** done for buffers that do not change: the lowest and highest index are remembered per range. Part of a changing buffer is still read at each draw. The time is part of the figure in [PORT-07](#port-07).
 
 ### <a name="port-22"></a>PORT-22: Rewrite the vertex data or offsets because WebGL2 has no base-vertex draw
 
@@ -376,6 +385,7 @@
 - **Owner or related work:** PERF-CPU
 - **Where:** G/draw/Buffers.inc:140-186
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** partly done. Inputs that are already set the same way are skipped, still with one shared vertex array object. The time is part of the figure in [PORT-07](#port-07).
 
 ### <a name="port-24"></a>PORT-24: Reference counts on buffer objects
 
@@ -870,15 +880,15 @@
 - **Why:** Counted: the game uses about 760 MB in the lab scene and more on a full visit.
 - **Does the reason still hold:** Growing is needed. With shared growing memory each JavaScript glue function must check whether its view is old.
 - **If it changed, a player would notice:** Nothing.
-- **Modern way:** Start with a size that covers normal play, so growth is rare; keep growth on.
+- **Modern way:** Keep growing. A larger start would save little
 - **Must stay the same:** maximum memory
 - **How to prove it:** count growths
-- **Gain:** the check costs 0.23 to 0.36 ms a frame measured; a larger start does not remove the check, only the growth pauses. Growth pause time not known
+- **Gain:** the check costs 0.23 to 0.36 ms a frame measured; a larger start does not remove the check, only the growth pauses. Growing by 64 MB takes 0.05 to 0.07 ms, 0.38 ms at worst (small test in Node, not in the game)
 - **Effort:** S
 - **Risk:** higher reserve on small machines
 - **Owner or related work:** BUILD
 - **Where:** build-app.sh; NOTES.md; ledger BH-14
-- **Recommendation:** modernise
+- **Recommendation:** keep; a larger start does not remove the cost of first use either, about 0.35 ms for each new MB in the same test
 
 ### <a name="port-49"></a>PORT-49: 64-bit addresses in the browser build
 
@@ -929,6 +939,7 @@
 - **Owner or related work:** BUILD
 - **Where:** build flags (pool 8, not strict)
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** up to four helper threads for archive reading were added. They start when first needed, on top of the pool of eight.
 
 ### <a name="port-52"></a>PORT-52: Debug checks (asserts) still compiled in
 
@@ -946,6 +957,7 @@
 - **Owner or related work:** BUILD
 - **Where:** M/logs/perf-fanout/build/ndebug
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** done. The client, its libraries and the movie player are built with NDEBUG, and the build refuses libraries made without it. No frame time was recorded for it.
 
 ### <a name="port-53"></a>PORT-53: Optimisation level O2
 
@@ -1035,8 +1047,9 @@
 - **Effort:** L
 - **Risk:** disk space twice; browser may delete storage
 - **Owner or related work:** FILES
-- **Where:** sharedFile/src/linux/OsFile.cpp:278-340
+- **Where:** sharedFile/src/linux/OsFile.cpp
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** partly done. Up to four helper threads now fetch parts side by side. In a reading test this gave 550 to 775 MB/s, against about 330 MB/s one request at a time. HD load 48.0 to about 44 s. Archives stored in the browser remain off. [Numbers](updates.md)
 
 ### <a name="port-60"></a>PORT-60: Cache of 64 KiB blocks, 96 MiB in total, with up to 512 KiB read ahead
 
@@ -1047,9 +1060,9 @@
 - **If it changed, a player would notice:** Longer loads without it.
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
-- **Where:** sharedFile/src/linux/OsFile.cpp:347-359, 689-722
+- **Where:** sharedFile/src/linux/OsFile.cpp
 - **Recommendation:** keep; the size could be tested with a load trace
-- **Update, 22 December 2026:** packs up to 4 MB are now read whole and stay in memory, and large files are read ahead in parallel. [Numbers](updates.md)
+- **Update, 22 December 2026:** packs up to 4 MB are now read whole and stay in memory, up to 16 MB in total on top of the 96 MB, and large files are read ahead in parallel. Keeping the small packs saved no time we could measure. [Numbers](updates.md)
 
 ### <a name="port-61"></a>PORT-61: Retry a failed read for about 9 seconds before giving up
 
@@ -1120,6 +1133,7 @@
 - **Owner or related work:** FILES (new)
 - **Where:** ClientMain.cpp:101, 224-228; NextGenConfig.cpp:1548
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** done. The browser build no longer looks for changes in this file while playing. In a test of 20 s of game time the checks went from 40 to 0.
 
 ### <a name="port-66"></a>PORT-66: Windows path rules: ignore upper and lower case, drive letters, name-sorted folder lists
 
@@ -1238,8 +1252,9 @@
 - **If it changed, a player would notice:** Jumps after a stall.
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
-- **Where:** hd-v29/user.cfg:33-34 (minFrameRate 1.0)
+- **Where:** ClientMain.cpp:303 (minFrameRate 1.0); Clock.cpp
 - **Recommendation:** keep
+- **Update, 22 December 2026:** the same list of frame times gave identical movement in the native and the browser code. A frame of 0.65 s moves the character at most 3.65 m; the rest of the time is dropped. This was a test of the code, not of play.
 
 ## Threads, locks and memory calls
 
@@ -1401,7 +1416,7 @@
 - **Effort:** S
 - **Risk:** missed layout change
 - **Owner or related work:** INPUT (INP-12)
-- **Where:** Win32User.cpp; ledger INP-12
+- **Where:** library\_swg\_win32.js (box); ledger INP-12
 - **Recommendation:** modernise
 
 ### <a name="port-86"></a>PORT-86: Set the window title, cursor shape and focus with calls that wait for the page
@@ -1501,7 +1516,7 @@
 
 **Still makes sense: partly** · Port
 
-- **Why:** The message is the one-byte ANSI kind that the game asks for (counted); the page always uses code page 1252 here.
+- **Why:** The message is the one-byte ANSI kind that the game asks for (counted). The page used code page 1252 for everyone.
 - **Does the reason still hold:** Right for Western Windows. On a Russian or Polish Windows native would use that code page, and the kernel layer already chooses one by language.
 - **If it changed, a player would notice:** Correct letters for players with other languages.
 - **Modern way:** use the same code page as the kernel layer (Win32Kernel.cpp:3353)
@@ -1513,6 +1528,7 @@
 - **Owner or related work:** INPUT
 - **Where:** Win32User.cpp TranslateMessage; ledger INP-21
 - **Recommendation:** modernise: this restores native behaviour
+- **Update, 22 December 2026:** done in the source. Typed characters now use the code page the kernel layer picks from the browser language. Not verified by typing in the game.
 
 ### <a name="port-158"></a>PORT-158: Pop-up menus of Windows report "dismissed"
 
@@ -1666,6 +1682,7 @@
 - **How to prove it:** no change, nothing to prove
 - **Where:** M/NOTES-audio.md
 - **Recommendation:** keep
+- **Update, 22 December 2026:** fixed. When the browser gave its sound thread no usable timer, the game took the sound device for stalled and played the music forward itself, on top of normal playback. That made the music too fast. It now counts the blocks of sound really delivered. Not yet confirmed by ear in the game.
 
 ### <a name="port-98"></a>PORT-98: Place sounds with a table measured from Miles
 
@@ -1755,6 +1772,7 @@
 - **Owner or related work:** PERF-CPU (GU-34)
 - **Where:** SwgWasmMxcsr.h (fillHardX64); ledger GU-34
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** partly done. Skinning now checks for tiny values once per vertex instead of at each step, with equal results in 120,000 test meshes. Not timed in the game.
 
 ### <a name="port-103"></a>PORT-103: Use SSE2 calls translated to wasm vector code
 
@@ -1779,7 +1797,7 @@
 - **If it changed, a player would notice:** Nothing: one drawn pixel per screen pixel.
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
-- **Where:** boot.mjs:519-524
+- **Where:** boot.mjs:868-886 (renderSize)
 - **Recommendation:** keep
 
 ### <a name="port-105"></a>PORT-105: Start-up in fixed steps: settings, profile, archive list, then the game
@@ -1796,8 +1814,9 @@
 - **Effort:** M
 - **Risk:** races
 - **Owner or related work:** BOOT/HOST
-- **Where:** boot.mjs:1-6, 399
+- **Where:** boot.mjs
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** partly done. The start page now fetches the settings files side by side and works out the keyboard layout meanwhile. No start time was measured.
 
 ### <a name="port-106"></a>PORT-106: Local server accepts only the same machine
 
@@ -1809,13 +1828,14 @@
 - **How to prove it:** no change, nothing to prove
 - **Where:** udp-relay.js:192-196; server.js:225-236; ledger NET-04
 - **Recommendation:** keep
+- **Update, 22 December 2026:** still so for the page. The game server may be on the same computer or in the home network. Other addresses must be on the allow list (`SWG_UDP_ALLOW`) or be named by the login server.
 
 ### <a name="port-107"></a>PORT-107: Fixed US keyboard layout
 
 **Still makes sense: no** · Port
 
 - **Why:** Unknown: a placeholder (inferred).
-- **Does the reason still hold:** Native uses the player's layout. In Chromium the page can read the layout map.
+- **Does the reason still hold:** No. Native uses the player's layout, and so does this client now.
 - **If it changed, a player would notice:** Correct keys for players without a US keyboard.
 - **Modern way:** read the layout from navigator.keyboard.getLayoutMap where offered, else ask
 - **Must stay the same:** US players: no change
@@ -1824,8 +1844,9 @@
 - **Effort:** M
 - **Risk:** wrong guess
 - **Owner or related work:** INPUT (INP-19)
-- **Where:** boot.mjs:815; ledger BH-09, INP-19
+- **Where:** boot.mjs (keyboardLayout); ledger BH-09, INP-19
 - **Recommendation:** modernise: this restores native behaviour
+- **Update, 22 December 2026:** done. The page reads the layout from the browser where offered, else it guesses from the browser language, and falls back to US. `?klid=` in the page address sets it by hand.
 
 ### <a name="port-163"></a>PORT-163: The 23 MB program is sent with "do not store", so it is fetched and compiled again at each start
 
@@ -1841,8 +1862,9 @@
 - **Effort:** S
 - **Risk:** a wrong hash would keep an old build
 - **Owner or related work:** FORK-HOST
-- **Where:** lib/native-app.js (nativeHeaders: private, no-store; used for the app files)
-- **Recommendation:** modernise
+- **Where:** lib/native-app.js (appEntityTag; private, no-cache)
+- **Recommendation:** keep as it is now
+- **Update, 22 December 2026:** done in another way. The browser may keep the program but asks at each start whether it changed, by a tag made from its content. An unchanged program is not sent again. The time saved was not measured.
 
 ### <a name="port-164"></a>PORT-164: Only listed files are served; each file is checked to be unchanged before and after reading
 
@@ -1871,13 +1893,13 @@
 
 **Still makes sense: partly** · Port
 
-- **Why:** Counted: the native build uses the /native route and the UDP relay.
-- **Does the reason still hold:** No cost to the native build in play. It is simply more to maintain.
+- **Why:** Counted: the client uses only the /native route and the UDP relay; the older web client had its own routes in the same file.
+- **Does the reason still hold:** No. The older web client is gone.
 - **If it changed, a player would notice:** nothing
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
-- **Where:** server.js (706 lines); native route is optional
-- **Recommendation:** keep; splitting it is a tidying job for the host lane
+- **Where:** server.js
+- **Recommendation:** nothing left to do
 - **Update, 22 December 2026:** done. The older web client and its routes were removed; `server.js` now serves only this client.
 
 ## Sockets and relay
@@ -1928,12 +1950,13 @@
 **Still makes sense: partly** · Port
 
 - **Why:** Stated: a real UDP socket has no connection to lose.
-- **Does the reason still hold:** A reconnect gives a new port, which the server treats as a stranger; resume needs a relay agreement.
+- **Does the reason still hold:** The retry times hold. Resume is now on: the page names its socket at each reconnect, and the relay keeps the session.
 - **If it changed, a player would notice:** A relay restart ends the session today.
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
 - **Where:** library\_swg\_winsock.js (NET-03, SWG\_UDP\_RESUME)
-- **Recommendation:** keep; resume belongs to R2-NET lane
+- **Recommendation:** keep
+- **Update, 22 December 2026:** done. Resume is on. When a tab closes or crashes, the relay now sends the goodbye the client could not send, so the server does not wait for its time limit.
 
 ### <a name="port-112"></a>PORT-112: Relay limits: 64 sockets, 4,096 waiting packets, 4 MiB, 5 minutes idle
 
@@ -2034,6 +2057,7 @@
 - **How to prove it:** no change, nothing to prove
 - **Where:** GameNetworkConnection.cpp onConnectionOpened; ConfigSharedNetwork.cpp
 - **Recommendation:** keep
+- **Update, 22 December 2026:** while a world loads, the network is now kept alive, see [LOAD-64](loading-and-memory.md#load-64).
 
 ### <a name="port-119"></a>PORT-119: Up to 400 packets or 200 KB under way, 2 MB overflow limit
 
@@ -2099,6 +2123,7 @@
 - **Owner or related work:** question
 - **Where:** UdpLibraryMT.cpp:41-163; useNetworkThread=false, 20 ms
 - **Recommendation:** ask Akilleez: the server sees other timing
+- **Update, 22 December 2026:** unchanged in play. While a world loads, packets are now received and answered between file reads, see [LOAD-64](loading-and-memory.md#load-64).
 
 ## Client network loop and messages
 
@@ -2471,8 +2496,9 @@
 - **Effort:** S
 - **Risk:** test tools may read the files; also ramp.log grows without limit
 - **Owner or related work:** HD cfg owner (new)
-- **Where:** hd-v29/remaster\_gfx.cfg:78, 86; GroundScene.cpp:3294-3321; GroundEnvironment.cpp:1114-1128
+- **Where:** hd/remaster\_gfx.cfg; GroundScene.cpp; GroundEnvironment.cpp
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** done. The settings file shipped with the HD edition has neither switch. A player's own older settings file may still turn them on.
 
 ### <a name="port-143"></a>PORT-143: Measurement builds write the camera position to the error stream each frame
 
@@ -2535,7 +2561,7 @@
 - **If it changed, a player would notice:** nothing
 - **Must stay the same:** all behaviour (no change proposed)
 - **How to prove it:** no change, nothing to prove
-- **Where:** hd-v29/preload.cfg
+- **Where:** preload.cfg in the HD settings
 - **Recommendation:** keep
 
 ## Voice chat, TCG, in-game web browser

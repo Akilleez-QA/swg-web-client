@@ -12,7 +12,7 @@
 
 **Still makes sense: partly** · Limit
 
-- **What it does:** Each archive is addressed with signed int offsets, so one file must stay under 2 GB; the HD pack is therefore cut into 31 archives.
+- **What it does:** Each archive is addressed with signed int offsets, so one file must stay under 2 GB; the HD files are therefore cut into many archives. The current download list has 27 packs, plus 8 built on the player's own computer.
 - **Why:** inferred: int types in the file format and OsFile; HD archives are all cut just below 2,147,483,647 bytes (largest 2,117,720,780)
 - **Does the reason still hold:** yes: the format still has it
 - **If it changed, a player would notice:** Nothing
@@ -22,7 +22,7 @@
 - **Gain:** none by itself
 - **Effort:** L
 - **Risk:** Any format change breaks existing tools
-- **Where:** shared/library/sharedFile/src/shared/SearchNode.cpp (TRE/TOC headers), win32/OsFile.cpp; gateway INT\_MAX check native-app.js:131
+- **Where:** shared/library/sharedFile/src/shared/SearchNode.cpp (TRE/TOC headers), win32/OsFile.cpp; gateway INT\_MAX check native-app.js:51
 - **Recommendation:** keep
 
 ### <a name="load-02"></a>LOAD-02: Linear walk through every archive for each name
@@ -159,6 +159,7 @@
 - **Owner or related work:** PERF-STREAM
 - **Where:** shared/library/sharedFile/src/shared/ZlibFile.cpp; SearchNode.cpp:478-501, 842-866
 - **Recommendation:** modernise (in progress)
+- **Update, 22 December 2026:** partly done. The loader can unpack on its own thread (`asynchronousLoaderUnpack`), off unless set. HD load about 44 to 25 s together with the other two loader settings. [Numbers](updates.md)
 
 ### <a name="load-10"></a>LOAD-10: Zlib memory pool
 
@@ -264,6 +265,7 @@
 - **Risk:** Ordering assumptions
 - **Where:** shared/library/sharedFile/src/shared/FileStreamer.cpp:208-243; FileStreamerThread.cpp
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** partly done. There is still one file thread, but up to four helpers fetch parts of a large read side by side. HD load 48.0 to about 44 s. [Numbers](updates.md)
 
 ### <a name="load-16"></a>LOAD-16: Reads cut into 128 KiB pieces
 
@@ -282,6 +284,7 @@
 - **Owner or related work:** R2-FILES-09
 - **Where:** shared/library/sharedFile/src/shared/FileStreamerThread.cpp:44, 155-163, 273-281
 - **Recommendation:** modernise together with the row above
+- **Update, 22 December 2026:** not changed, but the rest of a large read is now fetched ahead while the first piece is handed over.
 
 ### <a name="load-17"></a>LOAD-17: Audio and video read first
 
@@ -320,7 +323,7 @@
 
 **Still makes sense: partly** · Port
 
-- **What it does:** Misses are fetched as 64 KiB blocks with 128 KiB read-ahead; one request is at most 512 KiB.
+- **What it does:** Misses are fetched as 64 KiB blocks. Large reads are fetched ahead by helper threads; one request is at most 512 KiB.
 - **Why:** stated in the source comments
 - **Does the reason still hold:** partly
 - **If it changed, a player would notice:** Shorter loading
@@ -331,7 +334,7 @@
 - **Effort:** M
 - **Risk:** Gateway limit is in the fork
 - **Owner or related work:** FILES-01, R2-FILES-09
-- **Where:** platform linux/OsFile.cpp:355-357, 462-547; gateway MAX\_RANGE
+- **Where:** platform linux/OsFile.cpp; gateway MAX\_RANGE
 - **Recommendation:** modernise
 - **Update, 22 December 2026:** done. Four helper threads fetch parts of up to 512 KiB side by side and stop at the end of the file. HD load 48.0 to about 44 s. [Numbers](updates.md)
 
@@ -354,6 +357,7 @@
 - **Owner or related work:** PERF-STREAM
 - **Where:** shared/library/sharedFile/src/shared/AsynchronousLoader.cpp; misc/asynchronous\_loader\_data\_0..2.iff
 - **Recommendation:** modernise (in progress)
+- **Update, 22 December 2026:** partly done. The loader can read the names from the mesh and shader itself (`asynchronousLoaderNamedFiles`), off unless set. The list is still used first. [Numbers](updates.md)
 
 ### <a name="load-21"></a>LOAD-21: Meshes missing from the list load on the game thread
 
@@ -366,12 +370,13 @@
 - **Modern way:** In add(), create a one-file record for an unlisted existing mesh so the same path handles it; or rebuild the list
 - **Must stay the same:** Object appears when its files are ready, as listed ones do
 - **How to prove it:** Count immediate callbacks per walk; harness with an unlisted mesh
-- **Gain:** not known; affected HD meshes under detail files are up to 672 MB stored in total. PERF-STREAM traced six runs of a straight Rori walk (22 Dec 2026): 0 of about 137 mesh requests per run were unlisted. A city is not measured yet
+- **Gain:** not known; affected HD meshes under detail files are up to 672 MB stored in total. PERF-STREAM traced six runs of a straight Rori walk (22 Dec 2026): 0 of about 137 mesh requests per run were unlisted. In Mos Eisley 53 were, 51 of them models of the original game
 - **Effort:** S
 - **Risk:** Objects appear a few frames later than now, so check pop-in against listed meshes
 - **Owner or related work:** GAP in PERF-STREAM: its patch extends listed meshes only and leaves add() unchanged
 - **Where:** shared/library/sharedFile/src/shared/AsynchronousLoader.cpp:357-380; evidence/lists.py (counts), detail and skin-group files scanned separately
 - **Recommendation:** modernise; ask Akilleez if a delay is visible
+- **Update, 22 December 2026:** not done. Unlisted models in Mos Eisley made up 32% of the time in finished loads during long frames. Reading them in the background was built and is on hold; it is not in the published source.
 
 ### <a name="load-22"></a>LOAD-22: HD textures and shaders missing from the list
 
@@ -407,7 +412,7 @@
 - **Effort:** S
 - **Risk:** Memory in the browser
 - **Owner or related work:** checked by PERF-STREAM on Rori: peak waiting 45 MB before its patch, 105-113 MB with it; the 128 MB limit was never passed, but the margin is small
-- **Where:** shared/library/sharedFile/src/shared/AsynchronousLoader.cpp:117
+- **Where:** shared/library/sharedFile/src/shared/AsynchronousLoader.cpp
 - **Recommendation:** modernise: recheck the value
 
 ### <a name="load-24"></a>LOAD-24: No limit on finished loads per frame
@@ -427,6 +432,7 @@
 - **Owner or related work:** GAP in PERF-STREAM
 - **Where:** shared/library/sharedFile/src/shared/ConfigSharedFile.cpp:43
 - **Recommendation:** ask Akilleez (changes when objects appear), then modernise
+- **Update, 22 December 2026:** a time budget per frame is in the source, but nothing in the published source turns it on, so finished loads still have no limit.
 
 ### <a name="load-25"></a>LOAD-25: One queue, first come first served
 
@@ -444,6 +450,7 @@
 - **Risk:** Order of appearance changes
 - **Where:** shared/library/sharedFile/src/shared/AsynchronousLoader.cpp
 - **Recommendation:** ask Akilleez
+- **Update, 22 December 2026:** ordering by distance is in the source, but works only together with the time budget of [LOAD-24](#load-24), which is off.
 
 ### <a name="load-26"></a>LOAD-26: Linear search when a request is cancelled
 
@@ -829,6 +836,7 @@
 - **Risk:** Memory growth, mostly in the browser
 - **Where:** ConfigSharedObject.cpp:58-59; AppearanceTemplateList.cpp:166-185, 370
 - **Recommendation:** modernise after counting reloads
+- **Update, 22 December 2026:** not changed. First count of reloads: in one Mos Eisley session, 18 of the 378 files read in long frames were read twice.
 
 ### <a name="load-47"></a>LOAD-47: Emergency clean-up at 90 % of the memory limit
 
@@ -1000,15 +1008,15 @@
 - **Why:** stated by the compiler warning
 - **Does the reason still hold:** partly
 - **If it changed, a player would notice:** Nothing
-- **Modern way:** Start at the size normally reached
+- **Modern way:** Keep growing; a larger start would save little
 - **Must stay the same:** Low-memory devices still start
 - **How to prove it:** Growth count per boot; one run peaked at 2,692 MB for the browser process group
-- **Gain:** not known
+- **Gain:** small: growing by 64 MB takes 0.05 to 0.07 ms, 0.38 ms at worst (small test in Node, not in the game)
 - **Effort:** S
 - **Risk:** Fails on small devices
 - **Owner or related work:** BH-14
 - **Where:** BH-14; browser link settings
-- **Recommendation:** modernise
+- **Recommendation:** keep. See [PORT-48](browser-port-and-network.md#port-48)
 
 ### <a name="load-58"></a>LOAD-58: Small-object pools in blocks of 64
 
@@ -1117,6 +1125,7 @@
 - **Risk:** Disconnects
 - **Where:** Game.cpp:1213
 - **Recommendation:** keep
+- **Update, 22 December 2026:** improved. During a long read the client now receives and queues packets about every 50 ms. In a test with a real client and every file read slowed down, a 454 s stall used to lose the connection; a 414 s stall now keeps it.
 
 ### <a name="load-65"></a>LOAD-65: At most 1,000 objects created or deleted per frame
 
@@ -1248,8 +1257,9 @@
 - **Effort:** M
 - **Risk:** Failures become fatal (FILES-03)
 - **Owner or related work:** FILES-01, FILES-02
-- **Where:** platform linux/OsFile.cpp:285-338; evidence/probe.py on PERF-STREAM probe-1
+- **Where:** platform linux/OsFile.cpp; evidence/probe.py on PERF-STREAM probe-1
 - **Recommendation:** modernise
+- **Update, 22 December 2026:** partly done. Several requests are now under way at once, up to four from helpers and one from the file thread. HD load 48.0 to about 44 s. [Numbers](updates.md)
 
 ### <a name="load-71"></a>LOAD-71: Archive block cache of 96 MiB
 
@@ -1266,8 +1276,9 @@
 - **Effort:** S
 - **Risk:** Memory
 - **Owner or related work:** FILES-01
-- **Where:** platform linux/OsFile.cpp:355-357
+- **Where:** platform linux/OsFile.cpp
 - **Recommendation:** keep the size; fix the lock if traces show it
+- **Update, 22 December 2026:** packs up to 4 MB now stay in memory, up to 16 MB in total on top of this cache. The lock is unchanged.
 
 ### <a name="load-72"></a>LOAD-72: Archives not stored in the browser by default
 
@@ -1284,14 +1295,14 @@
 - **Effort:** L
 - **Risk:** About 60 GB pack does not fit; needs a choice of files
 - **Owner or related work:** FILES-02, R2-FILES-11
-- **Where:** platform linux/OsFile.cpp:462-547; boot.mjs:955
+- **Where:** platform linux/OsFile.cpp; boot.mjs
 - **Recommendation:** modernise
 
 ### <a name="load-73"></a>LOAD-73: Browser may not cache replies
 
 **Still makes sense: yes** · Port
 
-- **What it does:** All replies say no-store.
+- **What it does:** Archive replies say no-store. The program files may be kept, but the browser asks at each start whether they changed.
 - **Why:** inferred: private local data and changing files
 - **Does the reason still hold:** yes while versions are not in the address
 - **If it changed, a player would notice:** Nothing
@@ -1301,26 +1312,28 @@
 - **Effort:** S
 - **Risk:** Stale files
 - **Owner or related work:** FORK-HOST
-- **Where:** native-app.js:114
+- **Where:** native-app.js (nativeHeaders, appEntityTag)
 - **Recommendation:** keep
+- **Update, 22 December 2026:** changed for the program files only, see [PORT-163](browser-port-and-network.md#port-163).
 
 ### <a name="load-74"></a>LOAD-74: File identity checked around every range
 
 **Still makes sense: partly** · Port
 
-- **What it does:** The gateway opens the file, checks it before and after, and closes it for each range.
+- **What it does:** The gateway keeps archives open and checks the open file for each range.
 - **Why:** inferred: detect replaced archives
 - **Does the reason still hold:** partly
 - **If it changed, a player would notice:** Nothing
 - **Modern way:** Keep the file open and check on a timer or file event
 - **Must stay the same:** A changed archive is still refused
 - **How to prove it:** gwsplit.mjs timing
-- **Gain:** not known: PERF-STREAM wrote gwsplit.mjs, no saved result was found
+- **Gain:** nothing we could measure in the HD load: 48.0 against 48.3 s
 - **Effort:** S
 - **Risk:** Reading a replaced file
 - **Owner or related work:** FILES-28, FORK-HOST
-- **Where:** native-app.js:143-163, 660-672
-- **Recommendation:** modernise after timing
+- **Where:** native-archive-handles.js; native-app.js
+- **Recommendation:** keep as it is now
+- **Update, 22 December 2026:** done. Archives stay open between reads. Small loose HD files are also kept in the gateway's memory, up to 64 MB.
 
 ### <a name="load-75"></a>LOAD-75: Fixed catalogue of 4,096 files searched line by line
 
@@ -1408,8 +1421,9 @@
 - **Effort:** S
 - **Risk:** A check skipped by mistake
 - **Owner or related work:** FORK-HOST
-- **Where:** fork public/native/boot.mjs:804-965
+- **Where:** public/native/boot.mjs
 - **Recommendation:** modernise if the recorded times show a gain
+- **Update, 22 December 2026:** partly done. The settings files are fetched side by side, and the keyboard layout is worked out meanwhile. No start time was measured.
 
 ### <a name="load-109"></a>LOAD-109: Reserved memory is filled at once
 
@@ -1715,7 +1729,7 @@
 
 **Still makes sense: yes** · Port
 
-- **What it does:** Eight workers are prepared at start, more are made when needed; native uses the system default stack.
+- **What it does:** Eight workers are prepared at start, more are made when needed, such as up to four small helpers for archive reading; native uses the system default stack.
 - **Why:** inferred: a browser worker starts slowly, so some wait ready
 - **Does the reason still hold:** yes
 - **If it changed, a player would notice:** Nothing
@@ -1757,6 +1771,7 @@
 - **Risk:** low
 - **Where:** external/ours/library/localization/src/shared/LocalizationManager.cpp:256-335; Game.cpp:498
 - **Recommendation:** keep
+- **Update, 22 December 2026:** loose text tables are now read in one go. All 9,486 tables together took 3,830,334 reads before and 9,486 now, with equal contents. The slowest table took 460 ms in one frame before and at most 3 ms after (one test outside the game).
 
 ### <a name="load-100"></a>LOAD-100: English text when a translation is missing
 

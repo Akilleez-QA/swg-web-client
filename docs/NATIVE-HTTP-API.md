@@ -1,6 +1,6 @@
 # Native HTTP & WebSocket API Contract
 
-Concise reference for the opt-in native WebAssembly client routes (`/native`, `/native/*`) and the UDP-over-WebSocket relay (`/udp`) served by `swg-web-client`.
+Concise reference for the start page routes (`/`, `/api/*`), the native WebAssembly client routes (`/native`, `/native/*`) and the UDP-over-WebSocket relay (`/udp`) served by `swg-web-client`.
 
 Related docs: [NATIVE.md](NATIVE.md), [NATIVE-MODULES.md](NATIVE-MODULES.md), [SECURITY-ISOLATION.md](SECURITY-ISOLATION.md), [TESTING-AND-BENCH.md](TESTING-AND-BENCH.md).
 
@@ -10,12 +10,18 @@ Source of truth: [server.js](../server.js), [native-app.js](../lib/native-app.js
 
 | Feature | Gate | When disabled |
 |---|---|---|
-| `/native`, `/native/*` | `--native-app <dir>` or `SWG_NATIVE_APP` | Standard gateway `404` JSON `{ "error": "missing" }` without COOP/COEP headers |
+| `/native`, `/native/*` | `--native-app <dir>`, `SWG_NATIVE_APP`, or a `native-app` folder next to `server.js` with `SwgClient.mjs` and `SwgClient.wasm` | Standard gateway `404` JSON `{ "error": "missing" }` without COOP/COEP headers |
 | `/udp` WebSocket relay | Always attached | N/A |
 | Coverage capture | `--native-coverage <watch.json>` (requires native app) | Off; adds **no** HTTP or WebSocket fields |
 | Artwork feed | `SWG_NATIVE_ARTWORK_URL` (requires native app, HD Memory64 launch, matching `X-SWG-Boot`) | Local staged updates only; `X-SWG-Artwork` / `X-SWG-Artwork-Count` headers emitted when `feed \|\| update.count` |
-| Perf frame log (`POST /native/perf`) | `SWG_NATIVE_PERF_DIR` (default `runtime/perf/` when native app is active) | `404` JSON `{ "error": "missing" }` when `perfDir` is unset |
+| Perf frame log (`POST /native/perf`) | `SWG_NATIVE_PERF_DIR` (default `runtime/perf/` when native app is active) | Always on with `server.js`; `404` JSON `{ "error": "missing" }` only when embedded without `perfDir` |
 | Stable archive IDs | `SWG_NATIVE_ID_KEY` (default `runtime/native-archive-id.key`, created mode `0600`) | Falls back to per-process `randomBytes(16)` IDs |
+| HD download from the game's options | On; files in `SWG_HD_CACHE` (default `runtime/hd-files/`) | `SWG_HD_STREAM=0` turns it off |
+| HD packs built from recipes | `SWG_HD_RECIPES=1` and a published catalog; `SWG_HD_RECIPE_DIR` (default `runtime/hd-recipes/`), `SWG_HD_PACK_DIR` (default `runtime/hd-packs/`) | Routes return `404` |
+| HD library | `SWG_HD_LIBRARY` (settings file, default `hd-library.json`) and pins in `indices.json` | The game starts without these packs |
+
+The client uses the archives and settings that the player's own settings files name. `indices.json` is needed only for
+installed HD packs. `SWG_CLIENT` names a fallback game folder; `SWG_UDP_ALLOW` is described under the relay.
 
 The gateway binds to `127.0.0.1:<port>` (`SWG_WEB_PORT` or `package.json` `config.webPort`). `SWG_NATIVE_PRESENT` selects `draw` (default) or `canvas`; any other value throws at startup.
 
@@ -26,7 +32,7 @@ Every `/native` and `/native/*` request passes the gateway check first, then the
 1. **Loopback, duplicate `Host` & `Host`:** `req.socket.remoteAddress === '127.0.0.1'` (and `req.socket.localAddress === '127.0.0.1'` inside `nativeRoute`), at most one raw `Host` header field per RFC 9110 §7.2 (`hasDuplicateHost(req)` scans `req.rawHeaders` case-insensitively and rejects duplicates with `400 { "error": "invalid" }`), and exact `Host === 127.0.0.1:<port>`.
 2. **Origin:** if present, `Origin === http://127.0.0.1:<port>`.
 3. **Fetch Metadata:** if present, `Sec-Fetch-Site === 'same-origin'`, except `GET /native/` which also permits `Sec-Fetch-Site: none`.
-4. **Method:** `GET` only on all routes except `POST /native/perf`. Other methods return `405 { "error": "method" }` with `Allow: GET` (or `Allow: POST` on `/native/perf`).
+4. **Method:** `GET` only, except `POST /native/perf`, `GET`/`POST /native/hd-choice.json` and, when recipe packs are on, `POST /native/hd-packs/start` and `/native/hd-packs/pause`. Other methods return `405 { "error": "method" }` with a matching `Allow` header.
 
 Failure of loopback, exact `Host`, `Origin`, or `Sec-Fetch-Site` checks returns `403 { "error": "origin" }`; duplicate `Host` returns `400 { "error": "invalid" }`; uncaught errors in [server.js](../server.js) (such as `500 { "error": "internal" }`) also attach `nativeHeaders(port)` for `/native` and `/native/*` when `!res.destroyed`.
 
@@ -40,13 +46,13 @@ All `/native` and `/native/*` responses (including outer-guard `400`/`403` and u
 | `Content-Security-Policy` | `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:<port> wss://127.0.0.1:<port>; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'` |
 | `X-Content-Type-Options` | `nosniff` |
 | `Referrer-Policy` | `no-referrer` |
-| `Cache-Control` | `private, no-store` |
+| `Cache-Control` | `private, no-store` (Emscripten app files: `private, no-cache` with an `ETag`) |
 
 JSON responses use `Content-Type: application/json` and `Content-Length`. No endpoint ever returns host filesystem paths, backslashes, or sidecar files (`indices.json`, `loose.json`).
 
 ## Route Summary
 
-Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
+Query strings are ignored when matching `/native` paths. The start page routes match the exact URL. Start page `GET` and simple `POST` routes are listed under [Start Page Routes](#start-page-routes).
 
 | Route | Status codes | `Content-Type` | Purpose |
 |---|---|---|---|
@@ -59,20 +65,40 @@ Query strings are ignored when matching HTTP paths (`req.url.split('?')[0]`).
 | `GET /native/config.json` | `200`, `403`, `405`, `409` | `application/json` | Committing launch config (mints/rotates `bootId`) |
 | `GET /native/status.json` | `200`, `403`, `405`, `409` | `application/json` | Read-only launch metadata (never rotates `bootId`) |
 | `GET /native/udp-stats.json` | `200`, `403`, `405` | `application/json` | Sanitized live UDP relay counters |
-| `GET /native/resolve?name=<host>` | `200`, `400`, `403`, `404`, `405`, `429` | `application/json` | IPv4 addresses for the shim's `SWG_UDP_RESOLVE`, filtered by the effective relay policy (pinned `selectedServer` if set, else loopback, RFC 1918, `SWG_UDP_ALLOW`; short-circuits `[selected.ip]` for `selected.host` and records a blocked DNS IP via `onBlockedResolve`); one `name` (DNS syntax, at most 253 chars, not numeric), 3 s timeout, at most 8 answers, 20-request burst refilled every 500 ms, max `2` in flight |
+| `GET /native/resolve?name=<host>` | `200`, `400`, `403`, `404`, `405`, `429` | `application/json` | IPv4 addresses for the shim's `SWG_UDP_RESOLVE`, filtered by the effective relay policy (the selected server and the addresses it named if one is set, else loopback, RFC 1918, `SWG_UDP_ALLOW`; short-circuits `[selected.ip]` for `selected.host` and records a blocked DNS IP via `onBlockedResolve`); one `name` (DNS syntax, at most 253 chars, not numeric), 3 s timeout, at most 8 answers, 20-request burst refilled every 500 ms, max `2` in flight |
 | `POST /native/perf` | `204`, `400`, `403`, `404`, `405`, `415`, `500`, `507` | `application/json` (`text/plain; charset=utf-8` empty on `204`) | Frame telemetry sink (`?perf=1` only): `application/json`, ≤ 256 KiB, ≤ 600 allow-listed lines/POST; appends JSONL to `perfDir` (≤ 64 MiB/file, ≤ 512 files, mode `0600`) |
 | `GET /native/<app-file>` | `200`, `403`, `404`, `405`, `409` | `text/javascript` or `application/wasm` | Startup-scanned Emscripten files from `SWG_NATIVE_APP` (`409` on open-time identity mismatch; supports `ETag` / `304`) |
 | `GET /native/terrain.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain profile (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1` if compatible; `404` `{ "error": "unavailable" }`) |
 | `GET /native/materials.cfg` | `200`, `403`, `404`, `405`, `409` | `text/plain; charset=utf-8` | Generated HD terrain + 23 material/lighting switches (≤ 1 KiB, requires `X-SWG-Boot`; sets `X-SWG-Materials: 1`; `404` `{ "error": "unavailable" }`) |
-| `GET /native/cfg/<name>` | `200`, `206`, `403`, `404`, `405`, `409`, `416` | `text/plain; charset=utf-8` | Snapshot config file (≤ 1 MiB, single `Range`; `login.cfg` / `client.cfg` overridden in memory when a server is selected) |
+| `GET /native/cfg/<name>` | `200`, `206`, `403`, `404`, `405`, `409`, `416` | `text/plain; charset=utf-8` | Settings file of the current launch (≤ 1 MiB, single `Range`; `login.cfg` / `client.cfg` overridden in memory when a server is selected) |
 | `GET /native/archive/manifest` | `200`, `403`, `405`, `409`, `416`, `503` | `application/json` (or `application/octet-stream` on `403`/`416`/bad boot or post-artwork change `409`) | Pinned archive catalog with opaque 32-hex IDs (HMAC-SHA256 when key is configured; random fallback) |
 | `GET /native/archive/<id>` | `206`, `403`, `404`, `405`, `409`, `416` | `application/octet-stream` | Bounded single-range read (≤ 512 KiB) of pinned archive or loose asset |
+| `GET /native/hd-choice.json`, `POST /native/hd-choice.json` | `200`, `400`, `403`, `405`, `409`, `500` | `application/json` | HD choice and download state, see [below](#hd-for-players-without-hd-packs-libhd-setupjs-libhd-streamjs) |
+| `GET /native/hd-packs.json`, `GET /native/hd-packs.mjs`, `GET /native/hd-packs.css`, `POST /native/hd-packs/start`, `POST /native/hd-packs/pause` | `200`, `403`, `404`, `405`, `409` | by file | Only with [recipe packs](#hd-packs-built-from-recipes); otherwise `404` |
 | `GET /native/<other>` | `404` | `application/json` | `{ "error": "missing" }` |
 | `GET/POST /api/select-server` | `200`, `400`, `403`, `409` | `application/json` | Single-target server selection; `POST` requires one-time page `token` from root `GET /` |
 | `POST /api/allow-server` | `200`, `400`, `403`, `409` | `application/json` | Approves one blocked game-server IPv4 (`connectionIp`) for the active `selectedServer` (requires one-time page `token`) |
-| `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | UDPv4 datagram relay: loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`), or pinned exclusively to `selectedServer` (+ approved `connectionIp`) |
+| `WS /udp` | `101`, `400`, `403`, `404`, `503` | Binary RFC 6455 frames | UDPv4 datagram relay: loopback/RFC 1918 (+ optional `SWG_UDP_ALLOW`), or, with a selected server, only that server, an approved `connectionIp` and addresses the server itself named |
 
-Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }` on duplicate `Host`, `X-SWG-Boot`, `X-SWG-Archive`, or `Range` headers and `500 { "error": "internal" }` on uncaught gateway errors (both with `nativeHeaders(port)`).
+Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }` on a duplicate `Host` header (on `GET` also a duplicate `X-SWG-Boot`, `X-SWG-Archive`, or `Range`) and `500 { "error": "internal" }` on uncaught gateway errors (both with `nativeHeaders(port)`).
+
+## Start Page Routes
+
+Served by [server.js](../server.js) with `Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`,
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`.
+
+| Route | Purpose |
+|---|---|
+| `GET /`, `/style.css`, `/client.js`, `/endpoint.js`, `/mark.svg`, `/spaceport.png`, `/THIRD-PARTY-NOTICES.txt`, `/COPYING.LGPLv2.1` | Start page and its files |
+| `GET /api/target` | Default server `host` and `port`; also `native: "/native/"` when the native app is present |
+| `POST /api/check` | Optional `target: { host, port }`; UDP handshake with the server, returns `{ latencyMs }`; `409` while another check runs |
+| `POST /api/game-files` | `action`: `status`, `choose`, `recheck`, `use` (+ `folder`), `browse` (+ `folder`, Windows only) or `edition` (+ `historical` or `hd`); `409` while busy |
+| `POST /api/native-sign-in` | `{ username, password }` (1–64 and up to 128 characters, no control characters) is kept in memory for at most 5 minutes; `{ take: true }` returns it once, or `{}`. `404` without a native app |
+| `/api/select-server`, `POST /api/allow-server` | See [Single-Target Server Choice](#single-target-server-choice-apiselect-server-apiallow-server) |
+
+`POST` needs `Origin` equal to the gateway's own, `Sec-Fetch-Site` absent or `same-origin`, and `Content-Type: application/json`
+(else `403 { "error": "origin" }`). Bodies are limited to 2,048 bytes. Errors: `400` `invalid` or `invalidServer`, `504` `offline`,
+`502` for other login failures, `500` `internal`. Unknown routes return `404 { "error": "missing" }`.
 
 ## Built-in Assets (`OWN` Allow-List)
 
@@ -97,7 +123,7 @@ Every `/native` and `/native/*` route may also emit `400 { "error": "invalid" }`
 | `/native/native-user-files.mjs` | [user-files.mjs](../public/native/user-files.mjs) | `text/javascript` |
 | `/native/native.css` | [native.css](../public/native/native.css) | `text/css` |
 
-`/native/` ([index.html](../public/native/index.html)), all `OWN` entries, the fixed license/notice endpoints (`/native/THIRD-PARTY-NOTICES.txt`, `/native/COPYING.LGPLv2.1` from `SWG_NATIVE_APP` with repo-root fallback on `ENOENT`, and `/THIRD-PARTY-NOTICES.txt`, `/COPYING.LGPLv2.1` from repo root in [server.js](../server.js)), and legacy static files in [server.js](../server.js) are read via `readConfinedFile(baseDir, relPath)` in [native-app.js](../lib/native-app.js) (`realpath` root + target confinement, `lstat` regular-file check, `O_NOFOLLOW`, and pre-/post-read 5-tuple `stat` identity check); `nativeRoute` returns `404 { "error": "missing" }` if verification fails.
+`/native/` ([index.html](../public/native/index.html)), all `OWN` entries, the fixed license/notice endpoints (`/native/THIRD-PARTY-NOTICES.txt`, `/native/COPYING.LGPLv2.1` from `SWG_NATIVE_APP` with repo-root fallback on `ENOENT`, and `/THIRD-PARTY-NOTICES.txt`, `/COPYING.LGPLv2.1` from repo root in [server.js](../server.js)), and the start page files in [server.js](../server.js) are read via `readConfinedFile(baseDir, relPath)` in [native-app.js](../lib/native-app.js) (`realpath` root + target confinement, `lstat` regular-file check, no hard links, at most 16 MiB, `O_NOFOLLOW`, and pre-/post-read 5-tuple `stat` identity check); `nativeRoute` returns `404 { "error": "missing" }` if verification fails.
 
 See [NATIVE-MODULES.md](NATIVE-MODULES.md) for exported symbols and module APIs.
 
@@ -106,11 +132,12 @@ See [NATIVE-MODULES.md](NATIVE-MODULES.md) for exported symbols and module APIs.
 At startup, `scanApp(appDir)` performs a one-level directory scan:
 
 - Accepts **regular files only** (no subdirectories, no symlinks at open time via `O_NOFOLLOW`).
-- Name must match `/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(mjs|js|wasm)$/` and must not appear in `OWN`.
+- Name must match `/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(mjs|js|wasm)$/` must not contain `..` and must not appear in `OWN`.
 - MIME types: `.mjs` and `.js` → `text/javascript`; `.wasm` → `application/wasm`.
 - The configured entry module (default `SwgClient.mjs`) must exist at startup.
 - Sidecars `indices.json` and `loose.json` are excluded from the allow-list.
-- Responses stream with `200` and `Content-Length: info.size`: already destroyed/ended responses exit immediately, 0-byte files end with `res.end()` without opening a stream, and non-empty files (such as `SwgClient.wasm`) open via `open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)` and stream via `handle.createReadStream({ start: 0, end: size - 1, autoClose: true })`, `res.once('close', closeStream)`, and `pipeline(stream, res, ...)` to destroy both stream and socket on error or abort without leaking file descriptors. Open-time `lstat`/`fstat` identity mismatch returns `409 { "error": "changed" }`. Missing or non-regular files at request time return `404 { "error": "missing" }`.
+- Responses carry `Cache-Control: private, no-cache` and a strong `ETag` (SHA-256 of the content); a matching `If-None-Match` returns `304`.
+- Files stream with `200` and `Content-Length: info.size`: already destroyed/ended responses exit immediately, 0-byte files end with `res.end()` without opening a stream, and non-empty files (such as `SwgClient.wasm`) open via `open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)` and stream via `handle.createReadStream({ start: 0, end: size - 1, autoClose: true })`, `res.once('close', closeStream)`, and `pipeline(stream, res, ...)` to destroy both stream and socket on error or abort without leaking file descriptors. Open-time `lstat`/`fstat` identity mismatch returns `409 { "error": "changed" }`. Missing or non-regular files at request time return `404 { "error": "missing" }`.
 
 ## JSON Endpoints
 
@@ -130,23 +157,24 @@ Commits the current launch snapshot and mints a new 128-bit hex `bootId` wheneve
 }
 ```
 
-**Ready responses contain 10 required keys and up to 3 optional fields (`udpAllow`, `selectedServer`, `memory64`).**
+**Ready responses contain 10 required keys and up to 4 optional fields (`udpAllow`, `selectedServer`, `memory64`, `historicalNotUsed`).**
 
 | Key | Type / Bounds | Notes |
 |---|---|---|
 | `ready` | `true` | Boolean |
-| `edition` | `"historical"` \| `"hd"` | Derived from `GameFiles.status()` (`hd` if `'hd'`, else `'historical'`) |
+| `edition` | `"source"` \| `"hd"` \| `"historical"` | `server.js` sends `source` (original artwork) or `hd`. `historical` occurs only when `createNativeApp` is embedded without `followGame` |
 | `entry` | `string` | Matches `/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(?:mjs\|js)$/` (default `"SwgClient.mjs"`) |
 | `present` | `"canvas"` \| `"draw"` | From `SWG_NATIVE_PRESENT` |
 | `cfgs` | `string[]` (≥ 1) | Unique names from the launch snapshot; see `/native/cfg/<name>` |
-| `args` | `string[]` (≥ 1) | `["--"]` (+ `"@historical.cfg"` if present) for historical; `["--", "@custom.cfg", "@remaster_gfx.cfg"]` for HD (never `"@nextgen.cfg"`, as the native launchers) |
-| `profileNamespace` | `string` | Matches `^swg-v1-(historical\|hd)-[0-9a-f]{12}$` (hash prefix of resolved folder path; never exposes the path) |
+| `args` | `string[]` (≥ 1) | `["--"]` for `source` (+ `"@historical.cfg"` if present, for `historical`); `["--", "@custom.cfg", "@remaster_gfx.cfg"]` for HD (never `"@nextgen.cfg"`, as the native launchers) |
+| `profileNamespace` | `string` | Matches `^swg-v1-(historical\|hd)-[0-9a-f]{12}$` (hash prefix of resolved folder path; never exposes the path). `source` and `hd` share the `hd` form, so both keep the same settings |
 | `udp` | `string` | Exact `"ws://127.0.0.1:<port>/udp"` |
 | `archives` | `boolean` | `true` with the local gateway (`followGame`), otherwise if `indices.json` (or `pins` option) is loaded (when `false`, `boot.mjs` refuses to start with a plain-language message unless `globalThis.SWG_TEST_BOOT_WITHOUT_ARCHIVES === true` is set by stub tests) |
 | `bootId` | `string` | 32 lowercase hex chars (`randomBytes(16)`) |
 | `udpAllow` | optional `string[]` | When `selectedServer` is active, narrowed to `["<ip>/32"]` (plus `"<connectionIp>/32"` when approved via `/api/allow-server`); otherwise normalized `SWG_UDP_ALLOW` entries (`"a.b.c.d/n"`). Emitted on ready `config.json` responses (including `X-SWG-Boot` probes) when non-empty |
 | `selectedServer` | optional `{ host, port }` | Pinned login target (`host` is the resolved IPv4 string, `port` is `1..65535`) from `POST /api/select-server`; emitted on committed ready responses and on matching `X-SWG-Boot` probes |
 | `memory64` | optional `true` | The default launcher’s companion binary imports shared 64-bit memory. |
+| `historicalNotUsed` | optional `true` | The saved choice is `historical`; the client uses the player's own archives (`source`) instead |
 
 The gateway inspects at most 128 KiB of `SwgClient.wasm` and caches the result by file identity. It omits the hint for custom launchers, missing files and unrecognized layouts. The hint describes the guest for telemetry. JavaScript allocation and archive calls keep the pointer type the running module returned. On `X-SWG-Boot` probe requests, `bootId`, `selectedServer`, and `memory64` are included only when the header matches the active packet and snapshot fingerprint. The read-only status response is unchanged.
 
@@ -159,7 +187,7 @@ Read-only launch metadata (`commit: false`). **Never** creates or rotates `bootI
 | Key | Pre-boot (`ready: false`) | Ready (`ready: true`) |
 |---|---|---|
 | `ready` | `false` | `true` |
-| `edition` | `null` | `"historical"` \| `"hd"` |
+| `edition` | `null` | Same as `config.json` |
 | `entry` | Entry filename | Entry filename |
 | `present` | `"canvas"` \| `"draw"` | `"canvas"` \| `"draw"` |
 | `cfgs` | `[]` | Same as `config.json` |
@@ -213,14 +241,14 @@ only then the recipe is kept, and the pack is built again when the game's archiv
 download; the space check also counts the files still to be built.
 
 - `GET /native/hd-choice.json`: `hd` (the choice), `installed` (the next start can use HD), `state` (`none`, `downloading`, `paused`, `complete`), `bytesDone`, `bytesTotal`, `bytesLeft`, `bytesPerSecond`, `freeBytes`, `enoughSpace` (what is missing and 10 GB more), `leftOut` (HD files that stay original because the player's own files differ, with the files that need them), and `reasonCode` with `reason` when something is wrong.
-- `POST /native/hd-choice.json` (header `X-SWG-HD: 1` required, else `403`) with one of: `{ "hd": true }` starts or continues, `{ "hd": false }` ends it and keeps the finished files, `{ "paused": true | false }`. Too little space: `409`, nothing is kept. A running game keeps the edition it started with.
+- `POST /native/hd-choice.json` (header `X-SWG-HD: 1` required, else `403`) with exactly one of (else `400`): `{ "hd": true }` starts or continues, `{ "hd": false }` ends it and keeps the finished files, `{ "paused": true | false }`. Too little space, or a choice that could not be applied: `409`. Without a game folder both methods return `409 {"error":"selection"}`. A running game keeps the edition it started with.
 
 `/native/hd/*` (files used as they arrive) is not available: it would mix original models with HD textures until the
 client swaps whole objects (`hdWhilePlaying`, tests only).
 
-### HD packs built from recipes (`SWG_HD_RECIPES=1` only)
+### HD packs built from recipes
 
-Off by default, and the catalog (`recipes` in `lib/hd-release.js`) stays unpublished until the release decides. Without
+Off unless `SWG_HD_RECIPES=1`, and the catalog (`recipes` in `lib/hd-release.js`) stays unpublished until the release decides. Without
 the switch and a published catalog, nothing below is served and every other response is unchanged.
 
 - `GET /native/` serves the HD pack page (`public/hd-packs/index.html`) instead of the game while an HD pack is not built
@@ -292,10 +320,11 @@ Serves approved loose config files captured into the launch snapshot (`MAX_CFG =
 
 - **Allow-listed names:**
   - Stock: `client.cfg`, `login.cfg`, `live.cfg`, `preload.cfg`, `options.cfg`, `user.cfg`
-  - HD: `custom.cfg`, `remaster_gfx.cfg`, `nextgen.cfg` (note: `nextgen.cfg` is excluded from historical snapshots)
+  - HD: `custom.cfg`, `remaster_gfx.cfg`, `nextgen.cfg` (HD edition only)
+  - Files these include, up to 32 in all, when run by `server.js`
   - Generated (historical only): `historical.cfg` (built by [native-historical.js](../lib/native-historical.js) from validated stock mounts and unambiguous display keys)
 - Any other name returns `404 { "error": "missing" }`.
-- Files larger than 1 MiB or non-regular files (including symlinks) are skipped during snapshot capture and therefore return `404 { "error": "missing" }`.
+- Files larger than 1 MiB and non-regular files are skipped during snapshot capture and therefore return `404 { "error": "missing" }`.
 - **Optional header `X-SWG-Boot`:**
   - Omitted: calls `readLaunch(chosen)` to read the current snapshot without mutating `bootId`.
   - Present: checks the already-active `packet`; returns `409 { "error": "selection" }` if no packet exists or `packet.bootId !== id`.
@@ -319,7 +348,7 @@ Missing or mismatched `X-SWG-Archive` returns `403`, `Content-Type: application/
 
 ### `GET /native/archive/manifest`
 
-Builds (or reuses) the pinned catalog for the active game folder and edition (`historical` includes `stock` pins only; `hd` includes `stock`, `source`, `hd` pins plus optional `loose.json`; `buildCatalog` also accepts `source` for `stock` + `source`).
+Builds (or reuses) the catalog for the active game folder and edition. With `server.js` the original archives are the ones the player's settings files mount, used as they are; HD packs are checked against their pins. When embedded without `followGame`, every archive must match `indices.json`: `historical` has `stock` pins only, `source` adds `source` pins, and `hd` adds `hd` pins and the optional `loose.json`.
 
 - **Headers:** requires `X-SWG-Archive: range-v1`. Optional `X-SWG-Boot` must equal the active `packet.bootId` if supplied.
 - **Disallowed header:** any `Range` header returns `416` (`application/octet-stream`, empty body).
@@ -338,8 +367,10 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
 }
 ```
 
-- `loose` is omitted when empty (and never emitted for `historical`).
-- `playerFiles` (`[{ name, id, bytes }]`, omitted when empty): separate game files from the player's folder, see [NATIVE.md](NATIVE.md).
+- `loose` is omitted when empty (and never emitted for `historical`). With `server.js` it holds only artwork updates.
+- `playerFiles` (`[{ name, id, bytes }]`, at most 3,584, omitted when empty): separate game files from the player's folder, see [NATIVE.md](NATIVE.md).
+- `mount` (`[{ name, priority }]`) and `maxSearchPriority`, both optional: HD packs that no settings file names; the page adds them in `hd_packs.cfg`.
+- `X-SWG-Game-Files` (optional header, URI-encoded JSON, file names only): what differs from the usual game, for the page's messages.
 - **Stable opaque archive IDs:** `archiveIdMinter()` derives each 32-hex ID as `HMAC-SHA256(secret, "swg-archive-id-v1\0" + realPath + "\0" + size + "\0" + mtimeNs).slice(0, 32)` using a 32-byte mode-`0600` local key loaded or created once at `SWG_NATIVE_ID_KEY` (default `runtime/native-archive-id.key`). Unchanged files keep the same ID across gateway restarts, edition switches, and catalog rebuilds without revealing host paths; modified files get a new ID so stale IDs never serve changed bytes. If the key is unavailable or invalid, the gateway falls back to per-process `randomBytes(16)` IDs.
 - A matching `X-SWG-Boot` on an HD Memory64 launch also checks optional
   [artwork updates](NATIVE.md#pick-up-a-published-change-by-refreshing-the-game-tab).
@@ -372,6 +403,7 @@ Builds (or reuses) the pinned catalog for the active game folder and edition (`h
   - `403` (`application/octet-stream`, empty): missing/wrong `X-SWG-Archive`.
   - `416` (`application/octet-stream`, empty): `Range` header present.
   - `409` JSON `{ "error": "gameFiles" }`: no game folder selected.
+  - `503` JSON `{ "error": "noCatalog" }`: no `indices.json`, only when embedded without `followGame`.
   - `409` JSON `{ "error": "selection" }`: active game selection changed while building the catalog.
   - `409` JSON `{ "error": "archives" | "damaged", "missing": [names] }`: named archives absent or unreadable; `noMounts`: the settings files name none.
   - `409` JSON `{ "error": "archives" }`: pin/loose validation, symlink check, size, or SHA-256 verification failed.
@@ -389,23 +421,22 @@ Reads one explicit byte slice from a cataloged archive or HD loose resource.
   - `Accept-Ranges: bytes`
   - `Content-Range: bytes <a>-<b>/<entry.length>`
   - `Content-Length: <b - a + 1>`
+  - `X-SWG-Unfinished` (HD packs still being downloaded only): hex bit mask of the 64 KiB blocks that are not there yet.
 - **Errors (all `application/octet-stream`, empty body):**
   - `403`: missing/wrong `X-SWG-Archive`.
   - `409`: no game folder selected, file changed/unreadable during read, or selection cleared/failed mid-read.
-  - `404`: `id` is not 32 lowercase hex chars or is absent from both the current and retired catalogs (`RETIRED_MAX = 16384`; with stable HMAC IDs, both editions are warmed once after restart, so a changed file or evicted/unknown ID returns `404`, while random-ID fallback also invalidates IDs across restart/switch).
+  - `404`: `id` is not 32 lowercase hex chars or is absent from both the current and retired catalogs (`RETIRED_MAX = 16384`; with stable HMAC IDs, with pins the other edition is warmed once after restart, so a changed file or evicted/unknown ID returns `404`, while random-ID fallback also invalidates IDs across restart/switch).
   - `416`: missing/invalid/oversized/out-of-bounds `Range`; includes `Content-Range: bytes */<entry.length>`.
-
-> **Helper wiring vs pinned-only contract:** `public/native/profile-import.mjs` and `public/native/user-files.mjs` are registered in `OWN` (16 entries) and dynamically imported by `boot.mjs` on `#files`. In `lib/native-app.js`, `createArchiveHandlePool` (with `verifyPathOnRead: true`) is live-wired for `/native/archive/<id>` reads and shutdown cleanup; `normalizeArchiveRelPath`, `FIXED_LOOSE_SIZES`, `FIXED_LOOSE_ALT_SIZES`, `validateRelativePath`, and `discoverCfgIncludes` (at `maxDepth: 0`) are live-wired as confined validation/seed-filter helpers. Unpinned `[SharedFile]` archive/loose discovery and recursive `.include` traversal (`maxDepth > 0`) remain intentionally unwired behind the pinned-only (`indices.json`, HD-only `loose.json`, `1024` rows / `32 MiB`) contract documented above.
 
 ## Single-Target Server Choice (`/api/select-server`, `/api/allow-server`)
 
 Served by [server.js](../server.js) so players can choose a server on `/` and apply it to both `/native/`'s in-memory `login.cfg` and the `/udp` relay policy without editing disk files or setting `SWG_UDP_ALLOW`.
 
 - **One-time page token:** `GET /` injects a 48-hex single-use token (`randomBytes(24)`, `SELECT_TOKEN_TTL_MS = 10 min`, `SELECT_TOKEN_MAX = 64`, checked with `timingSafeEqual`) only on browser document navigations (`Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Site` in `none | same-origin`, non-`/native` `Referer`). Every `POST` consumes its token and returns a fresh `nextToken`; missing, reused, or expired tokens return `403 { "error": "token" }`.
-- **`GET /api/select-server`:** requires `Sec-Fetch-Site` absent or `same-origin` (`403` otherwise); returns `200 { selected: { host, ip, port, connectionIp? } | null, blocked: { ip, port } | null }`.
-- **`POST /api/select-server`:** requires loopback `Origin`, `Sec-Fetch-Site` absent/`same-origin` (no duplicate `Origin`, `Sec-Fetch-Site`, or `Content-Type`), `Content-Type: application/json`, and `token`. Accepts `{ token, target: { host, port } }` (IPv4 or hostname + UDP port `1..65535`, 3 s DNS resolution timeout) or `{ token, clear: true }`. Rejects switches while in-game (`active` WebGL session or `activeSessions > 0` → `409 { "error": "inWorld" }`) or busy (`409 { "error": "busy" }`).
-- **IP policy:** always refuses invalid, reserved (`0.0.0.0/8`, `240.0.0.0/4`), link-local (`169.254.0.0/16`), multicast (`224.0.0.0/4`), and broadcast (`255.255.255.255` or `.255` host octet) addresses (`403 { "error": "blockedAddress" }`). When `SWG_UDP_ALLOW` is configured, it acts as a hard ceiling; otherwise unicast IPv4 addresses are permitted. Private/loopback/CGNAT ones are permitted when typed as an address or a local name (`localhost`, `.local`, `.lan`, `.home`, `.internal`, `.home.arpa`), and refused behind any other name. On success, pins `selectedServer`, clears `lastBlocked`, invalidates the active `/native/` launch packet, and returns `200 { selected, allowedHosts: [ip], blocked: null, nextToken }`.
-- **`POST /api/allow-server`:** same origin/token guards; accepts `{ token, host }` matching the currently recorded `lastBlocked.ip` (captured when `/udp` or `/native/resolve` blocks an eligible separate game server IP while a server is selected). Re-validates `host` (without default-host bypass), pins `selectedServer.connectionIp`, clears `lastBlocked`, invalidates the `/native/` launch packet, and returns `200 { selected, allowedHosts: [ip, connectionIp], blocked: null, nextToken }` (or `409 { "error": "noBlockedServer" }` / `403 { "error": "blockedAddress" }`).
+- **`GET /api/select-server`:** requires `Sec-Fetch-Site` absent or `same-origin` (`403` otherwise); returns `200 { selected: { host, ip, port, connectionIp?, named? } | null, blocked: { ip, port } | null }`, plus `refused: { ip, port?, reason }` when the server named an address that is not allowed.
+- **`POST /api/select-server`:** requires loopback `Origin`, `Sec-Fetch-Site` absent/`same-origin` (no duplicate `Origin`, `Sec-Fetch-Site`, or `Content-Type`), `Content-Type: application/json`, and `token`. Accepts `{ token, target: { host, port } }` (IPv4 or hostname + UDP port `1..65535`, 3 s DNS resolution timeout) or `{ token, clear: true }`. Rejects switches while in-game (`activeSessions > 0` → `409 { "error": "inWorld" }`) or busy (`409 { "error": "busy" }`).
+- **IP policy:** always refuses invalid, reserved (`0.0.0.0/8`, `240.0.0.0/4`), link-local (`169.254.0.0/16`), multicast (`224.0.0.0/4`), and broadcast (`255.255.255.255` or `.255` host octet) addresses (`403 { "error": "blockedAddress" }` with `reason` and `message`). When `SWG_UDP_ALLOW` is configured, it acts as a hard ceiling; otherwise unicast IPv4 addresses are permitted. Private/loopback/CGNAT ones are permitted when typed as an address or a local name (`localhost`, `.local`, `.lan`, `.home`, `.internal`, `.home.arpa`), and refused behind any other name. On success, pins `selectedServer`, clears `lastBlocked`, invalidates the active `/native/` launch packet, and returns `200 { selected, allowedHosts: [ip], blocked: null, nextToken }`.
+- **`POST /api/allow-server`:** same origin/token guards; accepts `{ token, host }` matching the currently recorded `lastBlocked.ip` (captured when `/udp` or `/native/resolve` blocks an eligible separate game server IP while a server is selected). Re-validates `host` and refuses private addresses, pins `selectedServer.connectionIp`, clears `lastBlocked`, invalidates the `/native/` launch packet, and returns `200 { selected, allowedHosts: [ip, connectionIp], blocked: null, nextToken }` (or `409 { "error": "noBlockedServer" }` / `409 { "error": "busy" }` / `403 { "error": "blockedAddress" }`).
 
 ## WebSocket UDP Relay (`/udp`)
 
@@ -475,10 +506,12 @@ a comma- or space-separated list of exact IPv4 addresses or CIDR blocks of `/16`
 `169.254.0.0/16`, `224.0.0.0/4` and `240.0.0.0/4` are refused. Any invalid entry stops the
 gateway at startup, so a typo never opens the relay. Every other destination stays denied.
 When a server is chosen via `POST /api/select-server`, `effectiveRelayAllow` narrows `/udp`
-exclusively to `selectedServer.ip` (plus `selectedServer.connectionIp` if approved via
-`POST /api/allow-server`), denying even loopback/RFC 1918 and other `SWG_UDP_ALLOW` addresses.
+to `selectedServer.ip`, `selectedServer.connectionIp` if approved via `POST /api/allow-server`, and up to 8
+addresses the chosen server itself names in its replies ([server-named.js](../lib/server-named.js)). A named address is
+kept while a session uses it and for 30 seconds after; a private one counts only behind a private server, and
+`SWG_UDP_ALLOW` still limits it. Everything else is denied, including loopback and RFC 1918 addresses.
 `config.json` carries the normalized list as `udpAllow` (omitted when empty) and the page passes
-it to the client as `SWG_UDP_ALLOW`, so the shim's `sendto` check matches the active relay policy.
+it to the client as `SWG_UDP_ALLOW`, so the shim's `sendto` check starts from the same policy; later changes arrive as `SWG-VERDICT/1` frames.
 
 ## Verification
 

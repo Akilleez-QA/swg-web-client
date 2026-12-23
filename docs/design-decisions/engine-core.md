@@ -188,7 +188,7 @@
 - **Why:** Inferred: left from the HD work. The code only writes log files.
 - **Does the reason still hold:** No
 - **Native x64 today:** riverTrace is read by the original Direct3D 9 renderer. sceneGradeTrace writes caster-geometry.log, once in 180 frames, and only with the sun shadow tile on.
-- **Browser today:** riverTrace does nothing here ([PORT-142](browser-port-and-network.md#port-142)). sceneGradeTrace writes that file only with the sun shadow tile on, and the shipped settings leave it off.
+- **Browser today:** riverTrace does nothing here ([PORT-142](browser-port-and-network.md#port-142)). The settings file shipped with the HD edition has neither switch.
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** sceneGradeTrace=0, riverTrace=0
 - **Must stay the same:** Picture
@@ -197,8 +197,9 @@
 - **Effort:** S
 - **Risk:** low
 - **Owner or related work:** FORK-HOST, [PORT-142](browser-port-and-network.md#port-142)
-- **Where:** remaster\_gfx.cfg:78 sceneGradeTrace=1, :86 riverTrace=1; reader GroundScene.cpp:3294
-- **Recommendation:** Tidy up: turn both off when evidence tools no longer need them.
+- **Where:** hd/remaster\_gfx.cfg; reader GroundScene.cpp
+- **Recommendation:** Done in the shipped settings.
+- **Update, 22 December 2026:** done. Neither switch is in the shipped settings. A player's own older file may still turn them on.
 
 ### <a name="core-11"></a>CORE-11: One text line written from GroundScene::draw in every frame
 
@@ -227,7 +228,7 @@
 - **Original limit:** 0.5 s
 - **Does the reason still hold:** No for players
 - **Native x64 today:** Cheap.
-- **Browser today:** Asks the main browser thread and waits.
+- **Browser today:** No longer checked while playing.
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** Drop the watcher
 - **Must stay the same:** Settings still load at start
@@ -236,8 +237,9 @@
 - **Effort:** S
 - **Risk:** low
 - **Owner or related work:** FORK-HOST (R2-HDNG-02)
-- **Where:** ClientMain.cpp:101,226 NextGenConfigWatcher::poll
-- **Recommendation:** Already being removed.
+- **Where:** ClientMain.cpp:226-230 NextGenConfigWatcher::poll
+- **Recommendation:** Done in the browser.
+- **Update, 22 December 2026:** done, see [PORT-65](browser-port-and-network.md#port-65).
 
 ## Clock and frame pacing
 
@@ -948,9 +950,10 @@
 - **Gain:** 3.35 of 3.78 ms/frame measured in the plant objects; nearly all of the 3.35 should go when standing (estimate)
 - **Effort:** S
 - **Risk:** low
-- **Owner or related work:** PERF-BUFFERS (a141b7969cf45a243) has taken it
-- **Where:** ClientStaticRadialFloraManager.cpp:649 onward; per plant at 367. The sway code sits in the branch that is not compiled
+- **Owner or related work:** PERF-BUFFERS has taken it
+- **Where:** ClientStaticRadialFloraManager.cpp:516 onward; per plant at 367. The sway code sits in the branch that is not compiled
 - **Recommendation:** Modernise first. Honour the returned result, as the object scheduler already does.
+- **Update, 22 December 2026:** not done in the published source.
 
 ### <a name="core-52"></a>CORE-52: Mouse pick tests every plant in a straight list each frame
 
@@ -967,9 +970,10 @@
 - **Gain:** 2.26 ms/frame measured; not in the RENDER-ARCH sum
 - **Effort:** S
 - **Risk:** low
-- **Owner or related work:** PERF-BUFFERS (a141b7969cf45a243) has taken it
-- **Where:** ClientStaticRadialFloraManager.cpp:951 collide; called from the HUD through ClientWorld::internalCollide
+- **Owner or related work:** PERF-BUFFERS has taken it
+- **Where:** ClientStaticRadialFloraManager.cpp:624 collide; called from the HUD through ClientWorld::internalCollide
 - **Recommendation:** Modernise: search only grid cells the ray crosses.
+- **Update, 22 December 2026:** not done in the published source.
 
 ### <a name="core-53"></a>CORE-53: Pick under the cursor every frame
 
@@ -1358,7 +1362,8 @@
 - **Risk:** low
 - **Owner or related work:** PERF-CPU 01
 - **Where:** excludedWorldName and Web::prepare in the renderer
-- **Recommendation:** Already owned.
+- **Recommendation:** Done.
+- **Update, 22 December 2026:** done. The answer is remembered per name, see [PORT-11](browser-port-and-network.md#port-11).
 
 ### <a name="core-74"></a>CORE-74: Vertex-format lookup behind a lock for every terrain piece
 
@@ -1487,7 +1492,7 @@
 - **Original limit:** 15-bit range on Windows
 - **Does the reason still hold:** Unknown
 - **Native x64 today:** Windows gives 0 to 32767.
-- **Browser today:** musl gives a 31-bit range unless the platform layer changes it; not checked.
+- **Browser today:** The C library gives a 31-bit range, and our platform layer has no rand() of its own.
 - **If it changed, a player would notice:** Particle spread or sound choice could differ from native.
 - **Modern way:** Same generator as the Windows runtime
 - **Must stay the same:** Range and sequence
@@ -1496,7 +1501,7 @@
 - **Risk:** low
 - **Owner or related work:** PORT
 - **Where:** WaveForm.cpp, ParticleEmitter.cpp, LightningAppearance.cpp, ColorRamp.cpp, Sound2d.cpp, SpriteAppearance.cpp, FlyByCamera.cpp and others
-- **Recommendation:** PORT should check the platform layer's rand.
+- **Recommendation:** Check each use: code that divides by the largest value is not affected, other code may be.
 
 ### <a name="core-82"></a>CORE-82: Processor precision reset every frame
 
@@ -1554,6 +1559,7 @@
 - **Owner or related work:** PERF-STREAM, LOAD
 - **Where:** AsynchronousLoader.cpp:210, processCallbacks; ConfigSharedFile.cpp:41-43 (callbacks per frame 0 = no limit)
 - **Recommendation:** Follow PERF-STREAM. A limit on callbacks per frame would change when things appear: ask Akilleez.
+- **Update, 22 December 2026:** partly done. The loader can unpack on its own thread, off unless set, see [LOAD-09](loading-and-memory.md#load-09).
 
 ### <a name="core-85"></a>CORE-85: File reading thread with split reads
 
@@ -1649,7 +1655,7 @@
 - **Why:** Counted from the build flags.
 - **Does the reason still hold:** No
 - **Native x64 today:** Native release setting not checked.
-- **Browser today:** Costs a little size and time.
+- **Browser today:** No longer active.
 - **If it changed, a player would notice:** Nothing.
 - **Modern way:** Define NDEBUG
 - **Must stay the same:** No assert with side effects
@@ -1658,8 +1664,9 @@
 - **Effort:** S
 - **Risk:** low
 - **Owner or related work:** PERF-BUILD
-- **Where:** Build flags: NDEBUG not defined
-- **Recommendation:** PERF-BUILD has a patch.
+- **Where:** native/build.sh, native/build3rd.sh
+- **Recommendation:** Done.
+- **Update, 22 December 2026:** done, see [PORT-52](browser-port-and-network.md#port-52).
 
 ### <a name="core-91"></a>CORE-91: Loop and depth checks on containers
 
@@ -2071,7 +2078,7 @@
 - **Original limit:** Bit-equal results with native
 - **Does the reason still hold:** For the proof: yes. For the picture: very likely not
 - **Native x64 today:** Not needed; the processor does it.
-- **Browser today:** Extra work on every value. 0.60 ms for one character in p1, share of this step not known.
+- **Browser today:** One check per vertex; before, at every step. 0.60 ms for one character in p1, share of this step not known.
 - **If it changed, a player would notice:** Nothing visible expected.
 - **Modern way:** Plain sums
 - **Must stay the same:** Point positions within a tolerance Akilleez accepts
@@ -2080,8 +2087,9 @@
 - **Effort:** S
 - **Risk:** low
 - **Owner or related work:** PERF-CPU, PORT
-- **Where:** SoftwareBlendSkeletalShaderPrimitive.cpp near 1640; SwgWasmMxcsr.h
+- **Where:** SoftwareBlendSkeletalShaderPrimitive.cpp near 1731; SwgWasmMxcsr.h
 - **Recommendation:** Keep until crowds are profiled; then ask PERF-CPU to measure without it.
+- **Update, 22 December 2026:** partly done. The check now runs once per vertex, with equal results in 120,000 test meshes. Not timed in the game.
 
 ### <a name="core-114"></a>CORE-114: Head and eyes share a turn: 40 % upper joint, 60 % lower
 
@@ -2422,17 +2430,18 @@
 - **Original limit:** 8,192 objects
 - **Does the reason still hold:** No: the engine already has a tree for "what is near"
 - **Native x64 today:** Cost on native not measured.
-- **Browser today:** About 2.9 ms in p1 (0.76 finding and submitting, 0.78 drawing, 1.37 uploading; the 0.78 is inferred). But the hd-v29 settings we ship do not switch the tile on, while the current native HD settings do.
+- **Browser today:** The shipped HD settings switch the shadow on (hd/remaster\_gfx.cfg). It costs about 2 to 3 ms on Rori with few objects near, and was 18.1 of 41.6 ms on the game thread in Mos Eisley (standing, test browser), before the update below.
 - **If it changed, a player would notice:** Switching it on adds this sun shadow to the browser picture and costs up to 2.9 ms. The faster method itself changes nothing visible.
 - **Modern way:** Use the sphere tree, keep list order; upload only when the tile changed
 - **Must stay the same:** Same depth map, byte for byte
 - **How to prove it:** Compare the depth map on a recorded walk
-- **Gain:** 45FPS: up to 2.9 ms are at stake, but only with the shadow on. Not a saving for the present settings
+- **Gain:** large in towns, small in open country. The map changes every frame because the sun moves, so uploading only when it changed would save nothing
 - **Effort:** M
 - **Risk:** low
 - **Owner or related work:** RENDER, FORK-HOST
 - **Where:** GroundScene.cpp:3213-3315; nextgen SourceCasters.h, DirectionalTile.h
-- **Recommendation:** Modernise only if Akilleez turns this shadow on in the browser. Ask Akilleez whether the browser should match the native settings here.
+- **Recommendation:** Modernise further: find nearby objects with the sphere tree. Question 12 decides whether this shadow belongs in the shipped settings.
+- **Update, 22 December 2026:** partly done. The map is now filled four points at a time, with identical results. Mos Eisley, two comparisons: 7.2 and 7.5 ms less a frame standing, 6.2 and 9.1 ms less running.
 
 ### <a name="core-133"></a>CORE-133: Effects step in slices of up to 0.25 s and skip gaps over 2 s
 
@@ -2556,17 +2565,18 @@
 - **Original limit:** No number
 - **Does the reason still hold:** Partly
 - **Native x64 today:** Works.
-- **Browser today:** 1.76 ms for a scene with few lights. How much falls with static terrain is not known.
+- **Browser today:** The library is gone. Our own code first rules out groups of objects a light cannot reach, then tests the rest one by one, without sorting.
 - **If it changed, a player would notice:** A different order of light switches can change ties in the draw order.
 - **Modern way:** Skip the pairing for objects that every light covers
 - **Must stay the same:** Same lights on each object, same callback order
 - **How to prove it:** Log lights per object, old against new
-- **Gain:** 45FPS: 1.76 ms measured; the reachable part is not known
+- **Gain:** whole visibility query on Rori: 0.75 ms typical against 3.68 ms with the old library, 1.77 against 7.24 ms for the slowest 1% (replay outside the game)
 - **Effort:** M
 - **Risk:** medium
 - **Owner or related work:** RENDER-ARCH
-- **Where:** DPVS ImpSweepAndPrune; 1.76 ms in p1
-- **Recommendation:** 45FPS lead. Try after static terrain, which removes many objects from this sort. Do not change the library before then.
+- **Where:** native/platform/sdk-replacements/visibility (SwgVisibility.cpp)
+- **Recommendation:** Done. Measure again in the game.
+- **Update, 22 December 2026:** done. dPVS was replaced by our own visibility code. In 588 computed and 107 recorded views from Mos Eisley and Rori, no visible object was missing.
 
 ### <a name="core-140"></a>CORE-140: One in sixteen visible objects is fully tested again, at random
 
@@ -2576,12 +2586,13 @@
 - **Original limit:** 1 in 16
 - **Does the reason still hold:** Yes
 - **Native x64 today:** Good trade.
-- **Browser today:** Good trade. Makes frame times vary slightly between runs.
+- **Browser today:** No longer there: our own visibility code has no random retest.
 - **Must stay the same:** As is
 - **How to prove it:** none needed
 - **Effort:** S
-- **Where:** DPVS dpvsVisibilityQuery\_Test.cpp:92
-- **Recommendation:** Keep.
+- **Where:** native/platform/sdk-replacements/visibility (SwgVisibility.cpp)
+- **Recommendation:** Nothing to do in the browser.
+- **Update, 22 December 2026:** gone with dPVS, see [CORE-139](#core-139).
 
 ### <a name="core-141"></a>CORE-141: Ids of all drawn objects put in a sorted list every frame
 
