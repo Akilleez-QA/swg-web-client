@@ -38,7 +38,7 @@ The game folder can be any folder the game can start from. No archive is require
 
 ## HD packs (optional)
 
-You can play without them. To get them, turn on **HD models and textures** in the game's graphics options. The client downloads 62 GB in the background, finishes some of the files from your own game files, and uses HD from the next start after everything is complete. It needs 90 GB of free disk space to begin and keeps 68 GB. Your game folder is not changed. See [HD packs](docs/PLAYING.md#hd-packs).
+You can play without them. To get them, turn on **HD models and textures** in the game's graphics options. The client downloads 62 GB in the background, finishes some of the files from your own game files, and uses HD from the next start after everything is complete. It needs 90 GB of free disk space to begin and keeps 68 GB. HD also needs a lot of memory: with 16 GB, close other programs or choose a smaller picture. Your game folder is not changed. See [HD packs](docs/PLAYING.md#hd-packs).
 
 ## Guides
 

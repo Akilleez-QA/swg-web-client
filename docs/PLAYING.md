@@ -97,6 +97,8 @@ Open the game's graphics options and turn on **HD models and textures**. This is
 
 HD takes longer to load and uses more memory. In Mos Eisley at 3840 x 2160 the game needs about 7.2 to 7.7 GiB on the graphics card just after entering, and more after a while (calculated, not measured). The numbers so far are in the [design updates](design-decisions/updates.md); the HD loading times are being measured again with all packs.
 
+**HD needs a lot of memory.** In Mos Eisley the browser used nearly 10 GB with a picture of 2788 x 1746 (measured on a Mac with build 27). If your computer has 16 GB, close other programs or choose a smaller picture. Classic, the original artwork, needs far less: about 2 GB in the cantina there. In HD the first visit to a city can take over a minute to load.
+
 ### If you already have HD files
 
 - **A download from an earlier version of this client**, finished or not, goes on where it was; a paused one when you resume it. If you put the new version in another folder, move `runtime/hd-files/` there first. After a finished one, 7.7 GB are still missing, and 31 GB of free disk space are needed. Until they are there the game uses the original artwork.
