@@ -40,6 +40,8 @@ The game folder can be any folder the game can start from. No archive is require
 
 You can play without them. To get them, turn on **HD models and textures** in the game's graphics options. The client downloads 62 GB in the background, finishes some of the files from your own game files, and uses HD from the next start after everything is complete. It needs 90 GB of free disk space to begin and keeps 68 GB. HD also needs a lot of memory: with 16 GB, close other programs or choose a smaller picture. Your game folder is not changed. See [HD packs](docs/PLAYING.md#hd-packs).
 
+Classic and HD each keep their own graphics and detail options; sound, keys and everything else are shared. If you used HD before this change, options that had Classic's own value (for example shadows off) go back to HD's once, and you can set them again.
+
 ## Guides
 
 - [Playing and settings](docs/PLAYING.md): servers, HD packs, settings and troubleshooting
