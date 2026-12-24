@@ -645,6 +645,7 @@ test('W10-FUZZ/2d: Mulberry32 async race fuzz on manifest post-catalog & post-ar
         return new Response(JSON.stringify({ version: 1, files: [] }), { status: 503 });
       },
     });
+    t.after(() => route.close());   // it keeps archives open for the next read
 
     const cfg = makeMockReqRes({ url: '/native/config.json' });
     await route(cfg.req, cfg.res);
@@ -833,6 +834,7 @@ test('W10-FUZZ/4a: Mulberry32 AbortSignal pre-aborted & pre-destroyed fuzz acros
       status: async () => { statusCalls++; return { ready: true, folder: f.gameDir, edition: 'hd' }; },
     },
   });
+  t.after(() => route.close());
 
   const allUrls = [
     ['/native', {}],
@@ -898,6 +900,7 @@ test('W10-FUZZ/4b: Mulberry32 mid-flight AbortSignal fuzz across async suspensio
       return new Response(JSON.stringify({ version: 1, files: [] }), { status: 503 });
     },
   });
+  t.after(() => route.close());
 
   // Prime bootId & archive catalog.
   const cfg = makeMockReqRes({ url: '/native/config.json' });
@@ -989,6 +992,7 @@ test('W10-FUZZ/4c: mid-readLaunch abort on unheadered config.json does not rotat
       },
     },
   });
+  t.after(() => route.close());
 
   // Initial commit.
   const first = makeMockReqRes({ url: '/native/config.json' });
