@@ -73,6 +73,11 @@ public:
 	static void               install(int numberOfPhases);
 	static bool               isInstalled();
 
+	// Do equal draws keep their order when things are left out? ShaderPrimitiveSorter.cpp says yes before main, if it can. If nobody
+	// says so the answer is no, and whoever would leave out what can't be seen must leave out nothing: equal draws would change places.
+	static bool               keepsOrder();
+	static void               setKeepsOrder();
+
 	static void               setPhase(Tag tag, int index);
 	static int                getPhase(Tag tag);
 	static void               setPhaseSort(int phase, Sort sort);
@@ -84,6 +89,7 @@ public:
 
 	static void               setCurrentCamera(const Camera &camera);
 	static void               clearCurrentCamera();
+	static const Camera      *peekCurrentCamera(); // NULL outside a scene
 	static const Camera      &getCurrentCamera();
 	static const Vector      &getCurrentCameraPosition();
 
@@ -159,6 +165,8 @@ private:
 
 private:
 
+	static bool &orderIsKept();
+
 
 	static Phases                     ms_phase;
 	static PhaseMap                   ms_phaseMap;
@@ -218,6 +226,35 @@ inline const ShaderPrimitiveSorter::LightBitSet &ShaderPrimitiveSorter::getLight
 inline const ShaderPrimitiveSorter::LightBitSet &ShaderPrimitiveSorter::getLightsAffectingShadersWithPrecalculatedVertexLighting()
 {
 	return ms_lightsAffectingShadersWithPrecalculatedVertexLighting;
+}
+
+// ----------------------------------------------------------------------
+
+inline bool &ShaderPrimitiveSorter::orderIsKept()
+{
+	static bool kept = false; // here, so that the question can be asked without the other half
+	return kept;
+}
+
+// ----------------------------------------------------------------------
+
+inline bool ShaderPrimitiveSorter::keepsOrder()
+{
+	return orderIsKept();
+}
+
+// ----------------------------------------------------------------------
+
+inline void ShaderPrimitiveSorter::setKeepsOrder()
+{
+	orderIsKept() = true;
+}
+
+// ----------------------------------------------------------------------
+
+inline const Camera *ShaderPrimitiveSorter::peekCurrentCamera()
+{
+	return ms_currentCamera;
 }
 
 // ----------------------------------------------------------------------

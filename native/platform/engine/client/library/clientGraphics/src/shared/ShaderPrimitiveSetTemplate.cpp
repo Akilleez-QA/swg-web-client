@@ -34,6 +34,7 @@
 #include "sharedDebug/PerformanceTimer.h"
 #include "sharedFile/Iff.h"
 #include "sharedFoundation/ConfigFile.h"
+#include "sharedFoundation/ConfigFileEdition.h"
 #include "sharedFoundation/CrcLowerString.h"
 #include "sharedFoundation/ExitChain.h"
 #include "sharedFoundation/PointerDeleter.h"
@@ -795,7 +796,10 @@ ShaderPrimitiveSetTemplate::LocalShaderPrimitiveTemplate::LocalShaderPrimitiveTe
 	m_sortedIndices(NULL),
 	m_drawFunction(NULL),
 	m_collisionData(0),
-	m_approximateRadius(0.0f)
+	m_approximateRadius(0.0f),
+	m_hasDrawnBox(false),
+	m_drawnCenter(),
+	m_drawnHalf()
 {
 	UNREF(owner);
 	m_shaderTemplate->fetch();
@@ -824,6 +828,49 @@ ShaderPrimitiveSetTemplate::LocalShaderPrimitiveTemplate::~LocalShaderPrimitiveT
 	delete m_collisionData;
 }
 
+
+//----------------------------------------------------------------------
+// Read once and kept; read again when the player switches the edition. Only read while drawing and loading.
+
+bool ShaderPrimitiveSetTemplate::leavesOutPartsOutsideView()
+{
+	SWG_KEPT(bool, on, ConfigFileEdition::hdSwitch("ClientGraphics", "skipPartsOutsideView"));
+	return on && ShaderPrimitiveSorter::keepsOrder(); // never without the other half
+}
+
+//----------------------------------------------------------------------
+// The box around every vertex of the drawn mesh, used or not. Points and lines are wider than their vertices: no box.
+
+void ShaderPrimitiveSetTemplate::LocalShaderPrimitiveTemplate::computeDrawnBox()
+{
+	m_hasDrawnBox = false;
+	DrawFunction const triangles[] = { s_drawFunctionLookupTable[SPSPT_triangleList], s_drawFunctionLookupTable[SPSPT_triangleStrip], s_drawFunctionLookupTable[SPSPT_triangleFan],
+		s_drawFunctionLookupTable[SPSPT_indexedTriangleList], s_drawFunctionLookupTable[SPSPT_indexedTriangleStrip], s_drawFunctionLookupTable[SPSPT_indexedTriangleFan] };
+	int const kinds = static_cast<int>(sizeof(triangles) / sizeof(triangles[0]));
+	if (std::find(triangles, triangles + kinds, m_drawFunction) == triangles + kinds ||
+		!m_vertexBuffer || !m_vertexBuffer->hasPosition() || m_vertexBuffer->isTransformed() || m_vertexBuffer->getNumberOfVertices() <= 0)
+		return;
+
+	Vector low(1.e9f, 1.e9f, 1.e9f), high(-1.e9f, -1.e9f, -1.e9f);
+	bool ordinary = true;
+	m_vertexBuffer->lockReadOnly();
+	{
+		VertexBufferReadIterator const end = m_vertexBuffer->endReadOnly();
+		for (VertexBufferReadIterator i = m_vertexBuffer->beginReadOnly(); i != end; ++i)
+		{
+			Vector const &p = i.getPosition();
+			ordinary = ordinary && fabsf(p.x) < 1.e6f && fabsf(p.y) < 1.e6f && fabsf(p.z) < 1.e6f; // also false for no number
+			low.x = std::min(low.x, p.x); high.x = std::max(high.x, p.x);
+			low.y = std::min(low.y, p.y); high.y = std::max(high.y, p.y);
+			low.z = std::min(low.z, p.z); high.z = std::max(high.z, p.z);
+		}
+	}
+	m_vertexBuffer->unlock();
+
+	m_drawnCenter = (low + high) * 0.5f;
+	m_drawnHalf = (high - low) * 0.5f;
+	m_hasDrawnBox = ordinary;
+}
 
 //----------------------------------------------------------------------
 
@@ -936,6 +983,9 @@ void ShaderPrimitiveSetTemplate::LocalShaderPrimitiveTemplate::load(Iff &iff)
 
 	if (!m_collisionData)
 		computeApproximateRadius();
+
+	if (leavesOutPartsOutsideView() || ConfigFileEdition::hasBoth()) // with both editions the player may switch to HD later
+		computeDrawnBox();
 
 #ifdef _DEBUG
 	if (DataLint::isEnabled())

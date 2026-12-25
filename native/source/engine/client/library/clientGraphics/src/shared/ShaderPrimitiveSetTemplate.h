@@ -45,6 +45,9 @@ public:
 	static void setBuildingAsynchronousLoaderData(bool buildingAsynchronousLoaderData);
 	static void setCollideAgainstAllGeometry(bool collideAgainstAllGeometry);
 
+	// [ClientGraphics] skipPartsOutsideView, on in HD unless the player says no, always off in Classic. A mesh without a box is drawn whole.
+	static bool leavesOutPartsOutsideView();
+
 public:
 
 	class LocalShaderPrimitiveTemplate
@@ -92,6 +95,9 @@ public:
 		bool collide(Vector const & start_o, Vector const & end_o, CollideParameters const & collideParameters, CollisionInfo & result) const;
 
 		float getApproximateRadius() const;
+
+		// For leaving out parts that lie outside the view. False: not known, or not triangles.
+		bool getDrawnBox(Vector &center, Vector &half) const { center = m_drawnCenter; half = m_drawnHalf; return m_hasDrawnBox; }
 
 	public:
 
@@ -226,6 +232,7 @@ public:
 		void collisionSplit(char const * debugName);
 
 		void computeApproximateRadius();
+		void computeDrawnBox();
 
 	private:
 
@@ -242,6 +249,9 @@ public:
 		DrawFunction                     m_drawFunction;
 		CollisionData * m_collisionData;
 		float m_approximateRadius;
+		bool   m_hasDrawnBox;
+		Vector m_drawnCenter;
+		Vector m_drawnHalf;
 
 	private:
 

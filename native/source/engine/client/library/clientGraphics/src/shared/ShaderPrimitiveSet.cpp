@@ -9,11 +9,15 @@
 #include "clientGraphics/FirstClientGraphics.h"
 #include "clientGraphics/ShaderPrimitiveSet.h"
 
+#include "clientGraphics/Camera.h"
 #include "clientGraphics/Graphics.h"
+#include "clientGraphics/ShaderEffect.h"
+#include "clientGraphics/ShaderImplementation.h"
 #include "clientGraphics/ShaderPrimitive.h"
 #include "clientGraphics/ShaderPrimitiveSetTemplate.h"
 #include "clientGraphics/ShaderPrimitiveSorter.h"
 #include "clientGraphics/StaticShader.h"
+#include "clientGraphics/StaticShaderTemplate.h"
 #include "clientGraphics/StaticVertexBuffer.h"
 #include "clientGraphics/StaticIndexBuffer.h"
 #include "sharedCollision/CollisionInfo.h"
@@ -176,6 +180,7 @@ public:
 	virtual void                addCustomizationVariables(CustomizationData &customizationData) const;
 
 	const Shader*               getShader () const;
+	bool                        isDrawnInPlace() const;
 	const ShaderTemplate*       getShaderTemplate () const;
 	ShaderPrimitiveSetTemplate::LocalShaderPrimitiveTemplate const & getShaderPrimitiveTemplate() const;
 
@@ -184,9 +189,7 @@ public:
 	void                        setTexture(Tag tag, const Texture &texture);
 
 	bool                        collide(Vector const & start_o, Vector const & end_o, CollideParameters const & collideParameters, CollisionInfo & result) const;
-#ifdef __EMSCRIPTEN__
 	Appearance const &          getOwner() const { return m_owner; }
-#endif
 
 private:
 
@@ -548,20 +551,108 @@ float ShaderPrimitiveSet::alter(float elapsedTime)
 
 // ----------------------------------------------------------------------
 
+// Does the shader draw the mesh where its vertices are? Asked only for a part that is about to be left out.
+
+bool ShaderPrimitiveSet::LocalShaderPrimitive::isDrawnInPlace() const
+{
+	StaticShader const *const shader = m_constShader->getStaticShader();
+	ShaderImplementation const *const implementation = shader ? shader->getStaticShaderTemplate().getShaderEffect().getActiveShaderImplementation() : NULL;
+	return implementation && implementation->drawsVerticesInPlace();
+}
+
+// ----------------------------------------------------------------------
+// Which parts of one placed mesh lie wholly outside the picture of the camera that is drawing now. A mesh is tested as
+// a whole before it comes here; its parts are not, so the crown of a tree at the edge of the picture brings its trunk along.
+
+class ShaderPrimitiveSetPartsInView
+{
+public:
+
+	explicit ShaderPrimitiveSetPartsInView(ShaderPrimitiveSet::LocalShaderPrimitive const *anyPart);
+	bool isOutside(ShaderPrimitiveSet::LocalShaderPrimitive const &part) const;
+
+private:
+
+	bool  m_on;
+	float m_tanX, m_tanY;
+	Vector m_axis[3], m_origin; // from the mesh to the camera
+};
+
+// ----------------------------------------------------------------------
+
+ShaderPrimitiveSetPartsInView::ShaderPrimitiveSetPartsInView(ShaderPrimitiveSet::LocalShaderPrimitive const *const anyPart) :
+	m_on(false),
+	m_tanX(1.f),
+	m_tanY(1.f),
+	m_origin()
+{
+	if (!ShaderPrimitiveSetTemplate::leavesOutPartsOutsideView() || !anyPart)
+		return;
+
+	Camera const *const camera = ShaderPrimitiveSorter::peekCurrentCamera();
+	if (!camera || camera->getProjectionMode() != Camera::PM_Perspective)
+		return;
+
+	Vector const &corner = camera->getFrustumVertex(Camera::FV_FarUpperRight);
+	if (!(corner.z > 0.f) || !(corner.x > 0.f) || !(corner.y > 0.f))
+		return;
+	m_tanX = corner.x / corner.z;
+	m_tanY = corner.y / corner.z;
+
+	Appearance const &owner = anyPart->getOwner();
+	Transform const &toWorld = owner.getTransform_w();
+	Transform const &view = camera->getTransform_o2w();
+	Vector const &scale = owner.getScale();
+	m_axis[0] = view.rotate_p2l(toWorld.rotate_l2p(Vector(scale.x, 0.f, 0.f)));
+	m_axis[1] = view.rotate_p2l(toWorld.rotate_l2p(Vector(0.f, scale.y, 0.f)));
+	m_axis[2] = view.rotate_p2l(toWorld.rotate_l2p(Vector(0.f, 0.f, scale.z)));
+	m_origin = view.rotateTranslate_p2l(toWorld.getPosition_p());
+	m_on = true;
+}
+
+// ----------------------------------------------------------------------
+// The card leaves out a triangle whose corners all lie beyond the same side of the picture. So does this, for the box
+// around all corners, with room for rounding and for the renderer's shift of a part of a pixel.
+
+inline bool ShaderPrimitiveSetPartsInView::isOutside(ShaderPrimitiveSet::LocalShaderPrimitive const &part) const
+{
+	Vector center, half;
+	if (!m_on || !part.getShaderPrimitiveTemplate().getDrawnBox(center, half))
+		return false;
+
+	Vector const c = m_origin + m_axis[0] * center.x + m_axis[1] * center.y + m_axis[2] * center.z;
+	Vector const a = m_axis[0] * half.x, b = m_axis[1] * half.y, d = m_axis[2] * half.z;
+	float const room = 0.05f + 0.004f * (fabsf(c.x) + fabsf(c.y) + fabsf(c.z));
+
+	float const x = m_tanX * c.z + room, y = m_tanY * c.z + room;
+	bool const outside =
+		 c.x - x > fabsf(a.x - m_tanX * a.z) + fabsf(b.x - m_tanX * b.z) + fabsf(d.x - m_tanX * d.z) ||
+		-c.x - x > fabsf(a.x + m_tanX * a.z) + fabsf(b.x + m_tanX * b.z) + fabsf(d.x + m_tanX * d.z) ||
+		 c.y - y > fabsf(a.y - m_tanY * a.z) + fabsf(b.y - m_tanY * b.z) + fabsf(d.y - m_tanY * d.z) ||
+		-c.y - y > fabsf(a.y + m_tanY * a.z) + fabsf(b.y + m_tanY * b.z) + fabsf(d.y + m_tanY * d.z);
+	return outside && part.isDrawnInPlace();
+}
+
+// ----------------------------------------------------------------------
+
 void ShaderPrimitiveSet::add()
 {
+	ShaderPrimitiveSetPartsInView const view(m_primitives->empty() ? NULL : m_primitives->front());
 	const Primitives::iterator end = m_primitives->end();
 	for (Primitives::iterator i = m_primitives->begin(); i != end; ++i)
-		ShaderPrimitiveSorter::add(**i);
+		if (!view.isOutside(**i))
+			ShaderPrimitiveSorter::add(**i);
 }
 
 // ----------------------------------------------------------------------
 
 void ShaderPrimitiveSet::addWithAlphaFadeOpacity(bool const opaqueEnabled, float const opaqueAlpha, bool const alphaEnabled, float const alphaAlpha)
 {
+	ShaderPrimitiveSetPartsInView const view(m_primitives->empty() ? NULL : m_primitives->front());
 	const Primitives::iterator end = m_primitives->end();
 	for (Primitives::iterator i = m_primitives->begin(); i != end; ++i)
-		ShaderPrimitiveSorter::addWithAlphaFadeOpacity(**i, opaqueEnabled, opaqueAlpha, alphaEnabled, alphaAlpha);
+		if (!view.isOutside(**i))
+			ShaderPrimitiveSorter::addWithAlphaFadeOpacity(**i, opaqueEnabled, opaqueAlpha, alphaEnabled, alphaAlpha);
 }
 
 // ----------------------------------------------------------------------

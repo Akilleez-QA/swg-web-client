@@ -80,6 +80,7 @@ public:
 	int           getPhase() const;
 	bool          isOpaqueSolid() const;
 	bool          usesVertexShader() const;
+	bool          drawsVerticesInPlace() const; // no pass moves a vertex away from object to world to camera
 	bool          castsShadows() const;
 	bool          isCollidable() const;
 	void          verifyCompatibility(VertexBufferFormat const & vertexBufferFormat, StaticShaderTemplate const & staticShaderTemplate) const;
@@ -145,6 +146,7 @@ private:
 	std::vector<Tag>                            m_optionTags;
 	ShaderImplementation                       *m_previous;   // in the list of all
 	ShaderImplementation                       *m_next;
+	mutable signed char                         m_drawsInPlace; // drawsVerticesInPlace: -1 not asked yet. Asked only while drawing
 };
 
 // ======================================================================

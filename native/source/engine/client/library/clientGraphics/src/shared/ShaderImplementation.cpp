@@ -133,7 +133,8 @@ ShaderImplementation::ShaderImplementation(const char *name, Iff &iff)
 	m_castsShadows(true),
 	m_isCollidable(true),
 	m_previous(NULL),
-	m_next(NULL)
+	m_next(NULL),
+	m_drawsInPlace(-1)
 {
 	load(iff);
 
@@ -839,6 +840,42 @@ bool ShaderImplementation::usesVertexShader() const
 		return false;
 
 	return (*m_pass)[0]->usesVertexShader();
+}
+
+// ----------------------------------------------------------------------
+// The vertex programs are read as text: only the four plain ways of writing the position, and nothing that changes it first.
+// Water and heat programs move their vertices.
+// The answer is kept here and not by the caller, so it ends with these programs. A change of the edition keeps the vertex programs.
+
+bool ShaderImplementation::drawsVerticesInPlace() const
+{
+	if (m_drawsInPlace >= 0)
+		return m_drawsInPlace != 0;
+
+	bool plain = !m_pass->empty();
+	Passes::iterator const iEnd = m_pass->end();
+	for (Passes::iterator i = m_pass->begin(); plain && i != iEnd; ++i)
+	{
+		ShaderImplementationPassVertexShader const *const program = (*i)->m_vertexShader;
+		if (!program)
+			continue; // the fixed function way
+
+		std::string text;
+		for (char const *c = program->m_text; c && *c; ++c)
+			if (!isspace(static_cast<unsigned char>(*c)))
+				text += *c;
+
+		plain =
+			text.find("position=transform3d(inputVertex.position);") != std::string::npos ||
+			text.find("position=mul(vertex.position,objectWorldCameraProjectionMatrix);") != std::string::npos ||
+			text.find("m4x4oPos,vPosition,cObjectWorldCameraProjectionMatrix") != std::string::npos ||
+			text.find("#include\"vertex_program/modules/transform.inc\"") != std::string::npos;
+		if (text.find("inputVertex.position=") != std::string::npos || text.find("inputVertex.position.") != std::string::npos ||
+			text.find("inputVertex.position+=") != std::string::npos || text.find("meshOffset") != std::string::npos)
+			plain = false;
+	}
+	m_drawsInPlace = plain;
+	return plain;
 }
 
 // ----------------------------------------------------------------------
