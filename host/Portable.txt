@@ -58,6 +58,6 @@ same gateway directly with the bundled Node runtime. Press Ctrl+C in its
 command window to stop it.
 
 Third-party licenses and notices:
-- THIRD-PARTY-NOTICES.txt — notices for the components of the game client
-- COPYING.LGPLv2.1        — GNU Lesser General Public License v2.1 (FFmpeg)
-- runtime/LICENSE         — bundled Node.js runtime license
+- THIRD-PARTY-NOTICES.txt - notices for the components of the game client
+- COPYING.LGPLv2.1        - GNU Lesser General Public License v2.1 (FFmpeg)
+- runtime/LICENSE         - bundled Node.js runtime license
