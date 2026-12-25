@@ -17,6 +17,7 @@
 #include "clientGraphics/ShaderPrimitiveSorter.h"
 #include "clientGraphics/Texture.h"
 #include "sharedObject/SceneChange.h"
+#include "clientObject/ComponentAppearance.h"
 #include "clientObject/ConfigClientObject.h"
 #include "clientObject/DetailAppearanceTemplate.h"
 #include "sharedCollision/BoxExtent.h"
@@ -39,6 +40,7 @@
 #include "sharedObject/AlterScheduler.h"
 #include "sharedObject/NoRenderAppearance.h"
 #include "sharedObject/Object.h"
+#include "sharedObject/ObjectList.h"
 #include "sharedObject/CellProperty.h"
 #include "sharedUtility/LocalMachineOptionManager.h"
 
@@ -94,7 +96,8 @@ namespace DetailAppearanceNamespace
 	double            ms_wantedBudgetMs = 4.0;
 	Wanted            ms_wanted;
 
-	// An object that was behind the player goes to its finest level without the one-second blend from the roughest.
+	// An object that was behind the player has never been drawn, so there is nothing to blend from: its first picture
+	// already has the level it should have, or else the best one that is loaded.
 	bool              ms_unseenWithoutFade = false;
 
 	// With high detail forced: objects with measured levels show the roughest one that is off by less than this many pixels.
@@ -137,6 +140,7 @@ void DetailAppearance::install()
 		LocalMachineOptionManager::registerOption (ms_detailLevelBias,       section, "detailLevelBias");
 		LocalMachineOptionManager::registerOption (ms_fadeInEnabled,         section, "fadeInEnabled");
 		LocalMachineOptionManager::registerOption (ms_crossFadeEnabled,      section, "crossFadeEnabled");
+		ms_unseenWithoutFade = ConfigFileEdition::hdSwitch (section, "unseenWithoutFade");
 	});
 
 	ms_aheadEnabled = ConfigFile::getKeyBool(section, "finestAhead", ms_aheadEnabled);
@@ -145,7 +149,6 @@ void DetailAppearance::install()
 	ms_bestWhileMissing    = ConfigFile::getKeyBool(section, "bestLevelWhileFinestLoads", ms_bestWhileMissing);
 	ms_fittingLevelAfterMs = ConfigFile::getKeyInt(section, "fittingLevelAfterMs", ms_fittingLevelAfterMs);
 	ms_readWhileDrawing    = ConfigFile::getKeyBool(section, "readLevelsWhileDrawing", ms_readWhileDrawing);
-	ms_unseenWithoutFade   = ConfigFile::getKeyBool(section, "unseenWithoutFade", ms_unseenWithoutFade);
 	ms_pixelError          = DetailError::allowed(ConfigFile::getKeyFloat(section, "detailPixelError", ms_pixelError));
 
 	if (Graphics::getShaderCapability() < ShaderCapability(1, 1))
@@ -418,7 +421,6 @@ DetailAppearance::DetailAppearance(const DetailAppearanceTemplate *detailAppeara
 	m_customizationData(0),
 	m_timer(0.0f),
 	m_seen(false),
-	m_switchWithoutFade(false),
 	m_finestMissingSince(0),
 	m_aheadIndex(-1)
 {
@@ -837,7 +839,6 @@ void DetailAppearance::addToWorld()
 	Appearance::addToWorld();
 	_addToAhead();
 	m_seen = false;
-	m_switchWithoutFade = false;
 
 	// re-fade in appearances when they have changed owners.  this is common when we cache old appearances to be used later.
 	m_timer = 0.0f;
@@ -895,12 +896,16 @@ void DetailAppearance::preRender() const
 		{
 			m_nextDetailLevel = -1;
 		}
+		else if (ms_unseenWithoutFade && !m_seen && m_currentDetailLevel >= 0 && m_nextDetailLevel >= 0)
+		{
+			// Visibility calls this for the whole cell before it lists what to draw, so the level is drawn in this picture.
+			const_cast<DetailAppearance*>(this)->_showFirst(m_nextDetailLevel);
+		}
 		else
 		{
 			// Begin transition to next detail level.
 			SceneChange::tell(m_sceneId, 1u << SceneChange::level);
 			m_timer = 0.0f;
-			m_switchWithoutFade = ms_unseenWithoutFade && !m_seen && m_currentDetailLevel == 0;
 			const Object *owner = getOwner();
 			if (owner)
 			{
@@ -909,7 +914,8 @@ void DetailAppearance::preRender() const
 		}
 	}
 
-	m_seen = true;
+	if (m_currentDetailLevel >= 0 || m_nextDetailLevel >= 0)
+		m_seen = true;
 
 	//--------------------------------------------------
 	// transfer our world transform to our active LOD(s)
@@ -1134,7 +1140,7 @@ void DetailAppearance::_alterCrossFade(float deltaTime)
 	Appearance *const nextAppearance = m_appearanceList[m_nextDetailLevel];
 	Appearance *const currentAppearance = m_appearanceList[m_currentDetailLevel];
 
-	const bool canCrossFade = _canCrossFade() && !m_switchWithoutFade;
+	const bool canCrossFade = _canCrossFade();
 
 	if (canCrossFade && m_timer < 0.5f) // cross-fade: first half.
 	{
@@ -1198,7 +1204,6 @@ void DetailAppearance::_alterFinishFade()
 	m_currentDetailLevel = m_nextDetailLevel;
 	m_nextDetailLevel = -1;
 	m_timer = 0.0f;
-	m_switchWithoutFade = false;
 	SceneChange::tell(m_sceneId, 1u << SceneChange::level);
 }
 
@@ -1228,13 +1233,62 @@ void DetailAppearance::showAtOnce(int const detailLevel)
 	m_currentDetailLevel = detailLevel;
 	m_nextDetailLevel = -1;
 	m_timer = 0.0f;
-	m_switchWithoutFade = false;
 	SceneChange::tell(m_sceneId, 1u << SceneChange::level);
 
 	appearance->setTransform_w(getTransform_w());
 	_endAppearanceFade(appearance, true);
 	_updateLodSettings(detailLevel);
 	_setDpvsWriteShape();
+}
+
+// ----------------------------------------------------------------------
+// In the picture that is about to be drawn, in place of a level that has not been drawn yet.
+
+void DetailAppearance::_showFirst(int const detailLevel)
+{
+	if (m_currentDetailLevel >= 0 && m_currentDetailLevel != detailLevel)
+		_endAppearanceFade(m_appearanceList[m_currentDetailLevel], false);
+
+	showAtOnce(detailLevel);
+	_showFirstOfParts(*m_appearanceList[detailLevel]);
+}
+
+// ----------------------------------------------------------------------
+// A few levels (arches, a lamp, large ships) are made of parts with levels of their own. Visibility has passed those by: they
+// were not enabled when it asked.
+
+void DetailAppearance::_showFirstOfParts(Appearance const &level)
+{
+	ComponentAppearance const * const component = level.asComponentAppearance();
+	if (!component)
+		return;
+
+	ObjectList const &parts = component->getObjectList();
+	for (int i = 0; i < parts.getNumberOfObjects(); ++i)
+	{
+		Object * const object = const_cast<Object *>(parts.getObject(i));
+		Appearance * const part = object->getAppearance();
+		if (!part)
+			continue;
+
+		DetailAppearance * const detail = part->asDetailAppearance();
+		if (!detail)
+		{
+			_showFirstOfParts(*part);
+			continue;
+		}
+
+		if (detail->m_seen || detail->m_userControlled)
+			continue;
+
+		detail->setTransform_w(object->getTransform_o2w());
+		int wanted = detail->_chooseDetailLevel();
+		if (wanted < 0 && detail->getAppearance(0)->isLoaded())
+			wanted = 0;
+		if (wanted >= 0 && wanted != detail->m_currentDetailLevel)
+			detail->_showFirst(wanted);
+		detail->m_seen = detail->m_currentDetailLevel >= 0;
+	}
 }
 
 // ----------------------------------------------------------------------

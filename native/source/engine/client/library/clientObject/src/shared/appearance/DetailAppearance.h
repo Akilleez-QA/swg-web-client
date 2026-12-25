@@ -158,6 +158,9 @@ private:
 
 	Appearance const *_askForAppearance(int detailLevel) const;
 
+	void  _showFirst(int detailLevel);
+	static void _showFirstOfParts(Appearance const &level);
+
 	void  _addToAhead();
 	void  _removeFromAhead();
 
@@ -201,8 +204,7 @@ private:
 
 	mutable float                        m_timer;
 
-	mutable bool                         m_seen;             // since it was added to the world
-	mutable bool                         m_switchWithoutFade;
+	mutable bool                         m_seen;             // drawn since it was added to the world
 	mutable unsigned long                m_finestMissingSince; // ms, 0 when it is not missing
 
 	int                                  m_aheadIndex;     // place in the list of objects in the world, -1 when not in it
