@@ -5,6 +5,9 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createSocket } from 'node:dgram';
+import { attachUdpRelay } from '../lib/udp-relay.js';
 import { gateway } from '../server.js';
 import { cleanLine, createProblemReport, createReportLog, reportWords, saveProblemReport } from '../public/native/report.mjs';
 import { boot } from '../public/native/boot.mjs';
@@ -152,6 +155,25 @@ test('after the client has stopped, the button beside the message saves the file
   const text = await blob.text();
   for (const want of ['State                 ended', 'Edition               historical', '0123456789ab', 'losses.toPageFull 3', 'screenWidth = 2560', 'texture/ui_cursor.dds']) assert.ok(text.includes(want), want + '\n' + text);
   for (const p of PRIVATE) assert.equal(text.toLowerCase().includes(p.toLowerCase()), false, p + '\n' + text);
+});
+
+test('the network counts say which way the data went, measured through the real relay', async t => {
+  const game = createSocket('udp4'), web = createServer();
+  t.after(() => { game.close(); web.closeAllConnections(); web.close(); });
+  // Two packets of 5 bytes go to the server, each is answered by three of 40 bytes.
+  game.on('message', (m, from) => { for (let i = 0; i < 3; i++) game.send(Buffer.alloc(40), from.port, from.address); });
+  game.bind(0, '127.0.0.1'); await once(game, 'listening');
+  const relay = attachUdpRelay(web);
+  web.listen(0, '127.0.0.1'); await once(web, 'listening');
+  const origin = 'http://127.0.0.1:' + web.address().port, ws = new WebSocket(origin.replace('http', 'ws') + '/udp', { headers: { origin } });
+  await once(ws, 'open');
+  const head = Buffer.from([127, 0, 0, 1, 0, 0]); head.writeUInt16BE(game.address().port, 4);
+  for (let i = 0; i < 2; i++) ws.send(Buffer.concat([head, Buffer.alloc(5)]));
+  for (let i = 0; i < 200 && relay.stats().packetsOut < 6; i++) await new Promise(r => setTimeout(r, 10));
+  const text = createProblemReport(await sample({ gateway: relay.stats() }));
+  const closed = once(ws, 'close'); ws.close(); await closed;
+  for (const want of ['packetsToServer 2', 'bytesToServer 10', 'packetsFromServer 6', 'bytesFromServer 240']) assert.ok(text.includes('  ' + want + '\r\n'), want + '\n' + text);
+  assert.doesNotMatch(text, /(?:packets|bytes)(?:In|Out)/);
 });
 
 test('the gateway tells loss counts as numbers only, and nothing when the relay has none', async t => {

@@ -166,6 +166,10 @@ function numbers(value, out = [], at = '', depth = 0) {
   }
   return out;
 }
+// The gateway counts from its own side (udp-stats.json: "in" is what comes in from the page, "out" what goes out to it).
+// A reader of the report thinks of the game, so the report says where the data went.
+const DIRECTION = { packetsIn: 'packetsToServer', bytesIn: 'bytesToServer', packetsOut: 'packetsFromServer', bytesOut: 'bytesFromServer' };
+const directed = counts => Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [Object.hasOwn(DIRECTION, k) ? DIRECTION[k] : k, v]));
 const system = nav => {
   const s = String(nav?.userAgentData?.platform || nav?.userAgent || '');
   return /Windows/.exec(s)?.[0] ?? /macOS|Mac OS|Macintosh/.exec(s)?.[0] ?? /CrOS|Android|Linux/.exec(s)?.[0] ?? 'unknown';
@@ -198,7 +202,7 @@ export function createProblemReport({ log, words, facts = {}, config = {}, shipp
   part('Start (ms)', numbers(stages), 'not known');
   part('Last frames', frames ? [`${frames.frames} frames: median ${frames.med} ms, 99 of 100 under ${frames.p99} ms, longest ${frames.max} ms`, `over 33 ms: ${frames.over33}, over 100 ms: ${frames.over100}`] : [], 'not known');
   part('Settings changed from the shipped files', Object.keys(current).flatMap(name => changed(shipped[name], current[name])).slice(0, 200), 'none (choices kept in the game\'s own options file are not listed)');
-  part('Network counts since the web client was started', numbers(gateway), 'not known');
+  part('Network counts since the web client was started', numbers(directed(gateway)), 'not known');
   const text = list => (list ?? []).flatMap(({ at, line, times }) => {
     const clean = cleanLine(line, words?.messages ?? browserMessages, hide);
     return clean ? [`${String(at).padStart(5)} s  ${clean}${times > 1 ? ` (${times} times)` : ''}`] : [];
