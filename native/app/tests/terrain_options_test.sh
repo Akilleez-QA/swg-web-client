@@ -14,6 +14,7 @@ cat > $O/main.cpp <<'C'
 #include "swgClientUserInterface/SwgCuiOptTerrain.h"
 std::map<std::string, float> ConfigFile::v; float ClientProceduralTerrainAppearance::grass, ClientProceduralTerrainAppearance::bush;
 std::map<std::string, SwgCuiOptBase::S> SwgCuiOptBase::sliders; std::map<std::string, UISliderbar> SwgCuiOptBase::bars; UICheckbox SwgCuiOptBase::box;
+float akhdShippedOption(char const *, char const *, float original) { return original; }
 static int n, f; static void is(char const *w, float got, float want) { ++n; if (got != want) { ++f; printf("FAIL %s: %.0f, want %.0f\n", w, got, want); } else printf("ok   %s: %.0f\n", w, got); }
 static void page(float bushStart) { typedef ClientProceduralTerrainAppearance A; A::grass = 288; A::bush = bushStart; static UIBaseObject row; for (auto s : {"sliderFloraNearRadialDistance", "sliderFloraNonCollidableDistance"}) SwgCuiOptBase::bars[s].parent = &row; UIPage p; SwgCuiOptTerrain t(p); }
 int main(int, char **a) { typedef ClientProceduralTerrainAppearance A; typedef SwgCuiOptBase O; char const *g = "sliderFloraNearRadialDistance", *b = "sliderFloraNonCollidableDistance"; float const bush = atof(a[1]);
@@ -22,6 +23,10 @@ int main(int, char **a) { typedef ClientProceduralTerrainAppearance A; typedef S
  A::grass = 16; A::bush = 32; { UIPage p; SwgCuiOptTerrain t(p); t.resetDefaults(true); } is("remaster: Defaults grass", A::grass, 288); is("remaster: Defaults bush", A::bush, 192);
  ConfigFile::v.clear(); page(64); is("stock: grass slider end", O::sliders[g].hi, 64); is("stock: bush slider end", O::sliders[b].hi, 128);
  { UIPage p; SwgCuiOptTerrain t(p); t.resetDefaults(true); } is("stock: Defaults grass", A::grass, 32); is("stock: Defaults bush", A::bush, 64);
+ // the page of a game started in stock, opened after the player changed to the remaster, and back
+ { UIPage p; SwgCuiOptTerrain t(p); auto const stock = ConfigFile::v; ConfigFile::v = {{"sceneGrade", 1}, {"dynamicNearFloraDistance", 288}, {"staticNonCollidableFloraDistance", 192}}; t.performActivate();
+  is("changed to remaster: grass slider end", O::sliders[g].hi, 640); is("changed to remaster: bush slider end", O::sliders[b].hi, bush); t.resetDefaults(true); is("changed to remaster: Defaults grass", A::grass, 288); is("changed to remaster: Defaults bush", A::bush, 192);
+  ConfigFile::v = stock; t.performActivate(); is("changed back: grass slider end", O::sliders[g].hi, 64); is("changed back: bush slider end", O::sliders[b].hi, 128); t.resetDefaults(true); is("changed back: Defaults grass", A::grass, 32); is("changed back: Defaults bush", A::bush, 64); }
  printf("terrain_options_test: %d checks, %d failures\n", n, f); return f ? 1 : 0; }
 C
 grep -q '1024.f : 128.f' $F && B=1024 || B=640
