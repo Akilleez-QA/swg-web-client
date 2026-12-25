@@ -1,6 +1,7 @@
 // For the WebGL2 primary canvas only. No CPU readback, stale tile or feedback.
 // Invoke after the grade provider has successfully drawn and restored its state.
 #include "sharedFoundation/ConfigFile.h"
+#include "sharedFoundation/ConfigFileEdition.h"
 #include <string>
 #include <cstring>
 #include "ContactPolicy.h"
@@ -22,20 +23,22 @@ using SwgDepth::Policy;
 static bool behind=false;
 static bool follow=false; // webShadowContactSun, off: corner shading keeps to the shade, the sun ray to the gap the map leaves
 static bool soft=false; // webShadowSmoothEdge, off: soft edge of constant width instead of the map's steps
+static bool ground=false; // webShadowSmoothGround, on in HD: the map's shade on the ground follows its smooth slope, not each flat piece
 static bool plain=false; // this frame's map was made on the processor, without people: the ray keeps their shadow, as with webShadowContactSun off
 static Cells cells;
 extern "C" unsigned swg_grade_source();
 static Policy control;
 struct Objects {
  GLuint plane=0,copy=0,tile=0,program=0,solidTex=0;
- GLint params=-1,depthUnit=-1,tileUnit=-1,solidUnit=-1,doneUnit=-1,behindAt=-1;
+ GLint params=-1,depthUnit=-1,tileUnit=-1,solidUnit=-1,doneUnit=-1,behindAt=-1,groundUnit=-1,world=-1;
  int w=0,h=0,solidW=0,solidH=0;unsigned long long copied=0;unsigned tileWidth=Policy::Size;
  bool proven=false,consumed=false,solid=false;
 };
 static Objects obj;
 // A test may change webShadowSmoothEdge between two frames: the program made with the other value is kept beside.
 // The same for webShadowContactSun. One program for each pair of values, made at the first use; made: the pair in use.
-static GLuint variants[4]={};static int made=-1;
+static GLuint variants[8]={};static int made=-1;
+static void groundRelease();
 static void release(){
  if(!g.lost && g.handle){
   if(obj.copy)glDeleteFramebuffers(1,&obj.copy);
@@ -44,6 +47,7 @@ static void release(){
   if(obj.solidTex)glDeleteTextures(1,&obj.solidTex);
   for(GLuint p:variants)if(p)glDeleteProgram(p); // obj.program is one of them
  }
+ groundRelease();
  obj=Objects{};for(GLuint&p:variants)p=0;made=-1;
  control.begin();
 }
@@ -53,10 +57,12 @@ static void begin(){control.begin();obj.consumed=obj.solid=false;cells=Cells{};C
 static void perspective(GlMatrix4x4 const&m){
  if(control.enabled)control.perspective(m.matrix[0][0],m.matrix[1][1],m.matrix[2][2],m.matrix[2][3],m.matrix[3][2]);
 }
+static void groundCamera(float const (&v)[4][4]);
 static void key(Light const&l){
  if(control.enabled && !g.target && g.viewportW==g.width && g.viewportH==g.height){
   Vector const&k=l.getObjectFrameK_w();
   control.key(l.getSpecularIntensity(),-k.x,-k.y,-k.z,g.view.matrix);
+  if(ground)groundCamera(g.view.matrix);
  }
 }
 static float percent(char const*key,int fallback,int high){
@@ -64,7 +70,7 @@ static float percent(char const*key,int fallback,int high){
  return float(n<0?0:n>high?high:n)/100.f;
 }
 static void configure(){
- control=Policy{};behind=follow=soft=false;
+ control=Policy{};behind=follow=soft=ground=false;
  control.enabled=ConfigFile::getKeyBool("NextGen/PostProcessing","sceneGrade",false)&&
                  ConfigFile::getKeyBool("NextGen/PostProcessing","sceneContact",false);
 #ifdef SWG_GRADE_PROVIDER
@@ -82,6 +88,8 @@ static void configure(){
          ConfigFile::getKeyBool("NextGen/PostProcessing","webShadowCard",false)&&
          ConfigFile::getKeyBool("NextGen/PostProcessing","webShadowBodies",false);
   SwgLive::at("webShadowContactSun",follow); // a test sets it together with webShadowCard and webShadowBodies
+  ground=ConfigFileEdition::hdSwitch("NextGen/PostProcessing","webShadowSmoothGround");
+  SwgLive::at("webShadowSmoothGround",ground); // a test sets it together with the engine's
   control.adaptive=ConfigFile::getKeyBool("NextGen/PostProcessing","sceneAdaptiveCasterRange",false);
   control.intensity=percent("sceneContactPercent",80,150);
   control.rayScale=percent("sceneSunShadowPercent",0,65);
@@ -92,6 +100,8 @@ static void configure(){
  }
 }
 static GLint state(GLenum key){GLint v=0;glGetIntegerv(key,&v);return v;}
+#include "ContactGround.inc"
+static void groundRelease(){if(table.map&&!g.lost&&g.handle)glDeleteTextures(1,&table.map);table=Ground{};}
 static bool primary(){
  return g.handle && !g.lost && !g.target && !g.lock && !g.frameError &&
      g.width>0 && g.height>0 && g.w==g.width && g.h==g.height;
@@ -188,7 +198,7 @@ static bool stage(GLuint parent,GLenum kind,char const*text){
  glDeleteShader(s);return ok!=0;
 }
 static bool pipeline(){
- int const want=(soft?1:0)|(follow&&!plain?2:0);
+ int const want=(soft?1:0)|(follow&&!plain?2:0)|(ground&&table.map?4:0);
  if(obj.program&&made==want)return true;
  GLuint const known=variants[want];
  GLuint program=known?known:glCreateProgram();if(!program)return false;
@@ -197,6 +207,7 @@ static bool pipeline(){
  std::string text(ps);
  if(want&2)text=followText(text);
  if(soft)text=smoothText(text);
+ if(want&4)text=groundText(text);
  if(behind)text=behindText(text.c_str());
  if(stage(program,GL_VERTEX_SHADER,vs)&&stage(program,GL_FRAGMENT_SHADER,text.c_str())){
   glLinkProgram(program);glGetProgramiv(program,GL_LINK_STATUS,&ok);
@@ -207,6 +218,8 @@ static bool pipeline(){
  obj.solidUnit=glGetUniformLocation(program,"gSolid");
  obj.doneUnit=glGetUniformLocation(program,"gDone");
  obj.behindAt=glGetUniformLocation(program,"gBehind");
+ obj.groundUnit=glGetUniformLocation(program,"gGround");
+ obj.world=glGetUniformLocation(program,"swgWorld[0]");
  obj.params=glGetUniformLocation(program,"swgParams[0]");
  obj.depthUnit=glGetUniformLocation(program,"gSceneDepth");
  obj.tileUnit=glGetUniformLocation(program,"gCasterDepth");
@@ -257,8 +270,10 @@ static void afterGrade(){
  const GLint asrc=state(GL_BLEND_SRC_ALPHA),adst=state(GL_BLEND_DST_ALPHA);
  const GLint eq=state(GL_BLEND_EQUATION_RGB),aeq=state(GL_BLEND_EQUATION_ALPHA);
  GLuint const done=behind&&obj.solid&&obj.solidW==g.width&&obj.solidH==g.height?swg_grade_source():0;
- GLint samplers[4],maps[4];int const units=done?4:2;
- GLuint const use[4]={obj.plane,Card::st.current?Card::st.map:obj.tile,obj.solidTex,done};
+ GLint samplers[5],maps[5];int units=done?4:2;
+ GLuint use[5]={obj.plane,Card::st.current?Card::st.map:obj.tile,obj.solidTex,done};
+ int const groundAt=units;
+ if(obj.groundUnit>=0)use[units++]=table.map;
  for(int i=0;i<units;i++){
   glActiveTexture(GL_TEXTURE0+i);samplers[i]=state(GL_SAMPLER_BINDING);maps[i]=state(GL_TEXTURE_BINDING_2D);
  }
@@ -271,6 +286,10 @@ static void afterGrade(){
  glViewport(0,0,g.width,g.height);
  glBindVertexArray(0);glUseProgram(obj.program);
  glUniform4fv(obj.params,9,params);glUniform1i(obj.depthUnit,0);glUniform1i(obj.tileUnit,1);
+ if(obj.groundUnit>=0){
+  float world[12];std::memcpy(world,table.world,sizeof world);world[7]-=table.base;
+  glUniform1i(obj.groundUnit,groundAt);glUniform4fv(obj.world,3,world);
+ }
  if(obj.behindAt>=0){glUniform1i(obj.solidUnit,2);glUniform1i(obj.doneUnit,3);glUniform1f(obj.behindAt,done?1.f:0.f);}
  for(int i=0;i<units;i++){
   glActiveTexture(GL_TEXTURE0+i);glBindSampler(i,0);
@@ -312,6 +331,12 @@ extern "C" bool DrawDirectionalShadowV1(AkShadow::CardCaster const*casters,unsig
  return ok;
 }
 extern "C" char const*DirectionalShadowRefusalV1(){return Web::Contact::Card::reason();}
+// No rows: only asks. -1 nobody wants the table, 0 there is none (a new picture size or edition drops it), 1 it is there.
+extern "C" int GroundSlopesV1(float const*rows,unsigned first,unsigned count,unsigned side,float base){
+ if(!Web::Contact::ground)return -1;
+ if(!rows)return Web::Contact::table.map!=0;
+ return Web::Contact::groundRows(rows,first,count,side,base);
+}
 extern "C" void DirectionalShadowWeightV1(float w){
  Web::Contact::control.weight=w>=0.f&&w<=1.f?w:1.f;
 }

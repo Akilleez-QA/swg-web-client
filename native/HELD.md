@@ -824,6 +824,8 @@ The repair of the planet change has its other part in `ClientProceduralTerrainAp
 
 The time of the sun's shadow map (`webShadowClock`) and the rest of far things in it (`webShadowRest`) are called from `GroundScene.cpp`. Both are off in every build; the source here has only the part in `SourceCasters.h`, which does nothing without the call.
 
+The sun's shade on the ground by its smooth slope (`[NextGen/PostProcessing] webShadowSmoothGround`, on in HD) needs the call in `GroundScene.cpp`. The renderer's half and `GroundSlope.h` are published; without the call they do nothing.
+
 The rules of the ground thread have their other part in `ClientProceduralTerrainAppearance.cpp`: the thread loads rules of its own there, and the changes that buildings make are copied and handed over. The header, the calls and the generator are published. Without that file the thread still reads the rules of the game's own thread.
 
 The change of the ground a part at a time has its main part in `ClientProceduralTerrainAppearance.cpp` (`exchangeChunks`, `finishEditionExchange` and the second value of `changeEditionNext`). The header and the calls in `EditionSwap.cpp` are published. It belongs to the change while playing, which is off by default.
