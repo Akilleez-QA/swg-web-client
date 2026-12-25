@@ -94,3 +94,10 @@ test('with the player\'s own settings files: the original game has our option ro
   }
   assert.ok(readFileSync(join(d, 'game/ui/ui_options.inc')).equals(own));
 });
+
+test('the note on the HD row is true before, during and after the download', () => {
+  const row = readFileSync('hd/options.inc', 'utf8').split('\n').find(line => line.includes("LocalText='HD models and textures'"));
+  const [, first] = / LocalTooltip='([^']*)'/.exec(row), [, second] = / Tooltip='([^']*)'/.exec(row);
+  assert.equal(first, second);
+  assert.match(first, /^Turns HD on from the next start\. HD files that are not here yet are downloaded/);
+});
