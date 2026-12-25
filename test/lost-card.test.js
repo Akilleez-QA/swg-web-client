@@ -33,7 +33,7 @@ function element(id) {
     addEventListener(t, f) { on.set(t, [...on.get(t) ?? [], f]); }, removeEventListener(t, f) { on.set(t, (on.get(t) ?? []).filter(x => x !== f)); },
     fire(t, detail) { for (const f of on.get(t) ?? []) f(detail ? new CustomEvent(t, { detail }) : new Event(t)); }, heard: t => (on.get(t) ?? []).length };
 }
-async function start(t, { edition = 'historical', hash = '', store = new Map(), signIn = null, choice } = {}) {
+async function start(t, { edition = 'historical', beginClassic, hash = '', store = new Map(), signIn = null, choice } = {}) {
   state.ended = 0; state.args = null; state.options = null;
   const names = ['crossOriginIsolated', 'sessionStorage', 'location', 'history', '__swgBootTelemetry', '__swgScreenSnapshot', 'swgEdition'];
   const saved = names.map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
@@ -53,7 +53,7 @@ async function start(t, { edition = 'historical', hash = '', store = new Map(), 
     }
     if (url === '/native/hd-choice.json' && init?.method === 'POST') { posts.push([init.headers['x-swg-hd'], JSON.parse(init.body)]); return choice(); }
     if (url === '/native/config.json') return Response.json({ ready: true, edition, entry, present: 'canvas', profileNamespace: 'swg-v1-' + edition + '-123456789abc',
-      cfgs: edition === 'hd' ? ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg'] : ['client.cfg'], args: edition === 'hd' ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'], bootId: '1'.repeat(32) });
+      cfgs: edition === 'hd' ? ['client.cfg', 'custom.cfg', 'remaster_gfx.cfg'] : ['client.cfg'], args: edition === 'hd' ? ['--', '@custom.cfg', '@remaster_gfx.cfg'] : ['--'], bootId: '1'.repeat(32), ...(beginClassic && { beginClassic }) });
     return new Response('[Client]');
   });
   const els = { status: element('status'), canvas: element('canvas'), draw: element('draw'), stage: element('stage') };
@@ -243,3 +243,25 @@ for (const [name, graphics, off] of [
     }
     assert.deepEqual(g.went, [], 'the player decides');
   });
+
+test('the status line names the artwork that is shown, also after a change while playing', async t => {
+  t.mock.method(console, 'log', () => {});
+  const g = await start(t, { edition: 'hd' }), line = () => /Running \((\w+)\)/.exec(g.els.status.textContent)?.[1], game = text => state.options.print(text);
+  assert.equal(line(), 'hd');
+  game('EDITION asked=Classic answer=yes'); assert.equal(line(), 'hd', 'asked for is not changed');
+  game('EDITION to=Classic complete=1 ms=900 load_ms=300'); assert.equal(line(), 'classic');
+  game('EDITION to=HD complete=0 stays=Classic reason=loads_do_not_end'); assert.equal(line(), 'classic');
+  game('EDITION to=HD complete=1 ms=900 load_ms=300'); assert.equal(line(), 'hd');
+  game('EDITION to=Classic complete=0 back=HD reason=does_not_end left=3 ground=0 ms=20000'); assert.equal(line(), 'hd');
+  game('EDITION returned=HD complete=1 ms=900 load_ms=300'); assert.equal(line(), 'hd');
+  assert.equal(g.els.status.hidden, true);
+  g.els.canvas.fire('webglcontextlost');
+  const told = g.els.status.textContent;
+  game('EDITION to=Classic complete=1 ms=900 load_ms=300');
+  assert.equal(g.els.status.textContent, told, 'a message that needs an answer stays');
+});
+
+test('a start that has HD at hand and begins in Classic says so', async t => {
+  const g = await start(t, { edition: 'hd', beginClassic: true });
+  assert.match(g.els.status.textContent, /^Running \(classic\)\./);
+});

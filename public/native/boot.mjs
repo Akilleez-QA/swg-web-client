@@ -2371,11 +2371,16 @@ export async function boot(doc = document) {
   activeBootAbort = bootAbort;
   const status = doc.getElementById('status');
   let notice = '', gameFiles = { start: '', stop: '' };
+  let lastSaid;
   const say = (text, state) => {
+    lastSaid = state;
     if (state === 'error') keep('error', text);
     if (state === 'running') known.state = 'running';
     if (isCurrent()) setNativeStatus(status, text + notice, state);
   };
+  const sayRunning = shown => say((shown === 'source'
+    ? 'Running.' + (config.historicalNotUsed ? ' Historical Preservation applies to the browser view only: this client needs your server archives, so it uses them.' : '')
+    : 'Running (' + shown + ').') + (gameFiles.start ? ' ' + gameFiles.start : ''), 'running');
   if (!globalThis.crossOriginIsolated) throw Error('This page is not cross-origin isolated. Open it at the address the web client prints when it starts, in Chrome or Edge.');
   const config = await telemetry.measure('configMs', () => getJson(BASE + 'config.json', {}, undefined, bootSignal)
     .catch(error => { throw configError(error); }));
@@ -2564,7 +2569,12 @@ export async function boot(doc = document) {
     SWG_UDP_RESOLVE: resolveHostName,
     thisProgram: '/swg/SwgClient_r.exe',
     locateFile: f => BASE + f,
-    print: t => { keep('line', t); console.log(t); },
+    print: t => {
+      keep('line', t); console.log(t);
+      // A change of the artwork while playing: "to" is what was asked for; "stays" or "back" is what is shown instead.
+      const shown = /^EDITION (?:to|returned)=(HD|Classic) complete=\d(?: (?:stays|back)=(HD|Classic))?/.exec(t);
+      if (shown && lastSaid === 'running') sayRunning((shown[2] ?? shown[1]).toLowerCase());
+    },
     printErr: t => { keep('line', t); fatal = fatalLine(t) || fatal; console.error(t); },
     onExit: code => {
       if (cardLost) return;
@@ -2813,9 +2823,7 @@ export async function boot(doc = document) {
       console.warn('native client:' + notice + ' TRE archives are not bound.');
     }
     FS.chdir('/swg');
-    if (!crashed && !runtimeEnded) say((config.edition === 'source'
-      ? 'Running.' + (config.historicalNotUsed ? ' Historical Preservation applies to the browser view only: this client needs your server archives, so it uses them.' : '')
-      : 'Running (' + config.edition + ').') + (gameFiles.start ? ' ' + gameFiles.start : ''), 'running');
+    if (!crashed && !runtimeEnded) sayRunning(config.beginClassic ? 'classic' : config.edition);
     if (config.selectedServer) watchBlockedServer(() => isCurrent() && !crashed && !runtimeEnded, text => say(text, 'error'));
     publishTelemetry();
     if (config.present === 'draw') {
