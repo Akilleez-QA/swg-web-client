@@ -2861,6 +2861,12 @@ export async function boot(doc = document) {
     // For tests and the console: swgEdition('hd'), swgEdition('classic') or swgEdition() for the other one. The same way, and
     // the same refusals, as the row in the options. False: this start cannot switch. The game answers with EDITION lines.
     globalThis.swgEdition = to => Boolean(Module._swg_edition_ask?.(to === 'hd' ? 1 : to === 'classic' ? 0 : -1));
+    // For tests and the console: swgCopies() tells in one line how often the game read a mesh back from the card. Null: this build cannot.
+    globalThis.swgCopies = () => {
+      const n = k => Number(Module._swg_gl_dropped(k)), mb = k => (n(k) / 1048576).toFixed(1);
+      return typeof Module._swg_gl_dropped !== 'function' ? null : `COPIES on ${n(10)}, given back ${mb(0)} MB, waiting ${n(9)}, read back ${n(2)} times ${mb(1)} MB, longest ${n(4).toFixed(2)} ms, ` +
+        `by new object or shadow ${n(5)}, part written ${n(6)}, level count ${n(7)}, last ${n(8)} pictures ago, wrong ${n(3)}`;
+    };
     const ran = Module.callMain(launchArgs);
     if (!runtimeEnded) perf?.mark('running');
     if (ran && typeof ran.then === 'function') {
