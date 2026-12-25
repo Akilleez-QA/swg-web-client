@@ -263,6 +263,8 @@ function fileIssue({ issue, detail, ready }) {
     folder: 'That folder could not be opened. Check the path for typing mistakes, reconnect its drive, or choose another installation.',
     startup: detail === 'client.cfg' ? 'That folder has no client.cfg. Choose the folder your game starts from.'
       : 'The game cannot start from that folder: its settings files name no game archive that is there.' + (detail ? ' Missing: ' + detail + '.' : ''),
+    files: /, | and /.test(detail) ? 'These game files are missing from the folder: ' + detail + '. Add them, or choose the folder that has them.'
+      : 'This game file is missing from the folder: ' + detail + '. Add it, or choose the folder that has it.',
     settings: 'Could not read game-folders.json. Choose the installation again.',
   };
   const error = (Object.hasOwn(messages, issue) ? messages[issue] : undefined) || (Object.hasOwn(errors, issue) ? errors[issue] : undefined);

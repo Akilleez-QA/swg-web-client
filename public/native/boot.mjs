@@ -2386,7 +2386,9 @@ export async function boot(doc = document) {
     .catch(error => { throw configError(error); }));
   assertCurrent();
   known.config = config;
-  if (!config?.ready) throw Error('Choose a game folder in the web client first.');
+  if (!config?.ready) throw Error(typeof config?.missing === 'string' && config.missing
+    ? `Files are missing from your game folder: ${safeErrorText(config.missing)}. Add them, or choose another folder on the start page.`
+    : 'Choose a game folder in the web client first.');
   checkLaunch(config);
   if (typeof config.entry !== 'string' || !SAFE_ENTRY.test(config.entry) || config.entry.includes('..'))
     throw Error('Invalid native selection. Reload the page.');
