@@ -259,7 +259,7 @@ async function readBody(req, limit, signal) {
 }
 
 const ERROR_STATUS = new Map([
-  ['invalid', 400], ['invalidServer', 400], ['offline', 504], ['internal', 500],
+  ['invalid', 400], ['invalidServer', 400], ['nameNotFound', 400], ['offline', 504], ['internal', 500],
 ]);
 
 export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(), { native, udpAllow, relayLog, resolveHost = dnsLookup, namedGraceMs } = {}) {
@@ -556,11 +556,12 @@ export function gateway(defaults = { host: '', port: '' }, game = new GameFiles(
             if (!verdict.ok && verdict.reason !== 'invalid' && !blockedVerdict) blockedVerdict = verdict;
             return verdict.ok;
           }, validServerName);
-        } catch {
+        } catch (error) {
           if (controller.signal.aborted || res.destroyed) return;
           if (blockedVerdict) {
             return json(403, { error: 'blockedAddress', reason: blockedVerdict.reason, message: blockedVerdict.message, nextToken: nextToken() });
           }
+          if (error?.code === 'nameNotFound') return json(400, { error: 'nameNotFound', message: 'This server name was not found.', nextToken: nextToken() });
           return json(400, { error: 'invalidServer', message: 'Could not resolve that server address to an IPv4 address.', nextToken: nextToken() });
         } finally {
           pending = undefined;

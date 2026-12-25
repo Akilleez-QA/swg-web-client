@@ -98,7 +98,8 @@ Served by [server.js](../server.js) with `Content-Security-Policy: default-src '
 | `/api/select-server`, `POST /api/allow-server` | See [Single-Target Server Choice](#single-target-server-choice-apiselect-server-apiallow-server) |
 
 `POST` needs `Origin` equal to the gateway's own, `Sec-Fetch-Site` absent or `same-origin`, and `Content-Type: application/json`
-(else `403 { "error": "origin" }`). Bodies are limited to 2,048 bytes. Errors: `400` `invalid` or `invalidServer`, `504` `offline`,
+(else `403 { "error": "origin" }`). Bodies are limited to 2,048 bytes. Errors: `400` `invalid`, `invalidServer` or
+`nameNotFound` (a server name without an address), `504` `offline`,
 `502` for other login failures, `500` `internal`. Unknown routes return `404 { "error": "missing" }`.
 
 ## Built-in Assets (`OWN` Allow-List)

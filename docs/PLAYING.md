@@ -39,6 +39,7 @@ Enter your account name and password and select **Sign in**. The gateway keeps b
 
 ## Troubleshooting
 
+- **Server name not found** — Check the spelling and your network connection, or enter the server's IPv4 address.
 - **No reply** — Check the values with the operator, confirm the login service is running and try **Check connection** again.
 - **Login responds but world entry fails** — Check galaxy status and ask the operator to confirm that both services are reachable on the same host. A successful login check does not test world entry.
 - **Sign in stays off** — The page says what is missing: the built game, the game folder, or an incomplete server address.
