@@ -24,7 +24,7 @@ static unsigned long long textureBytes(GLenum type,GLenum internal,TextureFormat
  unsigned long long sum=0;
  for(int m=0;m<levels;m++){
   unsigned long long const x=(w>>m)?(w>>m):1,y=(h>>m)?(h>>m):1,z=(d>>m)?(d>>m):1;
-  sum+=compressed?((x+3)/4)*((y+3)/4)*(f==TF_DXT1?8:16)*z:x*y*z*(internal==GL_RGBA32F?16:internal==GL_RGBA16F?8:4);
+  sum+=compressed?((x+3)/4)*((y+3)/4)*(f==TF_DXT1?8:16)*z:x*y*z*(internal==GL_RGBA32F?16:internal==GL_RGBA16F?8:internal==GL_RG8?2:4);
  }
  return type==GL_TEXTURE_CUBE_MAP?6*sum:sum;
 }
@@ -90,7 +90,7 @@ public:
   }
   if(format==TF_Count){fail("create texture","no supported runtime format");return;}
   compressed=bc(format)&&type!=GL_TEXTURE_3D&&(format==TF_BC5?g.rgtc:g.s3tc)&&!render&&!(w%4)&&!(h%4)&&(w&(w-1))==0&&(h&(h-1))==0;
-  internal=compressed?s3format(format):format==TF_ABGR_16F?GL_RGBA16F:format==TF_ABGR_32F?GL_RGBA32F:GL_RGBA8;
+  internal=compressed?s3format(format):format==TF_ABGR_16F?GL_RGBA16F:format==TF_ABGR_32F?GL_RGBA32F:format==TF_RG_88&&!render&&type==GL_TEXTURE_2D?GL_RG8:GL_RGBA8;
   if(!compressed&&bc(format))format=TF_ARGB_8888;
   if(copy){
    into=copy;copy=nullptr;valid=true;
@@ -103,6 +103,8 @@ public:
  }
  // ask: is it really there? Without it only strict mode asks.
  void storage(bool ask){
+  if(compressed&&format==TF_BC5){static bool told=false;if(!told){told=true;std::fprintf(stderr,"SWG small reliefs: the first one is on the card, %dx%d\n",w,h);}}
+  if(internal==GL_RG8){static bool told=false;if(!told){told=true;std::fprintf(stderr,"SWG small reliefs: the first one in two whole channels is on the card, %dx%d\n",w,h);}}
   using namespace Web;ask=ask||g.strictGL;
   if(ask)glDrain("texture (earlier)"); // an older error must not cost this picture its storage
   int const w=mipDim(this->w,cut),h=mipDim(this->h,cut),d=type==GL_TEXTURE_3D?mipDim(this->d,cut):1,levels=this->levels-cut;
@@ -226,6 +228,19 @@ void Gl08TextureData::unlock(LockData&l){
    if(m==levels-1&&x==0&&y==0){
     int slot=type==GL_TEXTURE_CUBE_MAP?int(l.m_cubeFace):0;
     block(f,data,first[slot],1,1,1);representative[slot]=true;
+   }
+  }
+  else if(internal==GL_RG8){ // two whole channels: as they are; anything else that is written here loses the other two
+   struct Held{Bytes b;~Held(){Scratch::give(1,b);}}held;bool ok=true;size_t const texels=size_t(width)*height;
+   if(f!=TF_RG_88){
+    Scratch::take(1,held.b,4*texels);
+    ok=decode(f,data,width,height,1,&held.b[0])||fail("texture upload","unsupported source format");
+    if(ok){for(size_t i=0;i<texels;i++){held.b[2*i]=held.b[4*i];held.b[2*i+1]=held.b[4*i+1];}data=&held.b[0];}
+   }
+   if(ok){
+    glTexSubImage2D(target,m-cut,x,y,width,height,GL_RG,GL_UNSIGNED_BYTE,data);
+    if(!array&&filed>=0&&width==mipDim(w,m)&&height==mipDim(h,m))Room::keep(*this,m,data,2*texels);
+    if(!glCheck("texture upload"))valid=false;
    }
   }
   else if(!compressed){

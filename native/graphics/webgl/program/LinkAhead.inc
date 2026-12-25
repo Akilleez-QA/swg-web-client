@@ -29,9 +29,10 @@ struct Timer{
 struct Key{
  const void*v;size_t nv;const void*p;size_t np;
  unsigned cubes,volumes,mode;const void*material,*terrain;int cloud;unsigned options[10];bool room;int form;bool untested;
+ bool smallRelief=false; // made while the other edition ran: its text may lack the line for reliefs in two channels
  bool same(Key const&o)const{
   return nv==o.nv&&np==o.np&&cubes==o.cubes&&volumes==o.volumes&&mode==o.mode&&material==o.material&&terrain==o.terrain&&
-   cloud==o.cloud&&room==o.room&&form==o.form&&untested==o.untested&&!memcmp(options,o.options,sizeof options)&&!memcmp(p,o.p,np)&&!memcmp(v,o.v,nv);
+   cloud==o.cloud&&room==o.room&&form==o.form&&untested==o.untested&&smallRelief==o.smallRelief&&!memcmp(options,o.options,sizeof options)&&!memcmp(p,o.p,np)&&!memcmp(v,o.v,nv);
  }
 };
 struct Entry{

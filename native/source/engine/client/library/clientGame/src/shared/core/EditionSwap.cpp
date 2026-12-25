@@ -1298,6 +1298,7 @@ bool EditionSwap::goBack ()
 
 bool EditionSwap::isDrawingStopped ()
 {
+	// [NextGen/Materials] smallRelief needs this stop: Classic's own programs read a relief made smaller for HD wrongly. Whoever draws the world during the change must switch smallRelief off first.
 	return ms_cover && ms_cover->isDrawingStopped ();
 }
 

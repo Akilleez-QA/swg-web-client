@@ -4,10 +4,13 @@ using Bytes=std::vector<Byte>;
 #ifndef SWG_TEXTURE_FORMAT_BC5   // engine without the two-channel format
 constexpr TextureFormat TF_BC5=TextureFormat(TF_Native+1);
 #endif
+#ifndef SWG_TEXTURE_FORMAT_RG88   // engine without the two whole channels
+constexpr TextureFormat TF_RG_88=TextureFormat(TF_Native+2);
+#endif
 bool bc(TextureFormat f){return (f>=TF_DXT1&&f<=TF_DXT5)||f==TF_BC5;}
 bool high(TextureFormat f){return f==TF_ABGR_16F||f==TF_ABGR_32F;}
 int unit(TextureFormat f){
- constexpr int widths[]={4,2,2,4,3,2,2,8,16,16,16,16,1,1,1,8,16,16};
+ constexpr int widths[]={4,2,2,4,3,2,2,8,16,16,16,16,1,1,1,8,16,16,2};
  return unsigned(f)<TF_Count?widths[f]:0;
 }
 int pitch(TextureFormat f,int w){return (bc(f)?(w+3)/4:w)*unit(f);}
@@ -82,7 +85,8 @@ bool decode(TextureFormat f,Byte const*src,int w,int h,int depth,Byte*out){
   return true;
  }
  for(int i=0;i<w*h*depth;i++,out+=4,src+=unit(f)){
-  if(f==TF_A_8){out[0]=out[1]=out[2]=255;out[3]=src[0];}
+  if(f==TF_RG_88){out[0]=src[0];out[1]=src[1];out[2]=0;out[3]=255;} // as the card reads two channels
+  else if(f==TF_A_8){out[0]=out[1]=out[2]=255;out[3]=src[0];}
   else if(f==TF_L_8){out[0]=out[1]=out[2]=src[0];out[3]=255;}
   else if(unit(f)==2)color16(out,word(src),f);
   else{out[0]=src[2];out[1]=src[1];out[2]=src[0];out[3]=f==TF_ARGB_8888?src[3]:255;}
@@ -91,7 +95,8 @@ bool decode(TextureFormat f,Byte const*src,int w,int h,int depth,Byte*out){
 }
 bool encode(TextureFormat f,Byte const*src,int count,Byte*dst){
  for(int i=0;i<count;i++,src+=4,dst+=unit(f)){
-  if(f==TF_A_8)*dst=src[3];
+  if(f==TF_RG_88){dst[0]=src[0];dst[1]=src[1];}
+  else if(f==TF_A_8)*dst=src[3];
   else if(f==TF_L_8)*dst=src[0];
   else if(f==TF_RGB_888||f==TF_XRGB_8888||f==TF_ARGB_8888){
    dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];

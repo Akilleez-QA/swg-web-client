@@ -12,6 +12,7 @@
 // ======================================================================
 
 #define SWG_TEXTURE_FORMAT_BC5 1
+#define SWG_TEXTURE_FORMAT_RG88 1
 
 enum TextureFormat
 {
@@ -35,6 +36,7 @@ enum TextureFormat
 	TF_ABGR_32F,   // 32bit floating point per component
 
 	TF_BC5,        // two channels of 8 bit steps in 4x4 blocks: relief pictures of the HD pack (red and green, blue reads 0)
+	TF_RG_88,      // two whole channels, red and then green (blue reads 0): the same reliefs where the blocks would show
 
 	TF_Count,
 	TF_Native      // for locking textures in their native format without having to know what is is ahead of time

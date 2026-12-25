@@ -1229,7 +1229,7 @@ static bool emitCompanion(SwgGLSL&stage,const Case&c,unsigned mode){
    p.mip?"#define AK_MIP_ROUGHNESS 1\n":"",
    carved?"#define AK_CARVED 1\n":"",
    (mode&Ledge)?"#define AK_LEDGE_GUARD 1\n":"",
-   !carved&&p.continuity?"#define AK_LEAF_CONTINUITY 1\n":"",calm,never,frameFor(c,mode)?frameSource:"",close?closeupSource:"",companionSource);
+   !carved&&p.continuity?"#define AK_LEAF_CONTINUITY 1\n":"",calm,never,frameFor(c,mode)?frameSource:"",close?closeupSource:"",reliefText(companionSource,true));
 }
 // Link only permutations the native program would have built. Flags use the same defaults.
 struct Bundle {const Case*c=nullptr;unsigned variant=0,relief=0,ledge=0;};
@@ -1298,6 +1298,6 @@ static bool convert(SwgGLSL&stage,const Case&c,unsigned mode){
   p.mip?"#define AK_MIP_ROUGHNESS 1\n":"",
   p.sheetLobe?"#define AK_SHEET_LOBE 1\n":"",
   p.canopy?"#define AK_CANOPY 1\n":"",
-  calm,never,seamless,mapDefines,steady&&level>=2?"#define AK_WOVEN 1\n":"",frameFor(c,mode)?frameSource:"",close?closeupSource:"",named?reliefSource:"",source);
+  calm,never,seamless,mapDefines,steady&&level>=2?"#define AK_WOVEN 1\n":"",frameFor(c,mode)?frameSource:"",close?closeupSource:"",named?reliefSource:"",reliefText(source,false));
 }
 }

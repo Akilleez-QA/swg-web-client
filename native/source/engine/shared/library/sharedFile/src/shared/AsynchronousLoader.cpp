@@ -46,6 +46,7 @@
 #include "sharedFoundation/FrameBudget.h"
 #include "sharedFoundation/JobTrace.h"
 #include "sharedFoundation/ThreadBudget.h"
+#include "ReliefPack.h"
 extern "C" void swg_texture_demand_now(int change) __attribute__((weak)); // the renderer's Demand.inc
 #endif
 
@@ -736,6 +737,19 @@ bool AsynchronousLoaderNamespace::servicePatientRequests()
 }
 
 // ----------------------------------------------------------------------
+// For whoever reads a relief without this loader (Texture::load on the game thread): the same result.
+extern "C" int swg_relief_listed(char const * const fileName)
+{
+	return ReliefPack::find(fileName) != NULL;
+}
+
+extern "C" int swg_relief_pack(char const * const fileName, unsigned char * const data, int const length)
+{
+	return ReliefPack::pack(fileName, data, length);
+}
+
+// ----------------------------------------------------------------------
+
 // Unpacks the next file. False: there is none.
 
 bool AsynchronousLoaderNamespace::unpackNext()
@@ -752,9 +766,13 @@ bool AsynchronousLoaderNamespace::unpackNext()
 	int const length = job->file->length();
 	byte * const data = job->file->readEntireFileAndClose();
 	delete job->file;
-	job->file = new MemoryFile(data, length);
+	int const kept = ReliefPack::pack(job->fileRecord->fileName, data, length); // in the same memory
+	job->file = new MemoryFile(data, kept);
 
 	ms_mutex.enter();
+		// The loader thread counts the whole length when it reads a file, and what is taken off later is the length the file has then.
+		// Without this the difference stayed in the account for ever, and above the threshold nothing more is read.
+		ms_numberOfCachedBytes -= length - kept;
 		--job->request->unpackJobsLeft;
 		completeUnpackedRequests();
 	ms_mutex.leave();

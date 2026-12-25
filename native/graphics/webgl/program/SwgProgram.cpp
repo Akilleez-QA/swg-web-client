@@ -146,6 +146,9 @@ static GLuint swgLinkInternal(const char* vn,const void* v,size_t nv,const char*
 ){
  error[0]=0;
  Ahead::Key key={v,nv,p,np,samplerCubes,samplerVolumes,mode,enhanced,nullptr,cloud,{},!enhanced&&!cloud&&Rooms::pair(vn,pn),Particles::asked,untested};
+#ifdef SWG_NATIVE_MATERIALS
+ key.smallRelief=enhanced&&NativeMaterial::smallRelief;
+#endif
 #ifdef SWG_NATIVE_TERRAIN
  key.terrain=terrain;
 #endif
@@ -366,6 +369,13 @@ extern "C" void swg_material_families(bool on){NativeMaterial::moreFamilies=on;}
 extern "C" void swg_material_calm(bool on){NativeMaterial::calm=on?"#define AK_CALM_HIGHLIGHTS 1\n":"";}
 extern "C" void swg_material_never_darker(bool on){NativeMaterial::never=on?"#define AK_NEVER_DARKER 1\n":"";}
 extern "C" void swg_material_seamless(bool on){NativeMaterial::seamless=on?"#define AK_SEAMLESS 1\n":"";}
+extern "C" void swg_material_small_relief(bool on){NativeMaterial::smallRelief=on;if(on){
+ NativeMaterial::reliefText(NativeMaterial::source,false);
+#ifdef SWG_NATIVE_COMPANIONS
+ NativeMaterial::reliefText(NativeMaterial::companionSource,true);
+#endif
+}}
+extern "C" bool swg_material_small_relief_on(){return NativeMaterial::smallRelief;}
 extern "C" void swg_material_steady(bool on){NativeMaterial::steady=on;}
 extern "C" GLuint swg_material_link(const char* vn,const void* v,size_t nv,const char* pn,const void* p,size_t np,unsigned mode,bool){
  using namespace NativeMaterial;

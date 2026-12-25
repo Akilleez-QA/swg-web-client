@@ -832,6 +832,8 @@ The echo of the room (`[ClientAudio] roomEcho`, off) is part of the held sound: 
 
 Who may wait when many people arrive at once (`personBuildMilliseconds`, off) is asked by `Game.cpp`, which gives the rules in `PersonBuildTurn.h` to `SkeletalAppearance2`. The rules and the waiting are published. Without the call nobody ever waits. The numbers about people that arrive are read in `Game.cpp` and taken in `GroundScene.cpp`; without these calls they stay at zero.
 
+Reliefs made smaller while they load (`[NextGen/Materials] smallRelief`, on in HD) need the world not to be drawn while the edition changes. `GroundScene.cpp` asks for that stop, and the change itself is started from `Game.cpp` and `SwgCuiOptGraphics.cpp`. All three are held, so a build without them has neither the change nor the stop. Whoever adds one of them needs all three.
+
 | Path | State |
 |---|---|
 | `patches/engine/client/library/clientAudio/src/win32/Audio.h` | sound repairs: earlier version published |

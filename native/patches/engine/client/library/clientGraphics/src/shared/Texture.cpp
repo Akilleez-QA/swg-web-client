@@ -134,6 +134,9 @@ void Texture::install(void)
 
 	addConversion(TF_BC5,       TF_BC5);
 	addConversion(TF_BC5,       TF_ARGB_8888);
+
+	addConversion(TF_RG_88,     TF_RG_88);
+	addConversion(TF_RG_88,     TF_ARGB_8888);
 }
 
 // ----------------------------------------------------------------------
@@ -392,7 +395,7 @@ namespace TextureNamespace
 	{
 		if (!&swg_texture_demand_on || (width < 256 && height < 256) || (width & (width - 1)) || (height & (height - 1)))
 			return false;
-		if (format != TF_DXT1 && format != TF_DXT3 && format != TF_DXT5 && format != TF_BC5 && format != TF_ARGB_8888)
+		if (format != TF_DXT1 && format != TF_DXT3 && format != TF_DXT5 && format != TF_BC5 && format != TF_RG_88 && format != TF_ARGB_8888)
 			return false;
 		if (!swg_texture_demand_on(width, height) || !(isBudgetedFile(fileName) || !strncmp(fileName, "texture/pbr/", 12)))
 			return false;
@@ -424,6 +427,7 @@ namespace TextureNamespace
 		switch (format)
 		{
 			case TF_DXT1: case TF_DXT3: case TF_DXT5: case TF_BC5:
+			case TF_RG_88:
 			case TF_ARGB_8888: case TF_ARGB_1555: case TF_ARGB_4444:
 			case TF_RGB_888: case TF_RGB_565: break;
 			default: return 0;
@@ -582,6 +586,11 @@ inline static bool matches(const DDS::DDS_PIXELFORMAT &src, const DDS::DDS_PIXEL
 
 // ----------------------------------------------------------------------
 
+#ifdef __EMSCRIPTEN__
+extern "C" int swg_relief_listed(char const *fileName); // AsynchronousLoader.cpp
+extern "C" int swg_relief_pack(char const *fileName, unsigned char *data, int length);
+#endif
+
 void Texture::load(const char * fileName)
 {
 #ifdef __EMSCRIPTEN__
@@ -603,6 +612,17 @@ void Texture::load(const char * fileName)
 		AbstractFile * const inMemory = new MemoryFile(fileInterface);
 		delete fileInterface;
 		fileInterface = inMemory;
+	}
+#endif
+
+#ifdef __EMSCRIPTEN__
+	// A relief that the loader did not bring is made smaller here, so that it has one form whichever way it came in.
+	if (swg_relief_listed(fileName))
+	{
+		int const length = fileInterface->length();
+		byte * const bytes = fileInterface->readEntireFileAndClose();
+		delete fileInterface;
+		fileInterface = new MemoryFile(bytes, swg_relief_pack(fileName, bytes, length));
 	}
 #endif
 
@@ -711,6 +731,10 @@ void Texture::load(const char * fileName)
 			sourceFormat = TF_RGB_565;
 		else if (matches(ddsHeader.ddspf, DDS::DDSPF_R3G3B2))
 			sourceFormat = TF_RGB_565;
+
+		// two whole channels, red first (ReliefPack.h writes this head)
+		else if ((ddsHeader.ddspf.dwFlags & 0x7ff) == DDS::DDS_RGB && ddsHeader.ddspf.dwRGBBitCount == 16 && ddsHeader.ddspf.dwRBitMask == 0xff && ddsHeader.ddspf.dwGBitMask == 0xff00 && ddsHeader.ddspf.dwBBitMask == 0)
+			sourceFormat = TF_RG_88;
 
 		// Luminescence formats
 		else if (matches(ddsHeader.ddspf, DDS::DDSPF_L8))

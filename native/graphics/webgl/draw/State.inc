@@ -3,6 +3,7 @@
 extern "C" void swg_material_calm(bool);
 extern "C" void swg_material_seamless(bool);
 extern "C" void swg_material_steady(bool);
+extern "C" void swg_material_small_relief(bool);extern "C" bool swg_material_small_relief_on();
 extern "C" void swg_material_families_rest(bool);
 extern "C" void swg_material_never_darker(bool);extern "C" void swg_ground_never_darker(bool);
 extern "C" void swg_material_families(bool);extern "C" void swg_program_room_relief(bool);extern "C" void swg_material_named_relief(bool);
@@ -71,6 +72,12 @@ static void contextRestored(){
 // Event handlers only note the event: they may run while the game is suspended in the middle of present().
 bool lostCallback(int,void const*,void*){pendingLost=true;return true;}
 bool restoredCallback(int,void const*,void*){pendingRestored=true;return true;}
+// AsynchronousLoader.cpp (ReliefPack.h): may it make reliefs smaller while they load? 0 no; 1 two whole channels (every card has them), 3 also in
+// blocks (BC5, not every card). Only if the programs know them. Written by the game thread at the start and when the edition changes, before the new pictures load; read by the threads that unpack.
+static int smallReliefKinds=0;
+static bool smallReliefsMade=false; // the switch as it is now: only for making pictures smaller
+static void smallReliefsNow(){__atomic_store_n(&smallReliefKinds,!smallReliefsMade||!swg_material_small_relief_on()?0:g.rgtc?3:1,__ATOMIC_RELAXED);} // when the switch is read and when the card has said what it can
+extern "C" int swg_two_channel_pictures(){return __atomic_load_n(&smallReliefKinds,__ATOMIC_RELAXED);}
 static void contextEvents(){
  if(pendingLost){pendingLost=false;contextLost();}
  if(pendingRestored){pendingRestored=false;contextRestored();}
@@ -300,6 +307,17 @@ static void readLook(){
  swg_ground_never_darker(ConfigFile::getKeyBool("NextGen/Materials","groundNeverDarker",false)); // R5-SHADERS-12, off: not looked at in the game
  swg_material_seamless(ConfigFile::getKeyBool("NextGen/Materials","seamlessSkin",false)); // R5-SHADERS-10, off: not looked at in the game
  swg_material_families_rest(ConfigFile::getKeyBool("NextGen/Materials","shinyReliefRest",false)); // R5-OBJECTS-14, off: not looked at in the game
+ bool const smallRelief=smallReliefsMade=ConfigFileEdition::hdSwitch("NextGen/Materials","smallRelief"); // HD: on unless the player says 0; Classic: always off. Read again with every change
+ // How a relief is READ is never up to the switch: the picture says it itself (no third channel), and every HD program made in this run asks it.
+ // So also those made while Classic runs, if HD can come or has been here: a picture made smaller in HD may still be in use then.
+ static bool smallReliefsRead=false;
+ if(smallRelief)smallReliefsRead=true;
+ else if(!smallReliefsRead&&ConfigFileEdition::hasBoth()&&!ConfigFileEdition::isHd()){ConfigFileEdition::Scope const hd(false);smallReliefsRead=ConfigFile::getKeyBool("NextGen/Materials","smallRelief",true);}
+ swg_material_small_relief(smallReliefsRead);
+ smallReliefsNow();
+ // The log says what became of the switch: whoever measures must know whether it did anything. The other lines come from Textures.inc.
+ if(smallRelief)std::fprintf(stderr,"SWG small reliefs: %s\n",!swg_material_small_relief_on()?"OFF, the relief program is not the text they were written for":
+  !g.rgtc?"on, two whole channels only, waiting for the first one":"on, waiting for the first one");
  swg_material_steady(ConfigFile::getKeyBool("NextGen/Materials","steadyFrame",false)); // R5-OBJECTS-13, off: not looked at in the game
  swg_material_named_relief(ConfigFile::getKeyBool("NextGen/Materials","reliefByName",false)&&ConfigFile::getKeyBool("NextGen/Materials","remasterBump",false));
  swg_program_room_relief(ConfigFile::getKeyBool("NextGen/Materials","roomRelief",false)&&ConfigFile::getKeyBool("NextGen/Materials","reliefByName",false)&&ConfigFile::getKeyBool("NextGen/Materials","remasterBump",false));
@@ -337,7 +355,7 @@ bool install(Gl_install*p){
  // black) unless OES_texture_float_linear is enabled. D3D9 filters 32F on the hardware SWG targets.
  g.floatLinear=emscripten_webgl_enable_extension(g.handle,"OES_texture_float_linear");
  g.s3tc=emscripten_webgl_enable_extension(g.handle,"WEBGL_compressed_texture_s3tc");
- g.rgtc=emscripten_webgl_enable_extension(g.handle,"EXT_texture_compression_rgtc");
+ g.rgtc=emscripten_webgl_enable_extension(g.handle,"EXT_texture_compression_rgtc");smallReliefsNow();
  g.anisotropy=emscripten_webgl_enable_extension(g.handle,"EXT_texture_filter_anisotropic");
  if(g.anisotropy)glGetFloatv(0x84ff,&g.maxAnisotropy);
  fromBuffer=0;glGenVertexArrays(1,&g.vao);glBindVertexArray(g.vao);GlState::mainVertexArray(g.vao);

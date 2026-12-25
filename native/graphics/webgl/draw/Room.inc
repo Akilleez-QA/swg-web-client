@@ -93,26 +93,27 @@ static void blank(Tex&t){ // nothing of it on the card
  if(t.card){cardBytes.now-=t.card;cardBytes.count--;t.card=0;}
  t.id=neutral[t.type==GL_TEXTURE_CUBE_MAP?1:t.type==GL_TEXTURE_3D?2:0];t.borrowed=true;t.valid=true;t.missing=false;setCut(t,t.levels);++t.changes;
 }
+static size_t perPoint(Tex const&t){return t.internal==GL_RG8?2:4;}
 // Called for each level as it goes to the card. Only complete rows of levels count (whole()).
 static void keep(Tex&t,int m,void const*data,size_t bytes){
  if(t.type!=GL_TEXTURE_2D)return;
  int const base=baseOf(t);if(m<base)return;
  if(m==base)t.small.clear();
- if(t.small.empty()&&m==base){size_t all=0;for(int k=base;k<t.levels;k++)all+=t.compressed?size_t(pitch(t.format,mipDim(t.w,k)))*rows(t.format,mipDim(t.h,k)):size_t(4)*mipDim(t.w,k)*mipDim(t.h,k);t.small.reserve(all);}
+ if(t.small.empty()&&m==base){size_t all=0;for(int k=base;k<t.levels;k++)all+=t.compressed?size_t(pitch(t.format,mipDim(t.w,k)))*rows(t.format,mipDim(t.h,k)):perPoint(t)*mipDim(t.w,k)*mipDim(t.h,k);t.small.reserve(all);}
  t.small.insert(t.small.end(),static_cast<unsigned char const*>(data),static_cast<unsigned char const*>(data)+bytes);
 }
 // Down to its small levels, without the file.
 static void shrink(Tex&t){
  int const base=baseOf(t);size_t all=0;
- for(int m=base;m<t.levels;m++)all+=t.compressed?size_t(pitch(t.format,mipDim(t.w,m)))*rows(t.format,mipDim(t.h,m)):size_t(4)*mipDim(t.w,m)*mipDim(t.h,m);
+ for(int m=base;m<t.levels;m++)all+=t.compressed?size_t(pitch(t.format,mipDim(t.w,m)))*rows(t.format,mipDim(t.h,m)):perPoint(t)*mipDim(t.w,m)*mipDim(t.h,m);
  blank(t); // its room is needed first
  if(t.small.size()!=all||t.type!=GL_TEXTURE_2D||t.internal==GL_RGBA16F||t.internal==GL_RGBA32F)return;
  t.id=0;t.borrowed=false;setCut(t,base);t.storage(true);
  size_t at=0;
  for(int m=base;m<t.levels&&!t.missing;m++){
-  int const w=mipDim(t.w,m),h=mipDim(t.h,m);size_t const n=t.compressed?size_t(pitch(t.format,w))*rows(t.format,h):size_t(4)*w*h;
+  int const w=mipDim(t.w,m),h=mipDim(t.h,m);size_t const n=t.compressed?size_t(pitch(t.format,w))*rows(t.format,h):perPoint(t)*w*h;
   if(t.compressed)glCompressedTexSubImage2D(GL_TEXTURE_2D,m-base,0,0,w,h,t.internal,GLsizei(n),&t.small[at]);
-  else glTexSubImage2D(GL_TEXTURE_2D,m-base,0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,&t.small[at]);
+  else glTexSubImage2D(GL_TEXTURE_2D,m-base,0,0,w,h,t.internal==GL_RG8?GL_RG:GL_RGBA,GL_UNSIGNED_BYTE,&t.small[at]);
   at+=n;
  }
  if(t.missing||!proved())blank(t);
