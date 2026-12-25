@@ -741,7 +741,9 @@ if (typeof MutationObserver === 'function') {
     'folder-feedback': e => e.className === 'error', 'server-selected-note': e => !e.textContent.startsWith('Selected: ') };
   for (const [id, wrong] of Object.entries(places)) {
     const place = $(id);
-    new MutationObserver(() => {
+    new MutationObserver(changes => {
+      // The button leaving for another place is no new message: two messages at once would take it from each other for ever.
+      if (changes.every(c => c.type === 'childList' && [...c.addedNodes, ...c.removedNodes].every(n => n === save || n.data === ' '))) return;
       if (!preset?.native || place.hidden || place.contains(save) || !place.textContent || !wrong(place)) return;
       about = place.textContent;
       save.textContent = 'Save problem report';

@@ -382,7 +382,7 @@ for (const [where, act, message] of [
       if (where.startsWith('a sign-in')) get('account').value = 'Pilot';
       await act({ get });
       await settle();
-      for (const [, f] of watched) f();
+      for (const [, f] of watched) f([{ type: 'attributes' }]);
       const holders = watched.filter(([e]) => e.children.some((c) => c?.textContent === 'Save problem report')).map(([e]) => e);
       assert.deepEqual(holders.map((e) => e.id), message ? [message[0]] : []);
       if (message) { assert.equal(holders[0].hidden, false); assert.match(holders[0].textContent, message[1]); }
@@ -486,6 +486,83 @@ test('an error about the server stays while the page looks at the server choice 
     get('select-server').onclick();
     await settle();
     assert.equal(note.textContent, 'Selected: 203.0.113.5:44453');
+  } finally {
+    win.dispatchEvent('pagehide');
+    for (const [k, desc] of saved) desc ? Object.defineProperty(globalThis, k, desc) : delete globalThis[k];
+  }
+});
+
+test('two error messages at once: the newest has the button, and the page comes to rest', async () => {
+  const { doc, win, get } = createDomHarness();
+  const saved = ['document', 'window', 'location', 'history', 'fetch', 'MutationObserver'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  // As in a browser: a node stands in one place only, and every change is told to whoever watches that place.
+  const watchers = new Map(), told = [], home = new Map();
+  let deliveries = 0;
+  const tell = (el, record) => {
+    if (!watchers.has(el)) return;
+    if (!told.some(([e]) => e === el)) told.push([el, []]);
+    told.find(([e]) => e === el)[1].push(record);
+  };
+  const real = (el) => {
+    let nodes = [], hidden = true, className = '';
+    const drop = (n) => { nodes = nodes.filter((x) => x !== n); home.delete(n); tell(el, { type: 'childList', addedNodes: [], removedNodes: [n] }); };
+    const put = (...xs) => { for (const x of xs) {
+      const n = typeof x === 'string' ? { data: x } : x;
+      home.get(n)?.(n);
+      nodes.push(n); home.set(n, drop); tell(el, { type: 'childList', addedNodes: [n], removedNodes: [] });
+    } };
+    Object.defineProperties(el, {
+      textContent: { get: () => nodes.map((n) => n.data ?? n.textContent).join(''), set: (t) => { for (const n of [...nodes]) drop(n); if (t) put(String(t)); } },
+      hidden: { get: () => hidden, set: (v) => { if (hidden !== Boolean(v)) { hidden = Boolean(v); tell(el, { type: 'attributes' }); } } },
+      className: { get: () => className, set: (v) => { className = v; tell(el, { type: 'attributes' }); } },
+    });
+    el.append = put;
+    el.contains = (n) => nodes.includes(n);
+    el.replaceChildren = (...xs) => { for (const n of [...nodes]) drop(n); put(...xs); };
+  };
+  const rest = () => { while (told.length && deliveries < 200) { deliveries++; const [el, records] = told.shift(); watchers.get(el)(records); } return !told.length; };
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.MutationObserver = class { constructor(f) { this.f = f; } observe(e) { watchers.set(e, this.f); } };
+  win.location = globalThis.location = { hash: '', pathname: '/', assign() {} };
+  globalThis.history = { replaceState() {} };
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  globalThis.fetch = async (url, init = {}) => {
+    if (url === '/api/target') return reply({ host: '', port: '', native: '/native/' });
+    if (url === '/api/game-files') return reply({ ready: true, folder: '/Games/SWG', archives: 2 });
+    if (url === '/api/select-server') return init.method === 'POST' ? reply({ error: 'nameNotFound' }, 400) : reply({ selected: null });
+    return reply({ error: 'internal' }, 500);
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const places = ['notice', 'folder-error', 'status', 'folder-feedback', 'server-selected-note'];
+  const holders = () => places.filter((id) => get(id).textContent.includes('Save problem report'));
+  places.forEach((id) => real(get(id)));
+  try {
+    await import('../public/client.js?two-messages');
+    await settle();
+    assert.ok(rest());
+    assert.deepEqual(holders(), []);
+    get('login-host').value = 'no-such-name.example.org';
+    get('login-port').value = '44453';
+    get('select-server').onclick();
+    await settle();
+    assert.ok(rest());
+    assert.deepEqual(holders(), ['server-selected-note']);
+    get('notice').textContent = 'The second message.';
+    get('notice').hidden = false;
+    assert.ok(rest(), 'the two messages take the button from each other for ever');
+    assert.deepEqual(holders(), ['notice']);
+    // The first one is written again, as after another try: it is the newest now.
+    get('select-server').onclick();
+    await settle();
+    assert.ok(rest());
+    assert.deepEqual(holders(), ['server-selected-note']);
+    assert.match(get('notice').textContent, /^The second message\./);
+    // Both in the same moment.
+    get('notice').textContent = 'A third message.';
+    get('server-selected-note').textContent = 'And a fourth.';
+    assert.ok(rest());
+    assert.equal(holders().length, 1);
   } finally {
     win.dispatchEvent('pagehide');
     for (const [k, desc] of saved) desc ? Object.defineProperty(globalThis, k, desc) : delete globalThis[k];
