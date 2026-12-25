@@ -46,6 +46,7 @@ Enter your account name and password and select **Sign in**. The gateway keeps b
 - **Login responds but world entry fails** — Check galaxy status and ask the operator to confirm that both services are reachable on the same host. A successful login check does not test world entry.
 - **Sign in stays off** — The page says what is missing: the built game, the game folder, or an incomplete server address.
 - **Session interrupted** — Confirm that your character has logged out before trying again. Closing the tab during play can interrupt logout.
+- **Voice and Card Game do nothing** — With an unchanged game folder the options can show **Voice** and the menu can show **Card Game**. They come from your own game files. The game's source has both switched off, on the desktop too.
 
 ## Settings and packaging
 
@@ -100,7 +101,7 @@ Open the game's graphics options and turn on **HD models and textures**. This is
 
 HD takes longer to load and uses more memory. In Mos Eisley at 3840 x 2160 the game needs about 7.2 to 7.7 GiB on the graphics card just after entering, and more after a while (calculated, not measured). The numbers so far are in the [design updates](design-decisions/updates.md); the HD loading times are being measured again with all packs.
 
-**HD needs a lot of memory.** In Mos Eisley the browser used nearly 10 GB with a picture of 2788 x 1746 (measured on a Mac with build 27). If your computer has 16 GB, close other programs or choose a smaller picture. Classic, the original artwork, needs far less: about 2 GB in the cantina there. In HD the first visit to a city can take over a minute to load.
+**HD needs a lot of memory.** In Mos Eisley the browser used nearly 10 GB with a picture of 2788 x 1746 (measured on a Mac with build 27), and after 10 to 18 planet changes 10.4 GB. A long session can go over 10 GB, so 16 GB is tight: close other programs, choose a smaller picture, or start the game again now and then. Classic, the original artwork, needs far less: about 2 GB in the cantina there. In HD the first visit to a city can take over a minute to load.
 
 ### If you already have HD files
 
