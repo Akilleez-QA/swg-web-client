@@ -1373,7 +1373,7 @@ function editionOptions(FS, edition, before, hdCfgs = [], beginClassic = false) 
       const rows = optionRows(disk), note = optionRows(side), noted = name => note?.find(row => row.key === 'PageOptions\0' + name)?.value;
       const common = (rows ?? []).filter(row => !OPTIONS_OWN.has(row.key)), old = (rows ?? []).filter(row => OPTIONS_OWN.has(row.key));
       let own = old, other = (note ?? []).filter(row => OPTIONS_OWN.has(row.key)), live = noted('live'), cleaned = noted('cleaned') === 1;
-      if (live !== 0 && live !== 1) { live = rows ? 0 : +hd; other = own; cleaned = false; }   // both begin with what is there
+      if (live !== 0 && live !== 1) { live = rows ? 0 : +hd; other = hd && own.some(byClassic) && !own.some(byHd) ? [] : own; cleaned = false; }   // both begin with what is there; from Classic alone HD takes nothing
       else if (step) {}   // the first step wrote it
       // Another window, or an earlier version of this page, saved last: the file has the values of the edition that wrote it.
       else if (live === 0 && old.some(byHd)) { live = 1; other = old.some(byClassic) ? own : []; }

@@ -153,6 +153,13 @@ test('a choice in Classic stays in Classic', () => {
   const FS = memFs(), change = { 'ClientObject|detailLevelBias': 1.75, 'ClientGame/Bloom|enable': 0 };
   play(FS, 'hd'); play(FS, 'source', change); sees(FS, 'hd'); sees(FS, 'source', change);
 });
+test('a choice made in Classic before the first start in HD stays in Classic', () => {
+  const FS = memFs(), low = { 'ClientTerrain|staticNonCollidableFloraDistance': 40, 'ClientGraphics|brightness': 1.5 };
+  game(FS, 'source', low).save();
+  sees(FS, 'hd');
+  sees(FS, 'source', low);
+  sees(FS, 'hd');
+});
 test('sound, keys, names and texts are common and never lost', () => {
   const FS = mixed();
   play(FS, 'hd', { 'ClientAudio|masterVolume': 0.25 });
