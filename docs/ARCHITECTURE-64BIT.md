@@ -173,7 +173,7 @@ cross-origin isolation, or relay traffic to arbitrary external networks:
 1. **Loopback and origin enforcement:** Both `server.js` and `lib/native-app.js` verify
    `remoteAddress === '127.0.0.1'`, `localAddress === '127.0.0.1'`, and exact
    `Host: 127.0.0.1:<port>`. Any `Origin` must equal `http://127.0.0.1:<port>`, and
-   `Sec-Fetch-Site` must be `same-origin` (or `none` only on top-level `/native/` navigation).
+   `Sec-Fetch-Site` must be `same-origin` (or `none` on `/native/`, or any value when a tab itself opens `/native/`).
    Other methods than `GET` on `/native/*` return `405`, except `POST` to `perf`, `hd-choice.json` and the optional HD pack builder.
 2. **Cross-origin isolation headers (`nativeHeaders(port)`):** Every `/native/*` response sends:
    - `Cross-Origin-Opener-Policy: same-origin`
