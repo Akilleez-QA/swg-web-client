@@ -231,6 +231,7 @@ const EXPECTED_HELPER_APIS = Object.freeze({
     browserVersion: 'function',
     createFrameRecorder: 'function',
     frameStats: 'function',
+    graphicsOff: 'function',
     localSink: 'function',
     mountSummary: 'function',
     perfBlock: 'function',
