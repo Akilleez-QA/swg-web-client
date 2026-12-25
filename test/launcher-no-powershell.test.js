@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listenerPid, nativeAppArgs, startUrl, taskImage, webPort } from '../tools/launcher.mjs';
+import { fromElsewhere, listenerPid, nativeAppArgs, startUrl, taskImage, webPort } from '../tools/launcher.mjs';
 import { PICKER_COMMAND } from '../lib/game-files.js';
 
 test('listenerPid finds the owner of the loopback listener only', () => {
@@ -81,4 +81,14 @@ test('start opens the start page and says when the game is missing', () => {
   assert.match(src, /console\.log\('SWG Web Client  %s', url\)/);
   assert.match(src, /if \(!args\.length\) console\.log\('The game itself is missing/);
   assert.match(src, /openBrowser\(url\)/);
+});
+
+test('start does not show another copy, such as an earlier version, as this one', () => {
+  const netstat = '  TCP    127.0.0.1:8787         0.0.0.0:0              LISTENING       4242\r\n';
+  assert.equal(fromElsewhere({ pid: 4242, port: 8787 }, 8787, netstat), false, 'started from this folder');
+  assert.equal(fromElsewhere({ pid: 7, port: 8787 }, 8787, netstat), true, 'the one started here has ended');
+  assert.equal(fromElsewhere(null, 8787, netstat), true, 'never started from this folder');
+  assert.equal(fromElsewhere(null, 8787, ''), false, 'unknown: as before');
+  const src = readFileSync('tools/launcher.mjs', 'utf8');
+  assert.match(src, /if \(await probe\(port\)\) \{\s+if \(await otherCopy\(port\)\) \{/);
 });
