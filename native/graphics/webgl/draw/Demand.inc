@@ -242,9 +242,10 @@ struct Shape{unsigned id=0;int count=0;void const*bytes=nullptr;bool box=false;f
 static std::map<Buffer const*,Shape> shapes;
 static Shape const&shapeOf(Buffer const&b){
  if(shapes.size()>20000)shapes.clear();
- Shape&s=shapes[&b];if(s.id==b.id&&s.count==b.count&&s.bytes==b.bytes&&s.id)return s;
- s=Shape();s.id=b.id;s.count=b.count;s.bytes=b.bytes;
+ Shape&s=shapes[&b];if(s.id==b.id&&s.count==b.count&&s.bytes==b.copy()&&s.id)return s;
+ s=Shape();s.id=b.id;s.count=b.count;s.bytes=b.copy();
  int const at=b.d.offsetPosition,sets=b.sets<8?b.sets:8;
+ if(b.was)const_cast<Buffer&>(b).fetch(2);
  if(!b.bytes||b.count<1||at<0||b.d.offsetOoz>=0)return s;
  s.box=true;std::vector<float> all[8];float last[3]={},lastUv[8][2]={};int const step=b.count/512+1;
  for(int i=0;i<b.count;i++){

@@ -5,6 +5,7 @@
 #include "Stream.inc"
 #include "VertexLayouts.h"
 #include "BodyMark.inc"
+extern "C" void glGetBufferSubData(GLenum,GLintptr,GLsizeiptr,void*); // webgl/webgl2.h; not in the ES headers
 namespace Web {
 // R5-EFFECTS-08: GL names of deleted streaming vertex buffers, for the next one. Every emitter, trail and small panel owns such
 // a buffer for its short life; its first unlock replaces the whole content (glBufferData), so nothing of the old one is seen.
@@ -37,6 +38,19 @@ static bool streamRing(){static bool const v=ConfigFile::getKeyBool("NextGen/Ren
 struct Buffer;struct Change{Buffer*to;size_t at,from,size;};
 static std::vector<Change> s_changes;static std::vector<unsigned char> s_changed;static GLuint s_changeBuffer;
 static bool joinWrites(){static bool const v=ConfigFile::getKeyBool("NextGen/Renderer","joinBufferWrites",false);return v;}
+// DropCopies.inc: unchanging vertices whose copy may go. now: pictures so far. gone, back: bytes given back, and read from the card again.
+namespace DropCopies {
+static std::vector<Buffer*> list;static size_t next=0;static unsigned now=0;static double gone=0,back=0,reads=0,wrong=0,longest=0,moments[3]={};static unsigned last=0; // moments: a reader, somebody who writes a part, Demand.inc
+static bool allKept=false; // this card gave a wrong answer: from then on every copy stays
+static bool on(){SWG_KEPT(bool,v,ConfigFileEdition::hdSwitch("NextGen/Renderer","dropBufferCopies"));return v&&!allKept;} // HD: on unless a settings file says 0. Classic: never
+static void keepAll(char const*why);
+static unsigned long long sum(unsigned char const*p,size_t n){
+ unsigned long long h=n,w;for(;n>=8;n-=8,p+=8){memcpy(&w,p,8);h=(h^w)*0x9E3779B97F4A7C15ull;h^=h>>29;}
+ for(;n;--n,++p)h=(h^*p)*0x100000001B3ull;return h;
+}
+static void leave(Buffer&);static void enter(Buffer&);
+static double slow=0; // answers a late reader waited more than 100 ms for
+}
 struct Buffer {
  VertexBufferDescriptor d;
  uint8 dims[8]={};
@@ -74,8 +88,35 @@ struct Buffer {
  // and DrawIndexedPrimitive. Like D3D, each bound stream owns a reference.
  int references=1;
  int young=-1;bool empty=false; // Room.inc. young: its place in youngBuffers
+ int listed=-1;unsigned touched=0;bool summed=false,page=false;uint8 fetched=0;unsigned long long sum=0; // DropCopies.inc: place in its list, last use of the copy, sum of a copy that went; fetched: how often the copy came back
+ void const*was=nullptr; // where that copy stood. Set: there is none now
+ void const*copy()const{return bytes?bytes:was;} // the same copy as before? Never read through this
+ void drop(){
+  sum=DropCopies::sum(bytes,size_t(count)*sz);summed=true;was=bytes;free(bytes);bytes=nullptr;capacity=0;
+  DropCopies::gone+=double(count)*sz;DropCopies::leave(*this);
+ }
+ void read(unsigned char*to)const{ // all of it from the card. It returns when the card has caught up
+  glBindBuffer(GL_COPY_READ_BUFFER,id);glGetBufferSubData(GL_COPY_READ_BUFFER,0,GLsizeiptr(size_t(count)*sz),to);glBindBuffer(GL_COPY_READ_BUFFER,0);
+ }
+ // Somebody wants the copy after all: from the card. A wrong answer is asked for again. False: it could not be had, and nothing is an error:
+ // the card draws from its own, only this reader goes without; the mesh comes from its file again when it is loaded the next time.
+ bool fetch(int moment){
+  size_t const n=size_t(count)*sz;double const start=emscripten_get_now();
+  if(!id||!ready||!g.handle||g.lost||emscripten_is_webgl_context_lost(g.handle))return false; // a lost card: the game loads anew
+  auto*p=(unsigned char*)malloc(n);if(!p)return fail("buffer lock","out of memory");
+  if(waiting)sendChanges();
+  bool good=false;
+  for(int k=0;k<2&&!good;k++){memset(p,0,n);read(p);good=!summed||DropCopies::sum(p,n)==sum;if(!good)++DropCopies::wrong;}
+  ++DropCopies::reads;++DropCopies::moments[moment];DropCopies::last=DropCopies::now;DropCopies::back+=double(n);double const ms=emscripten_get_now()-start;if(ms>DropCopies::longest)DropCopies::longest=ms;
+  if(!good){free(p);if(!emscripten_is_webgl_context_lost(g.handle))DropCopies::keepAll("a mesh came back wrong");return false;}
+  if(ms>100&&++DropCopies::slow>=3)DropCopies::keepAll("its answers are slow");
+  bytes=p;capacity=count;was=nullptr;if(fetched<255)++fetched;
+  if(!DropCopies::allKept)DropCopies::enter(*this); // it may go again, after a longer while
+  return true;
+ }
  void release(){if(--references==0)delete this;}
  ~Buffer(){
+  DropCopies::leave(*this);
   forgetChanges();
   if(young>=0){youngBuffers.back()->young=young;youngBuffers[young]=youngBuffers.back();youngBuffers.pop_back();}
   if(empty)Room::forget(this);
@@ -93,6 +134,8 @@ struct Buffer {
  void* lock(int n,bool ro){
   if(locked||!sz||n<1||n>(128*1024*1024)/sz){fail("buffer lock","invalid length or nested lock");return n<1?nullptr:nowhere(size_t(n)*(sz?sz:128));}
   if(ro&&(!ready||n>count)){fail("buffer lock","read before upload");return nowhere(size_t(n)*sz);}
+  if(was&&!fetch(ro?0:1)){locked=n;readOnly=true;return nowhere(size_t(n)*sz);} // what is written there goes nowhere; the card keeps what it has
+  touched=DropCopies::now;
   if(n>capacity){
    auto *p=(unsigned char*)realloc(bytes,size_t(n)*sz);
    if(!p){fail("buffer lock","out of memory");return nowhere(size_t(n)*sz);}
@@ -119,6 +162,7 @@ struct Buffer {
   glBindBuffer(target,id);
   glBufferData(target,n*sz,bytes,dynamic?GL_STREAM_DRAW:GL_STATIC_DRAW);
   if(!dynamic&&young<0){cardNew=true;young=int(youngBuffers.size());youngBuffers.push_back(this);}
+  if(!dynamic&&target==GL_ARRAY_BUFFER&&DropCopies::on())DropCopies::enter(*this);
  }
  Stream&shared()const{return target==GL_ARRAY_BUFFER?vertexStream:indexStream;}
  // Not for character parts: their vertex array holds one name and offset 0 for life.
@@ -136,7 +180,8 @@ struct Buffer {
  bool update(int first,int n,void const*data){
   if(dynamic||target!=GL_ARRAY_BUFFER||locked||!ready||!id||!data||!inRange(first,n,count)||!g.handle||g.lost)return false;
   size_t const at=size_t(first)*sz,len=size_t(n)*sz;
-  memcpy(bytes+at,data,len);
+  if(bytes)memcpy(bytes+at,data,len);else if(!was)return false;
+  summed=false;page=true;touched=DropCopies::now;
   if(!joinWrites()){glBindBuffer(target,id);glBufferSubData(target,at,len,data);return true;}
   if(GlState::waiting)GlState::first(); // kept ground collected before this change shows the old content (KeptGround.inc)
   Change const c={this,at,s_changed.size(),len};s_changes.push_back(c);++waiting;
@@ -180,6 +225,16 @@ struct Buffer {
   count=n;rangeKnown=false;own=layoutChanges<=16;ready=true;return true;
  }
 };
+void DropCopies::enter(Buffer&b){if(b.listed>=0)return;b.touched=now;b.listed=int(list.size());list.push_back(&b);}
+void DropCopies::keepAll(char const*why){
+ if(allKept)return;
+ allKept=true;for(Buffer*b:list)b->listed=-1;list.clear();
+ std::fprintf(stderr,"SWG WebGL: copies of meshes stay in memory from now on: %s\n",why);
+}
+void DropCopies::leave(Buffer&b){
+ if(b.listed<0)return;
+ list.back()->listed=b.listed;list[b.listed]=list.back();list.pop_back();b.listed=-1;
+}
 #include "Bend.inc"
 void bindBuffer(Buffer*&slot,Buffer*next){
  if(slot==next)return;

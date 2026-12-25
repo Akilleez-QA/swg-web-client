@@ -21,6 +21,10 @@
 
 // ======================================================================
 
+#ifdef __EMSCRIPTEN__
+extern "C" __attribute__((weak)) void swg_gl_mesh_shadows (bool on); // the renderer: shadow volumes will read meshes
+#endif
+
 namespace ShadowManagerNamespace
 {
 	// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -73,6 +77,10 @@ namespace ShadowManagerNamespace
 	{
 		ShadowBlobManager::setEnabled (ms_skeletalShadows == SST_simple);
 		ShadowVolume::setEnabled (ms_meshShadows || ms_skeletalShadows == SST_volumetric);
+#ifdef __EMSCRIPTEN__
+		if (swg_gl_mesh_shadows)
+			swg_gl_mesh_shadows (ms_meshShadows);
+#endif
 	}
 
 	// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
