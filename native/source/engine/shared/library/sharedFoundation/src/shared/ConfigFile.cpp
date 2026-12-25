@@ -70,11 +70,13 @@ bool ConfigFile::ms_logConfigSettings = false;
 namespace ConfigFileEditionNamespace
 {
 	char const * const cs_word = "@edition_live.cfg";
+	char const * const cs_hdFile = "remaster_gfx.cfg"; // every start in HD names this file on the command line, a start in Original never
 
 	ConfigFile::SectionMap *   ms_original;     // as a start in Original finds the settings; 0: one set for all
 	ConfigFile::SectionMap *   ms_filling;      // while settings are read from files
 	bool                       ms_originalFiles;// the files that only HD has are left out now
 	bool                       ms_beginsOriginal;
+	bool                       ms_namedHdFile;
 	bool                       ms_readingAgain;
 	ConfigFileEdition::Check   ms_check;
 	std::vector<std::string>   ms_files;        // read before the command line
@@ -132,6 +134,24 @@ bool ConfigFileEdition::isOriginal()
 bool ConfigFileEdition::beginsOriginal()
 {
 	return ms_beginsOriginal;
+}
+
+// ----------------------------------------------------------------------
+
+bool ConfigFileEdition::isHd()
+{
+	// not isOriginal(): within a Scope that answers for the files of one load
+	return ms_original ? !(ms_check ? ms_check() : ms_beginsOriginal) : ms_namedHdFile;
+}
+
+// ----------------------------------------------------------------------
+
+bool ConfigFileEdition::hdSwitch(char const *const section, char const *const key)
+{
+	if (!isHd())
+		return false;
+	Scope const hd(false);
+	return ConfigFile::getKeyBool(section, key, true);
 }
 
 // ----------------------------------------------------------------------
@@ -250,6 +270,7 @@ void ConfigFile::remove(void)
 	ms_readers.clear();
 	ms_check = NULL;
 	ms_beginsOriginal = false;
+	ms_namedHdFile = false;
 	ms_installed = false;
 }
 
@@ -332,6 +353,8 @@ bool ConfigFile::loadFromCommandLine(const char *buffer)
 				IGNORE_RETURN(loadFile(file));
 			if (!strcmp(file, cs_word + 1))
 				onlyHd = true;
+			if (!strcmp(file, cs_hdFile))
+				ms_namedHdFile = true;
 			delete[] file;
 			buffer = fileEnd;
 		}

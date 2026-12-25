@@ -20,6 +20,13 @@ namespace ConfigFileEdition
 	bool isOriginal ();         // the edition that answers now
 	bool beginsOriginal ();     // [EditionSwap] beginOriginal: the player's choice at the start
 
+	// HD runs now: the edition the player chose, also when the game was started with one edition only. isOriginal() is
+	// false for such a start in either edition, so "not original" does not mean HD. A start that does not say so is Classic.
+	bool isHd ();
+	// A switch for something new in HD. Classic: always false, whatever the files say. HD: the player's own value, true if
+	// nobody has set it. To follow a change of the edition, read it in a function given to read() or with SWG_KEPT.
+	bool hdSwitch (char const * section, char const * key);
+
 	typedef bool (*Check) ();
 	void setCheck (Check isOriginal);   // until then the edition of the start answers
 
