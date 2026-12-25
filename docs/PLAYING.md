@@ -106,7 +106,7 @@ HD takes longer to load and uses more memory. In Mos Eisley at 3840 x 2160 the g
 
 ### Which artwork is used
 
-The game starts with the original artwork until you turn on HD in its graphics options. HD files that are already on the computer do not change that, and without complete, checked files the game stays with the original artwork. The start page has no control for this.
+The game starts with the original artwork until you turn on HD in its graphics options. HD files that are already on the computer do not change that, and without complete, checked files the game stays with the original artwork. The start page cannot turn HD on. When HD is saved and complete, the start page also has **Start in Classic**, for a computer where HD does not get as far as those options. It saves the original artwork as your choice and opens the game. It deletes no HD file, and you can turn HD on again in the game. The same button stands beside the message when the graphics card is lost twice within a few minutes in HD.
 
 - **Original artwork** uses your game files as your own settings files name them, including your server's archives, without the HD packs.
 - **HD** puts the HD packs above your game files. The originals fill the gaps.
