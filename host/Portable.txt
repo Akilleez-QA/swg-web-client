@@ -14,6 +14,11 @@ SWG Web Client for Windows x64
    its own sign-in screen.
    Run Stop Web Client.cmd when finished.
 
+If something fails, select Save problem report beside the message on the
+start page, or in the game when it could not start or has stopped. It saves
+swg-problem-report.txt on your computer and sends nothing. The report leaves out names, chat, addresses and folders.
+Please read it before you give it to anyone.
+
 The game:
 - It is the original game client, running in your browser. Its files are in
   the native-app folder of this package. If that folder is missing, the start

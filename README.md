@@ -34,6 +34,8 @@ Put the built game in a folder named `native-app` next to `server.js`; the gatew
 2. Enter the server address and login port. You can leave both empty; the game then uses the server in your game folder's `login.cfg`.
 3. Enter your account name and password and select **Sign in**. The game opens and signs you in, so you do this only once.
 
+If something fails, the start page, and the game when it could not start or has stopped, show a button **Save problem report** beside the message. It saves a text file on your computer and sends nothing. [More about it](docs/PLAYING.md#troubleshooting).
+
 The game folder can be any folder the game can start from. No archive is required by name: the client uses the ones your game's own settings files list, and separate files in the folder too.
 
 ## HD packs (optional)

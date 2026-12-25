@@ -349,6 +349,49 @@ for (const [name, now, offered] of [
     }
   });
 
+for (const [where, act, message] of [
+  ['No reply from LoginServer', async ({ get }) => { get('server').onclick(); get('check').onclick(); }, ['status', /^No reply from LoginServer/]],
+  ['a server name that is not found', async ({ get }) => { get('select-server').onclick(); }, ['server-selected-note', /name was not found/]],
+  ['a folder that cannot be used', async ({ get }) => { get('recheck-folder').onclick(); }, ['folder-error', /could not be opened/]],
+  ['a sign-in that is refused', async ({ get }) => { get('credentials').onsubmit({ preventDefault() {} }); }, ['notice', /gateway is unavailable/]],
+  ['nothing is wrong', async ({ get }) => { get('server').onclick(); }, null]])
+  test('Save problem report stands beside the message: ' + where, async () => {
+    const { doc, win, get } = createDomHarness();
+    const names = ['document', 'window', 'location', 'history', 'fetch', 'MutationObserver'];
+    const saved = names.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    const watched = [];
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.MutationObserver = class { constructor(f) { this.f = f; } observe(e) { watched.push([e, this.f]); } };
+    win.location = globalThis.location = { hash: '', pathname: '/', assign() {} };
+    globalThis.history = { replaceState() {} };
+    const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    globalThis.fetch = async (url, init = {}) => {
+      if (url === '/api/target') return reply({ host: '', port: '', native: '/native/' });
+      if (url === '/api/game-files') return JSON.parse(init.body).action === 'recheck' ? reply({ ready: false, issue: 'folder' }) : reply({ ready: true, folder: '/Games/SWG', archives: 2 });
+      if (url === '/api/check') return reply({ error: 'offline' }, 504);
+      if (url === '/api/select-server') return init.method === 'POST' ? reply({ error: 'nameNotFound' }, 400) : reply({ selected: null });
+      return reply({ error: 'internal' }, 500);
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    get('folder-error').hidden = get('notice').hidden = get('server-selected-note').hidden = true;
+    try {
+      await import('../public/client.js?report-' + encodeURIComponent(where));
+      await settle();
+      if (where.startsWith('a server')) { get('login-host').value = 'no-such-name.example.org'; get('login-port').value = '44453'; }
+      if (where.startsWith('a sign-in')) get('account').value = 'Pilot';
+      await act({ get });
+      await settle();
+      for (const [, f] of watched) f();
+      const holders = watched.filter(([e]) => e.children.some((c) => c?.textContent === 'Save problem report')).map(([e]) => e);
+      assert.deepEqual(holders.map((e) => e.id), message ? [message[0]] : []);
+      if (message) { assert.equal(holders[0].hidden, false); assert.match(holders[0].textContent, message[1]); }
+    } finally {
+      win.dispatchEvent('pagehide');
+      for (const [k, desc] of saved) desc ? Object.defineProperty(globalThis, k, desc) : delete globalThis[k];
+    }
+  });
+
 for (const at of [null, 'login-port', 'account']) {
   test('letters go into the account field as soon as it is there' + (at ? ', but never out of the field in use: ' + at : ''), async () => {
     const { doc, win, get } = createDomHarness();

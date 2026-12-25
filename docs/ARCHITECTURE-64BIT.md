@@ -245,7 +245,7 @@ total) and audited by `npm run native:modules`.
 | `public/native/render-graph-slots.mjs` | `/native/native-render-graph-slots.mjs` | 29,008 B | 12 | Frozen WebGL2 render-graph contract, schema `2.0.0`, 16-pass DAG, `validatePassBindings()` (standalone helper). |
 | `public/native/render-graph-v3.mjs` | `/native/native-render-graph-v3.mjs` | 91,754 B | 26 | Frozen WebGL2 render-graph v3 registry, schema `3.0.0`, 23-pass DAG, 29-target VRAM budgets, `validateGraphV3()` (standalone helper; keeps 1 non-fatal `resource-alias` warning on `P06_Clouds_NightSky` unit `0`). |
 | `public/native/render-graph-v4.mjs` | `/native/native-render-graph-v4.mjs` | 94,503 B | 28 | Frozen WebGL2 render-graph v4 registry, schema `4.0.0`, 23-pass DAG, 32-target VRAM budgets, `validateGraphV4()` (`0` errors, `0` warnings; standalone helper). |
-| `public/native/report.mjs` | `/native/native-report.mjs` | 14,296 B | 5 | Problem report: one text file saved on the player's computer; nothing is sent. |
+| `public/native/report.mjs` | `/native/native-report.mjs` | 14,493 B | 5 | Problem report: one text file saved on the player's computer; nothing is sent. |
 | `public/native/screenshots.mjs` | `/native/native-screenshots.mjs` | 11,835 B | 5 | Detached download exporter for `/swg/screenshots/*` via `Module.SWGUSERFS` (imported by `boot.mjs` when `SWGUSERFS.attach` exists). |
 | `public/native/user-files.mjs` | `/native/native-user-files.mjs` | 38,335 B | 21 | Zero-import `Module.SWGUSERFS` (`/swg`) helper and ARIA DOM view (dynamically imported by `boot.mjs` on `#files`). |
 

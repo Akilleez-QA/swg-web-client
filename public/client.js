@@ -712,28 +712,39 @@ function setupFocus() {
 }
 window.addEventListener('pagehide', reset);
 
-// Under an error message only: a problem report, saved on this computer Nothing is sent.
+// Beside every error message of this page: a problem report, saved on this computer. Nothing is sent.
 if (typeof MutationObserver === 'function') {
-  const notice = $('notice'), save = element('button', 'Save problem report');
+  const save = element('button', 'Save problem report');
   save.type = 'button';
   save.className = 'link';
+  let about = '';
   save.onclick = async () => {
     save.disabled = true;
     try {
       const at = preset.native, r = await import(at + 'native-report.mjs'), p = await import(at + 'native-perf.mjs').catch(() => null);
       await r.saveProblemReport(async () => {
         const log = r.createReportLog();
-        log.error(notice.firstChild?.textContent);
+        log.error(about);
         return { log, doc: document, words: await r.reportWords({ program: at + 'SwgClient.wasm', scripts: ['/client.js'] }),
           facts: { state: 'failed', browser: p?.browserVersion?.(), renderer: p?.rendererString?.() },
-          secrets: [account.value, $('password').value, host.value] };
+          secrets: [account.value, $('password').value, host.value, $('folder-path').textContent, installation.value] };
       });
       save.textContent = 'Saved as swg-problem-report.txt';
     } catch { save.textContent = 'The report could not be saved'; }
     save.disabled = false;
   };
-  new MutationObserver(() => { if (preset?.native && !notice.hidden && !notice.contains(save)) { save.textContent = 'Save problem report'; notice.append(' ', save); } })
-    .observe(notice, { attributes: true, attributeFilter: ['hidden'], childList: true });
+  // Where errors appear, and when what stands there is one. The newest message has the button.
+  const places = { notice: () => true, 'folder-error': () => true, status: e => e.className === 'offline',
+    'folder-feedback': e => e.className === 'error', 'server-selected-note': e => !e.textContent.startsWith('Selected: ') };
+  for (const [id, wrong] of Object.entries(places)) {
+    const place = $(id);
+    new MutationObserver(() => {
+      if (!preset?.native || place.hidden || place.contains(save) || !place.textContent || !wrong(place)) return;
+      about = place.textContent;
+      save.textContent = 'Save problem report';
+      place.append(' ', save);
+    }).observe(place, { attributes: true, attributeFilter: ['hidden', 'class'], childList: true });
+  }
 }
 $('credentials').onsubmit = event => {
   event.preventDefault();

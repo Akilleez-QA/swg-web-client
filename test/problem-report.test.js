@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateway } from '../server.js';
@@ -80,6 +80,17 @@ test('without the client file and with an empty page it still gives a report', a
   for (const p of PRIVATE) assert.equal(text.includes(p), false, p);
   assert.match(createProblemReport({ nav: {}, screen: undefined }), /problem report/);
   assert.match(createProblemReport({ nav: {}, module: { get PThread() { throw Error('dead'); }, get wasmMemory() { throw Error('dead'); } } }), /Client threads +unknown/);
+});
+
+test('the messages of the start page stay readable in a report', async () => {
+  const code = readFileSync(new URL('../public/client.js', import.meta.url), 'utf8');
+  const { messages } = await reportWords({ program: '/x.wasm', scripts: ['/client.js'], load: async url => url === '/client.js' ? new Response(code) : load(url) });
+  for (const line of ['No reply from LoginServer. Check the server IP, UDP login port and server status.', 'This server name was not found. Check the spelling and your network connection, or enter the IPv4 address of the server.'])
+    { assert.ok(code.includes(line)); assert.equal(cleanLine(line, messages), line); }
+  // Only word for word: with anything added it is left out, and a known private value still counts.
+  assert.equal(cleanLine('Enter an account name of up to 64 characters. Bobafan', messages), '');
+  assert.equal(cleanLine('Enter an account name of up to 64 characters.', messages), 'Enter an account name of up to 64 characters.');
+  assert.equal(cleanLine('Enter an account name of up to 64 characters.', messages, ['account']), '');
 });
 
 test('one file, by a local link', async t => {

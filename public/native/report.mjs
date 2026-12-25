@@ -64,7 +64,7 @@ function message(text, open = false) {
   const own = fixed.join(' '), letters = own.replace(/[^A-Za-z]/g, '').length;
   if (letters < 10 || (own.match(/[A-Za-z]{2,}/g) ?? []).length < 2) return null;
   const key = fixed.reduce((a, b) => (b.length > a.length ? b : a));
-  return key.trim().length < 4 ? null : { fixed, kinds, letters, key, hide: NO_VALUES.test(own), re: undefined };
+  return key.trim().length < 4 ? null : { fixed, kinds, letters, key, hide: NO_VALUES.test(own), page: open ? text : null, re: undefined };
 }
 function fit(m, line) {
   m.re ??= new RegExp('^' + m.fixed.map((f, i) => escaped(f) + (m.kinds[i] ? { s: '([^]*?)', c: '([^])', n: '\\s*([-+]?[0-9a-fA-F.x]+)' }[m.kinds[i]] : '')).join('') + '$');
@@ -96,7 +96,9 @@ function rebuild(line, messages, secrets, depth) {
 }
 // messages: from reportWords; secrets: lower-case values that must not appear even inside a known message.
 export function cleanLine(line, messages, secrets = []) {
-  if (typeof line !== 'string' || PRIVATE_LINE.test(line)) return '';
+  if (typeof line !== 'string') return '';
+  // A sentence of the page itself, word for word, may speak of an account or a login: nothing is filled in.
+  if (PRIVATE_LINE.test(line) && !messages.some(m => m.page === line.trim())) return '';
   const text = line.slice(0, MAX_LINE).trim(), head = HEAD.exec(text)[0];
   const rest = rebuild(text.slice(head.length), messages, secrets, 0);
   return (rest || /^(?:FATAL|WARNING)/.test(head) ? head + (rest || '...') : '').replace(/\s+/g, ' ').trim();

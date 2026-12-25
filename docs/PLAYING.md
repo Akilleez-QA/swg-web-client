@@ -39,6 +39,8 @@ Enter your account name and password and select **Sign in**. The gateway keeps b
 
 ## Troubleshooting
 
+**Save problem report** stands beside the error messages of the start page, and in the game when it could not start or has stopped. It is not beside the message about a lost graphics card. It saves the file `swg-problem-report.txt` on your computer and sends nothing. The report leaves out names, chat, addresses and folders. Read it before you give it to anyone. The page `/native/#files`, which opens before the game starts, has the same button.
+
 - **Server name not found** — Check the spelling and your network connection, or enter the server's IPv4 address.
 - **No reply** — Check the values with the operator, confirm the login service is running and try **Check connection** again.
 - **Login responds but world entry fails** — Check galaxy status and ask the operator to confirm that both services are reachable on the same host. A successful login check does not test world entry.
