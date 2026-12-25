@@ -1938,7 +1938,7 @@ function cardLostText({ again, hd }) {
     `Close other programs and tabs that use it, then play in a smaller window${hd ? ', or start in Classic, which needs far less memory. Your HD files stay, and the game\'s graphics options turn HD on again' : ''}.`;
   return `The browser lost the graphics card, so the game had to stop. ${what} After the restart you sign in again and choose your character.`;
 }
-function offerRestart(doc, status, again, hd) {
+function offerRestart(doc, status, again, hd, saveReport) {
   const button = doc.createElement('button');
   button.type = 'button';
   button.textContent = again ? 'Go to the start page' : 'Restart the game';
@@ -1950,6 +1950,7 @@ function offerRestart(doc, status, again, hd) {
   });
   status.append(' ', button);
   if (again && hd) status.append(' ', classicButton(doc));
+  if (typeof saveReport === 'function') status.append(' ', reportButton(doc, saveReport));
   button.focus?.();
 }
 // The same saved choice as "HD models and textures" in the game's options, for a card that fails before the player gets there.
@@ -2507,11 +2508,13 @@ export async function boot(doc = document) {
     stopHaptics();
     save();
     endThreads(mod);
+    // Plain sentences for the report: it keeps the page's fixed texts only, and the message is put together.
+    keep('error', again ? 'The graphics card was lost again within a few minutes' : 'The browser lost the graphics card');
     say(cardLostText({ again, hd: config.edition === 'hd' }), 'error');
     known.state = 'stopped';
     clientEnded = true;   // the browser has its keys back
     try { doc.exitPointerLock?.(); } catch {}
-    offerRestart(doc, status, again, config.edition === 'hd');
+    offerRestart(doc, status, again, config.edition === 'hd', saveReport);
   };
   const klid = await klidPromise;
   assertCurrent();

@@ -1,7 +1,8 @@
-// LOST-CARD-01: the browser takes the graphics card away while the game runs. The player gets a plain message and one button, the
+// LOST-CARD-01: the browser takes the graphics card away while the game runs. The player gets a plain message and the ways on, the
 // client's threads end (that closes the relay connection, which says goodbye to the server), and nothing starts by itself.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { boot } from '../public/native/boot.mjs';
 
@@ -28,7 +29,7 @@ function element(id) {
   const on = new Map(), classes = new Set();
   return { id, textContent: '', hidden: false, disabled: false, children: [], attributes: {}, style: {},
     classList: { toggle(n, f) { f ? classes.add(n) : classes.delete(n); }, contains: n => classes.has(n) },
-    setAttribute(k, v) { this.attributes[k] = v; }, focus() { element.focused = id; }, append(...c) { this.children.push(...c); },
+    setAttribute(k, v) { this.attributes[k] = v; }, focus() { element.focused = id; }, click() {}, remove() {}, append(...c) { this.children.push(...c); },
     addEventListener(t, f) { on.set(t, [...on.get(t) ?? [], f]); }, removeEventListener(t, f) { on.set(t, (on.get(t) ?? []).filter(x => x !== f)); },
     fire(t) { for (const f of on.get(t) ?? []) f(new Event(t)); }, heard: t => (on.get(t) ?? []).length };
 }
@@ -63,7 +64,7 @@ async function start(t, { edition = 'historical', hash = '', store = new Map(), 
 }
 const settle = () => new Promise(r => setTimeout(r, 20));
 
-test('a lost card: message, one button, the client is ended once, no restart by itself', async t => {
+test('a lost card: message, a restart and a report, the client is ended once, no restart by itself', async t => {
   const g = await start(t);
   assert.ok(state.args, 'the client runs');
   g.els.canvas.fire('webglcontextlost');
@@ -74,14 +75,13 @@ test('a lost card: message, one button, the client is ended once, no restart by 
   assert.match(g.els.status.textContent, /you sign in again and choose your character/);
   assert.equal(g.els.status.hidden, false);
   assert.equal(g.els.status.attributes.role, 'alert');
-  assert.equal(g.buttons.length, 1);
-  assert.equal(g.buttons[0].textContent, 'Restart the game');
+  assert.deepEqual(g.buttons.map(b => b.textContent), ['Restart the game', 'Save problem report']);
   const text = g.els.status.textContent;
   // whatever comes after it changes nothing
   g.els.canvas.fire('webglcontextlost'); g.els.draw.fire('webglcontextlost'); g.els.canvas.fire('webglcontextrestored');
   state.options.onAbort('late'); state.options.onExit(1);
   await settle();
-  assert.equal(state.ended, 1); assert.equal(g.buttons.length, 1); assert.equal(g.els.status.textContent, text);
+  assert.equal(state.ended, 1); assert.equal(g.buttons.length, 2); assert.equal(g.els.status.textContent, text);
   assert.deepEqual(g.went, [], 'the player decides');
   g.buttons[0].fire('click'); g.buttons[0].fire('click');
   await settle();
@@ -117,7 +117,7 @@ for (const [edition, advice] of [['hd', /play in a smaller window, or start in C
     assert.equal(state.ended, 1);
     assert.match(g.els.status.textContent, /again within a few minutes/);
     assert.match(g.els.status.textContent, advice);
-    assert.deepEqual(g.buttons.map(b => b.textContent), ['Go to the start page', ...edition === 'hd' ? ['Start in Classic'] : []]);
+    assert.deepEqual(g.buttons.map(b => b.textContent), ['Go to the start page', ...edition === 'hd' ? ['Start in Classic'] : [], 'Save problem report']);
     assert.doesNotMatch(g.els.status.textContent, /Classic on the start page/);
     g.buttons[0].fire('click'); await settle();
     assert.deepEqual(g.went, ['/']); assert.deepEqual(g.posts, []);
@@ -135,6 +135,26 @@ test('Start in Classic saves the choice of the game\'s options and starts again;
   assert.deepEqual(g.posts, [['1', { hd: false }], ['1', { hd: false }]]);
   assert.deepEqual(g.went, ['reload']);
 });
+
+for (const again of [false, true])
+  test('the report beside a lost card says that the card was lost' + (again ? ' again' : ''), async t => {
+    const g = await start(t, { edition: 'hd', store: again ? new Map([['swgCardLost', String(Date.now() - 1000)]]) : new Map() });
+    g.els.canvas.fire('webglcontextlost');
+    const button = g.buttons.find(b => b.textContent === 'Save problem report');
+    // The page's own files are served, as the running gateway does.
+    const served = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', async (url, init) => url === '/native/native-boot.mjs'
+      ? new Response(readFileSync(new URL('../public/native/boot.mjs', import.meta.url))) : served(url, init));
+    let blob;
+    t.mock.method(URL, 'createObjectURL', b => { blob = b; return 'blob:1'; });
+    t.mock.method(URL, 'revokeObjectURL', () => {});
+    await button.onclick();
+    assert.equal(button.textContent, 'Saved as swg-problem-report.txt');
+    const text = await blob.text();
+    assert.match(text, again ? /The graphics card was lost again within a few minutes/ : /The browser lost the graphics card/);
+    assert.match(text, /^State +stopped\r?$/m); assert.match(text, /^Edition +hd\r?$/m);
+    assert.deepEqual(g.went, [], 'saving a report starts nothing');
+  });
 
 test('a loss an hour later counts as the first; a browser without storage still gets the message', async t => {
   const g = await start(t, { store: new Map([['swgCardLost', String(Date.now() - 3600e3)]]) });
