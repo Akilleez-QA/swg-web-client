@@ -2304,7 +2304,7 @@ export async function boot(doc = document) {
   // old profile and its retry controls. Only the newest request may take over.
   const request = ++bootRequest;
   const previous = activeProfile;
-  waitingForProfile = Boolean(previous?.saving || previous?.unsaved);
+  waitingForProfile = Boolean(previous?.saving || previous?.unsaved || previous?.running?.());
   if (waitingForProfile) {
     try {
       if (!previous.saving) previous.flush();
@@ -2961,6 +2961,8 @@ export async function boot(doc = document) {
     // For tests and the console: swgEdition('hd'), swgEdition('classic') or swgEdition() for the other one. The same way, and
     // the same refusals, as the row in the options. False: this start cannot switch. The game answers with EDITION lines.
     globalThis.swgEdition = to => Boolean(Module._swg_edition_ask?.(to === 'hd' ? 1 : to === 'classic' ? 0 : -1));
+    // A live client may have queued writes before its first lifecycle save.
+    userProfile.running = () => !runtimeEnded;
     const ran = Module.callMain(launchArgs);
     if (!runtimeEnded) perf?.mark('running');
     if (ran && typeof ran.then === 'function') {

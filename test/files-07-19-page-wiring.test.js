@@ -90,7 +90,8 @@ async function runBoot(t, { hash = '', withUserFs = true, onFilesOpen } = {}) {
           ${withUserFs ? `SWGUSERFS: {
             mounts: [{ mountpoint: '/swg' }],
             attach: async () => ({ mode: 'idbfs' }),
-            flush: () => { globalThis.__testFilesFlushed(); },
+            // A later boot drains this module first. Count its writes on its own store.
+            flush: globalThis.__testFilesFlushed,
             list: () => [...globalThis.__testFilesWritten.keys()].filter(k => k.startsWith('/swg/')).map(k => ({ path: k.slice(5), size: globalThis.__testFilesWritten.get(k).byteLength, mtimeMs: 1000 })),
             readFile: (rel) => globalThis.__testFilesWritten.get('/swg/' + rel) ?? null,
           },` : ''}

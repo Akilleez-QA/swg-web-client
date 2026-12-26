@@ -827,7 +827,7 @@ test('F5-590 REGRESSION-2: abort mid-boot cancels in-flight fetch signal, cleans
   assert.equal(env.rejections.length, 0);
 });
 
-test('F5-590 REGRESSION-3: retired module late onAbort/onExit saves profile & stops haptics without clobbering active boot status', async t => {
+test('F5-590 REGRESSION-3: save the live owner before replacement and ignore late retired writes', async t => {
   const env = installRuntimeEnv(t);
   t.mock.method(console, 'warn', () => {});
 
@@ -852,16 +852,34 @@ test('F5-590 REGRESSION-3: retired module late onAbort/onExit saves profile & st
   });
 
   const m1 = await boot(dom.doc);
-  const m2 = await boot(dom.doc);
+  // No onExit or explicit flush has happened. The running client may have
+  // edits in either store. Hold both writes and check the attachment order.
+  const user = Promise.withResolvers();
+  let registry;
+  const flush = m1.SWGUSERFS.flush.bind(m1.SWGUSERFS), sync = m1.FS.syncfs.bind(m1.FS);
+  m1.SWGUSERFS.flush = () => { flush(); return user.promise; };
+  m1.FS.syncfs = (populate, done) => sync(populate, error => { registry = () => done(error); });
+  const next = boot(dom.doc);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.attachArgs.length, 1);
+  assert.equal(typeof registry, 'function');
+  user.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.attachArgs.length, 1);
+  registry();
+  const m2 = await next;
+  assert.equal(state.attachArgs[0].namespace, state.attachArgs[1].namespace);
   assert.notEqual(m1.id, m2.id);
   const statusEl = dom.els.get('status');
   const activeStatus = statusEl.textContent;
   assert.equal(statusEl.hidden, true);
 
-  const flushBefore = state.events.filter(e => e[0] === 'userfs.flush' && e[1] === m1.id).length;
+  const oldWrites = () => state.events.filter(e => e[1] === m1.id &&
+    (e[0] === 'userfs.flush' || (e[0] === 'syncfs' && !e[2]))).map(e => e[0]);
+  assert.deepEqual(oldWrites(), ['userfs.flush', 'syncfs']);
   m1.options.onAbort('late-crash');
   m1.options.onExit(1);
-  assert.equal(state.events.filter(e => e[0] === 'userfs.flush' && e[1] === m1.id).length, flushBefore + 2);
+  assert.deepEqual(oldWrites(), ['userfs.flush', 'syncfs'], 'the retired runtime must never overwrite the replacement');
   assert.equal(statusEl.textContent, activeStatus, 'retired module must not overwrite active status text');
   assert.equal(statusEl.hidden, true, 'retired module must not unhide status over active canvas');
 
