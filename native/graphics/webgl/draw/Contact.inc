@@ -37,7 +37,7 @@ struct Objects {
 static Objects obj;
 // A test may change webShadowSmoothEdge between two frames: the program made with the other value is kept beside.
 // The same for webShadowContactSun. One program for each pair of values, made at the first use; made: the pair in use.
-static GLuint variants[8]={};static int made=-1;
+static GLuint variants[16]={};static int made=-1;
 static void groundRelease();
 static void release(){
  if(!g.lost && g.handle){
@@ -69,6 +69,7 @@ static float percent(char const*key,int fallback,int high){
  int n=ConfigFile::getKeyInt("NextGen/PostProcessing",key,fallback);
  return float(n<0?0:n>high?high:n)/100.f;
 }
+static void dropRefused();
 static void configure(){
  control=Policy{};behind=follow=soft=ground=false;
  control.enabled=ConfigFile::getKeyBool("NextGen/PostProcessing","sceneGrade",false)&&
@@ -89,6 +90,7 @@ static void configure(){
          ConfigFile::getKeyBool("NextGen/PostProcessing","webShadowBodies",false);
   SwgLive::at("webShadowContactSun",follow); // a test sets it together with webShadowCard and webShadowBodies
   ground=ConfigFileEdition::hdSwitch("NextGen/PostProcessing","webShadowSmoothGround");
+  dropRefused();
   SwgLive::at("webShadowSmoothGround",ground); // a test sets it together with the engine's
   control.adaptive=ConfigFile::getKeyBool("NextGen/PostProcessing","sceneAdaptiveCasterRange",false);
   control.intensity=percent("sceneContactPercent",80,150);
@@ -197,23 +199,34 @@ static bool stage(GLuint parent,GLenum kind,char const*text){
  if(ok)glAttachShader(parent,s);
  glDeleteShader(s);return ok!=0;
 }
-static bool pipeline(){
- int const want=(soft?1:0)|(follow&&!plain?2:0)|(ground&&table.map?4:0);
+// The parts of the program, oldest first. A card that refuses one is served without it, each program is tried once.
+struct Part {int bit;bool*on;char const*name;};
+static Part const parts[]={{8,&behind,"sceneContactBehind"},{1,&soft,"webShadowSmoothEdge"},{2,&follow,"webShadowContactSun"},{4,&ground,"webShadowSmoothGround"}};
+static int refused=0;static bool failed[16]={};
+static void dropRefused(){for(Part const&p:parts)if(refused&p.bit)*p.on=false;}
+static bool make(int const want){
  if(obj.program&&made==want)return true;
+ if(failed[want])return false;
  GLuint const known=variants[want];
  GLuint program=known?known:glCreateProgram();if(!program)return false;
  GLint ok=known?1:0;
  if(!known){
  std::string text(ps);
  if(want&2)text=followText(text);
- if(soft)text=smoothText(text);
+ if(want&1)text=smoothText(text);
  if(want&4)text=groundText(text);
- if(behind)text=behindText(text.c_str());
+ if(want&8)text=behindText(text.c_str());
  if(stage(program,GL_VERTEX_SHADER,vs)&&stage(program,GL_FRAGMENT_SHADER,text.c_str())){
   glLinkProgram(program);glGetProgramiv(program,GL_LINK_STATUS,&ok);
  }
+ // One without the values it needs is no use. The program in use stays until the new one is good.
+ ok=ok&&glGetUniformLocation(program,"swgParams[0]")>=0&&glGetUniformLocation(program,"gSceneDepth")>=0&&glGetUniformLocation(program,"gCasterDepth")>=0;
  }
- if(!ok){glDeleteProgram(program);return false;}
+ if(!ok){
+  glDeleteProgram(program);failed[want]=!emscripten_is_webgl_context_lost(g.handle); // a lost card refuses everything
+  if(!want&&failed[0])std::fprintf(stderr,"SWG WebGL: this card refuses the shadow program, no contact shade and no sun shadow\n");
+  return false;
+ }
  obj.program=variants[want]=program;made=want;
  obj.solidUnit=glGetUniformLocation(program,"gSolid");
  obj.doneUnit=glGetUniformLocation(program,"gDone");
@@ -223,7 +236,6 @@ static bool pipeline(){
  obj.params=glGetUniformLocation(program,"swgParams[0]");
  obj.depthUnit=glGetUniformLocation(program,"gSceneDepth");
  obj.tileUnit=glGetUniformLocation(program,"gCasterDepth");
- if(obj.params<0||obj.depthUnit<0||obj.tileUnit<0){release();return false;}
  if(obj.tile)return true; // only the program changed
  GLint old=state(GL_TEXTURE_BINDING_2D);
  glDrain("contact program (earlier)");
@@ -233,6 +245,19 @@ static bool pipeline(){
  glBindTexture(GL_TEXTURE_2D,old);
  if(!glCheckAlways("contact program")){release();return false;}
  return true;
+}
+static bool pipeline(){
+ int const want=((soft?1:0)|(follow&&!plain?2:0)|(ground&&table.map?4:0)|(behind?8:0))&~refused;
+ if(make(want))return true;
+ if(!want||!failed[want]||!make(0))return false; // a full or lost card, or the plain program itself: nothing is given up
+ int have=0;
+ for(Part const&p:parts)if(want&p.bit){
+  if(make(have|p.bit))have|=p.bit;
+  else if(!failed[have|p.bit])return false;
+  else{refused|=p.bit;std::fprintf(stderr,"SWG WebGL: this card refuses %s, shadows are drawn without it\n",p.name);}
+ }
+ dropRefused();
+ return make(have);
 }
 #include "CasterCard.inc"
 static bool available(){return readable() && pipeline();}
