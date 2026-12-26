@@ -916,14 +916,33 @@ async function askHd(post, load = fetch) {
   const response = await load(BASE + 'hd-choice.json', { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(5000),
     ...(post && { method: 'POST', headers: { 'content-type': 'application/json', 'x-swg-hd': '1' }, body: JSON.stringify(post) }) });
   const now = await response.json();
-  if (!response.ok || typeof now?.hd !== 'boolean' || !HD_STATES[now.state]) throw Error('hd choice');
+  if (!response.ok || typeof now?.hd !== 'boolean' || !HD_STATES[now.state])
+    throw Object.assign(Error('hd choice'), { refused: response.status === 409 });
   return now;
 }
-async function hdChoice(inUse, load = fetch) {
+async function hdChoice(inUse, load = fetch, owns = () => true) {
   const call = post => askHd(post, load);
-  let saved = inUse, failed = false, busy = false, last = Promise.resolve();
+  let saved = inUse, failed = false, busy = false, last = Promise.resolve(), saving, warned = false;
+  const failures = new Map();
   const choice = { state: 0, percent: 0, gigabytes: 0, gigabytesFree: 0, enoughSpace: false, paused: false, failed: false, leftOut: 0, inUse, wanted: inUse,
-    get notSaved() { return failed && choice.wanted === saved; }, save() {}, pause() {}, ask() {} };
+    get notSaved() { return failed && choice.wanted === saved; }, save() {}, pause() {}, ask() {},
+    get saving() { return saving; },
+    get unsaved() { return failures.size > 0; },
+    get refused() { return [...failures.values()].includes(null); },
+    warn() { warned = true; },
+    retry() {
+      if (!warned || saving || !owns()) return;
+      warned = false;
+      for (const [kind, post] of failures) {
+        // A definite refusal (e.g. not enough space) leaves the previous choice in force.
+        if (!post) failures.delete(kind);
+        else {
+          if (kind === 'hd') choice.wanted = post.hd;
+          submit(post);
+        }
+      }
+    },
+  };
   const show = now => {
     saved = now.hd; choice.state = HD_STATES[now.state]; choice.paused = now.state === 'paused'; choice.leftOut = Number(now.leftOut) || 0; choice.failed = choice.paused && Boolean(now.reasonCode); choice.enoughSpace = now.enoughSpace === true;
     const total = Number(now.bytesTotal) || 0;
@@ -931,19 +950,48 @@ async function hdChoice(inUse, load = fetch) {
     choice.gigabytes = Math.ceil(total / 1e9); choice.gigabytesFree = Math.floor((Number(now.freeBytes) || 0) / 1e9);
   };
   try { show(await call()); choice.wanted = saved; } catch { return choice; }
-  choice.save = () => last = last.then(async () => {
-    const wanted = choice.wanted;
-    if (wanted === saved) return;
-    try { show(await call({ hd: wanted })); failed = false; } catch { failed = true; if (choice.wanted === wanted) choice.wanted = saved; }
-  });
+  // Snapshot OK at the click. A later edit can still be cancelled. The exit
+  // gate tracks the last queued write, never a following progress poll.
+  function submit(post) {
+    const kind = 'hd' in post ? 'hd' : 'paused';
+    const job = saving = last = last.then(async () => {
+      if (kind === 'hd' && post.hd === saved && !failures.get(kind)) {
+        failures.delete(kind);
+        failed = false;
+        return;
+      }
+      try {
+        show(await call(post));
+        failures.delete(kind);
+        if (kind === 'hd') {
+          failed = false;
+          if (!saved) failures.delete('paused');
+        }
+      } catch (error) {
+        failures.set(kind, error?.refused === true ? null : post);
+        warned = false;
+        if (kind === 'paused') choice.paused = choice.state === 3;
+        else {
+          failed = true;
+          if (choice.wanted === post.hd) choice.wanted = saved;
+        }
+      }
+    });
+    job.then(() => { if (saving === job) saving = undefined; });
+    return job;
+  }
+  choice.save = () => {
+    if (!owns() || (!saving && choice.wanted === saved && !failures.has('hd'))) return last;
+    return submit({ hd: choice.wanted });
+  };
   choice.pause = paused => {
-    if (paused === choice.paused) return last;
+    if (!owns() || (paused === choice.paused && !failures.has('paused'))) return last;
     choice.paused = paused;
-    return last = last.then(async () => { try { show(await call({ paused })); } catch { choice.paused = choice.state === 3; } });
+    return submit({ paused });
   };
   // Never touches `wanted`: the player may have clicked and not pressed OK yet.
   choice.ask = () => {
-    if (busy) return last;
+    if (!owns() || busy) return last;
     busy = true;
     return last = last.then(async () => { try { show(await call()); } catch {} finally { busy = false; } });
   };
@@ -2277,16 +2325,22 @@ let activePagehide;
 let activeBootAbort;
 let activeProfile, bootRequest = 0, waitingForProfile = false;
 
+const pendingSettings = profile => profile?.saving || profile?.hd?.saving;
+const dirtySettings = profile => Boolean(pendingSettings(profile) || profile?.unsaved || profile?.hd?.unsaved);
+
 // A hung storage driver must not leave an exit control permanently disabled.
 // Keep the original writes alive. A later click can check them again.
 async function waitForProfile(profile) {
   let timer;
   const expired = new Promise(resolve => { timer = setTimeout(() => resolve(false), 8000); });
   try {
-    while (profile.saving) {
-      if (!await Promise.race([profile.saving, expired])) return false;
+    if (!profile.saving && (profile.unsaved || profile.running?.())) profile.flush();
+    profile.hd?.retry();
+    while (pendingSettings(profile)) {
+      if (await Promise.race([pendingSettings(profile), expired]) === false) return false;
     }
-    return !profile.unsaved;
+    if (profile.hd?.unsaved) profile.hd.warn();
+    return !dirtySettings(profile);
   } finally { clearTimeout(timer); }
 }
 
@@ -2304,14 +2358,13 @@ export async function boot(doc = document) {
   // old profile and its retry controls. Only the newest request may take over.
   const request = ++bootRequest;
   const previous = activeProfile;
-  waitingForProfile = Boolean(previous?.saving || previous?.unsaved || previous?.running?.());
+  waitingForProfile = dirtySettings(previous) || Boolean(previous?.running?.());
   if (waitingForProfile) {
     try {
-      if (!previous.saving) previous.flush();
       const saved = await waitForProfile(previous);
       if (request !== bootRequest) return null;
       // A reentrant event can start another write as the waiter resolves.
-      if (!saved || previous.saving || previous.unsaved)
+      if (!saved || dirtySettings(previous))
         throw Error('Settings could not be saved. Try again before restarting.');
     } finally {
       if (request === bootRequest) waitingForProfile = false;
@@ -2425,12 +2478,14 @@ export async function boot(doc = document) {
   activeBootAbort = bootAbort;
   const status = doc.getElementById('status');
   let notice = '', gameFiles = { start: '', stop: '' };
-  let lastSaid;
+  let lastSaid, saveNote;
   const say = (text, state) => {
     lastSaid = state;
     if (state === 'error') keep('error', text);
     if (state === 'running') known.state = 'running';
-    if (isCurrent()) setNativeStatus(status, text + notice, state);
+    if (!isCurrent()) return;
+    setNativeStatus(status, text + notice, state);
+    if (saveNote?.textContent && !saveNote.parentNode) status.append(' ', saveNote);
   };
   const sayRunning = shown => say((shown === 'source'
     ? 'Running.' + (config.historicalNotUsed ? ' Historical Preservation applies to the browser view only: this client needs your server archives, so it uses them.' : '')
@@ -2520,7 +2575,7 @@ export async function boot(doc = document) {
   let userProfile, haptics, frameDetach;
   // One choice per exit, shared by Reload, Start page and graphics recovery.
   // Show the controls immediately, without delaying thread or input cleanup.
-  let navigating = false, saveNote;
+  let navigating = false;
   const showSaveNote = text => {
     if (!saveNote) {
       saveNote = doc.createElement('span');
@@ -2538,13 +2593,14 @@ export async function boot(doc = document) {
       // Changing to Classic also persists a preference. Wait before doing it
       // and again if another write began while the request was in flight.
       for (;;) {
-        if (userProfile?.saving || userProfile?.unsaved) {
+        if (dirtySettings(userProfile)) {
           showSaveNote('Saving settings…');
-          if (!userProfile.saving) userProfile.flush();
           const saved = await waitForProfile(userProfile);
           if (!isCurrent()) return;
-          if (!saved || userProfile.saving || userProfile.unsaved) {
-            showSaveNote('Settings could not be saved. Choose again to retry.');
+          if (!saved || dirtySettings(userProfile)) {
+            showSaveNote(userProfile.hd?.refused
+              ? 'The HD change was refused. Choose again to continue with the previous setting.'
+              : 'Settings could not be saved. Choose again to retry.');
             return;
           }
           showSaveNote('');
@@ -2935,8 +2991,9 @@ export async function boot(doc = document) {
         activeFrameDetach = frameDetach;
       }
     }
-    Module.swgHd = await hdChoice(config.edition === 'hd' && !config.beginClassic);
+    const hd = await hdChoice(config.edition === 'hd' && !config.beginClassic, fetch, () => isCurrent() && activeProfile === userProfile);
     assertCurrent();
+    userProfile.hd = Module.swgHd = hd;
     const launchArgs = terrain ? [...config.args, '@' + TERRAIN_CFG] : [...config.args];
     if (packsMount) launchArgs.push('@' + PACKS_CFG);
     if (fit) launchArgs.push('@' + DISPLAY_CFG);
@@ -3010,10 +3067,18 @@ export async function boot(doc = document) {
     if (isCurrent()) installScreenReader(null, screenEpoch);
     stopHaptics();
     // callMain may have called onAbort (starting a save) before throwing.
-    if (!userProfile.saving && !userProfile.unsaved) detachProfile();
-    else userProfile.saving?.then(saved => {
-      if (saved && !userProfile.saving && !userProfile.unsaved) detachProfile();
-    });
+    if (!dirtySettings(userProfile)) detachProfile();
+    else {
+      Promise.all([userProfile.saving, userProfile.hd?.saving]).then(() => {
+        if (!dirtySettings(userProfile)) detachProfile();
+      });
+      // A synchronous throw without onAbort must also use gated recovery.
+      if (isCurrent() && !clientEnded) {
+        clientEnded = true;
+        setNativeStatus(status, 'The native client stopped during startup.', 'error');
+        offerWayOn(doc, status, saveReport, true, navigate);
+      }
+    }
     endThreads(Module);
     throw error;
   }

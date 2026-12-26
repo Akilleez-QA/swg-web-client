@@ -1069,7 +1069,7 @@ test('the fitted aspect ratio applies to the full input rectangle', () => {
   assert.match(fit, /height:\s*min\(100%, calc\(100cqw \/ var\(--frame-ratio\)\)\)/);
 });
 
-async function stoppedWithPendingProfile(t) {
+async function stoppedWithPendingProfile(t, { hd, play } = {}) {
   const env = installEnv(t);
   t.mock.method(console, 'warn', () => {});
   const navigations = [], controls = [], user = [], idb = [];
@@ -1093,21 +1093,28 @@ async function stoppedWithPendingProfile(t) {
     onSyncfsSave(done) { idb.push(done); },
   });
   registerClientFixture(t, config.entry, makeBackingClientSource(key));
-  t.mock.method(globalThis, 'fetch', async url => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === '/native/hd-choice.json' && hd) return hd(init.method === 'POST' ? JSON.parse(init.body) : null);
     if (url === '/native/config.json') return Response.json(config);
     if (String(url).startsWith('/native/cfg/')) return new Response('[Cfg]\n');
     throw Error('unexpected fetch: ' + url);
   });
 
-  const { doc, status } = makeDom();
+  const { doc, status } = makeDom({ onStatusText() {
+    for (const node of controls.splice(0)) if (typeof node === 'object') node.parentNode = null;
+  } });
   doc.createElement = () => ({
     addEventListener(type, fn) { this['on' + type] = fn; },
     click() { if (!this.disabled) this.onclick({ button: 0, preventDefault() {} }); },
   });
-  status.append = (...nodes) => controls.push(...nodes);
+  status.append = (...nodes) => {
+    for (const node of nodes) if (typeof node === 'object') node.parentNode = status;
+    controls.push(...nodes);
+  };
   // Model a fresh tab in each case. Module-level handlers must not leak across cases.
   const { boot: start } = await import('../public/native/boot.mjs?navigation=' + key);
-  await start(doc);
+  const mod = await start(doc);
+  play?.(mod.swgHd);
   state.opts.onExit(0);
   assert.match(status.textContent, /exited \(0\)/);
   assert.deepEqual([user.length, idb.length], [1, 1], 'exit immediately starts both saves');
@@ -1115,7 +1122,7 @@ async function stoppedWithPendingProfile(t) {
   assert.ok(reload);
   const home = controls.find(node => node.textContent === 'Start page');
   assert.equal(home.href, '/');
-  return { start, env, state, controls, user, idb, reload, home, navigations };
+  return { start, env, state, controls, user, idb, reload, home, navigations, choice: mod.swgHd };
 }
 
 for (const first of ['SWGUSERFS', 'IDBFS']) {
@@ -1246,4 +1253,161 @@ test('a failed handoff preserves retry controls and never reuses the retired wri
   await flushAsync();
   assert.deepEqual([user.length, idb.length], [2, 2]);
   assert.deepEqual(navigations, []);
+});
+
+function pendingHd() {
+  const posts = [];
+  const hd = post => {
+    if (!post) return Response.json({ hd: true, state: 'downloading' });
+    const reply = Promise.withResolvers();
+    posts.push({ post, ...reply });
+    return reply.promise;
+  };
+  return { posts, hd };
+}
+
+for (const pause of [false, true]) {
+  test('a late HD ' + (pause ? 'pause' : 'save') + ' failure survives a redraw and retries the submitted change', async t => {
+    const { hd, posts } = pendingHd();
+    const g = await stoppedWithPendingProfile(t, { hd, play(c) {
+      if (pause) c.pause(true);
+      else { c.wanted = false; c.save(); c.wanted = true; } // No second OK.
+    } });
+    g.reload.click();
+    g.user[0].resolve(); g.idb[0](null);
+    await flushAsync();
+    assert.deepEqual(g.navigations, []);
+    assert.deepEqual(posts[0].post, pause ? { paused: true } : { hd: false });
+    g.state.opts.onAbort('another stop');
+    g.user[1].resolve(); g.idb[1](null);
+    await flushAsync();
+    assert.ok(g.controls.some(n => /Saving settings/.test(n.textContent)));
+    posts[0].reject(Error('private network detail'));
+    await flushAsync();
+    assert.deepEqual(g.navigations, []);
+    assert.ok(g.controls.some(n => /retry/i.test(n.textContent) && !n.textContent.includes('private')));
+    assert.equal(posts.length, 1);
+    const home = g.controls.find(n => n.textContent === 'Start page');
+    home.click(); home.click();
+    await flushAsync();
+    assert.deepEqual(g.navigations, []);
+    assert.deepEqual(posts.map(p => p.post), [posts[0].post, posts[0].post]);
+    posts[1].resolve(Response.json(pause ? { hd: true, state: 'paused' } : { hd: false, state: 'none' }));
+    await flushAsync();
+    assert.deepEqual(g.navigations, ['/']);
+    assert.deepEqual([g.user.length, g.idb.length], [2, 2]);
+  });
+}
+
+test('a refused HD resume rolls back without trapping the player in a retry loop', async t => {
+  const { hd, posts } = pendingHd();
+  const g = await stoppedWithPendingProfile(t, { hd: post => post ? hd(post) : Response.json({ hd: true, state: 'paused' }),
+    play: c => c.pause(false) });
+  g.user[0].resolve(); g.idb[0](null);
+  g.reload.click();
+  await flushAsync();
+  assert.deepEqual(g.navigations, []);
+  posts[0].resolve(Response.json({ hd: true, state: 'paused', reasonCode: 'no_space' }, { status: 409 }));
+  await flushAsync();
+  assert.deepEqual(g.navigations, []);
+  assert.equal(g.choice.paused, true);
+  assert.ok(g.controls.some(n => /refused/.test(n.textContent)));
+  g.reload.click();
+  await flushAsync();
+  assert.deepEqual(g.navigations, ['reload']);
+  assert.equal(posts.length, 1);
+});
+
+test('a replacement boot waits for the HD writer, retries a failed handoff and retires old controls', async t => {
+  const { hd, posts } = pendingHd();
+  const g = await stoppedWithPendingProfile(t, { hd, play: c => c.pause(true) });
+  g.user[0].resolve(); g.idb[0](null);
+  await flushAsync();
+  const first = g.start(makeDom().doc);
+  await flushAsync();
+  assert.equal(g.state.attachArgs.length, 1);
+  posts[0].reject(Error('offline'));
+  await assert.rejects(first, /Settings could not be saved/);
+  const early = g.start(makeDom().doc), latest = g.start(makeDom().doc);
+  await flushAsync();
+  assert.equal(g.state.attachArgs.length, 1);
+  assert.equal(posts.length, 2);
+  posts[1].resolve(Response.json({ hd: true, state: 'paused' }));
+  assert.equal(await early, null);
+  assert.ok(await latest);
+  assert.equal(g.state.attachArgs.length, 2);
+  g.choice.pause(false); g.choice.wanted = false; g.choice.save();
+  g.reload.click();
+  await flushAsync();
+  assert.equal(posts.length, 2);
+  assert.deepEqual(g.navigations, []);
+});
+
+test('an HD write behind a poll blocks navigation, a subsequent progress poll alone does not', async t => {
+  const { hd, posts } = pendingHd();
+  const before = Promise.withResolvers(), after = Promise.withResolvers();
+  const reads = [Response.json({ hd: true, state: 'downloading' }), before.promise, after.promise];
+  const g = await stoppedWithPendingProfile(t, { hd: post => post ? hd(post) : reads.shift(),
+    play(c) { c.ask(); c.pause(true); } });
+  g.user[0].resolve(); g.idb[0](null);
+  g.home.click();
+  await flushAsync();
+  assert.deepEqual(g.navigations, []);
+  assert.equal(posts.length, 0);
+  before.resolve(Response.json({ hd: true, state: 'downloading' }));
+  await flushAsync();
+  g.choice.ask();
+  assert.deepEqual(g.navigations, []);
+  posts[0].resolve(Response.json({ hd: true, state: 'paused' }));
+  await flushAsync();
+  assert.equal(reads.length, 0);
+  assert.deepEqual(g.navigations, ['/']);
+  after.resolve(Response.json({ hd: true, state: 'paused' }));
+});
+
+test('an unchanged OK behind an HD progress poll leaves navigation immediate', async t => {
+  const progress = Promise.withResolvers();
+  let reads = 0;
+  const g = await stoppedWithPendingProfile(t, {
+    hd: () => ++reads === 1 ? Response.json({ hd: true, state: 'downloading' }) : progress.promise,
+    play(c) { c.ask(); c.save(); },
+  });
+  g.user[0].resolve(); g.idb[0](null);
+  await flushAsync();
+  g.reload.click();
+  assert.deepEqual(g.navigations, ['reload']);
+  progress.resolve(Response.json({ hd: true, state: 'downloading' }));
+});
+
+test('HD writes use the existing save deadline and never navigate on a late reply', async t => {
+  const { hd, posts } = pendingHd();
+  const g = await stoppedWithPendingProfile(t, { hd, play: c => c.pause(true) });
+  g.user[0].resolve(); g.idb[0](null);
+  await flushAsync();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  g.reload.click();
+  t.mock.timers.tick(8100);
+  await flushAsync();
+  assert.ok(g.controls.some(n => /retry/i.test(n.textContent)));
+  posts[0].resolve(Response.json({ hd: true, state: 'paused' }));
+  await flushAsync();
+  assert.deepEqual(g.navigations, []);
+  g.home.click();
+  assert.deepEqual(g.navigations, ['/']);
+  assert.equal(posts.length, 1);
+});
+
+test('a queued HD cancellation supersedes an earlier failed pause', async t => {
+  const { hd, posts } = pendingHd();
+  const g = await stoppedWithPendingProfile(t, { hd, play(c) { c.pause(true); c.wanted = false; c.save(); } });
+  g.reload.click();
+  g.user[0].resolve(); g.idb[0](null);
+  await flushAsync();
+  posts[0].reject(Error('offline'));
+  await flushAsync();
+  assert.deepEqual(g.navigations, []);
+  assert.deepEqual(posts.map(p => p.post), [{ paused: true }, { hd: false }]);
+  posts[1].resolve(Response.json({ hd: false, state: 'none' }));
+  await flushAsync();
+  assert.deepEqual(g.navigations, ['reload']);
 });
