@@ -23,6 +23,7 @@
 
 #include <emscripten.h>
 #include <list>
+#include <stdio.h>
 #include <string>
 
 // ======================================================================
@@ -86,6 +87,7 @@ EM_JS(double, swg_parked_computer_gib, (), {
 
 // ======================================================================
 
+extern "C" int swg_relief_pack_to(char const *fileName, unsigned char *data, int length, int wanted); // AsynchronousLoader.cpp
 extern "C" int swg_frame_hidden(void) __attribute__((weak)); // wasm/frame/FrameYield.cpp: the page is hidden
 
 namespace TextureSourceNamespace
@@ -102,7 +104,11 @@ namespace TextureSourceNamespace
 		double            moved; // so much of it is outside already
 		bool              asked;
 		bool              failed;
+		int               refused; // how often a file came that isn't the one from the first time
 	};
+
+	int const cs_mostRefused = 3;
+	int       ms_refused; // all of them, for the log
 
 	std::list<Source *> ms_inHeap; // oldest first
 	double   ms_heapBytes;
@@ -203,21 +209,41 @@ namespace TextureSourceNamespace
 	bool read(Source &source)
 	{
 		FileEdition::Scope const edition(source.edition);
-		AbstractFile * const file = TreeFile::open(source.name.c_str(), AbstractFile::PriorityData, true);
+		AbstractFile *file = TreeFile::open(source.name.c_str(), AbstractFile::PriorityData, true);
 		if (!file)
 			return false;
-		bool good = file->length() == source.start + source.length;
+		// A listed relief may come in another form than the first time: the loader makes it smaller only while HD runs, and nobody does without the
+		// loader. The first time decides. Too short: the loader made it smaller, so it is opened once more, now as it lies in the archive.
+		int const wanted = source.start + source.length;
+		if (file->length() < wanted)
+		{
+			delete file;
+			file = TreeFile::open(source.name.c_str(), AbstractFile::PriorityData, true);
+			if (!file)
+				return false;
+		}
+		int const length = file->length();
+		bool fits = length >= wanted;
+		byte *bytes = fits ? file->readEntireFileAndClose() : NULL;
+		delete file;
+		if (bytes && length > wanted && swg_relief_pack_to(source.name.c_str(), bytes, length, wanted) != wanted)
+		{
+			delete [] bytes;
+			bytes = NULL;
+			fits = false;
+		}
+		bool const good = bytes != NULL;
 		if (good)
 		{
-			byte * const bytes = file->readEntireFileAndClose();
-			good = bytes != NULL;
-			if (good)
-			{
-				makeRoom(source.length);
-				take(source, bytes);
-			}
+			makeRoom(source.length);
+			take(source, bytes);
 		}
-		delete file;
+		else if (!fits)
+		{
+			++source.refused;
+			if (!(++ms_refused & (ms_refused - 1))) // at 1, 2, 4, 8 ...
+				fprintf(stderr, "SWG pictures read again: %d refused, the last one %s has %d bytes, wanted %d\n", ms_refused, source.name.c_str(), length, wanted);
+		}
 		++ms_readAgain;
 		ms_bytesAgain += source.length;
 		show();
@@ -246,6 +272,7 @@ extern "C" void *swg_texture_source_new(char const * const name, int const start
 	source->id = ++ms_lastId;
 	source->asked = false;
 	source->failed = false;
+	source->refused = 0;
 	if (ms_most <= 0.0)
 		ms_most = most(true);
 	makeRoom(length);
@@ -259,6 +286,8 @@ extern "C" int swg_texture_source_ask(void * const data, int const how)
 	Source &source = *static_cast<Source *>(data);
 	if (isThere(source))
 		return 1;
+	if (source.refused >= cs_mostRefused)
+		return -1; // reading it once more changes nothing
 	if (how == 2)
 		return read(source) ? 1 : -1;
 	if (source.asked || !how)

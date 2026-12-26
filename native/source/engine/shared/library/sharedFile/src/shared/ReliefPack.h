@@ -66,10 +66,10 @@ static uint64_t contentsKey(unsigned char const *data, size_t const length)
 	return k;
 }
 
-static Known const *find(char const *fileName)
+static Known const *find(char const *fileName, bool const whateverTheSwitch = false)
 {
 	size_t const chars = fileName ? strlen(fileName) : 0;
-	if (chars <= 6 || strcasecmp(fileName + chars - 4, ".dds") != 0 || !&swg_two_channel_pictures || !swg_two_channel_pictures())
+	if (chars <= 6 || strcasecmp(fileName + chars - 4, ".dds") != 0 || (!whateverTheSwitch && (!&swg_two_channel_pictures || !swg_two_channel_pictures())))
 		return NULL;
 	uint64_t const name = nameKey(fileName);
 	int low = 0, high = static_cast<int>(sizeof(known) / sizeof(known[0])) - 1; // the last one is the end mark
@@ -83,9 +83,10 @@ static Known const *find(char const *fileName)
 
 // Makes the file in data smaller where it lies and returns its new length; the old length: it stays as it is. Writing never overtakes
 // reading: each level's smaller form ends before the next level begins, and a block is written over points that have been read.
-static int pack(char const *fileName, unsigned char *data, int const length)
+// wanted: 0, or the length it had when it was made smaller before; then it gets that form again whatever the switch says now, or none.
+static int pack(char const *fileName, unsigned char *data, int const length, int const wanted = 0)
 {
-	Known const * const relief = find(fileName);
+	Known const * const relief = find(fileName, wanted != 0);
 	if (!relief || length <= 128)
 		return length;
 
@@ -95,13 +96,19 @@ static int pack(char const *fileName, unsigned char *data, int const length)
 	if (!levels) levels = 1;
 	if (flags & 4 || bits != 32 || masks[0] != 0xff0000 || masks[1] != 0xff00 || w < 4 || h < 4 || w > 16384 || h > 16384 || w & (w - 1) || h & (h - 1) || levels > 15)
 		return length; // also: it has been made smaller before
-	size_t all = 128;
+	size_t all = 128, asBlocks = 128;
 	for (uint32_t i = 0; i < levels; ++i)
-		all += size_t(4) * (w >> i ? w >> i : 1) * (h >> i ? h >> i : 1);
+	{
+		size_t const x = w >> i ? w >> i : 1, y = h >> i ? h >> i : 1;
+		all += 4 * x * y;
+		asBlocks += (x + 3) / 4 * ((y + 3) / 4) * 16;
+	}
 	if (all != size_t(length) || relief->contents != contentsKey(data, length))
 		return length;
 
-	bool const blocks = relief->way == 5 && (swg_two_channel_pictures() & 2);
+	bool const blocks = wanted ? size_t(wanted) == asBlocks : relief->way == 5 && (swg_two_channel_pictures() & 2);
+	if (wanted && !blocks && size_t(wanted) != 128 + (all - 128) / 2)
+		return length;
 	size_t from = 128, to = 128;
 	for (uint32_t i = 0; i < levels; ++i)
 	{

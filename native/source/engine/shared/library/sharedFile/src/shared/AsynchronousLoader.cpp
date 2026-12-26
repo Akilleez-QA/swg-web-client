@@ -748,6 +748,12 @@ extern "C" int swg_relief_pack(char const * const fileName, unsigned char * cons
 	return ReliefPack::pack(fileName, data, length);
 }
 
+// For TextureSource.cpp: a picture that is read again needs the form it had the first time.
+extern "C" int swg_relief_pack_to(char const * const fileName, unsigned char * const data, int const length, int const wanted)
+{
+	return ReliefPack::pack(fileName, data, length, wanted);
+}
+
 // ----------------------------------------------------------------------
 
 // Unpacks the next file. False: there is none.
