@@ -15,9 +15,9 @@ const source = `
     const files = new Map();
     return {
       FS: { mkdir() {}, chdir() {}, readdir() { return [...files.keys()]; }, readFile(p) { return files.get(p.slice(5)); }, writeFile(p, b) { files.set(p.slice(5), b); } },
-      SWGUSERFS: { async attach() {}, flush: state.flush },
+      SWGUSERFS: { async attach({ inputs }) { state.signInStaged = inputs['start_page_sign_in.cfg'] instanceof Uint8Array; }, flush: state.flush },
       PThread: { terminateAllThreads() { state.ended++; } },
-      callMain(args) { state.args = args; }
+      callMain(args) { state.args = args; state.signInWritten = files.has('start_page_sign_in.cfg'); }
     };
   };`;
 registerHooks({ resolve(specifier, context, next) {
@@ -94,6 +94,9 @@ test('the name and password of the start page are not kept for the restart', asy
   const logs = []; for (const k of ['log', 'info', 'error']) t.mock.method(console, k, (...a) => logs.push(a.join(' ')));
   const g = await start(t, { hash: '#sign-in', signIn: { username: 'Pilot', password: secret } });
   assert.deepEqual(g.posts, [{ take: true }]);
+  assert.ok(state.args.includes('@start_page_sign_in.cfg'));
+  assert.equal(state.signInStaged, true);
+  assert.equal(state.signInWritten, false, 'a tracked write can save the sign-in in older bundles');
   g.addresses.length = 0;
   g.els.canvas.fire('webglcontextlost');
   assert.match(g.els.status.textContent, /you sign in again/);

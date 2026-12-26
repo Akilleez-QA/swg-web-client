@@ -32,6 +32,7 @@ addToLibrary({
   $SWGUSERFS__postset: "Module['SWGUSERFS'] = SWGUSERFS;",
   $SWGUSERFS: {
     STORE: 'files',
+    MEMORY_ONLY_CFG: 'start_page_sign_in.cfg',
     mounts: [],
     onFileWritten: null,
 
@@ -160,6 +161,7 @@ addToLibrary({
           typeof name === 'string' && /^[a-z0-9_-]+\.cfg$/i.test(name)))
         throw Error('SWGUSERFS: invalid reserved config name');
       const ignored = new Set(ignoredRootNames.map(name => name.toLowerCase()));
+      ignored.add(SWGUSERFS.MEMORY_ONLY_CFG);   // also block an older tab's copy
       if (typeof namespace !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(namespace))
         throw Error('SWGUSERFS: a game-folder namespace is required');
       FS.mkdirTree(mountpoint);
@@ -173,7 +175,7 @@ addToLibrary({
         var path = PATH.join2(mountpoint, rel);
         FS.mkdirTree(PATH.dirname(path));
         FS.writeFile(path, bytes);
-        state.inputs.set(rel.toLowerCase(), SWGUSERFS.digest(bytes));
+        if (rel.toLowerCase() !== SWGUSERFS.MEMORY_ONLY_CFG) state.inputs.set(rel.toLowerCase(), SWGUSERFS.digest(bytes));
       }
       var restored = 0, persistent = false, stale = [];
       state.ignored = ignored; state.mapFile = mapRestoredFile;
@@ -196,6 +198,12 @@ addToLibrary({
         }
         for (var row of rows) {
           if (row?.kind === 'chunk') continue;
+          // Never restore an older bundle's sign-in. Leaving the file unused
+          // lets the orphan sweep below delete all its chunks as well.
+          if (typeof row?.path === 'string' && row.path.toLowerCase() === SWGUSERFS.MEMORY_ONLY_CFG) {
+            stale.push(row.path);
+            continue;
+          }
           if (row?.kind === 'file' && Number.isInteger(row.chunks) && row.chunks > 0 && !row.contents) {
             var parts = chunkRows.get(String(row.path).toLowerCase()) || [], total = 0, whole = null;
             for (var i = 0; i < row.chunks && parts[i]; i++) total += parts[i].length;
@@ -481,6 +489,8 @@ addToLibrary({
           var current; try { current = FS.lookupPath(full).node; } catch (_) {}
           if (!path || current !== node) return;
           var lower = path.toLowerCase();
+          // All write paths, including sync, retries and rename, meet here.
+          if (lower === SWGUSERFS.MEMORY_ONLY_CFG) { node.swgPending = false; return; }
           if (notify && FS.isFile(node.mode)) written.push(path);
           if (done.has(node)) return;   // one row per node per batch ('sync' + 'write' of one turn)
           done.add(node);

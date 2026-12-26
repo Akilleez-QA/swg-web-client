@@ -102,7 +102,7 @@ function userStore() {
     }, inputs);
     return files;
   }
-  return { reload, save, saved };
+  return { reload, save, saved, SWGUSERFS, context };
 }
 
 for (const root of ['custom.cfg', 'remaster_gfx.cfg']) {
@@ -132,4 +132,58 @@ test('a newly created native nextgen.cfg survives HD refresh without a folder co
   const files = await reload({ 'remaster_gfx.cfg': Uint8Array.of(2) });
   assert.deepEqual(files.get('/swg/nextgen.cfg'), [8]);
   assert.deepEqual(files.get('/swg/remaster_gfx.cfg'), [2]);
+});
+
+const signIn = 'start_page_sign_in.cfg';
+
+test('only the root sign-in and its legacy chunks are purged before restore', async () => {
+  const { reload, saved, save } = userStore();
+  save(signIn.toUpperCase(), 9);
+  save('profiles/example/' + signIn, 3);
+  save(signIn + '.bak', 4);
+  save('custom.cfg', 2);
+  assert.equal((await reload({})).has('/swg/' + signIn), false);
+  assert.equal(saved.has(signIn), false);
+  saved.set(signIn, { kind: 'file', path: signIn.toUpperCase(), size: 1, chunks: 1 });
+  for (const index of [0, 9]) saved.set(signIn + '\0' + index,
+    { kind: 'chunk', path: signIn, index, bytes: Uint8Array.of(9) });
+  const files = await reload({ [signIn]: Uint8Array.of(1) });
+  assert.deepEqual(files.get('/swg/' + signIn), [1]);
+  assert.deepEqual([...saved.keys()], ['profiles/example/' + signIn, signIn + '.bak', 'custom.cfg']);
+});
+
+test('the userfs writer excludes a sign-in even if a previous page queues it after attach', async () => {
+  const { SWGUSERFS, context } = userStore(), writes = [], notices = [];
+  const nodes = [signIn.toUpperCase(), 'nextgen.cfg', 'custom.cfg'].map(path => ({ path: '/swg/' + path }));
+  Object.assign(context.FS, { getPath: n => n.path, lookupPath: p => ({ node: nodes.find(n => n.path === p) }),
+    isFile: () => true, isDir: () => false });
+  context.MEMFS = { getFileDataAsTypedArray: () => Uint8Array.of(1) };
+  const db = { transaction() {
+    const tx = { objectStore: () => ({ put: (_, key) => writes.push(key) }), commit: () => tx.oncomplete() };
+    return tx;
+  } };
+  SWGUSERFS.onFileWritten = path => notices.push(path);
+  await SWGUSERFS.flushState({ db, mountpoint: '/swg', keys: new Set(), inputs: new Map(), stats: {},
+    ignored: new Set([signIn, 'custom.cfg']), ops: nodes.flatMap(n => [['sync', n], ['write', n]]) });
+  assert.deepEqual(writes, ['nextgen.cfg', 'custom.cfg']);
+  assert.deepEqual(notices, writes);
+});
+
+test('an older bundle cleans only the launching namespace, even without a fresh sign-in', async t => {
+  const config = { edition: 'hd', profileNamespace: 'swg-v1-hd-0123456789ab' };
+  const keys = [signIn, signIn + '\0' + 12, signIn + '.bak', 'profiles/a/' + signIn, 'nextgen.cfg'];
+  const stores = new Map([[config.profileNamespace, new Set(keys)], ['another', new Set(keys)]]);
+  const saved = ['indexedDB', 'IDBKeyRange'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  t.after(() => { for (const [name, d] of saved) d ? Object.defineProperty(globalThis, name, d) : delete globalThis[name]; });
+  Object.defineProperty(globalThis, 'indexedDB', { value: {}, configurable: true });
+  Object.defineProperty(globalThis, 'IDBKeyRange', { configurable: true,
+    value: { bound: (lo, hi, leftOpen, rightOpen) => k => (leftOpen ? lo < k : lo <= k) && (rightOpen ? k < hi : k <= hi) } });
+  let closed = false;
+  const SWGUSERFS = {
+    openDb: async ns => ({ rows: stores.get(ns), close() { closed = true; } }),
+    async dropRows({ rows }, ranges) { for (const k of rows) if (ranges.some(match => match(k))) rows.delete(k); },
+    async attach({ namespace }) { assert.ok(closed); assert.deepEqual([...stores.get(namespace)], keys.slice(2)); },
+  };
+  await attachUserProfile({ SWGUSERFS }, config, {});
+  assert.deepEqual([...stores.get('another')], keys);
 });

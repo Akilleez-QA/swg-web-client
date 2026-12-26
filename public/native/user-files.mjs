@@ -126,6 +126,8 @@ function normalizeUserFilePathWithMount(path, mount, lowerMountPrefix) {
 
   if (!segments.length) return null;
   const normalized = segments.join('/');
+  // A sign-in staged for this launch can be present while the files panel opens.
+  if (segments.length === 1 && normalized.toLowerCase() === 'start_page_sign_in.cfg') return null;
   if (DRIVE_PREFIX_RE.test(normalized)) return null;
   return normalized;
 }

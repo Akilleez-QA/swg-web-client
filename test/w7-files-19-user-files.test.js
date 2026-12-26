@@ -230,6 +230,20 @@ test('normalizeUserFilePath enforces strict /swg containment', () => {
   }
 });
 
+test('the files panel never offers the one-use root sign-in for preview or download', () => {
+  const name = 'start_page_sign_in.cfg', alias = '/SWG/./' + name.toUpperCase();
+  const keep = ['nextgen.cfg', 'profiles/example/' + name, name + '.bak'];
+  let reads = 0;
+  const fs = {
+    list: () => [name, alias, ...keep].map(path => ({ path, size: 1, mtime: 1 })),
+    readFile() { reads++; return Uint8Array.of(1); },
+  };
+  assert.deepEqual(listUserFiles(fs).map(f => f.path), keep);
+  assert.equal(readUserFilePreview(fs, alias), null);
+  assert.equal(downloadUserFile(fs, name).reason, 'invalid_path');
+  assert.equal(reads, 0);
+});
+
 test('categorizeUserFile classifies every category accurately', () => {
   assert.deepEqual(USER_FILE_CATEGORIES, [
     'chat_logs',

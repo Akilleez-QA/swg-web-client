@@ -180,7 +180,17 @@ A build without the archive
 exports can still boot. With no adapter or no catalog, the browser tab indicates that game archives are unavailable
 and the console and exit message give the reason. This does not verify game data access. With a supplied catalog,
 an incomplete adapter or a failed archive registration stops startup before the native client runs.
-The profile is synced out on exit and on `pagehide`.
+The client starts a profile save on exit and on `pagehide`. The in-page Reload, Start page,
+graphics recovery and client replacement paths wait for both profile stores and any pending
+HD choice or pause request. Progress polling alone does not delay exit. A failed save or an
+eight-second wait keeps the current page and offers a retry. A refused HD change keeps the
+previous setting. Closing the tab or using the browser's own Refresh control can still
+interrupt an outstanding write.
+
+The page stages the one-use `start_page_sign_in.cfg` before file tracking starts. The Files
+panel excludes this root file. The current user filesystem also excludes it from profile
+writes. On startup, the page or the filesystem removes any old copy and its chunks from the
+selected namespace only. A file of the same name in a subdirectory is unaffected.
 
 ## Per-edition profile layout and HD launch args
 

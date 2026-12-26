@@ -345,6 +345,15 @@ export async function attachUserProfile(Module, config, inputs, { screenshots, s
         options.ignoredRootNames = [LOGIN_CFG, CLIENT_CFG];
       }
     }
+    // Older bundles skip restoration but keep prior sign-ins in the profile.
+    // Delete just the root key and its NUL-prefixed chunks before reading it.
+    const userFs = Module.SWGUSERFS;
+    if (userFs.MEMORY_ONLY_CFG !== ACCOUNT_CFG && typeof indexedDB !== 'undefined' &&
+        typeof userFs.openDb === 'function' && typeof userFs.dropRows === 'function') {
+      const db = await userFs.openDb(ns);
+      try { await userFs.dropRows(db, [IDBKeyRange.bound(ACCOUNT_CFG, ACCOUNT_CFG + '\u0001', false, true)]); }
+      finally { db.close(); }
+    }
     await Module.SWGUSERFS.attach(options);
     if (typeof screenshots?.attachToUserFs === 'function') {
       detachScreenshots = screenshots.attachToUserFs(Module.SWGUSERFS);
@@ -2845,7 +2854,12 @@ export async function boot(doc = document) {
     assertCurrent();
     if (mod?.createScreenshotExporter) screenshots = mod.createScreenshotExporter({ revokeDelayMs: 60_000 });
   }
-  userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots, stockPromise }));
+  // Stage the one-use file before SWGUSERFS starts tracking, including on
+  // older bundles. Keep it out of the installed inputs used for reports.
+  const signIn = await takeStartPageSignIn(bootSignal);
+  assertCurrent();
+  const stagedInputs = hasUserFs && signIn ? { ...inputs, [ACCOUNT_CFG]: new TextEncoder().encode(signIn) } : inputs;
+  userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, stagedInputs, { screenshots, stockPromise }));
   let onPagehide;
   const detachProfile = () => {
     if (activeProfile === userProfile) activeProfile = undefined;
@@ -2874,7 +2888,6 @@ export async function boot(doc = document) {
     }
     // The window size (capped at the installed size) or an explicit ?render=WxH decides; saved window layouts are
     // brought to that size (carryLayouts), and the interface factor follows the height.
-    const signIn = await takeStartPageSignIn(bootSignal);
     assertCurrent();
     if (config.edition === 'hd') {
       const installed = installedDisplay(['custom.cfg', 'remaster_gfx.cfg'].map(n => inputs[n]));
@@ -2891,7 +2904,7 @@ export async function boot(doc = document) {
       inputs[DISPLAY_CFG] = displayFitCfg(fit);
       FS.writeFile('/swg/' + DISPLAY_CFG, inputs[DISPLAY_CFG]);
     }
-    if (signIn) FS.writeFile('/swg/' + ACCOUNT_CFG, signIn);
+    if (!hasUserFs && signIn) FS.writeFile('/swg/' + ACCOUNT_CFG, signIn);
     // Built HD packs with new names: written after the profile is attached, so a saved copy never replaces it.
     if (packsMount) {
       FS.writeFile('/swg/' + PACKS_CFG, packsMount);
