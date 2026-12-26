@@ -66,6 +66,7 @@ struct Buffer {
  bool own=false;GLuint layout=0,layoutKey=0,layoutIndices=0;int layoutChanges=0;
  Bend*bend=nullptr; // character parts, see Bend.inc
  int waiting=0; // changes in s_changes for this buffer
+ bool character=false;unsigned inMap=0; // filled by upload(); the picture whose sun map took it (ContactBodies.inc)
  GLuint sideLayout=0; // BodyShade.inc: position and normal only, for a character part without an array of its own
  Buffer(VertexBufferFormat const &v,bool dyn,int n):count(n),target(GL_ARRAY_BUFFER),dynamic(dyn){
   auto add=[this](int8 &slot,int k){slot=int8(sz);sz+=4*k;};
@@ -222,7 +223,7 @@ struct Buffer {
   if(!id)glGenBuffers(1,&id);
   glBindBuffer(target,id);
   glBufferData(target,n*sz,data,GL_STREAM_DRAW);
-  count=n;rangeKnown=false;own=layoutChanges<=16;ready=true;return true;
+  count=n;rangeKnown=false;own=layoutChanges<=16;character=true;ready=true;return true;
  }
 };
 void DropCopies::enter(Buffer&b){if(b.listed>=0)return;b.touched=now;b.listed=int(list.size());list.push_back(&b);}
@@ -517,6 +518,7 @@ static void keep(Buffer*part,Buffer const&indices,GLenum mode,int n,size_t at){
  Part const p={bodyOf(g.vs),g.cull,b,vao,mode,GLsizei(n),at};parts.push_back(p);
 }
 }
+#include "ContactBodyParts.inc"
 // No early exit, so the compiler can vectorise it.
 void indexRange(Index const*p,int n,Index&lowest,Index&highest){
  Index a=65535,b=0;
@@ -569,6 +571,7 @@ void indexed(GLenum mode,int base=0,int low=0,int span=-1,int first=0,int p=-1){
    }
    glDrawElements(mode,n,GL_UNSIGNED_SHORT,at);
    if(BodyMark::numbered)BodyShade::keep(part,*i,mode,n,size_t(at));
+   if(BodyParts::on&&!g.target)BodyParts::keep(part,*i,mode,n,size_t(at));
  }
  record(mode,n);
 }

@@ -30,15 +30,16 @@ extern "C" unsigned swg_grade_source();
 static Policy control;
 struct Objects {
  GLuint plane=0,copy=0,tile=0,program=0,solidTex=0;
- GLint params=-1,depthUnit=-1,tileUnit=-1,solidUnit=-1,doneUnit=-1,behindAt=-1,groundUnit=-1,world=-1;
+ GLint params=-1,depthUnit=-1,tileUnit=-1,solidUnit=-1,doneUnit=-1,behindAt=-1,groundUnit=-1,world=-1,bodiesUnit=-1;
  int w=0,h=0,solidW=0,solidH=0;unsigned long long copied=0;unsigned tileWidth=Policy::Size;
  bool proven=false,consumed=false,solid=false;
 };
 static Objects obj;
 // A test may change webShadowSmoothEdge between two frames: the program made with the other value is kept beside.
 // The same for webShadowContactSun. One program for each pair of values, made at the first use; made: the pair in use.
-static GLuint variants[16]={};static int made=-1;
+static GLuint variants[32]={};static int made=-1;
 static void groundRelease();
+namespace People {static void release();static void camera(float const (&v)[4][4]);}
 static void release(){
  if(!g.lost && g.handle){
   if(obj.copy)glDeleteFramebuffers(1,&obj.copy);
@@ -47,13 +48,13 @@ static void release(){
   if(obj.solidTex)glDeleteTextures(1,&obj.solidTex);
   for(GLuint p:variants)if(p)glDeleteProgram(p); // obj.program is one of them
  }
- groundRelease();
+ groundRelease();People::release();
  obj=Objects{};for(GLuint&p:variants)p=0;made=-1;
  control.begin();
 }
 namespace Card {static void release();static void newFrame();}
 static void remove(){Card::release();release();control=Policy{};}
-static void begin(){control.begin();obj.consumed=obj.solid=false;cells=Cells{};Card::newFrame();}
+static void begin(){control.begin();BodyParts::clear();obj.consumed=obj.solid=false;cells=Cells{};Card::newFrame();}
 static void perspective(GlMatrix4x4 const&m){
  if(control.enabled)control.perspective(m.matrix[0][0],m.matrix[1][1],m.matrix[2][2],m.matrix[2][3],m.matrix[3][2]);
 }
@@ -63,6 +64,7 @@ static void key(Light const&l){
   Vector const&k=l.getObjectFrameK_w();
   control.key(l.getSpecularIntensity(),-k.x,-k.y,-k.z,g.view.matrix);
   if(ground)groundCamera(g.view.matrix);
+  People::camera(g.view.matrix);
  }
 }
 static float percent(char const*key,int fallback,int high){
@@ -70,8 +72,9 @@ static float percent(char const*key,int fallback,int high){
  return float(n<0?0:n>high?high:n)/100.f;
 }
 static void dropRefused();
+static void bodiesConfigure();
 static void configure(){
- control=Policy{};behind=follow=soft=ground=false;
+ control=Policy{};behind=follow=soft=ground=false;bodiesConfigure();
  control.enabled=ConfigFile::getKeyBool("NextGen/PostProcessing","sceneGrade",false)&&
                  ConfigFile::getKeyBool("NextGen/PostProcessing","sceneContact",false);
 #ifdef SWG_GRADE_PROVIDER
@@ -90,6 +93,7 @@ static void configure(){
          ConfigFile::getKeyBool("NextGen/PostProcessing","webShadowBodies",false);
   SwgLive::at("webShadowContactSun",follow); // a test sets it together with webShadowCard and webShadowBodies
   ground=ConfigFileEdition::hdSwitch("NextGen/PostProcessing","webShadowSmoothGround");
+  bodiesConfigure();
   dropRefused();
   SwgLive::at("webShadowSmoothGround",ground); // a test sets it together with the engine's
   control.adaptive=ConfigFile::getKeyBool("NextGen/PostProcessing","sceneAdaptiveCasterRange",false);
@@ -199,11 +203,17 @@ static bool stage(GLuint parent,GLenum kind,char const*text){
  if(ok)glAttachShader(parent,s);
  glDeleteShader(s);return ok!=0;
 }
+#include "ContactBodies.inc"
+// On in HD: the map's shade on bodies follows their smooth surface, not each flat piece.
+static void bodiesConfigure(){
+ BodyParts::on=control.enabled&&ConfigFileEdition::hdSwitch("NextGen/PostProcessing","webShadowSmoothBodies");
+ if(control.enabled)SwgLive::at("webShadowSmoothBodies",BodyParts::on);
+}
 // The parts of the program, oldest first. A card that refuses one is served without it, each program is tried once.
 struct Part {int bit;bool*on;char const*name;};
-static Part const parts[]={{8,&behind,"sceneContactBehind"},{1,&soft,"webShadowSmoothEdge"},{2,&follow,"webShadowContactSun"},{4,&ground,"webShadowSmoothGround"}};
-static int refused=0;static bool failed[16]={};
-static void dropRefused(){for(Part const&p:parts)if(refused&p.bit)*p.on=false;}
+static Part const parts[]={{8,&behind,"sceneContactBehind"},{1,&soft,"webShadowSmoothEdge"},{2,&follow,"webShadowContactSun"},{4,&ground,"webShadowSmoothGround"},{16,&BodyParts::on,"webShadowSmoothBodies"}};
+static int refused=0;static bool failed[32]={};
+static void dropRefused(){for(Part const&p:parts)if(refused&p.bit)*p.on=false;if(refused&16)People::release();}
 static bool make(int const want){
  if(obj.program&&made==want)return true;
  if(failed[want])return false;
@@ -215,6 +225,7 @@ static bool make(int const want){
  if(want&2)text=followText(text);
  if(want&1)text=smoothText(text);
  if(want&4)text=groundText(text);
+ if(want&16)text=People::text(text);
  if(want&8)text=behindText(text.c_str());
  if(stage(program,GL_VERTEX_SHADER,vs)&&stage(program,GL_FRAGMENT_SHADER,text.c_str())){
   glLinkProgram(program);glGetProgramiv(program,GL_LINK_STATUS,&ok);
@@ -232,6 +243,7 @@ static bool make(int const want){
  obj.doneUnit=glGetUniformLocation(program,"gDone");
  obj.behindAt=glGetUniformLocation(program,"gBehind");
  obj.groundUnit=glGetUniformLocation(program,"gGround");
+ obj.bodiesUnit=glGetUniformLocation(program,"gBodies");
  obj.world=glGetUniformLocation(program,"swgWorld[0]");
  obj.params=glGetUniformLocation(program,"swgParams[0]");
  obj.depthUnit=glGetUniformLocation(program,"gSceneDepth");
@@ -247,7 +259,7 @@ static bool make(int const want){
  return true;
 }
 static bool pipeline(){
- int const want=((soft?1:0)|(follow&&!plain?2:0)|(ground&&table.map?4:0)|(behind?8:0))&~refused;
+ int const want=((soft?1:0)|(follow&&!plain?2:0)|(ground&&table.map?4:0)|(behind?8:0)|(People::any?16:0))&~refused;
  if(make(want))return true;
  if(!want||!failed[want]||!make(0))return false; // a full or lost card, or the plain program itself: nothing is given up
  int have=0;
@@ -284,6 +296,7 @@ static void afterGrade(){
  plain=control.published&&!Card::st.current;
  float params[36];
  if(!control.constants(params,g.width,g.height) || !copyPrimary() || !pipeline())return;
+ bool const people=BodyParts::on&&!BodyParts::parts.empty()&&Card::st.current;
  const GLenum modes[]={GL_BLEND,GL_DEPTH_TEST,GL_STENCIL_TEST,GL_SCISSOR_TEST,GL_CULL_FACE};
  GLboolean toggleBefore[5],channels[4],z=GL_FALSE;
  for(unsigned i=0;i<5;i++)toggleBefore[i]=glIsEnabled(modes[i]);
@@ -295,15 +308,23 @@ static void afterGrade(){
  const GLint asrc=state(GL_BLEND_SRC_ALPHA),adst=state(GL_BLEND_DST_ALPHA);
  const GLint eq=state(GL_BLEND_EQUATION_RGB),aeq=state(GL_BLEND_EQUATION_ALPHA);
  GLuint const done=behind&&obj.solid&&obj.solidW==g.width&&obj.solidH==g.height?swg_grade_source():0;
- GLint samplers[5],maps[5];int units=done?4:2;
- GLuint use[5]={obj.plane,Card::st.current?Card::st.map:obj.tile,obj.solidTex,done};
+ GLint samplers[6],maps[6];int units=done?4:2;
+ GLuint use[6]={obj.plane,Card::st.current?Card::st.map:obj.tile,obj.solidTex,done};
  int const groundAt=units;
  if(obj.groundUnit>=0)use[units++]=table.map;
+ int const bodiesAt=units;
+ if(people)use[units++]=0; // made below
  for(int i=0;i<units;i++){
   glActiveTexture(GL_TEXTURE0+i);samplers[i]=state(GL_SAMPLER_BINDING);maps[i]=state(GL_TEXTURE_BINDING_2D);
  }
  glActiveTexture(active);
  if(!glCheck("contact state snapshot"))return;
+ // The bodies' picture first: from here on everything it changes is put back at the end.
+ People::any=false;
+ if(people)People::draw(params);
+ BodyParts::clear();
+ bool const fits=pipeline(); // without the bodies if the card refuses that one
+ if(people)use[bodiesAt]=People::map;
  for(unsigned i=0;i<5;i++)toggle(modes[i],i==0);
  glBlendFunc(GL_ZERO,GL_SRC_COLOR);
  glBlendEquation(GL_FUNC_ADD);
@@ -315,6 +336,7 @@ static void afterGrade(){
   float world[12];std::memcpy(world,table.world,sizeof world);world[7]-=table.base;
   glUniform1i(obj.groundUnit,groundAt);glUniform4fv(obj.world,3,world);
  }
+ if(obj.bodiesUnit>=0)glUniform1i(obj.bodiesUnit,bodiesAt);
  if(obj.behindAt>=0){glUniform1i(obj.solidUnit,2);glUniform1i(obj.doneUnit,3);glUniform1f(obj.behindAt,done?1.f:0.f);}
  for(int i=0;i<units;i++){
   glActiveTexture(GL_TEXTURE0+i);glBindSampler(i,0);
@@ -322,7 +344,7 @@ static void afterGrade(){
  }
  // This is a multiplicative receiver, never repeat it even on failure.
  obj.consumed=true;
- bool const bound=glCheck("contact bind");
+ bool const bound=fits&&glCheck("contact bind");
  if(bound)glDrawArrays(GL_TRIANGLES,0,3);
  for(int i=0;i<units;i++){
   glActiveTexture(GL_TEXTURE0+i);glBindTexture(GL_TEXTURE_2D,maps[i]);glBindSampler(i,samplers[i]);

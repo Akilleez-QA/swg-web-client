@@ -145,7 +145,7 @@ static bool collect(AkShadow::CardCaster const*c,unsigned n,bool&moving){
   }
   if(!t.strip)t.count-=t.count%3;
   for(int j=0;j<12;j++)t.rows[j]=c[i].rows[j];
-  if(t.count)now.push_back(t);
+  if(t.count){now.push_back(t);if(c[i].count)v.inMap=BodyParts::picture;}
  }
  refused=false;return !now.empty();
 }
