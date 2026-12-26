@@ -385,21 +385,41 @@ export async function attachUserProfile(Module, config, inputs, { screenshots, s
       throw error;
     }
   }
+  // Each lifecycle event still starts both saves immediately. Events can nest
+  // (e.g. pagehide from a flush) and writes can finish in either order.
+  let pending, finish, count = 0, unsaved = false;
+  function failed() {
+    unsaved = true;
+    try { console.warn('native client: profile save did not complete'); }
+    catch (error) { try { console.warn('native client: profile flush failed:', safeErrorText(error)); } catch {} }
+  }
   const profile = {
     mode: hasUserFs ? (hasIdbfs ? 'userfs+idbfs' : 'userfs') : 'idbfs',
     ...(screenshots ? { screenshots } : {}),
-    flush: () => {
-      // An abort can leave one storage backend unavailable. Still attempt the
-      // other save and let the original exit or error reach the status bar.
-      const failed = () => console.warn('native client: profile save did not complete');
+    get saving() { return pending; },
+    get unsaved() { return unsaved; },
+    flush() {
+      if (!hasUserFs && !hasIdbfs) return;
+      if (count++ === 0) {
+        unsaved = false;
+        pending = new Promise(resolve => { finish = resolve; });
+      }
+      const writes = [];
       if (hasUserFs) {
-        try { Module.SWGUSERFS.flush?.()?.catch?.(failed); }
+        try { writes.push(Promise.resolve(Module.SWGUSERFS.flush?.()).catch(failed)); }
         catch { failed(); }
       }
       if (hasIdbfs) {
-        try { Module.FS.syncfs(false, error => { if (error) failed(); }); }
-        catch { failed(); }
+        writes.push(new Promise((resolve, reject) => {
+          FS.syncfs(false, error => error ? reject(error) : resolve());
+        }).catch(failed));
       }
+      Promise.all(writes).then(() => {
+        if (--count) return;
+        finish(!unsaved);
+        pending = finish = undefined;
+      });
+      return pending;
     },
   };
   if (typeof detachScreenshots === 'function' || hasUserFs) {
@@ -1949,37 +1969,34 @@ function cardLostText({ again, hd }) {
     `Close other programs and tabs that use it, then play in a smaller window${hd ? ', or start in Classic, which needs far less memory. Your HD files stay, and the game\'s graphics options turn HD on again' : ''}.`;
   return `The browser lost the graphics card, so the game had to stop. ${what} After the restart you sign in again and choose your character.`;
 }
-function offerRestart(doc, status, again, hd, saveReport) {
+function offerRestart(doc, status, again, hd, saveReport, navigate) {
   const button = doc.createElement('button');
   button.type = 'button';
   button.textContent = again ? 'Go to the start page' : 'Restart the game';
-  button.addEventListener('click', () => {
-    if (button.disabled) return;
-    button.disabled = true;
+  button.addEventListener('click', () => navigate(() => {
     if (again) globalThis.location.assign('/');
     else globalThis.location.reload();   // no sign-in is kept for this: the game asks for it again
-  });
+  }));
   status.append(' ', button);
-  if (again && hd) status.append(' ', classicButton(doc));
+  if (again && hd) status.append(' ', classicButton(doc, navigate));
   if (typeof saveReport === 'function') status.append(' ', reportButton(doc, saveReport));
   button.focus?.();
 }
 // The same saved choice as "HD models and textures" in the game's options, for a card that fails before the player gets there.
-function classicButton(doc) {
+function classicButton(doc, navigate) {
   const button = doc.createElement('button');
   button.type = 'button';
   button.textContent = 'Start in Classic';
-  button.addEventListener('click', async () => {
-    if (button.disabled) return;
-    button.disabled = true;
+  button.addEventListener('click', () => navigate(() => globalThis.location.reload(), async () => {
     try {
       if ((await askHd({ hd: false })).hd) throw Error('still HD');
-      globalThis.location.reload();
+      return true;
     } catch {
       button.textContent = 'Classic could not be saved. Try again';
       button.disabled = false;
+      return false;
     }
-  });
+  }));
   return button;
 }
 function watchContextLoss(canvases, onLost, onRestored) {
@@ -2157,13 +2174,18 @@ function watchEnded(target = globalThis) {
   ownedTarget = target;
 }
 // Beside the last message: what a player can do now.
-function offerWayOn(doc, status, saveReport, reload = true) {
+function offerWayOn(doc, status, saveReport, reload = true, navigate) {
   if (typeof doc?.createElement !== 'function' || typeof status?.append !== 'function') return;
   const again = doc.createElement('button'), home = doc.createElement('a');
   again.type = 'button';
   again.textContent = 'Reload the page';
-  again.onclick = () => globalThis.location?.reload?.();
+  const reloadPage = () => globalThis.location?.reload?.();
+  again.onclick = navigate ? () => navigate(reloadPage) : reloadPage;
   home.href = '/';
+  if (navigate) home.onclick = event => {
+    event.preventDefault();
+    return navigate(() => globalThis.location.assign('/'));
+  };
   home.textContent = 'Start page';
   if (reload) status.append(' ', again);
   status.append(' ', home);
@@ -2252,8 +2274,22 @@ let activeFrameDetach;
 let activeFullscreenDetach;
 let activeCrashDetach;
 let activePagehide;
-let activeProfileDetach;
 let activeBootAbort;
+let activeProfile, bootRequest = 0, waitingForProfile = false;
+
+// A hung storage driver must not leave an exit control permanently disabled.
+// Keep the original writes alive. A later click can check them again.
+async function waitForProfile(profile) {
+  let timer;
+  const expired = new Promise(resolve => { timer = setTimeout(() => resolve(false), 8000); });
+  try {
+    while (profile.saving) {
+      if (!await Promise.race([profile.saving, expired])) return false;
+    }
+    return !profile.unsaved;
+  } finally { clearTimeout(timer); }
+}
+
 const safeErrorText = v => {
   try {
     const raw = v?.message ?? v;
@@ -2264,6 +2300,23 @@ const safeErrorText = v => {
 };
 
 export async function boot(doc = document) {
+  // A failed save still owns its queued bytes. Until it succeeds, keep the
+  // old profile and its retry controls. Only the newest request may take over.
+  const request = ++bootRequest;
+  const previous = activeProfile;
+  waitingForProfile = Boolean(previous?.saving || previous?.unsaved);
+  if (waitingForProfile) {
+    try {
+      if (!previous.saving) previous.flush();
+      const saved = await waitForProfile(previous);
+      if (request !== bootRequest) return null;
+      // A reentrant event can start another write as the waiter resolves.
+      if (!saved || previous.saving || previous.unsaved)
+        throw Error('Settings could not be saved. Try again before restarting.');
+    } finally {
+      if (request === bootRequest) waitingForProfile = false;
+    }
+  }
   const screenEpoch = ++screenReaderEpoch;
   const SUPERSEDED = Symbol('superseded');
   const isCurrent = () => screenEpoch === screenReaderEpoch;
@@ -2296,9 +2349,10 @@ export async function boot(doc = document) {
     globalThis.removeEventListener?.('pagehide', activePagehide);
     activePagehide = undefined;
   }
-  if (activeProfileDetach) {
-    try { activeProfileDetach(); } catch {}
-    activeProfileDetach = undefined;
+  if (previous) {
+    activeProfile = undefined;
+    try { profileDetach.get(previous)?.(); } catch {}
+    profileDetach.delete(previous);
   }
   if (doc && typeof doc === 'object') {
     const prevTitle = bootSetTitles.get(doc);
@@ -2464,6 +2518,50 @@ export async function boot(doc = document) {
   activeFullScreenKeys = watchFullScreen(doc);
   input.focus({ preventScroll: true });
   let userProfile, haptics, frameDetach;
+  // One choice per exit, shared by Reload, Start page and graphics recovery.
+  // Show the controls immediately, without delaying thread or input cleanup.
+  let navigating = false, saveNote;
+  const showSaveNote = text => {
+    if (!saveNote) {
+      saveNote = doc.createElement('span');
+      saveNote.setAttribute?.('role', 'status');
+    }
+    if (!saveNote.parentNode) status.append(' ', saveNote);
+    saveNote.textContent = text;
+  };
+  const navigate = async (action, prepare) => {
+    if (navigating || !isCurrent() || waitingForProfile) return;
+    const request = bootRequest;
+    navigating = true;
+    let left = false;
+    try {
+      // Changing to Classic also persists a preference. Wait before doing it
+      // and again if another write began while the request was in flight.
+      for (;;) {
+        if (userProfile?.saving || userProfile?.unsaved) {
+          showSaveNote('Saving settings…');
+          if (!userProfile.saving) userProfile.flush();
+          const saved = await waitForProfile(userProfile);
+          if (!isCurrent()) return;
+          if (!saved || userProfile.saving || userProfile.unsaved) {
+            showSaveNote('Settings could not be saved. Choose again to retry.');
+            return;
+          }
+          showSaveNote('');
+        }
+        if (request !== bootRequest) return;
+        if (!prepare) break;
+        if (!await prepare() || !isCurrent() || request !== bootRequest) return;
+        prepare = undefined;
+      }
+      action();
+      left = true;
+    } catch {
+      if (isCurrent()) showSaveNote('Could not leave this page. Try again.');
+    } finally {
+      navigating = left;
+    }
+  };
   const onFullscreenChange = () => {
     if (isCurrent() && !doc.fullscreenElement) input.focus?.({ preventScroll: true });
   };
@@ -2486,7 +2584,9 @@ export async function boot(doc = document) {
     if (activeFrameDetach === detach) activeFrameDetach = undefined;
     detach();
   };
-  const save = () => { try { userProfile?.flush(); } catch (error) { console.warn('native client: profile flush failed:', safeErrorText(error)); } };
+  const save = () => {
+    if (isCurrent() && userProfile && activeProfile === userProfile) userProfile.flush();
+  };
   const stopHaptics = () => { try { haptics?.stopAll(); } catch (error) { console.warn('native client: haptics stop failed:', safeErrorText(error)); } };
   const safeText = safeErrorText;
   // One crash path for onAbort, a rejected callMain promise and errors that escape
@@ -2515,7 +2615,7 @@ export async function boot(doc = document) {
     }
     say('The native client stopped: ' + stopReason(what, fatal) + (gameFiles.stop ? ' ' + gameFiles.stop : ''), 'error');
     known.state = 'stopped';
-    if (isCurrent()) { clientEnded = true; offerWayOn(doc, status, saveReport); }
+    if (isCurrent()) { clientEnded = true; offerWayOn(doc, status, saveReport, true, navigate); }
   };
   let cardLost = false, cardWait = null;
   // LOST-CARD-02: with [ClientGraphics] restoreCard (off by default) the client stands still until the browser gives the card back.
@@ -2554,7 +2654,7 @@ export async function boot(doc = document) {
     known.state = 'stopped';
     clientEnded = true;   // the browser has its keys back
     try { doc.exitPointerLock?.(); } catch {}
-    offerRestart(doc, status, again, config.edition === 'hd', saveReport);
+    offerRestart(doc, status, again, config.edition === 'hd', saveReport, navigate);
   };
   const klid = await klidPromise;
   assertCurrent();
@@ -2591,7 +2691,7 @@ export async function boot(doc = document) {
         keep('error', 'The browser gives no graphics any more');   // short: the report leaves long messages out
       }
       known.state = 'ended';
-      if (isCurrent()) { clientEnded = true; offerWayOn(doc, status, saveReport, !off); }
+      if (isCurrent()) { clientEnded = true; offerWayOn(doc, status, saveReport, !off, navigate); }
     },
     onAbort: what => crash(crashedModule, what),
   }));
@@ -2692,17 +2792,17 @@ export async function boot(doc = document) {
   userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, inputs, { screenshots, stockPromise }));
   let onPagehide;
   const detachProfile = () => {
+    if (activeProfile === userProfile) activeProfile = undefined;
     const detach = profileDetach.get(userProfile);
     if (!detach) return;
     profileDetach.delete(userProfile);
-    if (activeProfileDetach === detach) activeProfileDetach = undefined;
     try { detach(); } catch (error) { console.warn('native client: profile detach failed:', safeErrorText(error)); }
   };
   if (!isCurrent()) {
     detachProfile();
     throw SUPERSEDED;
   }
-  activeProfileDetach = profileDetach.get(userProfile);
+  activeProfile = userProfile;
   try {
     const optionsBefore = hasUserFs ? savedOptions(FS) : null;
     if (await openFilesPanel(doc, Module, config, bootSignal)) {
@@ -2907,7 +3007,11 @@ export async function boot(doc = document) {
     detachFrame();
     if (isCurrent()) installScreenReader(null, screenEpoch);
     stopHaptics();
-    detachProfile();
+    // callMain may have called onAbort (starting a save) before throwing.
+    if (!userProfile.saving && !userProfile.unsaved) detachProfile();
+    else userProfile.saving?.then(saved => {
+      if (saved && !userProfile.saving && !userProfile.unsaved) detachProfile();
+    });
     endThreads(Module);
     throw error;
   }
@@ -2927,6 +3031,8 @@ export async function boot(doc = document) {
 
 if (globalThis.document?.getElementById('status')) {
   boot().catch(error => {
+    // An abort followed by a thrown exception already has recovery controls.
+    if (clientEnded) return;
     const status = document.getElementById('status');
     if (status) {
       setNativeStatus(status, safeErrorText(error), 'error');

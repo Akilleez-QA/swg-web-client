@@ -355,7 +355,7 @@ test('boot flushes profile in order on onExit, onAbort, and pagehide with IDBFS 
           chdir() {},
           syncfs(populate, cb) {
             state.events.push(['syncfs', populate]);
-            cb?.(populate ? null : new Error('persist error on lifecycle event'));
+            cb?.(populate || state.recovered ? null : new Error('persist error on lifecycle event'));
           },
         },
         callMain() { state.events.push(['callMain']); },
@@ -410,11 +410,18 @@ test('boot flushes profile in order on onExit, onAbort, and pagehide with IDBFS 
   assert.doesNotThrow(() => pagehideHandlers[0]());
   assert.deepEqual(state.events, [['userfs.flush'], ['syncfs', false]]);
 
+  // An in-page restart cannot discard the failed writes or attach another
+  // profile. Restore storage and check that the old profile is retried first.
+  await assert.rejects(boot(doc), /Settings could not be saved/);
+  assert.equal(state.events.filter(([event]) => event === 'userfs.attach').length, 0);
+  state.recovered = true;
   // Second boot with missing SWGUSERFS.flush still syncs IDBFS cleanly on exit/pagehide.
   listeners.clear();
   state.events.length = 0;
   state.omitFlush = true;
   await boot(doc);
+  assert.deepEqual(state.events.slice(0, 2), [['userfs.flush'], ['syncfs', false]]);
+  state.recovered = false;
   const secondPagehideHandlers = listeners.get('pagehide') ?? [];
   assert.equal(secondPagehideHandlers.length, 1);
 

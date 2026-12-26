@@ -15,7 +15,7 @@ const source = `
     const files = new Map();
     return {
       FS: { mkdir() {}, chdir() {}, readdir() { return [...files.keys()]; }, readFile(p) { return files.get(p.slice(5)); }, writeFile(p, b) { files.set(p.slice(5), b); } },
-      SWGUSERFS: { async attach() {} },
+      SWGUSERFS: { async attach() {}, flush: state.flush },
       PThread: { terminateAllThreads() { state.ended++; } },
       callMain(args) { state.args = args; }
     };
@@ -264,4 +264,35 @@ test('the status line names the artwork that is shown, also after a change while
 test('a start that has HD at hand and begins in Classic says so', async t => {
   const g = await start(t, { edition: 'hd', beginClassic: true });
   assert.match(g.els.status.textContent, /^Running \(classic\)\./);
+});
+
+test('graphics recovery waits for the profile before changing to Classic', async t => {
+  const writes = [];
+  state.flush = () => {
+    const write = Promise.withResolvers();
+    writes.push(write);
+    return write.promise;
+  };
+  t.after(() => { delete state.flush; });
+  const g = await start(t, {
+    edition: 'hd', store: new Map([['swgCardLost', String(Date.now() - 1000)]]),
+    choice: () => Response.json({ hd: false, installed: true, state: 'complete' }),
+  });
+  g.els.canvas.fire('webglcontextlost');
+  assert.equal(state.ended, 1);
+  const classic = g.buttons.find(b => b.textContent === 'Start in Classic');
+  classic.fire('click');
+  writes[0].reject(Error('test storage failure'));
+  await settle();
+  assert.deepEqual(g.posts, []);
+  assert.deepEqual(g.went, []);
+  assert.ok(g.els.status.children.some(c => /retry/i.test(c.textContent)));
+  classic.fire('click');
+  classic.fire('click');
+  assert.equal(writes.length, 2);
+  assert.deepEqual(g.posts, []);
+  writes[1].resolve();
+  await settle();
+  assert.deepEqual(g.posts, [['1', { hd: false }]]);
+  assert.deepEqual(g.went, ['reload']);
 });

@@ -696,6 +696,9 @@ test('onAbort, onExit, and pagehide preserve exact stopHaptics -> userfs.flush -
       else if (text.startsWith('The native client exited')) timeline.push('status:exit');
     },
   });
+  // This test leaves every write permanently failed. Model a separate tab
+  // so the next test cannot pick up this profile's unsaved queue.
+  const { boot } = await import('../public/native/boot.mjs?permanent-failure');
   const mod = await boot(doc);
 
   // Trigger abort -> exit -> pagehide sequentially while earlier flush promises remain pending.
@@ -726,6 +729,7 @@ test('onAbort, onExit, and pagehide preserve exact stopHaptics -> userfs.flush -
 });
 
 test('save() tolerates simultaneous sync/async backend failures, hostile thenables, non-Error rejections, and controlled re-entrancy', async t => {
+  const { boot } = await import('../public/native/boot.mjs?reentrant-failure');
   const env = installEnv(t);
   const rejections = trackUnhandledRejections(t);
   const warnMock = t.mock.method(console, 'warn', () => {});
@@ -1063,4 +1067,183 @@ test('the fitted aspect ratio applies to the full input rectangle', () => {
   assert.match(fit, /margin:\s*auto/);
   assert.match(fit, /width:\s*min\(100%, calc\(100cqh \* var\(--frame-ratio\)\)\)/);
   assert.match(fit, /height:\s*min\(100%, calc\(100cqw \/ var\(--frame-ratio\)\)\)/);
+});
+
+async function stoppedWithPendingProfile(t) {
+  const env = installEnv(t);
+  t.mock.method(console, 'warn', () => {});
+  const navigations = [], controls = [], user = [], idb = [];
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { search: '', hash: '', reload: () => navigations.push('reload'), assign: url => navigations.push(url) },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'location', original);
+    else delete globalThis.location;
+  });
+
+  const config = makeConfig();
+  const { key, state } = makeClientState(t, {
+    onUserFsFlush() {
+      const save = Promise.withResolvers();
+      user.push(save);
+      return save.promise;
+    },
+    onSyncfsSave(done) { idb.push(done); },
+  });
+  registerClientFixture(t, config.entry, makeBackingClientSource(key));
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/native/config.json') return Response.json(config);
+    if (String(url).startsWith('/native/cfg/')) return new Response('[Cfg]\n');
+    throw Error('unexpected fetch: ' + url);
+  });
+
+  const { doc, status } = makeDom();
+  doc.createElement = () => ({
+    addEventListener(type, fn) { this['on' + type] = fn; },
+    click() { if (!this.disabled) this.onclick({ button: 0, preventDefault() {} }); },
+  });
+  status.append = (...nodes) => controls.push(...nodes);
+  // Model a fresh tab in each case. Module-level handlers must not leak across cases.
+  const { boot: start } = await import('../public/native/boot.mjs?navigation=' + key);
+  await start(doc);
+  state.opts.onExit(0);
+  assert.match(status.textContent, /exited \(0\)/);
+  assert.deepEqual([user.length, idb.length], [1, 1], 'exit immediately starts both saves');
+  const reload = controls.find(node => node.textContent === 'Reload the page');
+  assert.ok(reload);
+  const home = controls.find(node => node.textContent === 'Start page');
+  assert.equal(home.href, '/');
+  return { start, env, state, controls, user, idb, reload, home, navigations };
+}
+
+for (const first of ['SWGUSERFS', 'IDBFS']) {
+  test('exit reload waits for both stores when ' + first + ' completes first', async t => {
+    const { user, idb, reload, navigations } = await stoppedWithPendingProfile(t);
+    reload.click();
+    reload.click();
+    await flushAsync();
+    assert.deepEqual(navigations, [], 'neither save is complete');
+    if (first === 'SWGUSERFS') user[0].resolve();
+    else idb[0](null);
+    await flushAsync();
+    assert.deepEqual(navigations, [], 'the second save is still pending');
+    if (first === 'SWGUSERFS') idb[0](null);
+    else user[0].resolve();
+    await flushAsync();
+    assert.deepEqual([user.length, idb.length], [1, 1], 'duplicate clicks must not restart saves');
+    assert.deepEqual(navigations, ['reload']);
+  });
+}
+
+for (const failed of ['SWGUSERFS', 'IDBFS']) {
+  test('exit reload stays on the page after ' + failed + ' fails and retries on a fresh click', async t => {
+    const { user, idb, reload, navigations } = await stoppedWithPendingProfile(t);
+    reload.click();
+    const error = Error('synthetic write error');
+    if (failed === 'SWGUSERFS') user[0].reject(error);
+    else user[0].resolve();
+    idb[0](failed === 'IDBFS' ? error : null);
+    await flushAsync();
+    assert.deepEqual(navigations, []);
+    assert.deepEqual([user.length, idb.length], [1, 1], 'no automatic retry');
+    assert.ok(!reload.disabled, 'the player can retry');
+    reload.click();
+    reload.click();
+    await flushAsync();
+    assert.deepEqual([user.length, idb.length], [2, 2], 'one fresh save per backend');
+    user[1].resolve();
+    await flushAsync();
+    assert.deepEqual(navigations, [], 'the retry also waits for IDBFS');
+    idb[1](null);
+    await flushAsync();
+    assert.deepEqual(navigations, ['reload']);
+  });
+}
+
+test('exit reload cannot navigate a newer boot when the old saves settle', async t => {
+  const { start, user, idb, reload, navigations } = await stoppedWithPendingProfile(t);
+  reload.click();
+  await flushAsync();
+  assert.deepEqual(navigations, []);
+  const next = start(makeDom().doc);
+  user[0].resolve();
+  idb[0](null);
+  assert.ok(await next);
+  await flushAsync();
+  assert.deepEqual(navigations, [], 'a queued reload belongs to the previous boot');
+  reload.click();
+  await flushAsync();
+  assert.deepEqual(navigations, [], 'even a retained control must stay inert');
+  assert.deepEqual([user.length, idb.length], [1, 1]);
+});
+
+test('start page waits for an earlier save even if a later pagehide finishes first', async t => {
+  const { env, user, idb, reload, home, navigations } = await stoppedWithPendingProfile(t);
+  let prevented = false;
+  home.onclick({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  reload.click();
+  env.emit('pagehide');
+  assert.deepEqual([user.length, idb.length], [2, 2]);
+  user[1].resolve();
+  idb[1](null);
+  await flushAsync();
+  assert.deepEqual(navigations, []);
+  idb[0](null);
+  user[0].resolve();
+  await flushAsync();
+  assert.deepEqual(navigations, ['/']);
+});
+
+test('a stalled write offers a retry and a late completion cannot take the player away', async t => {
+  const { controls, user, idb, reload, home, navigations } = await stoppedWithPendingProfile(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  reload.click();
+  idb[0](null);
+  t.mock.timers.tick(10000);
+  await flushAsync();
+  assert.ok(controls.some(node => /retry/i.test(node.textContent)));
+  assert.deepEqual(navigations, []);
+  user[0].resolve();
+  await flushAsync();
+  assert.deepEqual(navigations, []);
+  home.click();
+  assert.deepEqual(navigations, ['/']);
+  assert.deepEqual([user.length, idb.length], [1, 1]);
+});
+
+test('only the newest same-page boot attaches after pending writes drain', async t => {
+  const { state, start, user, idb } = await stoppedWithPendingProfile(t);
+  const superseded = start(makeDom().doc);
+  const newest = start(makeDom().doc);
+  user[0].resolve();
+  await flushAsync();
+  assert.equal(state.attachArgs.length, 1);
+  idb[0](null);
+  assert.equal(await superseded, null);
+  assert.ok(await newest);
+  assert.equal(state.attachArgs.length, 2);
+});
+
+test('a failed handoff preserves retry controls and never reuses the retired writer', async t => {
+  const { state, user, idb, start, reload, navigations } = await stoppedWithPendingProfile(t);
+  const oldExit = state.opts.onExit;
+  const pending = start(makeDom().doc);
+  user[0].reject(Error('storage unavailable'));
+  idb[0](null);
+  await assert.rejects(pending, /Settings could not be saved/);
+  assert.equal(state.attachArgs.length, 1);
+  reload.click();
+  assert.deepEqual([user.length, idb.length], [2, 2]);
+  const next = start(makeDom().doc);
+  user[1].resolve();
+  idb[1](null);
+  assert.ok(await next);
+  assert.equal(state.attachArgs.length, 2);
+  oldExit(0);
+  await flushAsync();
+  assert.deepEqual([user.length, idb.length], [2, 2]);
+  assert.deepEqual(navigations, []);
 });

@@ -168,7 +168,7 @@ test('boot() passes revokeDelayMs: 60_000 to createScreenshotExporter', async t 
 
 test('boot() and attachUserProfile() log warnings with safeErrorText on swallowed failure paths', async t => {
   const warnings = [];
-  let failSaveWarn = false;
+  let failSaveWarn = false, writes = 0;
   t.mock.method(console, 'warn', (...args) => {
     const msg = args.join(' ');
     if (failSaveWarn && msg.includes('profile save did not complete')) {
@@ -206,7 +206,7 @@ test('boot() and attachUserProfile() log warnings with safeErrorText on swallowe
     return makeFakeModule({}, {
       userFs: {
         attach: async () => {},
-        flush() { throw new Error('flush-boom'); },
+        flush() { if (++writes === 1) throw new Error('flush-boom'); },
       },
     });
   };
@@ -243,6 +243,8 @@ test('boot() and attachUserProfile() log warnings with safeErrorText on swallowe
   capturedOpts.onExit(1);
   assert.ok(warnings.some(w => w.includes('haptics stop failed') && w.includes('haptics-boom')));
   assert.ok(warnings.some(w => w.includes('profile flush failed') && w.includes('flush-boom')));
+  // A new boot must first let the failed write settle, then retry it.
+  await assert.rejects(boot(doc), /Settings could not be saved/);
   hooks1.deregister();
 
   // 3. screenshot detach throw inside attachUserProfile() inner catch when boot() fails after attachUserProfile
@@ -276,6 +278,7 @@ test('boot() and attachUserProfile() log warnings with safeErrorText on swallowe
     return new Response('[ClientGame]\n', { headers: { 'content-type': 'text/plain' } });
   });
   await assert.rejects(() => boot(doc), /main-boom/);
+  assert.equal(writes, 2);
   assert.ok(warnings.some(w => w.includes('screenshot detach failed') && w.includes('profile-detach-boom')));
   hooks2.deregister();
 });
