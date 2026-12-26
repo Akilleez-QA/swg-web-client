@@ -1,7 +1,7 @@
 // Classic is what a player gets until they choose HD, and HD needs its files.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -60,17 +60,17 @@ async function choices(t, edition, hdStream, available = installed) {
   const pins = JSON.stringify([{ name, role: 'hd', priority: 60, bytes: 36, head: 36, sha256: '0'.repeat(64) }]);
   const app = createNativeApp({ appDir, game, pins, hdStream });
   t.after(() => app.close());
-  const post = async hd => {
+  const request = async (hd, url = '/native/hd-choice.json') => {
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify({ hd }))]), {
-      method: 'POST', url: '/native/hd-choice.json', headers: { host: '127.0.0.1:8080', 'x-swg-hd': '1', 'content-type': 'application/json' },
+      method: hd === undefined ? 'GET' : 'POST', url, headers: { host: '127.0.0.1:8080', 'x-swg-hd': '1', 'content-type': 'application/json' },
       socket: { localAddress: '127.0.0.1', remoteAddress: '127.0.0.1', localPort: 8080 },
     });
     const res = { writeHead(status) { this.status = status; }, end(bytes) { this.body = JSON.parse(bytes); } };
     await app(req, res);
-    return [res.status, res.body.hd];
+    return [res.status, hd === undefined && url === '/native/config.json' ? res.body.edition : res.body.hd];
   };
   renameSync(file, file + '.saved'); mkdirSync(file);
-  return { game, post, repair() { rmSync(file, { recursive: true }); renameSync(file + '.saved', file); } };
+  return { game, post: hd => request(hd), request, repair() { rmSync(file, { recursive: true }); renameSync(file + '.saved', file); } };
 }
 
 test('a failed native choice leaves the edition alone and the same request saves after repair', async t => {
@@ -136,4 +136,97 @@ test('Classic still has to replace a saved HD choice when HD packs are absent or
     library = installed;
     assert.equal((await game.reload()).edition, 'historical');
   }
+});
+
+test('cold edition requests keep submission order, even when the last one restores the original', async t => {
+  library = installed;
+  for (const edition of ['hd', 'historical']) {
+    const game = player(t, { edition });
+    const other = edition === 'hd' ? 'historical' : 'hd';
+    const results = await Promise.all([game.selectEdition(other), game.selectEdition(edition)]);
+    assert.deepEqual(results.map(r => r.edition), [other, edition]);
+    assert.equal(game.status().edition, edition);
+    assert.equal((await game.reload()).edition, edition);
+  }
+});
+
+test('an edition change cannot reopen the previous folder while selecting another', async t => {
+  library = installed;
+  const game = player(t, { edition: 'historical' });
+  const { folder } = await game.status(), other = join(dirname(folder), 'other');
+  mkdirSync(other);
+  for (const name of ['client.cfg', 'stock.tre']) writeFileSync(join(other, name), readFileSync(join(folder, name)));
+  await Promise.all([game.choose(undefined, other), game.selectEdition('hd')]);
+  assert.deepEqual([game.status().folder, game.status().edition], [other, 'hd']);
+  const next = await game.reload();
+  assert.deepEqual([next.folder, next.edition], [other, 'hd']);
+});
+
+function downloading() {
+  return {
+    packs: [{ name: 'hd.tre', checks: Buffer.alloc(16), files: [] }],
+    selected: 'on', running: true,
+    choice(value) { if (value !== undefined) this.selected = value; return this.selected; },
+    complete() { return false; },
+    space() { return { enoughSpace: true }; },
+    progress() { return { state: this.running ? 'downloading' : 'paused' }; },
+    stop() { this.running = false; },
+    start() { this.running = true; },
+  };
+}
+
+test('if the selected game becomes unavailable, refusing Classic keeps the download intact', async t => {
+  const stream = downloading();
+  const { game, post, repair } = await choices(t, 'hd', stream);
+  repair();
+  const { folder } = game.status();
+  renameSync(join(folder, 'stock.tre'), join(folder, 'stock.saved'));
+  assert.deepEqual(await post(false), [409, undefined]);
+  assert.deepEqual([stream.selected, stream.running], ['on', true]);
+  renameSync(join(folder, 'stock.saved'), join(folder, 'stock.tre'));
+  assert.equal((await game.reload()).edition, 'hd');
+  assert.deepEqual(await post(false), [200, false]);
+  assert.deepEqual([stream.selected, stream.running], ['', false]);
+});
+
+for (const fails of [false, true])
+  test('a pending Classic change settles before HD reads, launch and a newer choice' + (fails ? ' after rollback' : ''), async t => {
+    const stream = downloading();
+    const { game, request, post, repair } = await choices(t, 'hd', stream);
+    if (!fails) repair();
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    const original = game.selectEdition.bind(game);
+    game.selectEdition = async (...args) => { started.resolve(); await release.promise; return original(...args); };
+    const classic = post(false);
+    await started.promise;
+    const seen = [], record = promise => promise.then(result => { seen.push(result); return result; });
+    const read = record(request()), launch = record(request(undefined, '/native/config.json')), later = record(post(true));
+    await new Promise(resolve => setImmediate(resolve));
+    const early = [...seen];
+    release.resolve();
+    const replies = await Promise.all([classic, read, launch, later]);
+    assert.deepEqual(early, []);
+    assert.deepEqual(replies, [[fails ? 500 : 200, fails ? undefined : false], [200, fails],
+      [200, fails ? 'hd' : 'historical'], [200, true]]);
+    assert.deepEqual([stream.selected, stream.running], ['on', true]);
+    if (fails) repair();
+    assert.equal((await game.reload()).edition, fails ? 'hd' : 'historical');
+  });
+
+test('a delayed native edition write does not switch a newly selected folder', async t => {
+  const { game, post, repair } = await choices(t, 'hd');
+  repair();
+  const first = game.status().folder, other = join(dirname(first), 'second');
+  mkdirSync(other);
+  for (const name of ['client.cfg', 'stock.tre', 'akilleez_hd_test_01.tre'])
+    writeFileSync(join(other, name), readFileSync(join(first, name)));
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const select = game.selectEdition.bind(game);
+  game.selectEdition = async (...args) => { entered.resolve(); await release.promise; return select(...args); };
+  const old = post(false);
+  await entered.promise;
+  await game.choose(undefined, other);
+  release.resolve();
+  assert.deepEqual(await old, [409, true]);
+  for (const state of [game.status(), await game.reload()]) assert.deepEqual([state.folder, state.edition], [other, 'hd']);
 });
