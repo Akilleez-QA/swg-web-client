@@ -308,7 +308,38 @@ function loadStockModule() {
   return import(import.meta.url.endsWith('/native-boot.mjs') ? BASE + 'native-stock.mjs' : './stock.mjs');
 }
 
-export async function attachUserProfile(Module, config, inputs, { screenshots, stockPromise } = {}) {
+// Source once had its own store. Its cleanup must never hold the selected
+// profile open or retain a client while another tab is upgrading that store.
+const retiredCleanups = new Set();
+const signInKeys = () => IDBKeyRange.bound(ACCOUNT_CFG, ACCOUNT_CFG + '\u0001', false, true);
+async function clearRetiredSignIn(ns) {
+  const name = 'swg-userfs:' + ns.replace('swg-v1-hd-', 'swg-v1-source-');
+  if (retiredCleanups.has(name)) return;
+  retiredCleanups.add(name);
+  try {
+    if (typeof indexedDB.databases !== 'function' ||
+        !(await indexedDB.databases()).some(d => d.name === name && d.version === 1)) return;
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, 1);
+      // The store may disappear after enumeration. Do not recreate it.
+      request.onupgradeneeded = () => request.transaction.abort();
+      request.onerror = event => { event.preventDefault(); reject(request.error); };
+      // A blocked open can still succeed. Keep its completion handler.
+      request.onsuccess = () => resolve(request.result);
+    });
+    await new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction('files', 'readwrite');
+        tx.oncomplete = resolve;
+        tx.onabort = tx.onerror = reject;
+        tx.objectStore('files').delete(signInKeys());
+      } finally { db.close(); }
+    });
+  } catch { console.warn('native client: could not clear a retired sign-in file'); }
+  finally { retiredCleanups.delete(name); }
+}
+
+export async function attachUserProfile(Module, config, inputs, { screenshots, stockPromise, signal } = {}) {
   const ns = config?.profileNamespace;
   const hasUserFs = Boolean(Module.SWGUSERFS && typeof Module.SWGUSERFS.attach === 'function' && ns);
   let detachScreenshots = null;
@@ -351,10 +382,36 @@ export async function attachUserProfile(Module, config, inputs, { screenshots, s
     if (userFs.MEMORY_ONLY_CFG !== ACCOUNT_CFG && typeof indexedDB !== 'undefined' &&
         typeof userFs.openDb === 'function' && typeof userFs.dropRows === 'function') {
       const db = await userFs.openDb(ns);
-      try { await userFs.dropRows(db, [IDBKeyRange.bound(ACCOUNT_CFG, ACCOUNT_CFG + '\u0001', false, true)]); }
+      try { await userFs.dropRows(db, [signInKeys()]); }
       finally { db.close(); }
     }
-    await Module.SWGUSERFS.attach(options);
+    if ((config.edition === 'source' || config.edition === 'hd') && PROFILE_NS_HD_RE.test(ns) &&
+        typeof indexedDB !== 'undefined') void clearRetiredSignIn(ns);
+    signal?.throwIfAborted();
+    // The linked bundles register a new mount synchronously, then await the
+    // profile read. A superseded read must not discard another launch's saves
+    // by comparing them against obsolete folder inputs.
+    const index = userFs.mounts?.length;
+    const attaching = userFs.attach(options);
+    const mount = userFs.mounts?.[index];
+    const owns = mount?.mountpoint === options.mountpoint && mount.namespace === ns;
+    const abandon = () => {
+      if (!owns || !mount.ignored || !mount.inputs) return;
+      for (const path of mount.inputs.keys()) mount.ignored.add(path.split('/', 1)[0]);
+    };
+    if (signal?.aborted) abandon();
+    else signal?.addEventListener('abort', abandon, { once: true });
+    try { await attaching; }
+    finally {
+      signal?.removeEventListener('abort', abandon);
+      if (signal?.aborted && !owns && !userFs.mounts?.length) stopUserFs(userFs);
+      if (signal?.aborted && owns) {
+        stopUserFs({ mounts: [mount] });
+        mount.channel?.close?.();
+        mount.db?.close?.();
+      }
+    }
+    signal?.throwIfAborted();
     if (typeof screenshots?.attachToUserFs === 'function') {
       detachScreenshots = screenshots.attachToUserFs(Module.SWGUSERFS);
     }
@@ -405,6 +462,12 @@ export async function attachUserProfile(Module, config, inputs, { screenshots, s
   const profile = {
     mode: hasUserFs ? (hasIdbfs ? 'userfs+idbfs' : 'userfs') : 'idbfs',
     ...(screenshots ? { screenshots } : {}),
+    // The running game can queue another turn after flush() has settled,
+    // e.g. while an HD request is still outstanding. Detach clears that queue.
+    get queued() {
+      const mounts = hasUserFs && Module.SWGUSERFS.mounts;
+      return Array.isArray(mounts) && mounts.some(m => m?.mountpoint === '/swg' && m.tracking && m.db && (m.flushing || m.ops?.length));
+    },
     get saving() { return pending; },
     get unsaved() { return unsaved; },
     flush() {
@@ -932,7 +995,7 @@ async function askHd(post, load = fetch) {
 async function hdChoice(inUse, load = fetch, owns = () => true) {
   const call = post => askHd(post, load);
   let saved = inUse, failed = false, busy = false, last = Promise.resolve(), saving, warned = false;
-  const failures = new Map();
+  const failures = new Map(), latest = {};
   const choice = { state: 0, percent: 0, gigabytes: 0, gigabytesFree: 0, enoughSpace: false, paused: false, failed: false, leftOut: 0, inUse, wanted: inUse,
     get notSaved() { return failed && choice.wanted === saved; }, save() {}, pause() {}, ask() {},
     get saving() { return saving; },
@@ -947,13 +1010,15 @@ async function hdChoice(inUse, load = fetch, owns = () => true) {
         if (!post) failures.delete(kind);
         else {
           if (kind === 'hd') choice.wanted = post.hd;
-          submit(post);
+          submit(post, true);
         }
       }
     },
   };
   const show = now => {
-    saved = now.hd; choice.state = HD_STATES[now.state]; choice.paused = now.state === 'paused'; choice.leftOut = Number(now.leftOut) || 0; choice.failed = choice.paused && Boolean(now.reasonCode); choice.enoughSpace = now.enoughSpace === true;
+    saved = now.hd; choice.state = HD_STATES[now.state];
+    if (!latest.paused) choice.paused = now.state === 'paused';
+    choice.leftOut = Number(now.leftOut) || 0; choice.failed = now.state === 'paused' && Boolean(now.reasonCode); choice.enoughSpace = now.enoughSpace === true;
     const total = Number(now.bytesTotal) || 0;
     choice.percent = total > 0 ? Math.min(99, Math.floor(100 * (Number(now.bytesDone) || 0) / total)) : 0;
     choice.gigabytes = Math.ceil(total / 1e9); choice.gigabytesFree = Math.floor((Number(now.freeBytes) || 0) / 1e9);
@@ -961,8 +1026,12 @@ async function hdChoice(inUse, load = fetch, owns = () => true) {
   try { show(await call()); choice.wanted = saved; } catch { return choice; }
   // Snapshot OK at the click. A later edit can still be cancelled. The exit
   // gate tracks the last queued write, never a following progress poll.
-  function submit(post) {
+  function submit(post, retry = false) {
     const kind = 'hd' in post ? 'hd' : 'paused';
+    // Replies update the saved state in order, but only the latest request
+    // for a control may roll its visible value back.
+    latest[kind] = post;
+    if (kind === 'paused') choice.paused = post.paused;
     const job = saving = last = last.then(async () => {
       if (kind === 'hd' && post.hd === saved && !failures.get(kind)) {
         failures.delete(kind);
@@ -970,6 +1039,8 @@ async function hdChoice(inUse, load = fetch, owns = () => true) {
         return;
       }
       try {
+        // A successful HD cancellation can retire the pause retry queued behind it.
+        if (retry && failures.get(kind) !== post) return;
         show(await call(post));
         failures.delete(kind);
         if (kind === 'hd') {
@@ -979,10 +1050,14 @@ async function hdChoice(inUse, load = fetch, owns = () => true) {
       } catch (error) {
         failures.set(kind, error?.refused === true ? null : post);
         warned = false;
-        if (kind === 'paused') choice.paused = choice.state === 3;
-        else {
+        if (kind === 'hd') {
           failed = true;
-          if (choice.wanted === post.hd) choice.wanted = saved;
+          if (latest.hd === post && choice.wanted === post.hd) choice.wanted = saved;
+        }
+      } finally {
+        if (kind === 'paused' && latest.paused === post) {
+          delete latest.paused;
+          choice.paused = choice.state === 3;
         }
       }
     });
@@ -995,7 +1070,6 @@ async function hdChoice(inUse, load = fetch, owns = () => true) {
   };
   choice.pause = paused => {
     if (!owns() || (paused === choice.paused && !failures.has('paused'))) return last;
-    choice.paused = paused;
     return submit({ paused });
   };
   // Never touches `wanted`: the player may have clicked and not pressed OK yet.
@@ -2334,8 +2408,8 @@ let activePagehide;
 let activeBootAbort;
 let activeProfile, bootRequest = 0, waitingForProfile = false;
 
-const pendingSettings = profile => profile?.saving || profile?.hd?.saving;
-const dirtySettings = profile => Boolean(pendingSettings(profile) || profile?.unsaved || profile?.hd?.unsaved);
+const pendingSettings = profile => profile?.classic || profile?.saving || profile?.hd?.saving;
+const dirtySettings = profile => Boolean(pendingSettings(profile) || profile?.queued || profile?.unsaved || profile?.hd?.unsaved);
 
 // A hung storage driver must not leave an exit control permanently disabled.
 // Keep the original writes alive. A later click can check them again.
@@ -2345,8 +2419,16 @@ async function waitForProfile(profile) {
   try {
     if (!profile.saving && (profile.unsaved || profile.running?.())) profile.flush();
     profile.hd?.retry();
-    while (pendingSettings(profile)) {
-      if (await Promise.race([pendingSettings(profile), expired]) === false) return false;
+    // Cover a late file edit within the same deadline. If the client keeps
+    // writing after that, leave the owner attached for another attempt.
+    let drained = false;
+    for (;;) {
+      while (pendingSettings(profile)) {
+        if (await Promise.race([pendingSettings(profile), expired]) === false) return false;
+      }
+      if (drained || !profile.queued) break;
+      drained = true;
+      profile.flush();
     }
     if (profile.hd?.unsaved) profile.hd.warn();
     return !dirtySettings(profile);
@@ -2616,7 +2698,12 @@ export async function boot(doc = document) {
         }
         if (request !== bootRequest) return;
         if (!prepare) break;
-        if (!await prepare() || !isCurrent() || request !== bootRequest) return;
+        // Start in Classic writes the same setting as the in-game HD control.
+        // A new boot must not select the edition until this request settles.
+        userProfile.classic = Promise.resolve().then(prepare);
+        try {
+          if (!await userProfile.classic || !isCurrent() || request !== bootRequest) return;
+        } finally { userProfile.classic = undefined; }
         prepare = undefined;
       }
       action();
@@ -2859,7 +2946,7 @@ export async function boot(doc = document) {
   const signIn = await takeStartPageSignIn(bootSignal);
   assertCurrent();
   const stagedInputs = hasUserFs && signIn ? { ...inputs, [ACCOUNT_CFG]: new TextEncoder().encode(signIn) } : inputs;
-  userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, stagedInputs, { screenshots, stockPromise }));
+  userProfile = await telemetry.measure('profileMs', () => attachUserProfile(Module, config, stagedInputs, { screenshots, stockPromise, signal: bootSignal }));
   let onPagehide;
   const detachProfile = () => {
     if (activeProfile === userProfile) activeProfile = undefined;

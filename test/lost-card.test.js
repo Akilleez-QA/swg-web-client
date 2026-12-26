@@ -60,7 +60,7 @@ async function start(t, { edition = 'historical', beginClassic, hash = '', store
   const buttons = [];
   const doc = { title: '', getElementById: id => els[id] ?? null, createElement(tag) { const e = element(tag); buttons.push(e); return e; }, addEventListener() {}, removeEventListener() {} };
   await boot(doc);
-  return { els, buttons, went, posts, addresses, store };
+  return { doc, els, buttons, went, posts, addresses, store };
 }
 const settle = () => new Promise(r => setTimeout(r, 20));
 
@@ -299,3 +299,31 @@ test('graphics recovery waits for the profile before changing to Classic', async
   assert.deepEqual(g.posts, [['1', { hd: false }]]);
   assert.deepEqual(g.went, ['reload']);
 });
+
+for (const fails of [false, true])
+  test('an in-page boot waits for an outstanding Classic request' + (fails ? ' and stops on failure' : ''), async t => {
+    const response = Promise.withResolvers();
+    const g = await start(t, { edition: 'hd', choice: () => response.promise });
+    g.els.canvas.fire('webglcontextlost', { again: true });
+    const classic = g.buttons.find(b => b.textContent === 'Start in Classic');
+    classic.fire('click');
+    await settle();
+    assert.equal(g.posts.length, 1);
+    const first = boot(g.doc);
+    const newest = boot(g.doc);
+    await settle();
+    assert.equal(g.addresses.length, 0);
+    assert.equal(g.els.status.hidden, false, 'keep recovery controls while the request is outstanding');
+    if (fails) {
+      response.reject(Error('offline'));
+      await assert.rejects(newest, /Settings could not be saved/);
+      assert.match(classic.textContent, /Try again/);
+      assert.ok(await boot(g.doc));
+    } else {
+      response.resolve(Response.json({ hd: false, installed: true, state: 'complete' }));
+      assert.ok(await newest);
+    }
+    assert.equal(await first, null);
+    assert.equal(g.posts.length, 1);
+    assert.deepEqual(g.went, [], 'the superseded recovery cannot reload a newer boot');
+  });

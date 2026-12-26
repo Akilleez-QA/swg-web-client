@@ -72,9 +72,9 @@ function userStore() {
   const FS = {
     mkdirTree() {},
     lookupPath() { return { node: {} }; },
-    mount(store) {
+    mount(store, { namespace }, mountpoint) {
       files.clear();
-      store.mounts.push({ inputs: new Map(), keys: new Set(), stats: { skipped: 0 } });
+      store.mounts.push({ namespace, mountpoint, inputs: new Map(), keys: new Set(), stats: { skipped: 0 } });
     },
     writeFile(key, bytes) { files.set(key.toLowerCase(), [...bytes]); },
   };
@@ -186,4 +186,105 @@ test('an older bundle cleans only the launching namespace, even without a fresh 
   };
   await attachUserProfile({ SWGUSERFS }, config, {});
   assert.deepEqual([...stores.get('another')], keys);
+});
+
+for (const edition of ['hd', 'source']) {
+  test(edition + ' clears only this folder’s retired sign-in without waiting for a blocked open', async t => {
+    const ns = 'swg-v1-hd-0123456789ab', old = 'swg-userfs:swg-v1-source-0123456789ab';
+    const saved = ['indexedDB', 'IDBKeyRange'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+    t.after(() => { for (const [name, d] of saved) d ? Object.defineProperty(globalThis, name, d) : delete globalThis[name]; });
+    const stores = [{ name: 'swg-userfs:swg-v1-source-111111111111', version: 1 }];
+    const request = {}, rows = new Set([signIn, signIn + '\0' + 27, signIn + '.bak', 'profiles/a/' + signIn, 'nextgen.cfg']);
+    const opened = [], done = Promise.withResolvers();
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {
+      databases: async () => stores, open(name, version) { opened.push([name, version]); return request; },
+    } });
+    Object.defineProperty(globalThis, 'IDBKeyRange', { configurable: true,
+      value: { bound: (lo, hi, leftOpen, rightOpen) => k => (leftOpen ? lo < k : lo <= k) && (rightOpen ? k < hi : k <= hi) } });
+    let selected = 0, closed = 0;
+    const SWGUSERFS = {
+      ...(edition === 'hd' && { MEMORY_ONLY_CFG: signIn }),
+      async openDb(namespace) { assert.equal(namespace, ns); selected++; return { close() { closed++; } }; },
+      async dropRows() {},
+      async attach({ namespace }) { assert.equal(namespace, ns); assert.equal(selected, closed); },
+    };
+    const launch = () => attachUserProfile({ SWGUSERFS }, { edition, profileNamespace: ns }, {});
+    await launch();
+    assert.deepEqual(opened, []);
+    stores.push({ name: old, version: 1 });
+    await launch();
+    request.onblocked?.();
+    await launch();
+    assert.deepEqual(opened, [[old, 1]]);
+    assert.equal(selected, edition === 'hd' ? 0 : 3);
+    const tx = { objectStore() { return { delete(match) { for (const k of rows) if (match(k)) rows.delete(k); } }; } };
+    request.result = {
+      transaction(store, mode) { assert.deepEqual([store, mode], ['files', 'readwrite']); return tx; },
+      close() { done.resolve(); },
+    };
+    request.onsuccess();
+    await done.promise;
+    tx.oncomplete();
+    assert.deepEqual([...rows], [signIn + '.bak', 'profiles/a/' + signIn, 'nextgen.cfg']);
+  });
+}
+
+test('a denied database inventory does not prevent the selected profile from attaching', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  t.after(() => descriptor ? Object.defineProperty(globalThis, 'indexedDB', descriptor) : delete globalThis.indexedDB);
+  const warning = t.mock.method(console, 'warn', () => {});
+  const SWGUSERFS = { MEMORY_ONLY_CFG: signIn, async attach() {}, async openDb() {}, async dropRows() {} };
+  for (const mode of ['denied', 'getter']) {
+    const refuse = () => { throw Error('synthetic-private-input'); };
+    const value = mode === 'denied' ? { databases: async () => refuse() } : { get databases() { return refuse(); } };
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value });
+    const profile = await attachUserProfile({ SWGUSERFS }, { edition: 'hd', profileNamespace: 'swg-v1-hd-0123456789ab' }, {});
+    assert.equal(profile.mode, 'userfs');
+  }
+  assert.equal(warning.mock.callCount(), 2);
+  for (const c of warning.mock.calls) assert(!String(c.arguments).includes('synthetic-private-input'));
+});
+
+test('a superseded launch cannot restore stale inputs after sign-in cleanup', async t => {
+  const saved = ['indexedDB', 'IDBKeyRange'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  t.after(() => { for (const [name, d] of saved) d ? Object.defineProperty(globalThis, name, d) : delete globalThis[name]; });
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {} });
+  Object.defineProperty(globalThis, 'IDBKeyRange', { configurable: true, value: { bound() {} } });
+  const finished = Promise.withResolvers(), delayed = Promise.withResolvers();
+  const controller = new AbortController();
+  let closed = false, restored = false;
+  const SWGUSERFS = {
+    async openDb() { return { close() { closed = true; } }; },
+    async dropRows() { delayed.resolve(); await finished.promise; },
+    async attach() { restored = true; },
+  };
+  const result = attachUserProfile({ SWGUSERFS }, { edition: 'source', profileNamespace: 'swg-v1-hd-0123456789ab' },
+    {}, { signal: controller.signal });
+  await delayed.promise;
+  controller.abort(Error('superseded'));
+  finished.resolve();
+  await assert.rejects(result, /superseded/);
+  assert.equal(closed, true);
+  assert.equal(restored, false);
+});
+
+test('an abandoned restore cannot discard newer settings during a delayed read', async () => {
+  const { SWGUSERFS, save, saved } = userStore();
+  save('nextgen.cfg', 9, 1);
+  const delayed = Promise.withResolvers(), finished = Promise.withResolvers();
+  const read = SWGUSERFS.readAll, controller = new AbortController();
+  SWGUSERFS.readAll = async db => { delayed.resolve(); await finished.promise; return read(db); };
+  const config = { edition: 'hd', profileNamespace: 'swg-v1-hd-0123456789ab' };
+  const launched = attachUserProfile({ SWGUSERFS }, config, { 'nextgen.cfg': Uint8Array.of(2) },
+    { signal: controller.signal });
+  await delayed.promise;
+  controller.abort(Error('superseded'));
+  const replacement = { namespace: config.profileNamespace, mountpoint: '/swg', tracking: true, ops: [1] };
+  SWGUSERFS.mounts.push(replacement);
+  finished.resolve();
+  await assert.rejects(launched, /superseded/);
+  assert.deepEqual(saved.get('nextgen.cfg').contents, Uint8Array.of(9));
+  assert.equal(SWGUSERFS.mounts[0].tracking, false);
+  assert.equal(replacement.tracking, true);
+  assert.deepEqual(replacement.ops, [1]);
 });

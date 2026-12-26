@@ -88,3 +88,62 @@ test('without a proper answer the rows stay hidden', async () => {
     c.save(); c.pause(true); c.ask();
   }
 });
+
+test('a late failed OK cannot undo a newer OK for the same HD value', async () => {
+  const g = fake({ hd: true, state: 'downloading' });
+  const first = Promise.withResolvers();
+  let writes = 0;
+  const c = await hdChoice(true, (path, init) =>
+    init.method === 'POST' && ++writes === 1 ? first.promise : g.load(path, init));
+  c.wanted = false;
+  const old = c.save();
+  await Promise.resolve();
+  const newer = c.save();
+  first.reject(Error('offline'));
+  await Promise.all([old, newer]);
+  assert.deepEqual([c.wanted, g.now.hd, c.unsaved, c.notSaved], [false, false, false, false]);
+  await c.save(); // OK on an unrelated graphics option must not start a download.
+  assert.equal(writes, 2);
+});
+
+test('a late pause reply does not hide a queued resume or lose the next pause', async () => {
+  const g = fake({ hd: true, state: 'downloading' });
+  const resume = Promise.withResolvers();
+  const c = await hdChoice(true, async (path, init) => {
+    if (init.method === 'POST' && JSON.parse(init.body).paused === false) await resume.promise;
+    return g.load(path, init);
+  });
+  const first = c.pause(true);
+  const second = c.pause(false);
+  await first;
+  const final = c.pause(true);
+  resume.resolve();
+  await Promise.all([second, final]);
+  assert.deepEqual(g.posts, [{ paused: true }, { paused: false }, { paused: true }]);
+  assert.equal(c.paused, true);
+  assert.equal(g.now.state, 'paused');
+});
+
+test('retrying a successful HD cancellation also retires a queued pause retry', async () => {
+  const g = fake({ hd: true, state: 'downloading' });
+  const cancel = Promise.withResolvers(), attempts = [];
+  const c = await hdChoice(true, async (path, init) => {
+    if (init.method === 'POST') {
+      const body = JSON.parse(init.body);
+      attempts.push(body);
+      if (attempts.length <= 3 || 'paused' in body) throw Error('offline');
+      await cancel.promise;
+    }
+    return g.load(path, init);
+  });
+  c.wanted = false; await c.save();
+  await c.pause(true);
+  c.wanted = false; await c.save();
+  c.warn(); c.retry();
+  await Promise.resolve();
+  assert.deepEqual(attempts[3], { hd: false });
+  cancel.resolve();
+  await c.saving;
+  assert.equal(attempts.length, 4, 'an obsolete pause must not go out after cancellation');
+  assert.deepEqual([g.now.hd, c.paused, c.unsaved], [false, false, false]);
+});

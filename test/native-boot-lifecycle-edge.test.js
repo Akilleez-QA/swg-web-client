@@ -1411,3 +1411,55 @@ test('a queued HD cancellation supersedes an earlier failed pause', async t => {
   await flushAsync();
   assert.deepEqual(g.navigations, ['reload']);
 });
+
+for (const fails of [false, true])
+  test('a running owner keeps a late file edit while HD selection drains' + (fails ? ' and retries on failure' : ''), async t => {
+    installEnv(t);
+    t.mock.method(console, 'warn', () => {});
+    const config = makeConfig();
+    const { hd, posts } = pendingHd();
+    const writes = [], saved = [];
+    const mount = { mountpoint: '/swg', db: {}, tracking: true, timer: 0, ops: [], flushing: null };
+    const { key, state } = makeClientState(t, {
+      onUserFsFlush() {
+        const batch = mount.ops.splice(0);
+        const write = Promise.withResolvers();
+        writes.push(write);
+        return write.promise.then(() => saved.push(...batch), e => { mount.ops.unshift(...batch); throw e; });
+      },
+    });
+    registerClientFixture(t, config.entry, makeBackingClientSource(key));
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url === '/native/hd-choice.json') return hd(init.method === 'POST' ? JSON.parse(init.body) : null);
+      if (url === '/native/config.json') return Response.json(config);
+      if (String(url).startsWith('/native/cfg/')) return new Response('[Cfg]\n');
+      throw Error('unexpected fetch');
+    });
+    const { boot: start } = await import('../public/native/boot.mjs?live=' + key);
+    const mod = await start(makeDom().doc);
+    mod.SWGUSERFS.mounts = [mount];
+    mod.swgHd.pause(true);
+    const next = start(makeDom().doc);
+    writes[0].resolve();
+    await flushAsync();
+    mount.ops.push('late edit'); // a new turn before the mount's asynchronous timer runs
+    posts[0].resolve(Response.json({ hd: true, state: 'paused' }));
+    await flushAsync();
+    assert.equal(mount.tracking, true, 'must not discard queued work on detach');
+    assert.equal(writes.length, 2);
+    assert.equal(state.attachArgs.length, 1);
+    if (fails) {
+      writes[1].reject(Error('offline'));
+      await assert.rejects(next, /Settings could not be saved/);
+      assert.equal(mount.tracking, true);
+      const retry = start(makeDom().doc);
+      writes[2].resolve();
+      assert.ok(await retry);
+    } else {
+      writes[1].resolve();
+      assert.ok(await next);
+    }
+    assert.equal(mount.tracking, false);
+    assert.deepEqual(saved, ['late edit']);
+    assert.equal(state.attachArgs.length, 2);
+  });
