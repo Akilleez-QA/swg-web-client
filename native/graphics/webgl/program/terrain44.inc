@@ -51,14 +51,15 @@ static bool convert(SwgGLSL &vs,SwgGLSL &ps,Pair const&k,TerrainOptions44 const&
  return ps.emit("#version 300 es\n#define AK_VARIANT %u\n#define AK_LANDSCAPE %d\n#define AK_SCALE %s\n"
   "#define AK_FLIGHT %d\n#define AK_RELIEF_FILTER %d\n#define AK_DETAIL_CONTINUITY %d\n"
   "#define AK_GROUND_IRRADIANCE %d\n#define AK_GROUND_FILTER %d\n#define AK_TERRAIN_VARIANCE %d\n"
-  "#define AK_TERRAIN_AF %u\n%s%s%s",k.index,c.landscape,c.repeat==2?".5":".25",flight,
-  c.landscape&&c.relief,continuous,continuous&&c.ground,filter,c.landscape&&c.variance,c.af,floorOn?"#define AK_GROUND_FLOOR 1\n":"",c.patterns?"#define AK_PATTERNS 1\n":"",source);
+  "#define AK_TERRAIN_AF %u\n%s%s%s%s",k.index,c.landscape,c.repeat==2?".5":".25",flight,
+  c.landscape&&c.relief,continuous,continuous&&c.ground,filter,c.landscape&&c.variance,c.af,floorOn?"#define AK_GROUND_FLOOR 1\n":"",c.patterns?"#define AK_PATTERNS 1\n":"",c.fewer?"#define AK_FEWER 1\n":"",source);
 }
 // Texts for the one ground program (draw/KeptGround.h): the lit program with three masks, made as for the game.
 static bool ground(SwgGLSL &vs,SwgGLSL &ps,TerrainOptions44 const&c){
  for(auto const&k:pairs)if(k.index==12){
   for(unsigned i=0;i<k.samplers;i++)ps.samplers[i]=2;
-  return swg_ground_vs(vs)&&convert(vs,ps,k,c);
+  TerrainOptions44 o=c;o.fewer=false; // KeptGround.h rewrites the reads of this text: as before
+  return swg_ground_vs(vs)&&convert(vs,ps,k,o);
  }
  return false;
 }

@@ -182,6 +182,12 @@ uniform sampler2D s7;
 // What has weight 0 is not read: side planes on flat ground, the fine octave far away, the ninety-meter octave nearby, a layer
 // where its mask is 0. A read inside a branch needs its slopes given, so they are worked out before.
 #define AK_SKIP (AK_GROUND_FLOOR && AK_CONTINUOUS && AK_GROUND_FILTER >= 4)
+// groundFewerReads: the same picture with the reads left out that have weight 0. Three branches, each around all reads of one kind:
+// the side planes (steep ground only), the fine octave (up to 68 m), the ninety-meter octave (from 32 m on). All others stay as they are.
+#ifndef AK_FEWER
+#define AK_FEWER 0
+#endif
+#define AK_FEW (AK_FEWER && !AK_SKIP && AK_CONTINUOUS && AK_GROUND_FILTER >= 4)
 #if AK_SKIP
 #define AK_TAP(s,p,a,b) tex2D(s,p,a,b)
 #define AK_TAPB(s,p,l,a,b) tex2D(s,p,a,b)
@@ -239,6 +245,14 @@ vec2 tileOffset(vec2 k)
     vec2 q = fract(k.x * vec2(.17137,.83779) + k.y * vec2(.53983,.27917));
     return fract((q + .371) * (13.79 + dot(q, vec2(7.33, 11.03))));
 }
+#if AK_FEW
+// 1 at all four points of a 2x2 block as soon as it is 1 at one of them: the reads behind such a branch keep the card's own slopes, exactly as without the branch
+float block(float need)
+{
+    need = max(need,abs(dFdx(need)));
+    return max(need,abs(dFdy(need)));
+}
+#endif
 Footprint footprint(vec2 uv)
 {
     Footprint f;
@@ -492,6 +506,17 @@ R"AKT(#elif AK_GROUND_FILTER == 3
     vec4 sideX = vec4(.5,.5,1.,0.), sideZ = sideX;
     if(axis.x > 0.) sideX = tex2D(relief,f.yz,f.yzx,f.yzy);
     if(axis.y > 0.) sideZ = tex2D(relief,f.xy,f.xyx,f.xyy);
+#elif AK_FEW
+    vec4 sideX = vec4(.5,.5,1.,0.), sideZ = sideX, sideRGB = vec4(0.);
+    float sideSpec = 0.;
+    if(block(axis.x + axis.y > 0. ? 1. : 0.) > 0.) {
+        sideX = tex2D(relief,f.yz); sideZ = tex2D(relief,f.xy);
+        float side = l.emission>0. ? 0. : .72;
+        sideRGB = axis.x*tex2Dbias(albedo,vec4(f.yz,0.,side)) + axis.y*tex2Dbias(albedo,vec4(f.xy,0.,side));
+#if SPEC
+        sideSpec = axis.x*tex2Dbias(reflectivity,vec4(f.yz,0.,.72)).r + axis.y*tex2Dbias(reflectivity,vec4(f.xy,0.,.72)).r;
+#endif
+    }
 #else
     vec4 sideX = AK_UNLESS(tex2D(relief,f.yz),vec4(.5,.5,1.,0.)), sideZ = AK_UNLESS(tex2D(relief,f.xy),vec4(.5,.5,1.,0.));
 #endif
@@ -501,6 +526,13 @@ R"AKT(#elif AK_GROUND_FILTER == 3
 #if AK_SKIP
     vec4 grain = vec4(.5,.5,1.,0.);
     if(f.nearMix > 0.) grain = tex2D(relief,f.grain,.32*vec2(f.dx.y,-f.dx.x),.32*vec2(f.dy.y,-f.dy.x));
+#elif AK_FEW
+    vec4 grain = vec4(.5,.5,1.,0.);
+    vec3 fine = vec3(0.);
+    if(f.nearMix > 0.) {
+        grain = tex2D(relief,f.grain,.32*vec2(f.dx.y,-f.dx.x),.32*vec2(f.dy.y,-f.dy.x));
+        fine = tex2D(albedo,f.grain,.8*vec2(f.dx.y,-f.dx.x),.8*vec2(f.dy.y,-f.dy.x)).rgb;
+    }
 #else
     vec4 grain = AK_UNLESS(tex2D(relief,f.grain,.32*vec2(f.dx.y,-f.dx.x),.32*vec2(f.dy.y,-f.dy.x)),vec4(.5,.5,1.,0.));
 #endif
@@ -533,7 +565,7 @@ R"AKT(#elif AK_GROUND_FILTER == 3
 #if AK_SKIP
     vec3 fine = broad;
     if(f.nearMix > 0.) fine = tex2D(albedo,f.grain,.8*vec2(f.dx.y,-f.dx.x),.8*vec2(f.dy.y,-f.dy.x)).rgb;
-#else
+#elif !AK_FEW
     vec3 fine = AK_UNLESS(tex2D(albedo,f.grain,.8*vec2(f.dx.y,-f.dx.x),.8*vec2(f.dy.y,-f.dy.x)).rgb,vec3(0.));
 #endif
 #else
@@ -599,6 +631,8 @@ R"AKT(#elif AK_GROUND_FILTER == 3
     color *= top;
     if(axis.x > 0.) color += axis.x*tex2D(albedo,f.yz,f.sideYZ.xy,f.sideYZ.zw);
     if(axis.y > 0.) color += axis.y*tex2D(albedo,f.xy,f.sideXY.xy,f.sideXY.zw);
+#elif AK_FEW
+    color = top*color + sideRGB;
 #else
     color = AK_UNLESS(top*color + axis.x*tex2Dbias(albedo,vec4(f.yz,0.,sideBias))
                       + axis.y*tex2Dbias(albedo,vec4(f.xy,0.,sideBias)),color);
@@ -658,6 +692,13 @@ R"AKT(#elif AK_GROUND_FILTER == 3
         macroColor = tex2D(albedo,macroUV,f.mcx,f.mcy).rgb;
         macroN = tex2D(relief,macroUV,f.mcx,f.mcy).xy * 2. - 1.;
     }
+#elif AK_FEW
+    vec3 macroColor = centerRGB;
+    vec2 macroN = vec2(0.);
+    if(block(f.flightMix > 0. ? 1. : 0.) > 0.) {
+        macroColor = tex2D(albedo,macroUV).rgb;
+        macroN = tex2D(relief,macroUV).xy * 2. - 1.;
+    }
 #else
     vec3 macroColor = AK_UNLESS(tex2D(albedo,macroUV).rgb,vec3(0.));
 #endif
@@ -665,7 +706,7 @@ R"AKT(#elif AK_GROUND_FILTER == 3
     // The broad and ninety-meter octaves are projected differently.
     // Recover the macro slope through the transpose of its coordinate
     // transform (X, height, -Z) and project it onto the same terrain basis.
-#if !AK_SKIP
+#if !AK_SKIP && !AK_FEW
     vec2 macroN = AK_UNLESS(tex2D(relief,macroUV).xy,vec2(.5)) * 2. - 1.;
 #endif
     vec3 macroSlope = vec3(.904819*macroN.y-.425797*macroN.x,
@@ -848,7 +889,9 @@ R"AKT(t every normal texel.
 #else
     spec = mix(spec,tex2Dbias(reflectivity,vec4(f.broad,0.,.60)).r,f.farMix)*top
 #endif
-#if !AK_SKIP
+#if AK_FEW
+        + sideSpec;
+#elif !AK_SKIP
         + AK_UNLESS(axis.x*tex2Dbias(reflectivity,vec4(f.yz,0.,.72)).r
         + axis.y*tex2Dbias(reflectivity,vec4(f.xy,0.,.72)).r,0.);
 #endif

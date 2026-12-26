@@ -96,7 +96,7 @@ struct PS final:ShaderImplementationPassPixelShaderProgramGraphicsData {
   if(path&&!strncasecmp(path,family,sizeof(family)-1)&&ConfigFile::getKeyBool("ClientTerrain","terrainHexBlend",false)){
     auto flag=[](char const*k){return ConfigFile::getKeyBool("ClientTerrain",k,false);};
     const char *materials="NextGen/Materials";
-    terrain.enabled=true;terrain.landscape=flag("terrainLandscape");terrain.patterns=flag("terrainKeepPatterns");terrain.flight=flag("terrainFlightResponse");
+    terrain.enabled=true;terrain.landscape=flag("terrainLandscape");terrain.patterns=flag("terrainKeepPatterns");terrain.fewer=ConfigFileEdition::hdSwitch(materials,"groundFewerReads");terrain.flight=flag("terrainFlightResponse");
     terrain.relief=flag("terrainReliefFilter");terrain.continuity=flag("terrainDetailContinuity");
     terrain.variance=flag("terrainPreserveVariance");
     terrain.ground=ConfigFile::getKeyBool(materials,"groundIrradiance",false);
